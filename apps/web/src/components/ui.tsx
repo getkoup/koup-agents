@@ -327,6 +327,10 @@ export function useOverlay(open: boolean, onClose: () => void) {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
+      // A record dialog can be opened from an already-expanded answer table.
+      const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]');
+      const top = dialogs[dialogs.length - 1];
+      if (top && ref.current && !top.contains(ref.current)) return;
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); closeRef.current(); return; }
       if (e.key === 'Tab' && ref.current) {
         const f = focusables(ref.current);

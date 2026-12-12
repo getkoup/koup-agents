@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentTotals, matchesAgent, matchesType } from './directory';
+import { agentTotals, matchesAgent, matchesType, studioName, successRate } from './directory';
 
 const analyst = {
   kind: 'ai', custom: false, id: 'account_analyst', name: 'Account Analyst',
@@ -32,4 +32,19 @@ test('search combines words across names, team, template, model and role', () =>
   strictEqual(matchesAgent(agent, 'spend account_analyst'), true);
   strictEqual(matchesAgent(agent, 'quarterly missing'), false);
   strictEqual(matchesAgent(analyst, '  '), true);
+});
+
+test('personal coordinators share the Mother profile and are searchable by either name', () => {
+  const coordinator = { ...analyst, id: 'mother', name: 'Mother' };
+  strictEqual(studioName(coordinator), 'Personal coordinator');
+  strictEqual(matchesAgent(coordinator, 'personal coordinator'), true);
+  strictEqual(matchesAgent(coordinator, 'mother'), true);
+  strictEqual(studioName(analyst), analyst.name);
+});
+
+test('success rate distinguishes an empty period from all failed attempts', () => {
+  strictEqual(successRate({ succeededWeek: 0, unsuccessfulWeek: 0 }), '—');
+  strictEqual(successRate({ succeededWeek: 0, unsuccessfulWeek: 2 }), '0%');
+  strictEqual(successRate({ succeededWeek: 3, unsuccessfulWeek: 1 }), '75%');
+  strictEqual(successRate({ succeededWeek: 5, unsuccessfulWeek: 0 }), '100%');
 });

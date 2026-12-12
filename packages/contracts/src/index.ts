@@ -164,3 +164,5 @@ export function reportPeriod(from: string | undefined, to: string): { from: stri
 }
 
 export { matchingToolCalls } from './tool-calls';
+
+export * from './workspace';

@@ -2,7 +2,10 @@ import type { AccessGroup, AgentKind, CardKind, CardStatus } from '@koup-agents/
 import { request } from '@/lib/api';
 
 export type LiveState = 'off' | 'paused' | 'working' | 'queued' | 'waiting' | 'idle';
-export interface StudioCounts { cards: number; cardsWeek: number; runs: number; runsWeek: number; running: number; queued: number; waiting: number; failedWeek: number }
+export interface StudioCounts {
+  cards: number; cardsWeek: number; runs: number; runsWeek: number; running: number; queued: number; waiting: number; failedWeek: number;
+  succeededWeek: number; unsuccessfulWeek: number; avgSuccessMsWeek: number | null;
+}
 export interface StudioAgent {
   id: string; name: string; description: string; kind: AgentKind; accessGroup: AccessGroup | null; enabled: boolean; custom: boolean;
   templateId: string | null; templateName: string | null; model: string | null; reasoningEffort: string | null; maxTurns: number; version: number;
@@ -39,7 +42,7 @@ export interface Suggestion {
 }
 export interface AgentDetail {
   agent: StudioAgent; config: AgentConfig; policy: Policy; version: number; updatedAt: string | null; people: number; models: string[]; tools: ToolState[];
-  handoffChoices: AgentOption[]; receivesFrom: { id: string; name: string }[]; revisions: Revision[]; suggestions: Suggestion[]; active: WorkItem[]; recent: WorkItem[];
+  handoffChoices: AgentOption[]; receivesFrom: { id: string; name: string }[]; revisions: Revision[]; suggestions: Suggestion[]; days: StudioDay[]; active: WorkItem[]; recent: WorkItem[];
 }
 export interface ChangeResult { saved: boolean; version: number | null; changes: FieldChange[]; warnings: string[]; needsToolApproval: boolean; revisionId: string | null }
 export interface DirectoryAgent {

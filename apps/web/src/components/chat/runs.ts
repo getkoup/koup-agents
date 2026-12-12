@@ -12,38 +12,6 @@ export interface RunView {
 export interface ChatState { messages: Message[]; runs: Record<Uuid, RunView>; order: Uuid[] }
 export const emptyChat: ChatState = { messages: [], runs: {}, order: [] };
 
-const TOOL_LABEL: Record<string, [string, string]> = {
-  koup_context: ['Checking context', 'Checked context'],
-  list_clients: ['Listing clients', 'Listed clients'],
-  resolve_client: ['Finding the client', 'Found the client'],
-  describe_data: ['Reading the data schema', 'Read the data schema'],
-  query_data: ['Querying data', 'Queried data'],
-  report: ['Building a report', 'Built a report'],
-  read_board: ['Reading the task board', 'Read the task board'],
-  get_card: ['Reading a card', 'Read a card'],
-  update_my_card: ['Updating progress', 'Updated progress'],
-  record_finding: ['Recording a finding', 'Recorded a finding'],
-  handoff: ['Handing off', 'Handed off'],
-  propose_change: ['Proposing a change', 'Proposed a change'],
-  read_client_group: ['Reading the client group', 'Read the client group'],
-  post_to_client_group: ['Posting to the client group', 'Posted to the client group'],
-  route_to_agent: ['Routing the question', 'Routed the question'],
-  check_access: ['Checking access', 'Checked access'],
-  submit_review: ['Submitting a review', 'Submitted a review'],
-  confirm_change: ['Confirming the change', 'Confirmed the change'],
-  complete_follow_up: ['Recording the follow-up', 'Recorded the follow-up'],
-  submit_creative: ['Submitting creative', 'Submitted creative'],
-  submit_qc: ['Submitting QC', 'Submitted QC'],
-};
-export function toolLabel(name: string, running: boolean, input?: unknown): string {
-  const [a, b] = TOOL_LABEL[name] ?? [`Running ${name}`, `Ran ${name}`];
-  if (name === 'query_data' && input && typeof input === 'object' && 'view' in input && typeof input.view === 'string') {
-    return (running ? 'Querying ' : 'Queried ') + input.view.replaceAll('_', ' ') + (running ? '…' : '');
-  }
-  const detail = name === 'report' && input && typeof input === 'object' && 'name' in input ? ` (${String((input as { name: unknown }).name).replace(/_/g, ' ')})` : '';
-  return (running ? `${a}${detail}…` : `${b}${detail}`);
-}
-
 // Cancelled or interrupted streams don't always emit a completion for each tool.
 function finishTools(run: RunView): ToolView[] {
   return run.tools.map(t => t.status === 'running' ? { ...t, status: 'interrupted' } : t);

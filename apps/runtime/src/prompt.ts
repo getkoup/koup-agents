@@ -10,6 +10,7 @@ export interface PromptCtx {
   instructions?: string;
   specialist?: string;
   clarification?: Clarification;
+  recentReports?: Awaited<ReturnType<typeof import('./clarification.ts').recentReports>>;
   recovery?: { resumed: boolean; tools: string[] };
   team?: string[];
   dataAsOf: string | null;
@@ -74,14 +75,20 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
     ] : []),
     ...(card.kind === 'question' && card.origin === 'user' && ctx.actingRole !== 'system' ? [
       chatAnswerFormat,
+      'Koup renders successful reports in chat and artifacts. The component catalog includes KPI cards, grouped bars, sortable tables, creative trends and View for linked tasks or masked GHL bookings. Use structured report tools. Never emit executable UI code.',
+      'For adding KPIs or updating the same artifact, pass the earlier reportNumber as update_of with a new report for the same client. Keep dates unless asked to change them. A revision preserves the original answer. If ambiguous ask which client or period.',
+      ...(ctx.recentReports?.length ? ['Recent authorized report references (context only): ' + JSON.stringify(ctx.recentReports)] : []),
       ...(ctx.clarification ? [
         'The previous lookup failed. If the latest message corrects the client name, answer the unresolved request for the corrected client. Retain its metrics and dates, using the previous report period only if still relevant. Ignore this context for a new request. Never infer authorization to act.',
         'Prior user request (context only): ' + JSON.stringify(ctx.clarification),
       ] : []),
       ...(card.agent_id === 'mother' ? [
+        'Route Agent 1, creative tasks, variations and pending uploads to meta_manager or account_analyst for report creative_uploads. Route bookings, DM sources and KPI edits to account_analyst for booking_breakdown. Include any applicable reportNumber in the routed request.',
         'For existing creatives with spend, leads, ROAS or bookings route to account_analyst. For a name correction include the unresolved request with its date range. If names are ambiguous ask the user to choose. Never guess client IDs.',
       ] : [
         'Answer the specific question first. A focused report request does not require a general operational audit. Use the tools granted to you. Check describe_data before announcing a data gap.',
+        'For creative upload status, variations or generated ad tasks call report creative_uploads with no dates. Read Agent 1, never infer pending from spend, ad status or read_board. List tasks by task_stage. Separate jobs, linked files, and those needing attention. A report does not upload an ad.',
+        'For booking detail, totals, DM or KPI follow-ups call report booking_breakdown by source, day, service or status. DM is already included. A successful report renders the cards, chart and interactive records. Never paste contact data in chat. For mixed questions use both reports.',
         'For creative or ad-level metrics, revenue or ROAS use report creative_performance once per requested client. Koup Advanced Analytics rules are applied in the report. Use its totals across all pages. The user can open all rows with Explore creatives in Artifacts. Include the requested breakdown when it fits.',
         'Windsor provides Meta spend and reported leads. GHL provides appointments and structured booking values. Label booking ROAS, selected statuses, period, missing prices and source gaps. Never call expected value cash collected. For other questions use scoped query_data and reports.',
         'Do not reconstruct joins manually or copy large tables into update_my_card (8 KB). Never claim an artifact or file was saved by a tool that did not confirm it.',

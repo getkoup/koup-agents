@@ -1,10 +1,9 @@
-import { creativeReport } from '@koup-agents/db';
-import { reportPeriod, type BookingStatus } from '@koup-agents/contracts';
+import { maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview } from '@koup-agents/db';
+import { reportPeriod, type BookingStatus, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
-import { maskDigits } from './mask';
 
-export interface ReportArgs { name: string; client_id: string; from?: string; to?: string; level?: 'ad' | 'ad_set' | 'campaign'; limit?: number; stale_days?: number; offset?: number; statuses?: BookingStatus[] }
+export interface ReportArgs { name: string; client_id: string; dimension?: BookingDimension | UploadDimension; task_stage?: string; update_of?: number; from?: string; to?: string; level?: 'ad' | 'ad_set' | 'campaign'; limit?: number; stale_days?: number; offset?: number; statuses?: BookingStatus[] }
 
 const DAY = 86_400_000;
 const mins = (v: unknown): number | null => (v === null || v === undefined ? null : Math.round(Number(v) * 10) / 10);
@@ -18,6 +17,22 @@ interface Ctx { tx: Tx; cid: string; from: string; to: string; dataAsOf: string;
 
 export async function runReport(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
+  if (a.name === 'creative_uploads') {
+    const dimension = a.dimension ?? 'stage';
+    if (a.statuses || a.from || a.to || !['stage','variation','offer'].includes(dimension)) {
+      throw new ToolError('INVALID','Agent 1 is a current snapshot. Omit dates and statuses. Group by stage, variation or offer.');
+    }
+    const scope = { clientId:a.client_id, agent:null, dimension:dimension as UploadDimension };
+    const result = await uploadOverview(tx,{...scope,offset:0,limit:20});
+    if (!result) throw new ToolError('NOT_FOUND','Client unavailable.');
+    const stage = a.task_stage ?? 'in_queue';
+    const tasks = await uploadRecords(tx,{...scope,dimension:'stage',key:stage==='all'?undefined:stage,
+      offset:a.offset ?? 0,limit:Math.min(a.limit ?? 8,12)});
+    return { ...result, groupNextOffset:result.nextOffset, taskStage:stage, offset:tasks.offset, nextOffset:tasks.nextOffset,
+      basis:'Agent 1 current snapshot. total counts creative tasks. amount counts linked files. in_queue alone means pending upload. need_attention, uploaded, production and untracked are separate. Aggregates cover all stages. Rows use taskStage. More groups and file details are available in the artifact.',
+      rows:tasks.rows.map(({id,title,variation,offer,files,upload,stage,verification,due})=>({id,title,variation,offer,files,upload,stage,verification,due})) };
+  }
+  if (a.task_stage || (a.dimension && a.name !== 'booking_breakdown')) throw new ToolError('INVALID','Choose dimensions and stage for the correct report.');
   const dataAsOf: string = info.data_as_of ?? iso(Date.now() - DAY);
   const period = reportPeriod(a.from, a.to ?? dataAsOf);
   if (period === 'invalid') throw new ToolError('INVALID', 'from and to must be YYYY-MM-DD dates.');
@@ -25,6 +40,13 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   if (period === 'limit') throw new ToolError('LIMIT', 'The date range may span at most 92 days.');
   const { from, to } = period;
   const ctx: Ctx = { tx, cid: a.client_id, from, to, dataAsOf, currency: info.currency, cities: info.service_area_cities ?? [], client: info.client, limit: a.limit ?? 20 };
+  if (a.name === 'booking_breakdown') {
+    const dimension = a.dimension ?? 'source';
+    if (a.statuses || !['source','day','status','service'].includes(dimension)) throw new ToolError('INVALID','Group bookings by source, status, service or day.');
+    const result = await bookingOverview(tx,{clientId:a.client_id,from,to,dimension:dimension as BookingDimension,offset:a.offset ?? 0,limit:Math.min(a.limit ?? 20,25)});
+    if (!result) throw new ToolError('NOT_FOUND','Complete GHL connection required for booking details.');
+    return { ...result, basis:'GHL created UTC, non-deleted excluding cancelled. amount is expected USD from structured prices. missing counts unpriced bookings. Empty key means unlabeled. DM is included, based only on DM, DM lead or direct message source labels. View opens records in chat.' };
+  }
   if (a.name !== 'creative_performance' && (a.offset !== undefined || a.statuses !== undefined)) {
     throw new ToolError('INVALID', 'Only creative_performance supports offset and statuses.');
   }

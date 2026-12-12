@@ -36,9 +36,7 @@ const components: Components = {
 };
 
 // Avoid creating chart controls for partial rows as tokens arrive.
-const streaming: Components = { ...components, table: ({ children }) => (
-  <div className="overflow-auto"><table className="plain-answer">{children}</table></div>
-) };
+const streaming: Components = { ...components, table: ({ children }) => <AnswerTable live>{children}</AnswerTable> };
 
 export const Markdown = memo(function Markdown({ text, live }: { text: string; live?: boolean }) {
   return (

@@ -17,6 +17,8 @@ import { Composer, MOTHER, usableAgent, type ComposerHandle } from './Composer';
 import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
+import { ReportBlock } from './ReportBlock';
+import { connectAnswers, type Selection } from './workspaceModel';
 import { ArtifactPanel } from './ArtifactPanel';
 import { answerArtifacts, availableTabs, creativeEvents, closeTab, noTabs, openTab } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
@@ -336,8 +338,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     for (const [id, { message }] of eligible) {
       if (isHandoff(message, runByMessage.get(id))) eligible.delete(id);
     }
-    return eligible;
-  }, [delivered, runByMessage]);
+    return connectAnswers(eligible,runByMessage,chat.messages);
+  }, [delivered, runByMessage,chat.messages]);
   useEffect(() => {
     if (loading || replaying || !artifactParam || artifactParam === openedParam.current) return;
     const id = artifactParam === 'latest' ? Array.from(answers.keys()).at(-1) : artifactParam;
@@ -461,7 +463,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                     }
                     const m = item.message;
                     return <MessageBlock key={m.id} message={m} run={runByMessage.get(m.id)} routed={!!m.cardId && routedTo.has(m.cardId)}
-                      showActions={m.id === lastAssistantId}
+                      showActions={m.id === lastAssistantId} selection={answers.get(m.id)?.selection}
                       onOpen={answers.has(m.id) ? button => openAnswer(m.id, button) : undefined} />;
                   })}
                   {waiting && !live && (
@@ -603,10 +605,10 @@ function isHandoff(message: Message, run?: RunView) {
   return (message.agentId ?? run?.agentId) === MOTHER && !!run?.routes.length;
 }
 
-function MessageBlock({ message, run, routed, showActions, onOpen }: {
-  message: Message; run?: RunView; routed: boolean; showActions: boolean; onOpen?: (button: HTMLButtonElement) => void;
+function MessageBlock({ message, run, routed, showActions, onOpen, selection }: {
+  message: Message; run?: RunView; routed: boolean; showActions: boolean; selection?: Selection; onOpen?: (button: HTMLButtonElement) => void;
 }) {
-  const { agentById, session } = useApp();
+  const { session } = useApp();
   const { label, personal } = useAgentLabels();
   if (message.role === 'user') {
     return (
@@ -627,16 +629,16 @@ function MessageBlock({ message, run, routed, showActions, onOpen }: {
       </div>
     );
   }
-  const model = run?.model ?? (aid ? agentById(aid)?.model : null);
   return (
     <div className="group" data-role="assistant">
-      <AnswerHeader agentId={aid} routed={routed} title={`${model ?? ''}${model ? ' · ' : ''}${dateTime(message.createdAt)}`} />
-      {run && <div className="mb-2.5"><ActivityLine run={run} /></div>}
-      <Markdown text={message.content} />
+      <AnswerHeader agentId={aid} routed={routed} title={dateTime(message.createdAt)} />
+      <ReportBlock conversation={message.conversationId} selection={selection} active={showActions} compact>
+        <Markdown text={message.content} />
+      </ReportBlock>
       <div className="-ml-1.5 mt-1.5 flex flex-wrap items-center gap-0.5">
         {onOpen && <button type="button" onClick={e => onOpen(e.currentTarget)}
           className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted hover:bg-hover hover:text-fg">
-          <Icon name="sidebar" className="rotate-180" size={14} />{creativeEvents(run).length ? 'Explore creatives' : 'Open in panel'}
+          <Icon name="sidebar" className="rotate-180" size={14} />{selection ? 'Open report' : creativeEvents(run).length ? 'Explore creatives' : 'Open in panel'}
         </button>}
         <div className={cx('flex flex-wrap items-center gap-0.5 transition-opacity', !showActions && 'sm:opacity-0 sm:focus-within:opacity-100 sm:group-hover:opacity-100')}>
           <Copy text={message.content} />
@@ -674,7 +676,7 @@ function RunBlock({ run, routed }: { run: RunView; routed: boolean }) {
   }
   return (
     <div data-role="assistant-live">
-      <AnswerHeader agentId={run.agentId} routed={routed} title={run.model} />
+      <AnswerHeader agentId={run.agentId} routed={routed}  />
       <div className={cx(run.text && 'mb-2.5')}><ActivityLine run={run} /></div>
       {run.text && <div className={cx(live && 'caret')}><Markdown text={run.text} live={live} /></div>}
     </div>

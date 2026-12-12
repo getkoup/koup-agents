@@ -40,7 +40,7 @@ const TOOL_INFO: Record<string, { label: string; description: string }> = {
   resolve_client: { label: 'Find a client', description: 'Match a name or number to one client.' },
   describe_data: { label: 'Browse the data catalog', description: 'See which tables and columns are available.' },
   query_data: { label: 'Query client data', description: 'Run read-only questions on permitted client data.' },
-  report: { label: 'Run standard reports', description: 'Client summary, ads, leads, follow-up speed and appointments.' },
+  report: { label: 'Run standard reports', description: 'Client KPIs, bookings and ad performance. Agent 1 tasks also require Meta Manager or Creative Head reporting access.' },
   read_board: { label: 'Read the board', description: 'See cards for clients in scope.' },
   record_finding: { label: 'Record a finding', description: 'Save a labelled conclusion with evidence on its card.' },
   handoff: { label: 'Hand work to others', description: 'Pass work for one client to an approved agent.' },
@@ -288,7 +288,8 @@ async function studioAgents(q: Q, killed: boolean, only: string | null = null) {
     select a.id, a.name, a.description, a.kind, a.access_group, a.enabled, a.model, a.reasoning_effort, a.max_turns, a.template_agent_id, a.config_version,
            t.name as template_name, length(a.instructions) as instructions_length,
            c.total as cards_total, c.week as cards_week, c.running as cards_running, c.queued as cards_queued, c.waiting as cards_waiting, c.failed_week,
-           r.total as runs_total, r.week as runs_week, r.live as runs_live, r.last_at as last_run_at, s.pending as suggestions_pending
+           r.total as runs_total, r.week as runs_week, r.live as runs_live, r.last_at as last_run_at, s.pending as suggestions_pending,
+           r.succeeded_week, r.unsuccessful_week, r.avg_success_ms
     from app.agent a
     left join app.agent t on t.id = a.template_agent_id
     left join (select agent_id, count(*) as total, count(*) filter (where created_at > now() - interval '7 days') as week,
@@ -298,7 +299,10 @@ async function studioAgents(q: Q, killed: boolean, only: string | null = null) {
                  count(*) filter (where status = 'failed' and finished_at > now() - interval '7 days') as failed_week
                from app.card where (${only}::text is null or agent_id = ${only}) group by agent_id) c on c.agent_id = a.id
     left join (select agent_id, count(*) as total, count(*) filter (where started_at > now() - interval '7 days') as week,
-                 count(*) filter (where status in ('starting', 'running')) as live, max(started_at) as last_at
+                 count(*) filter (where status in ('starting', 'running')) as live, max(started_at) as last_at,
+                 count(*) filter (where status = 'succeeded' and finished_at > now() - interval '7 days') as succeeded_week,
+                 count(*) filter (where status in ('failed', 'timed_out') and finished_at > now() - interval '7 days') as unsuccessful_week,
+                 round(avg(duration_ms) filter (where status = 'succeeded' and finished_at > now() - interval '7 days')) as avg_success_ms
                from app.run where (${only}::text is null or agent_id = ${only}) group by agent_id) r on r.agent_id = a.id
     left join (select agent_id, count(*) as pending from app.agent_suggestion where status = 'pending' group by agent_id) s on s.agent_id = a.id
     where (${only}::text is null or a.id = ${only})
@@ -309,6 +313,8 @@ async function studioAgents(q: Q, killed: boolean, only: string | null = null) {
     const counts = {
       cards: N(r.cards_total), cardsWeek: N(r.cards_week), runs: N(r.runs_total), runsWeek: N(r.runs_week),
       running, queued: N(r.cards_queued), waiting: N(r.cards_waiting), failedWeek: N(r.failed_week),
+      succeededWeek: N(r.succeeded_week), unsuccessfulWeek: N(r.unsuccessful_week),
+      avgSuccessMsWeek: r.avg_success_ms == null ? null : N(r.avg_success_ms),
     };
     return {
       id: r.id as string, name: r.name as string, description: r.description as string, kind: r.kind as AgentKind,
@@ -358,8 +364,9 @@ async function work(q: Q, p: { viewerId: string; state: 'active' | 'recent'; age
       ...workText(r),
       kind: r.kind as string, status: r.status as string, agentId: r.agent_id as string, agentName: r.agent_name as string, agentKind: r.agent_kind as AgentKind, interactive: r.interactive as boolean,
       notBefore: iso(r.not_before), createdAt: isoReq(r.created_at), startedAt: iso(r.started_at), finishedAt: iso(r.finished_at),
-      runStatus: (r.run_status ?? null) as string | null, durationMs: r.duration_ms == null ? null : N(r.duration_ms), model: (r.model ?? null) as string | null,
-      tokens: r.tokens?.total == null ? null : N(r.tokens.total),
+      runStatus: (r.run_status ?? null) as string | null, durationMs: r.duration_ms == null ? null : N(r.duration_ms),
+      model: r.visible === true && typeof r.model === 'string' ? r.model : null,
+      tokens: r.visible === true && r.tokens?.total != null ? N(r.tokens.total) : null,
     })),
     nextCursor: p.state === 'recent' && rows.length > p.limit && last ? `${last.finished_key}~${last.id}` : null,
   };
@@ -478,7 +485,7 @@ async function change(tx: Tx, p: ChangeRequestInput) {
 
 /** Owner only. `auth: 'kill'` would log these refusals as kill-switch attempts, so the check lives here. */
 async function requireOwner(c: Ctx): Promise<void> {
-  if (c.user.canKillSwitch) return;
+  if (c.user.canKillSwitch && !c.viewer) return;
   await audit(db(), { actorKind: 'user', actorUserId: (c.viewer ?? c.user).id, action: 'access_denied', targetType: 'studio', targetId: c.url.pathname.slice(0, 120), outcome: 'denied', details: { reason: 'owner only', method: c.req.method } });
   throw forbidden('Only the owner can manage agents.');
 }
@@ -501,21 +508,26 @@ async function templates(q: Q) {
   });
 }
 
+async function activityDays(q: Q, tz: string, agentId: string | null = null) {
+  const days = await q`
+    with d as (select generate_series(0, 13) as back), span as (select ((now() at time zone ${tz}::text)::date - back) as day from d),
+    cards as (select (created_at at time zone ${tz}::text)::date as day, count(*) as n from app.card
+              where created_at > now() - interval '15 days' and (${agentId}::text is null or agent_id = ${agentId}) group by 1),
+    runs as (select (started_at at time zone ${tz}::text)::date as day, count(*) as n from app.run
+             where started_at > now() - interval '15 days' and (${agentId}::text is null or agent_id = ${agentId}) group by 1)
+    select to_char(span.day, 'YYYY-MM-DD') as day, coalesce(cards.n, 0) as cards, coalesce(runs.n, 0) as runs
+    from span left join cards on cards.day = span.day left join runs on runs.day = span.day order by span.day`;
+  return days.map((r: Row) => ({ day: r.day as string, cards: N(r.cards), runs: N(r.runs) }));
+}
+
 export const studioRoutes: Route[] = [
   owner('GET', '/studio/overview', async (c) => {
     const q = db();
     const kill = await getKillSwitch(q);
-    const tz = c.cfg.timezone;
-    const days = await q`
-      with d as (select generate_series(0, 13) as back), span as (select ((now() at time zone ${tz}::text)::date - back) as day from d),
-      cards as (select (created_at at time zone ${tz}::text)::date as day, count(*) as n from app.card where created_at > now() - interval '15 days' group by 1),
-      runs as (select (started_at at time zone ${tz}::text)::date as day, count(*) as n from app.run where started_at > now() - interval '15 days' group by 1)
-      select to_char(span.day, 'YYYY-MM-DD') as day, coalesce(cards.n, 0) as cards, coalesce(runs.n, 0) as runs
-      from span left join cards on cards.day = span.day left join runs on runs.day = span.day order by span.day`;
     const [agents, templateList, [pending]] = [await studioAgents(q, kill.enabled), await templates(q), await q`select count(*) as n from app.agent_suggestion where status = 'pending'`];
     return {
       agents, templates: templateList, paused: kill.enabled, pendingSuggestions: N(pending?.n), at: new Date().toISOString(),
-      days: days.map((r: Row) => ({ day: r.day as string, cards: N(r.cards), runs: N(r.runs) })),
+      days: await activityDays(q, c.cfg.timezone),
     };
   }),
 
@@ -549,6 +561,7 @@ export const studioRoutes: Route[] = [
       receivesFrom: incoming.map((r: Row) => ({ id: r.from_agent as string, name: nameOf(r.from_agent) })),
       revisions: revs.slice(0, 30).map((r: Row, i: number) => mapRevision(r, parseSnapshot((revs[i + 1] as Row | undefined)?.snapshot), nameOf)),
       suggestions: await suggestions(q, { agentId: id, limit: 30 }),
+      days: await activityDays(q, c.cfg.timezone, id),
       active: (await work(q, { viewerId: c.user.id, state: 'active', agentId: id, limit: 10, cursor: null })).items,
       recent: (await work(q, { viewerId: c.user.id, state: 'recent', agentId: id, limit: 10, cursor: null })).items,
     };

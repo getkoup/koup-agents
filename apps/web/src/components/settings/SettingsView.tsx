@@ -117,6 +117,12 @@ function SectionBody({ id }: { id: SectionId }) {
           </div>)}
         </dl>
       </Section>
+      <Section title="Agent 1 upload tracker">
+        <p className="text-sm leading-relaxed text-muted">Pending means a completed creative task with an active upload job in the queue. Jobs that need attention, uploaded jobs and tasks without an active job are separate. File counts come from linked assignments. The tracker shows the current snapshot, independent of your advertising dates.</p>
+      </Section>
+      <Section title="Booking sources and contact details">
+        <p className="text-sm leading-relaxed text-muted">The DM card includes bookings labeled DM, DM lead or Direct message, ignoring capitalization. These bookings are included in the total. An empty label stays unlabeled. View opens the matching appointments and permitted GHL contact attributes. Contact references are masked.</p>
+      </Section>
       <Section title="Why daily bookings can differ">
         <p className="text-sm leading-relaxed text-muted">The daily client summary counts non-cancelled, non-deleted appointments across sources by UTC creation date. Creative reports count only attributed Meta bookings, including cancellations unless you filter them out.</p>
       </Section>

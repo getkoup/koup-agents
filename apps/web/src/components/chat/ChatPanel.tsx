@@ -31,7 +31,7 @@ export function ChatTools({ panel, work, toggle, running, children }: { children
       <IconButton label="Client briefs" onClick={() => toggle('brief')} aria-pressed={panel === 'brief'} className={cx(panel === 'brief' && 'bg-hover text-fg')}><Icon name="doc" size={17} /></IconButton>
       <button type="button" aria-label={activity ? 'Agent activity, ' + activity : 'Agent activity'} aria-expanded={panel === 'status'} onClick={() => toggle('status')}
         className={cx('flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors', activity ? 'border-accent-line bg-accent-soft text-accent' : 'border-line text-muted hover:bg-hover', panel === 'status' && !activity && 'bg-hover')}>
-        {activity ? <><Dot tone="accent" pulse={count > 0} />{activity}</> : <><Icon name="layers" size={14} /><span className="hidden @lg:inline">Activity</span></>}
+        {activity ? <><Dot tone="accent" />{activity}</> : <><Icon name="layers" size={14} /><span className="hidden @lg:inline">Activity</span></>}
       </button>
     </div>
   );

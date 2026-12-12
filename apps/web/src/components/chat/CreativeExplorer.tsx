@@ -5,14 +5,15 @@ import { BOOKING_STATUSES, type CreativeReport } from '@koup-agents/contracts';
 import { errorMessage, request } from '@/lib/api';
 import { useApp } from '../AppProvider';
 import { Button, Input, Select, Skeleton } from '../ui';
-import { AnswerTable } from './AnswerTable';
-import { creativeEvents } from './artifacts';
+import { RecordLink } from './SourceRecords';
+import { AnswerTable, RowDetailsContext } from './AnswerTable';
+import { creativeEvents, type Artifact } from './artifacts';
 import type { RunView } from './runs';
 
-export function CreativeExplorer({ conversation, run, visible }: { conversation: string; run?: RunView; visible: boolean }) {
+export function CreativeExplorer({ conversation, run, visible, updates=[] }: { updates?: Artifact['creativeUpdates']; conversation: string; run?: RunView; visible: boolean }) {
   const { clientById } = useApp();
   const [seq, setSeq] = useState<number>();
-  const entries = creativeEvents(run);
+  const entries = creativeEvents(run,updates);
   const selected = entries.find(e => e.seq === seq) ?? entries[0];
   if (!selected) return null;
   return (
@@ -23,7 +24,7 @@ export function CreativeExplorer({ conversation, run, visible }: { conversation:
       </div>
       {entries.length > 1 && <Select aria-label="Client and report period" value={selected.seq} onChange={e => setSeq(Number(e.target.value))}>
         {entries.map((e,i) => <option key={e.seq} value={e.seq}>
-          {clientById(e.clientId)?.name || 'Report ' + (i + 1)}{e.period ? ' · ' + e.period : ''}
+          {clientById(e.clientId)?.name || 'Report ' + (i + 1)}{e.period ? ' · ' + e.period : ' · Original period'}
         </option>)}
       </Select>}
       <LiveReport key={selected.seq} path={`/conversations/${conversation}/creatives/${selected.seq}`} visible={visible} />
@@ -60,7 +61,7 @@ function LiveReport({ path, visible }: { path: string; visible: boolean }) {
   const cost = (n: number | null) => n === null ? '—' : currencyFormat.format(n);
   const labels = [
     ['Spend · ' + currency, cost(totals.spend)], ['Leads', totals.leads],
-    ['Bookings', totals.bookings ?? '—'], ['Value · USD', cost(totals.bookingValue)], ['Booking ROAS', ratio(totals.bookingRoas)],
+    ['Meta bookings', totals.bookings ?? '—'], ['Value · USD', cost(totals.bookingValue)], ['Booking ROAS', ratio(totals.bookingRoas)],
   ];
   const names = new Set<string>();
   return <>
@@ -96,10 +97,17 @@ function LiveReport({ path, visible }: { path: string; visible: boolean }) {
       </div>)}
     </dl>
     <p className="my-3 text-xs leading-relaxed text-muted">
-      {sources.attributionAvailable ? <>Expected value excludes {totals.unpriced} {totals.unpriced === 1 ? 'booking' : 'bookings'} without a price. Payments are separate.</> : 'Attribution unavailable. Check source connections before comparing bookings.'}
+      {sources.attributionAvailable ? <>Exact Meta ad matches{statuses.includes('cancelled')?', including cancellations':''}. Expected value excludes {totals.unpriced} {totals.unpriced === 1 ? 'booking' : 'bookings'} without a price. Payments are separate.</> : 'Attribution unavailable. Check source connections before comparing bookings.'}
       {(!sources.metaComplete || !sources.ghlComplete) && ' Only enabled sources are included.'}
     </p>
-    {rows.length ? <div className="md"><AnswerTable>
+    {rows.length ? <div className="md"><RowDetailsContext.Provider value={(headers,values)=>{
+      const adId=values[headers.indexOf('Ad ID')];
+      const ad=rows.find(r=>r.adId===adId);
+      if (!ad || !ad.bookings) return null;
+      return <RecordLink target={{path:path.replace('/creatives/','/reports/'),title:ad.ad||'Creative bookings',
+        note:report.client+' · Exact ad matches · '+from+' – '+to+' · '+report.timezone,
+        filters:{kind:'ad',adId,from,to,statuses:statuses.join(',')}}}>View attributed bookings</RecordLink>;
+    }}><AnswerTable>
       <thead><tr><th>Creative</th><th>Spend ({currency})</th><th>Leads</th><th>Bookings</th><th>Value (USD)</th><th>ROAS</th><th>Unpriced</th><th>Headline</th><th>Ad ID</th></tr></thead>
       <tbody>{rows.map(r => {
         const name = r.ad || 'Untitled';
@@ -109,7 +117,7 @@ function LiveReport({ path, visible }: { path: string; visible: boolean }) {
           <td>{cost(r.bookingValue)}</td><td>{ratio(r.bookingRoas)}</td><td>{r.unpriced ?? '—'}</td><td><span title={r.headline ?? undefined} className="block w-48 truncate">{r.headline ?? '—'}</span></td>
           <td><span title={r.adId} className="block w-32 truncate">{r.adId}</span></td></tr>;
       })}</tbody>
-    </AnswerTable></div> : <p className="text-sm">No matching ads in this period.</p>}
+    </AnswerTable></RowDetailsContext.Provider></div> : <p className="text-sm">No matching ads in this period.</p>}
     {(offset > 0 || nextOffset !== null) && <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
       <span className="mr-auto">Table and charts cover ads {offset + 1}–{offset + rows.length} of {totalAds}. Totals include all ads.</span>
       <Button size="sm" disabled={!offset} onClick={() => apply({ ...query, offset: Math.max(0,offset-250) })}>Previous set</Button>

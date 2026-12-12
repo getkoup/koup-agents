@@ -1,0 +1,133 @@
+import type { Message } from '@koup-agents/contracts';
+import type { RunView } from './runs';
+import type { Artifact } from './artifacts';
+
+export type ReportKind = 'tasks' | 'bookings';
+export interface Link {
+  seq: number; clientId: string; name: string; dimension?: string;
+  updateOf?: number; period: string; kind: ReportKind;
+}
+export interface Selection { links: Link[]; kind: ReportKind; historical: boolean; revision?: boolean; hideDeck?: boolean }
+
+export function reportLinks(run?: RunView): Link[] {
+  if (run?.status!=='done') return [];
+  const links: Link[] = [];
+  for (const tool of run.tools) {
+    if (tool.name!=='report' || !tool.seq || tool.status!=='done' || tool.ambiguous || !tool.input || typeof tool.input!=='object') continue;
+    const arg = tool.input as Record<string,unknown>;
+    if (typeof arg.client_id!=='string' || typeof arg.name!=='string' ||
+      !['booking_breakdown','creative_uploads','creative_performance','ad_breakdown','client_summary'].includes(arg.name)) continue;
+    links.push({seq:tool.seq,clientId:arg.client_id,name:arg.name,
+      updateOf:typeof arg.update_of==='number'?arg.update_of:undefined,
+      dimension:typeof arg.dimension==='string'?arg.dimension:undefined,
+      period:[arg.from,arg.to].filter(v=>typeof v==='string').join(' – '),
+      kind:arg.name==='creative_uploads'?'tasks':'bookings'});
+  }
+  return links;
+}
+
+// A reformat can contain only a daily fact query. Reuse explicit, previously verified
+// client_summary links for the exact same period. The query itself grants no access.
+function dailyReformat(run:RunView|undefined,prior:Map<string,Link[]>):Link[] {
+  if (run?.status!=='done') return [];
+  const periods = new Set<string>();
+  for (const t of run.tools) {
+    if (t.name!=='query_data' || t.status!=='done' || t.ambiguous || !t.input || typeof t.input!=='object') continue;
+    const args=t.input as Record<string,unknown>;
+    if (args.view!=='daily_bookings' || !Array.isArray(args.filters) || args.filters.length!==1) continue;
+    const f:unknown=args.filters[0];
+    if (!f || typeof f!=='object' || !('op' in f) || f.op!=='between' || !('column' in f) ||
+      f.column!=='metric_date' || !('value' in f) || !Array.isArray(f.value) || f.value.length!==2) continue;
+    if (f.value.every(v=>typeof v==='string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) periods.add(f.value.join(' – '));
+  }
+  return periods.size===1 ? prior.get([...periods][0])??[] : [];
+}
+
+// Replay successful, same-client revisions. Neither the historic text nor its source link is mutated.
+// An unknown target, a cross-client reference or a failed tool leaves the original artifact unchanged.
+export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string, RunView>, messages: Message[]) {
+  const ids = new Map<number,{id:string;clientId:string;rootSeq:number}>();
+  const summaries = new Map<string,Link[]>();
+  const prompts = new Map<string,string>();
+  let previous = '';
+  for (const m of messages) {
+    if (m.role==='user') { previous=m.content; prompts.set(m.id,m.content); continue; }
+    const answer = answers.get(m.id);
+    if (!answer) continue;
+    const run = runs.get(m.id);
+    const direct = reportLinks(run);
+    const links = direct.length ? direct : dailyReformat(run,summaries);
+    for (const period of new Set(direct.filter(l=>l.name==='client_summary' && l.period.includes(' – ')).map(l=>l.period))) {
+      summaries.set(period,direct.filter(l=>l.name==='client_summary' && l.period===period));
+    }
+    if (!links.length) continue;
+    const prompt = run?.userMessageId ? prompts.get(run.userMessageId) ?? '' : previous;
+    const primary = links.find(l=>l.name==='booking_breakdown' || l.name==='creative_uploads');
+    const upload = /\bupload(?:s|ed|ing)?\b|agent\s*1|task manager|tax manager|pending ad/i.test(prompt);
+    const hint = /bookings?|kpis?|upload|variation|task manager|tax manager/i.test(prompt+' '+m.content);
+    const kind = primary?.kind ?? (upload?'tasks':'bookings');
+    const sorted = [...links].sort((a,b)=>rank(b)-rank(a));
+    function rank(l: Link) {
+      return Number(l.kind===kind)*10 + Number(['creative_uploads','booking_breakdown'].includes(l.name))*4 +
+        Number(l.name==='creative_performance')*2 + Number(!!l.period);
+    }
+    const selection: Selection = {links:sorted,kind,historical:!primary,hideDeck:!primary && !hint};
+    answers.set(m.id,{...answer,selection,kind:'Report'});
+    // References belong only to successful calls on earlier turns. A revision's
+    // number points back to the same root even after another specialist takes over.
+    const targets = direct.map(link=>{
+      const prior = link.updateOf ? ids.get(link.updateOf) : undefined;
+      return prior?.clientId===link.clientId ? prior : undefined;
+    });
+    direct.forEach((link,i)=>{
+      const target = targets[i];
+      ids.set(link.seq,target ?? {id:m.id,clientId:link.clientId,rootSeq:link.seq});
+      if (!target) return;
+      const original = answers.get(target.id);
+      if (!original?.selection) return;
+      const old = original.revision ?? original.selection;
+      const creative = link.name==='ad_breakdown' || link.name==='creative_performance';
+      const changes = original.creativeUpdates ?? [];
+      const creativeUpdates = creative
+        ? [{...link,rootSeq:target.rootSeq},...changes.filter(c=>c.rootSeq!==target.rootSeq)] : changes;
+      const keep = old.links.filter(l=>l.clientId!==link.clientId || l.kind!==link.kind);
+      // A creative explorer revision does not replace an explicit task or booking component.
+      const showPrior = creative && old.links.some(l=>l.name==='booking_breakdown' || l.name==='creative_uploads');
+      const revision = showPrior ? old : {...selection,kind:link.kind,revision:true,hideDeck:creative && selection.hideDeck,
+        links:[link,...keep]};
+      answers.set(target.id,{...original,creativeUpdates,revision});
+    });
+  }
+  return answers;
+}
+
+const stages: Record<string,string> = {
+  in_queue:'Pending upload',need_attention:'Needs attention',uploaded:'Uploaded',
+  production:'In production',untracked:'No active upload job',in_progress:'In progress',in_review:'In review',
+  in_second_review:'Second review',noshow:'No show',dm:'DM','dm lead':'DM lead',
+};
+export function display(value: string | null, dimension?: string) {
+  if (!value) return 'Unlabeled';
+  if ((!dimension || dimension==='stage' || dimension==='source' || dimension==='status') &&
+    Object.prototype.hasOwnProperty.call(stages,value)) return stages[value];
+  return value[0].toUpperCase()+value.slice(1).replaceAll('_',' ');
+}
+
+export function sourceForRow(links: Link[],headers:string[],values:string[],name:(id:string)=>string|undefined) {
+  const matching = links.filter(l=>l.kind==='bookings');
+  const at = headers.findIndex(h=>/^(?:client|account)(?: name)?$/i.test(h.trim()));
+  const normalized = (s?:string)=>s?.trim().toLowerCase();
+  const possible = at<0 ? matching : matching.filter(l=>name(l.clientId) && normalized(name(l.clientId))===normalized(values[at]));
+  if (new Set(possible.map(l=>l.clientId)).size!==1 || new Set(possible.map(l=>l.period).filter(Boolean)).size>1) return;
+  const link = possible[0];
+  const col = headers.findIndex(h=>/^(?:lead )?source$|^status$|^service$|^date$|^day$/i.test(h.trim()));
+  if (col<0) return {link};
+  const label = values[col]?.trim();
+  if (!label || /^(?:all|total|grand total)\b/i.test(label)) return {link};
+  const dimension = headers[col].trim().toLowerCase().replace('lead ','').replace('date','day');
+  if (dimension==='day' && !/^\d{4}-\d\d-\d\d$/.test(label)) return {link};
+  let key = dimension==='service'?label:label.toLowerCase();
+  if (key==='unlabeled' || key==='Unlabeled') key='';
+  if (dimension==='status' && key==='no show') key='noshow';
+  return {link,dimension,key};
+}

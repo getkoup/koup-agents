@@ -1,14 +1,15 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
-import { dateTime, GROUP_LABEL, timeAgo } from '@/lib/format';
+import { dateTime, duration, GROUP_LABEL, num, timeAgo } from '@/lib/format';
 import { useAsync, useNow } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
 import { Button, Checkbox, Disclosure, ErrorState, Facts, Field, Input, LoadingBlock, Modal, Notice, plainName, Segmented, Select, Switch, Tag, useToast } from '../ui';
 import { studioApi, type AgentConfig, type AgentDetail, type ConfigPatch, type Revision } from './api';
 import { ReceiverList, toggled } from './CreateAgent';
-import { AgentMark, Block, LiveText, roleLabel, Stats, useLiveReload, WorkList } from './parts';
+import { studioName, successRate } from './directory';
+import { AgentMark, Block, DayChart, LiveText, roleLabel, Stats, useLiveReload, WorkList } from './parts';
 import { SharedInstructions } from './SharedInstructions';
 import { ProposalList } from './Proposals';
 import { ChangeList, ReviewChange } from './ReviewChange';
@@ -64,8 +65,8 @@ export function AgentDetailView({ id, openSetup, onBack, onChanged }: { id: stri
           <header className="mt-4 flex flex-wrap items-start gap-4">
             <AgentMark agent={agent} size={46} />
             <div className="min-w-0 flex-1 basis-[240px]">
-              <h1 className="break-words font-display text-[28px] leading-tight">{agent.name}</h1>
-              <p className="mt-1 text-[13.5px] leading-relaxed text-muted">{agent.description}</p>
+              <h1 className="break-words font-display text-[28px] leading-tight">{studioName(agent)}</h1>
+              <p className="mt-1 text-[13.5px] leading-relaxed text-muted">{agent.id === 'mother' ? `${agent.name} coordinates requests for all personal agents. These totals include the whole team. Other people’s questions stay private.` : agent.description}</p>
               <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"><LiveText agent={agent} /><span className="text-[12.5px] text-muted">{roleLabel(agent)}{agent.templateName && ` from ${agent.templateName}`}</span>
                 {data.version > 0 && <Tag>Version {data.version}</Tag>}
               </p>
@@ -140,14 +141,24 @@ function Overview({ data, now }: { data: AgentDetail; now: number }) {
   return (
     <div className="mt-6">
       <Stats items={[
-        { label: ai ? 'Live instances' : 'In progress', value: c.running, tone: 'accent' }, { label: 'Queued', value: c.queued }, { label: 'Waiting', value: c.waiting, hint: 'On others or a start time' },
-        ...(ai ? [{ label: 'Runs', value: c.runs, hint: `${c.runsWeek} this week` }] : []), { label: 'Cards created', value: c.cards, hint: `${c.cardsWeek} this week` }, { label: 'Failed', value: c.failedWeek, hint: 'Last 7 days', tone: 'danger' },
+        { label: ai ? 'Running now' : 'In progress', value: c.running, tone: 'accent' }, { label: 'Queued', value: c.queued }, { label: 'Waiting', value: c.waiting, hint: 'On others or a start time' },
+        ...(ai ? [{ label: 'Runs', value: c.runs, hint: `${num(c.runsWeek)} in the last 7 days` }] : []), { label: 'Cards created', value: c.cards, hint: `${num(c.cardsWeek)} in the last 7 days` }, { label: 'Failed cards', value: c.failedWeek, hint: 'Last 7 days', tone: 'danger' },
       ]} />
+      {ai && <Block title="Run performance" sub="Last 7 days by finish time. Each retry counts separately. Cancelled runs are excluded.">
+        <Stats items={[
+          { label: 'Finished runs', value: c.succeededWeek + c.unsuccessfulWeek },
+          { label: 'Success rate', value: successRate(c) },
+          { label: 'Succeeded', value: c.succeededWeek },
+          { label: 'Failed', value: c.unsuccessfulWeek, hint: 'Includes timeouts', tone: 'danger' },
+          { label: 'Average time', value: c.avgSuccessMsWeek == null ? '—' : duration(c.avgSuccessMsWeek), hint: 'Successful runs' },
+        ]} />
+      </Block>}
       <Block title="Active work"><WorkList items={data.active} now={now} showAgent={false} empty={agent.enabled ? 'Nothing in progress.' : 'This agent is off.'} /></Block>
       <Block title="Recent work" right={<Link href={`/activity?agent=${encodeURIComponent(agent.id)}`} className="text-[13px] text-muted hover:text-fg">See all activity</Link>}><WorkList items={data.recent} now={now} showAgent={false} empty="Nothing finished yet." /></Block>
+      {ai && <div className="mt-6"><DayChart days={data.days} /></div>}
       <Block title="Details">
         <Facts rows={[
-          ['Hands work to', config.handoffs.length ? data.handoffChoices.filter((h) => config.handoffs.includes(h.id)).map((h) => h.name).join(', ') : 'Nobody'],
+          ['Hands work to', agent.id === 'mother' ? 'Specialists the requester can access' : config.handoffs.length ? data.handoffChoices.filter((h) => config.handoffs.includes(h.id)).map((h) => h.name).join(', ') : 'Nobody'],
           ['Receives from', data.receivesFrom.map((r) => r.name).join(', ') || 'Nobody directly'],
           ...(agent.accessGroup ? [['People with access', <span key="p">{data.people} <Link href="/settings/people" className="text-muted underline decoration-line-strong underline-offset-2 hover:text-fg">Manage access</Link></span>] as [string, React.ReactNode], ['Team', GROUP_LABEL[agent.accessGroup]] as [string, React.ReactNode]] : []),
           ...(ai ? [['Model', `${config.model ?? 'Not set'}${config.reasoningEffort ? `, ${(EFFORT_LABEL[config.reasoningEffort] ?? config.reasoningEffort).toLowerCase()} effort` : ''}`] as [string, React.ReactNode], ['Last run', timeAgo(agent.lastRunAt, now)] as [string, React.ReactNode]] : []),

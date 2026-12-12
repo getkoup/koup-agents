@@ -1,4 +1,4 @@
-import { BOOKING_STATUSES } from '@koup-agents/contracts';
+import { BOOKING_STATUSES, UPLOAD_DIMENSIONS, BOOKING_DIMENSIONS } from '@koup-agents/contracts';
 import { z } from 'zod/v4';
 
 const uuid = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, 'must be a uuid');
@@ -44,9 +44,12 @@ export const TOOL_SPECS = {
     }).strict(),
   },
   report: {
-    description: 'For creative, Meta revenue, booking ROAS or ad performance questions use creative_performance (Koup Advanced Analytics). Totals cover every matching ad. Rows are paged via nextOffset, and chat has a full drill-down. Optional statuses filter, default all. For a daily operational review use client_summary or ad_breakdown.',
+    description: 'For Agent 1, creative tasks, pending ad uploads or variations use creative_uploads (current snapshot, no dates, task_stage filters the listed tasks). For GHL bookings, DM or KPIs use booking_breakdown by source, day, service or status. Both produce interactive KPIs and linked records. Pass update_of (earlier report number) for the same artifact. For creative, Meta revenue, booking ROAS or ad performance questions use creative_performance (Koup Advanced Analytics). Totals cover every matching ad. Rows are paged via nextOffset, and chat has a full drill-down. Optional statuses filter, default all. For a daily operational review use client_summary or ad_breakdown.',
     schema: z.object({
-      name: z.enum(['creative_performance', 'client_summary', 'ad_breakdown', 'speed_to_lead', 'appointment_outcomes', 'stuck_opportunities', 'lead_quality', 'lead_sources']),
+      dimension: z.enum([...UPLOAD_DIMENSIONS, ...BOOKING_DIMENSIONS]).optional(),
+      task_stage: z.enum(['in_queue','need_attention','uploaded','production','untracked','all']).optional(),
+      update_of: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+      name: z.enum(['creative_uploads','booking_breakdown','creative_performance', 'client_summary', 'ad_breakdown', 'speed_to_lead', 'appointment_outcomes', 'stuck_opportunities', 'lead_quality', 'lead_sources']),
       client_id: uuid, from: date.optional(), to: date.optional(), level: z.enum(['ad', 'ad_set', 'campaign']).optional(),
       offset: z.number().int().min(0).max(1000000).optional(), statuses: z.array(z.enum(BOOKING_STATUSES)).min(1).max(6).optional(),
       limit: z.number().int().min(1).max(50).optional(), stale_days: z.number().int().min(1).max(365).optional(),

@@ -8,6 +8,7 @@ import { useOpenCard } from '../cards/CardDrawer';
 import { StatusText } from '../cards/parts';
 import { Icon } from '../icons';
 import { cx, Dot, EmptyState, plainName, Segmented, Skeleton, type Tone } from '../ui';
+import { studioName } from './directory';
 import type { LiveState, StudioAgent, StudioDay, WorkItem } from './api';
 
 /** The owner, in their own account. Viewing as someone else is always read-only. */
@@ -61,12 +62,12 @@ export function LiveText({ agent, className, showInstances = true }: { agent: St
   const n = agent.counts.running;
   return (
     <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px]', agent.live === 'working' ? 'text-fg' : 'text-muted', className)}>
-      <Dot tone={s.tone} pulse={agent.live === 'working'} />{s.label}{showInstances && agent.live === 'working' && agent.kind === 'ai' && n > 1 && <span className="tabular text-muted">{n} instances</span>}
+      <Dot tone={s.tone} />{s.label}{showInstances && agent.live === 'working' && agent.kind === 'ai' && n > 1 && <span className="tabular text-muted">{n} instances</span>}
     </span>
   );
 }
 
-export function Stats({ items, loading }: { items: { label: string; value: number; hint?: string; tone?: Tone }[]; loading?: boolean }) {
+export function Stats({ items, loading }: { items: { label: string; value: number | string; hint?: string; tone?: Tone }[]; loading?: boolean }) {
   return (
     <div className="@container">
       <dl className={cx('grid grid-cols-2 overflow-hidden rounded-2xl border border-line bg-surface @lg:grid-cols-3',
@@ -75,7 +76,7 @@ export function Stats({ items, loading }: { items: { label: string; value: numbe
           <div key={s.label} className="-mb-px -mr-px border-b border-r border-line px-4 py-3.5">
             <dt className="text-[12.5px] text-muted">{s.label}</dt>
             <dd className="mt-0.5 font-display text-[26px] leading-tight text-fg">
-              {loading ? <Skeleton className="my-1 h-6 w-12" /> : <span className="inline-flex items-center gap-2">{num(s.value)}{s.tone && s.value > 0 && <Dot tone={s.tone} pulse={s.tone === 'accent'} />}</span>}
+              {loading ? <Skeleton className="my-1 h-6 w-12" /> : <span className="inline-flex items-center gap-2">{typeof s.value === 'number' ? num(s.value) : s.value}{s.tone && typeof s.value === 'number' && s.value > 0 && <Dot tone={s.tone} />}</span>}
             </dd>
             {s.hint && <dd className="text-[12px] text-faint">{s.hint}</dd>}
           </div>
@@ -122,7 +123,7 @@ export function WorkRow({ item, now, showAgent = true }: { item: WorkItem; now: 
   const when = item.finishedAt ? timeAgo(item.finishedAt, now)
     : item.status === 'running' ? duration(Math.max(1000, Math.floor((now - new Date(started).getTime()) / 1000) * 1000)).replace('.0s', 's')
       : later ? `from ${new Date(item.notBefore!).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : timeAgo(item.createdAt, now);
-  const meta = [showAgent ? item.agentName : null, KIND_LABEL[item.kind], item.clientName, item.person ? plainName(item.person) : null].filter(Boolean).join(' · ');
+  const meta = [showAgent ? studioName({ id: item.agentId, name: item.agentName }) : null, !item.private && KIND_LABEL[item.kind], item.clientName, item.person ? plainName(item.person) : null].filter(Boolean).join(' · ');
   const body = (
     <>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -130,7 +131,10 @@ export function WorkRow({ item, now, showAgent = true }: { item: WorkItem; now: 
           {item.private && <Icon name="lock" size={12} className="shrink-0 text-faint" />}
           <span className={cx('truncate', item.private && 'text-muted')}>{item.title}</span>
         </span>
-        <span className="truncate text-[12.5px] text-muted">{meta}</span>
+        {meta && <span className="truncate text-[12.5px] text-muted">{meta}</span>}
+        {!item.private && (item.model || item.tokens != null) && <span className="truncate text-xs text-faint">
+          {[item.model, item.tokens != null && `${num(item.tokens)} tokens`].filter(Boolean).join(' · ')}
+        </span>}
         {(item.error || (item.status === 'running' && item.progress)) && <span className={cx('line-clamp-1 text-[12.5px]', item.error ? 'text-danger' : 'text-faint')}>{item.error ?? item.progress}</span>}
       </span>
       <span className="flex shrink-0 flex-col items-end gap-0.5">

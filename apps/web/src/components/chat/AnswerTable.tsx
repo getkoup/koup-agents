@@ -1,11 +1,14 @@
 'use client';
 
-import { Fragment, Children, isValidElement, useState, type ReactNode } from 'react';
+import { Fragment, Children, createContext, isValidElement, useContext, useId, useState, type ReactNode } from 'react';
 import { Icon } from '../icons';
 import { IconButton, Portal, Segmented, useOverlay, useToast } from '../ui';
 import { AnswerChart } from './AnswerChart';
 import { exportCells, reportData, series, sortedRows, type Point, type Report, type Sort } from './reportData';
 import styles from './AnswerTable.module.css';
+
+// Supplemental records are supplied by the owning answer. The table itself only knows displayed cells.
+export const RowDetailsContext = createContext<((headers: string[], values: string[]) => ReactNode) | null>(null);
 
 type View = 'table' | 'bars' | 'trend';
 type Cell = { content: ReactNode; text: string };
@@ -28,20 +31,26 @@ function cells(row: ReactNode, tag: 'th' | 'td'): Cell[] {
 }
 
 // Keep ReactMarkdown's sanitized cell contents, including links and inline formatting.
-// The string projection is only used for sorting, charts and spreadsheet exports.
-export function AnswerTable({ children }: { children?: ReactNode }) {
+// Keep controls out of the string projection used for sorting, charts, exports and record lookup.
+export function AnswerTable({ children, live }: { children?: ReactNode; live?: boolean }) {
   const header = cells(elements(elements(children, 'thead')[0], 'tr')[0], 'th');
   const rows = elements(elements(children, 'tbody')[0], 'tr').map(row => cells(row, 'td'));
   if (!header.length || !rows.length || rows.some(r => r.length !== header.length)) {
     return <div className="overflow-auto"><table className="plain-answer">{children}</table></div>;
   }
   const data = reportData(header.map((h, i) => h.text || 'Column ' + (i + 1)), rows.map(r => r.map(c => c.text)));
-  return <ReportView data={data} rows={rows} header={header} />;
+  return <ReportView key={JSON.stringify(data.headers)} data={data} rows={rows} header={header} live={live} />;
 }
 
 const pageSize = 50;
 
-function ReportView({ data, rows, header }: { data: Report; rows: Cell[][]; header: Cell[] }) {
+function selectedPage(order: number[], row: number | null) {
+  return row === null ? 0 : Math.floor(Math.max(0, order.indexOf(row)) / pageSize);
+}
+
+type TableData = { data: Report; rows: Cell[][]; header: Cell[] };
+
+function ReportView({ data, rows, header, live }: TableData & { live?: boolean }) {
   const [view, setView] = useState<View>('table');
   const [sort, setSort] = useState<Sort | null>(null);
   const [metric, setMetric] = useState(data.focus?.i);
@@ -67,9 +76,12 @@ function ReportView({ data, rows, header }: { data: Report; rows: Cell[][]; head
   const paged = view !== 'trend' && order.length > pageSize;
   const toggleRow = (i: number) => { setSelected(selected === i ? null : i); setSelectedDate(null); };
 
-  function switchView(next: View) {
+  function switchView(next: View, measure = metric) {
+    // A rollup can have its own across-column trend, but is never a bar or date point.
+    if (selected === data.total && (next === 'bars' || (next === 'trend' && !data.across))) setSelected(null);
+    const nextOrder = next === 'bars' ? sortedRows(data, { column: measure, descending: true }) : sortedRows(data, sort);
     setView(next);
-    setPage(0);
+    setPage(next === 'trend' ? 0 : selectedPage(nextOrder, selected));
     setSelectedDate(null);
   }
 
@@ -95,7 +107,7 @@ function ReportView({ data, rows, header }: { data: Report; rows: Cell[][]; head
     const compactTrend = data.trend && (data.total !== null || !data.across || data.body.length === 1);
     return (
       <div className={styles.report} data-expanded={full}>
-        <div className={styles.toolbar}>
+        {!live && <div className={styles.toolbar}>
           {options.length > 1 ? <Segmented<View> size="sm" label="Report view" value={view} onChange={switchView} options={options} />
             : <span className="inline-flex items-center gap-1.5 pl-1 text-[13px] font-medium text-muted"><Icon name="table" size={15} />Table</span>}
           <div className="flex">
@@ -105,14 +117,14 @@ function ReportView({ data, rows, header }: { data: Report; rows: Cell[][]; head
               <Icon name={full ? 'x' : 'expand'} size={15} />
             </IconButton>
           </div>
-        </div>
+        </div>}
         {view === 'table' ? <>
-          {compactTrend && <TrendPreview points={series(data, 'trend', metric, defaultRow)}
+          {!live && compactTrend && <TrendPreview points={series(data, 'trend', metric, defaultRow)}
             label={data.across ? data.labels[defaultRow] : data.headers[metric]}
             open={() => { setSelected(null); switchView('trend'); }} />}
-          <DataGrid key={page} data={data} header={header} rows={rows} sort={sort} changeSort={next => { setSort(next); setPage(0); }}
-            order={order.slice(start, start + pageSize)} selected={selected} toggleRow={toggleRow}
-            showTrend={data.across && data.trend ? () => switchView('trend') : undefined} />
+          <AnswerGrid key={page} data={data} header={header} rows={rows} sort={sort} changeSort={next => { setSort(next); setPage(selectedPage(sortedRows(data, next), selected)); }}
+            order={order.slice(start, start + pageSize)} selected={expanded && !full ? null : selected} toggleRow={toggleRow}
+            showTrend={!live && data.across && data.trend ? () => switchView('trend') : undefined} />
         </> : <>
           <div className={styles.chartHeader}>
             <span>{transposed ? data.headers[data.label] : 'Measure'}</span>
@@ -121,12 +133,13 @@ function ReportView({ data, rows, header }: { data: Report; rows: Cell[][]; head
                 const value = Number(e.target.value);
                 if (transposed) setSelected(value === defaultRow ? null : value);
                 else setMetric(value);
-                setSelectedDate(null); setPage(0);
+                setSelectedDate(null);
+                setPage(view === 'bars' ? selectedPage(sortedRows(data, { column: value, descending: true }), selected) : 0);
               }}>
               {choices.map(c => <option key={c.i} value={c.i}>{c.name}</option>)}
             </select>
             {transposed && selectedDate !== null && data.compare && data.columns[selectedDate].chartable &&
-              <button type="button" className={styles.link} onClick={() => { setMetric(selectedDate); switchView('bars'); }}>
+              <button type="button" className={styles.link} onClick={() => { setMetric(selectedDate); switchView('bars', selectedDate); }}>
                 Compare {data.headers[selectedDate]} <Icon name="arrowRight" size={14} />
               </button>}
           </div>
@@ -136,7 +149,7 @@ function ReportView({ data, rows, header }: { data: Report; rows: Cell[][]; head
               selectedId={transposed ? selectedDate : selected}
               onSelect={transposed ? i => setSelectedDate(selectedDate === i ? null : i) : toggleRow} />
           </div>
-          {!transposed && selected !== null && <Details data={data} row={selected} close={() => toggleRow(selected)}
+          {!transposed && selected !== null && (!expanded || full) && <Details key={selected} data={data} rows={rows} row={selected} close={() => toggleRow(selected)}
             trend={data.across && data.trend ? () => switchView('trend') : undefined} />}
         </>}
         {paged && <div className={styles.pager}>
@@ -179,82 +192,127 @@ function TrendPreview({ points, label, open }: { points: Point[]; label: string;
   );
 }
 
-function Details({ data, row, close, trend }: { data: Report; row: number; close?: () => void; trend?: () => void }) {
+function Details({ data, rows, row, close, trend }: Pick<TableData, 'data' | 'rows'> & {
+  row: number; close?: () => void; trend?: () => void;
+}) {
+  const supplemental = useContext(RowDetailsContext);
   return (
-    <div className={styles.details}>
-      {(close || trend) && <div className="mb-1 flex items-center gap-2 font-medium">
-        <span className="mr-auto">{data.labels[row]}</span>
+    <RowFields fields={data.headers.map((name, i) => ({ name, value: rows[row][i].text ? rows[row][i].content : '—' }))}
+      actions={<>
         {trend && <button type="button" className={styles.link} onClick={trend}>Trend <Icon name="trend" size={14} /></button>}
         {close && <IconButton size="sm" label="Close details" onClick={close}><Icon name="x" size={14} /></IconButton>}
-      </div>}
-      <dl>{data.headers.map((name, i) => i === data.label ? null :
-        <div key={i}><dt>{name}</dt><dd>{data.cells[row][i] || '—'}</dd></div>)}</dl>
+      </>}>
+      {supplemental?.(data.headers, data.cells[row])}
+    </RowFields>
+  );
+}
+
+export function RowFields({ fields, actions, children }: {
+  fields: { name: string; value: ReactNode }[]; actions?: ReactNode; children?: ReactNode;
+}) {
+  return (
+    <div className={styles.details}>
+      <div className={styles.detailHeader}><span className="mr-auto">Row details</span>{actions}</div>
+      <dl className={styles.fields}>{fields.map(({ name, value }, i) =>
+        <div key={i}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+      {children}
     </div>
   );
 }
 
-type GridProps = {
-  data: Report; rows: Cell[][]; header: Cell[]; order: number[];
-  sort: Sort | null; changeSort: (s: Sort | null) => void;
-  selected: number | null; toggleRow: (i: number) => void; showTrend?: () => void;
+type GridState = {
+  order: number[]; sort: Sort | null; changeSort: (s: Sort | null) => void;
+  selected: number | null; toggleRow: (i: number) => void;
 };
 
-function DataGrid({ data, rows, header, sort, changeSort, order, selected, toggleRow, showTrend }: GridProps) {
+export function AnswerGrid({ data, rows, header, showTrend, ...state }: TableData & GridState & { showTrend?: () => void }) {
   const bar = data.compare ? data.focus : undefined;
   const peak = bar ? data.body.reduce((max, i) => Math.max(max, bar.values[i] ?? 0), 0) : 0;
   const paint = bar && peak > 0 && !bar.values.some(n => n !== null && n < 0);
+  return <RowGrid {...state} label="Report data" total={data.total}
+    columns={data.columns.map(({ name, numeric }, i) => ({ name, numeric, content: header[i].content }))}
+    rowLabel={i => data.labels[i]}
+    renderCells={i => rows[i].map((cell, j) => {
+      const value = bar?.values[i];
+      const width = paint && j === bar?.i && value && i !== data.total ? value / peak * 100 : 0;
+      return <td key={j} data-number={data.columns[j].numeric} data-metric={bar?.i === j}>
+        {j === data.label ? <div className={styles.name}>{cell.content}</div>
+          : width ? <span className={styles.meter}>
+            <span aria-hidden="true" style={{width: width + '%'}} /><span>{cell.content}</span>
+          </span> : cell.content}
+      </td>;
+    })}
+    renderDetails={i => <Details data={data} rows={rows} row={i} trend={showTrend} />} />;
+}
+
+// Use source indices throughout, even when rows move during sorting or paging.
+type GridProps = GridState & {
+  label: string; columns: { name: string; numeric?: boolean; content?: ReactNode }[]; total?: number | null;
+  rowLabel: (i: number) => string; renderCells: (i: number) => ReactNode; renderDetails: (i: number) => ReactNode;
+};
+
+// Opening the sticky total can place its details far below the viewport. Scroll
+// only this grid and keep the triggering row in sight for keyboard users.
+function revealDetails(row: HTMLTableRowElement | null) {
+  const table = row?.closest('table');
+  const grid = table?.parentElement;
+  const trigger = row?.previousElementSibling;
+  if (!row || !table || !grid || !trigger || grid.scrollHeight <= grid.clientHeight) return;
+  const bounds = grid.getBoundingClientRect();
+  const top = bounds.top + (table.tHead?.offsetHeight ?? 0);
+  const bottom = bounds.bottom - (row.parentElement === table.tFoot ? 0 : table.tFoot?.offsetHeight ?? 0);
+  const overflow = row.getBoundingClientRect().bottom - bottom;
+  grid.scrollTop += Math.min(trigger.getBoundingClientRect().top - top, Math.max(0, overflow));
+}
+
+export function RowGrid({ label, columns, total, rowLabel, renderCells, renderDetails,
+  sort, changeSort, order, selected, toggleRow }: GridProps) {
+  const id = useId();
   function sortColumn(i: number) {
-    const numeric = data.columns[i].numeric;
+    const numeric = !!columns[i].numeric;
     if (sort?.column !== i) changeSort({ column: i, descending: numeric });
     else changeSort(sort.descending === numeric ? { column: i, descending: !numeric } : null);
   }
   function line(i: number) {
-    const aggregate = i === data.total;
-    const canOpen = !aggregate && header.length > 1;
+    const open = selected === i;
+    const target = id + '-' + i;
+    const action = open ? 'Hide' : 'View';
     return (
       <Fragment key={i}>
-        <tr data-open={canOpen && selected === i}>
-          {rows[i].map((cell, j) => {
-            const value = bar?.values[i];
-            const width = paint && j === bar?.i && value && !aggregate ? value / peak * 100 : 0;
-            return <td key={j} data-number={data.columns[j].numeric} data-metric={bar?.i === j}>
-              {j === data.label && canOpen ? <div className={styles.name}>
-                <button className="focus-ring-inset" type="button" aria-expanded={selected === i} onClick={() => toggleRow(i)}
-                  title="View details" aria-label={'View details for ' + data.labels[i]}>
-                  <Icon name={selected === i ? 'chevronDown' : 'chevron'} size={13} />
-                </button>
-                <span>{cell.content}</span>
-              </div> : width ? <span className={styles.meter}>
-                <span aria-hidden="true" style={{width: width + '%'}} /><span>{cell.content}</span>
-              </span> : cell.content}
-            </td>;
-          })}
+        <tr data-open={open}>
+          {renderCells(i)}
+          <td className={styles.action}>
+            <button className={styles.view} type="button" aria-expanded={open} aria-controls={open ? target : undefined}
+              aria-label={action + ' row details for ' + (rowLabel(i) || 'row ' + (i + 1))} onClick={() => toggleRow(i)}>
+              {action}<Icon name="chevronDown" size={13} />
+            </button>
+          </td>
         </tr>
-        {canOpen && selected === i && <tr className={styles.extra}><td colSpan={header.length}>
-          <Details data={data} row={i} trend={showTrend} />
+        {open && <tr className={styles.extra} id={target} ref={revealDetails}><td colSpan={columns.length + 1}>
+          {renderDetails(i)}
         </td></tr>}
       </Fragment>
     );
   }
 
   return (
-    <div className={styles.grid} tabIndex={0} role="region" aria-label="Report data">
-      <table>
-        <thead><tr>{header.map((h, i) => {
+    <div className={styles.grid} tabIndex={0} role="region" aria-label={label}>
+      <table className={styles.table}>
+        <thead><tr>{columns.map((h, i) => {
           const active = sort?.column === i;
-          return <th key={i} scope="col" data-number={data.columns[i].numeric}
-            aria-sort={active ? sort.descending ? 'descending' : 'ascending' : 'none'}>
+          return <th key={i} scope="col" data-number={h.numeric}
+            aria-sort={active ? sort.descending ? 'descending' : 'ascending' : undefined}>
             <div className={styles.heading}>
-              <span>{h.content || data.headers[i]}</span>
-              <button type="button" onClick={() => sortColumn(i)} title={'Sort by ' + data.headers[i]}
-                aria-label={'Sort by ' + data.headers[i]} className="focus-ring-inset">
+              <span>{h.content || h.name}</span>
+              <button type="button" onClick={() => sortColumn(i)} title={'Sort by ' + h.name}
+                aria-label={'Sort by ' + h.name} className="focus-ring-inset">
                 <Icon name={active ? sort.descending ? 'arrowDown' : 'arrowUp' : 'chevronUpDown'} size={12} />
               </button>
             </div>
           </th>;
-        })}</tr></thead>
+        })}<th className={styles.action} scope="col">Details</th></tr></thead>
         <tbody>{order.map(line)}</tbody>
-        {data.total !== null && <tfoot>{line(data.total)}</tfoot>}
+        {total != null && <tfoot>{line(total)}</tfoot>}
       </table>
     </div>
   );

@@ -1,6 +1,7 @@
 'use client';
-import { useId, useState, type ReactNode } from 'react';
-import { Button, cx, Disclosure, Notice, Segmented } from '../ui';
+import { useState, type ReactNode } from 'react';
+import { cx, Disclosure, Notice, Segmented } from '../ui';
+import { BriefTable, type BriefColumn } from './BriefTable';
 import { Icon } from '../icons';
 import type { AdNumbers, AdsData, BookingsData, BriefReport, Pair, ResponseData, Section, Unavailable } from './api';
 import { cash, count, inZone, range, ratio, shortDay, wait, weekDay } from './format';
@@ -11,7 +12,7 @@ export function ReportView({ report, timezone }: { report: BriefReport; timezone
   if (!c) return null;
   const { period } = c;
   return (
-    <article className="@container fade-in">
+    <article key={report.id} className="@container fade-in">
       <h3 className="font-display text-[22px] leading-snug text-fg @xl:text-[26px]">{c.headline}</h3>
       <p className="mt-2 text-[12.5px] text-muted">{range(period.from, period.to)}, compared with {range(period.previousFrom, period.previousTo)}</p>
       {c.unchangedData && <Notice className="mt-4" icon="clock">No newer data has arrived since your last copy. The numbers still end on {shortDay(period.to)}.</Notice>}
@@ -81,12 +82,13 @@ function Bookings({ d, days }: { d: BookingsData; days: number }) {
         <h5 className="text-[13.5px] font-medium">What was booked</h5>
         <Segmented size="sm" label="Group bookings by" value={by} onChange={setBy} options={[{ id: 'service', label: 'By service' }, { id: 'source', label: 'By lead source' }]} />
       </div>
-      <Rows key={by} empty="No bookings in either period." columns={['Bookings', 'Before']}
-        rows={(by === 'service' ? d.byService : d.bySource).map((r) => ({
-          label: r.label, size: r, cells: [count(r.current), count(r.previous)],
-          items: r.items.map((i) => ({ label: i.label, size: i, cells: [count(i.current), count(i.previous)] })),
-        }))}
-        drill={by === 'service' ? 'Lead sources' : 'Services'} />
+      <Rows key={by} label={by === 'service' ? 'Service' : 'Lead source'}
+        drill={by === 'service' ? 'Lead source' : 'Service'} empty="No bookings in either period."
+        rows={by === 'service' ? d.byService : d.bySource} size={(r: Pair & { label: string }) => r} items={r => r.items}
+        columns={[
+          { name: 'Bookings', numeric: true, value: r => r.current, show: r => count(r.current) },
+          { name: 'Before', numeric: true, value: r => r.previous, show: r => count(r.previous) },
+        ]} />
     </>
   );
 }
@@ -131,74 +133,53 @@ function DailyChart({ rows, days }: { rows: BookingsData['byDay']; days: number 
       </div>
       <div aria-hidden="true" className="ml-8 mt-1.5 flex justify-between text-[11px] text-faint"><span>{rows[0] && shortDay(rows[0].date)}</span><span>{rows.length > 0 && shortDay(rows[rows.length - 1].date)}</span></div>
       <Disclosure label="Show as a table" className="mt-2">
-        <table className="tabular w-full text-[12.5px]">
-          <thead><tr className="border-b border-line text-left text-muted"><th className="py-1.5 font-medium">Day</th><th className="text-right font-medium">Bookings</th><th className="text-right font-medium">Compared with</th><th className="text-right font-medium">Bookings</th></tr></thead>
-          <tbody>{rows.map((r) => <tr key={r.date} className="border-b border-line"><td className="py-1.5">{weekDay(r.date)}</td><td className="text-right">{count(r.bookings)}</td><td className="text-right text-muted">{weekDay(r.previousDate)}</td><td className="text-right text-muted">{count(r.previousBookings)}</td></tr>)}</tbody>
-        </table>
+        <BriefTable label="Bookings per day" rows={rows} columns={[
+          { name: 'Day', value: r => r.date, show: r => weekDay(r.date) },
+          { name: 'Bookings', numeric: true, value: r => r.bookings, show: r => count(r.bookings) },
+          { name: 'Compared with', value: r => r.previousDate, show: r => weekDay(r.previousDate) },
+          { name: 'Previous bookings', numeric: true, value: r => r.previousBookings, show: r => count(r.previousBookings) },
+        ]} />
       </Disclosure>
     </figure>
   );
 }
 
 /* ------------------------------------------------------------------ Rows with a drill-down */
-interface RowData { label: string; size: Pair; cells: string[]; items?: RowData[] }
 const SHOWN = 5;
 
-/** A ranked list. The bar shows this period; the thin mark shows the period before. Opening a row shows what it is made of. */
-function Rows({ rows, columns, drill, empty }: { rows: RowData[]; columns: string[]; drill: string; empty: string }) {
-  const id = useId();
-  const [open, setOpen] = useState<number | null>(null);
-  const [all, setAll] = useState(false);
+/** The bar shows this period. The thin mark shows the previous period. */
+function Rows<T extends { label: string }, Group extends T>({ label, drill, empty, rows, size, items, columns, extra }: {
+  label: string; drill: string; empty: string; rows: Group[];
+  size: (r: T) => Pair; items: (r: Group) => T[]; columns: BriefColumn<T>[];
+  extra?: (r: T) => { name: string; value: string }[];
+}) {
   if (!rows.length) return <p className="mt-3 text-[13px] text-muted">{empty}</p>;
-  const max = Math.max(...rows.flatMap((r) => [r.size.current, r.size.previous]), 0);
-  const shown = all ? rows : rows.slice(0, SHOWN);
-  return (
-    <div className="mt-2">
-      <div className="flex gap-3 border-b border-line py-1.5 pl-6 text-[12px] text-faint">
-        <span className="flex-1" />{columns.map((c) => <span key={c} className="w-[64px] shrink-0 text-right @md:w-[84px]">{c}</span>)}
-      </div>
-      <ul>
-        {shown.map((r, i) => (
-          <li key={`${r.label}-${i}`} className="border-b border-line">
-            <button type="button" aria-expanded={open === i} aria-controls={`${id}-${i}`} onClick={() => setOpen(open === i ? null : i)}
-              className="focus-ring-inset flex w-full items-center gap-2 rounded-md py-2 text-left hover:bg-hover">
-              <Icon name="chevron" size={13} className={cx('ml-0.5 shrink-0 text-faint transition-transform', open === i && 'rotate-90')} />
-              <RowBody r={r} max={max} />
-            </button>
-            {open === i && (
-              <div id={`${id}-${i}`} className="fade-in mb-2 ml-6 rounded-xl bg-sunken/70 px-3 py-2">
-                <p className="text-[12px] text-muted">{drill} in {r.label}</p>
-                <ul>{r.items?.map((x, j) => <li key={`${x.label}-${j}`} className="flex items-center py-1.5"><RowBody r={x} max={Math.max(r.size.current, r.size.previous)} small /></li>)}</ul>
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-      {rows.length > SHOWN && <Button variant="ghost" size="sm" className="mt-1.5" onClick={() => { setAll(!all); setOpen(null); }}>{all ? 'Show fewer' : `Show all ${rows.length}`}</Button>}
-    </div>
-  );
-}
-function RowBody({ r, max, small }: { r: RowData; max: number; small?: boolean }) {
-  const w = (v: number) => `${max > 0 ? Math.max(0, Math.min(100, (v / max) * 100)) : 0}%`;
-  return (
-    <span className="flex min-w-0 flex-1 items-center gap-3">
-      <span className="min-w-0 flex-1">
-        <span className={cx('block break-words leading-snug', small ? 'text-[12.5px]' : 'text-[13.5px]')}>{r.label}</span>
+  const max = Math.max(...rows.flatMap(r => [size(r).current, size(r).previous]), 0);
+  function nameColumn(name: string, peak: number): BriefColumn<T> {
+    const width = (n: number) => `${peak > 0 ? Math.max(0, Math.min(100, n / peak * 100)) : 0}%`;
+    return { name, value: r => r.label, cell: r => (
+      <>
+        {r.label}
         <span aria-hidden="true" className="relative mt-1 block h-[6px] w-full">
-          <span className="absolute inset-y-0 left-0 rounded-r-[4px] bg-accent" style={{ width: w(r.size.current) }} />
-          {r.size.previous > 0 && <span className="absolute -inset-y-[2px] w-[2px] -translate-x-full bg-fg/55" style={{ left: w(r.size.previous) }} />}
+          <span className="absolute inset-y-0 left-0 rounded-r-[4px] bg-accent" style={{ width: width(size(r).current) }} />
+          {size(r).previous > 0 && <span className="absolute -inset-y-[2px] w-[2px] -translate-x-full bg-fg/55" style={{ left: width(size(r).previous) }} />}
         </span>
-      </span>
-      {r.cells.map((c, i) => <span key={i} className={cx('tabular w-[64px] shrink-0 text-right @md:w-[84px]', small ? 'text-[12.5px]' : 'text-[13px]', i > 0 && 'text-muted')}>{c}</span>)}
-    </span>
-  );
+      </>
+    ) };
+  }
+  return <BriefTable<Group> label={label} rows={rows} limit={SHOWN} columns={[nameColumn(label, max), ...columns]} extra={extra}
+    breakdown={r => items(r).length > 0 && (
+      <div>
+        <p className="text-[12px] text-muted">{drill} breakdown for {r.label}</p>
+        <BriefTable label={drill + ' breakdown'} rows={items(r)} extra={extra}
+          columns={[nameColumn(drill, Math.max(size(r).current, size(r).previous)), ...columns]} />
+      </div>
+    )} />;
 }
 
 /* ------------------------------------------------------------------ Ads */
 function Ads({ d }: { d: AdsData }) {
   const c = d.currency;
-  const cell = (r: AdNumbers) => [cash(r.spend.current, c), count(r.leads.current), cash(ratio(r.spend.current, r.leads.current), c)];
-  const row = (r: AdNumbers & { label: string }): RowData => ({ label: r.label, size: r.spend, cells: cell(r) });
   const unit = (of: Pair | null, key: keyof Pair) => (of ? ratio(d.spend[key], of[key]) : null);
   return (
     <>
@@ -210,15 +191,24 @@ function Ads({ d }: { d: AdsData }) {
       </Tiles>
       <p className="mt-2 text-[12px] leading-relaxed text-muted">Ad leads are form leads plus message conversations, as Meta reports them. Spend per booking divides by every booking, whether or not an ad brought it.</p>
       <h5 className="mt-5 text-[13.5px] font-medium">Campaigns</h5>
-      <Rows rows={d.campaigns.map((x) => ({ ...row(x), items: x.ads.map(row) }))} columns={['Spend', 'Leads', 'Per lead']} drill="Ads" empty="No spend or leads in either period." />
+      <Rows label="Campaign" drill="Ad" empty="No spend or leads in either period."
+        rows={d.campaigns} size={(r: AdNumbers & { label: string }) => r.spend} items={r => r.ads}
+        columns={[
+          { name: 'Spend', numeric: true, value: r => r.spend.current, show: r => cash(r.spend.current, c) },
+          { name: 'Leads', numeric: true, value: r => r.leads.current, show: r => count(r.leads.current) },
+          { name: 'Per lead', numeric: true, value: r => ratio(r.spend.current, r.leads.current), show: r => cash(ratio(r.spend.current, r.leads.current), c) },
+        ]}
+        extra={r => [
+          { name: 'Previous spend', value: cash(r.spend.previous, c) },
+          { name: 'Previous leads', value: count(r.leads.previous) },
+          { name: 'Previous cost per lead', value: cash(ratio(r.spend.previous, r.leads.previous), c) },
+        ]} />
     </>
   );
 }
 
 /* ------------------------------------------------------------------ Response times */
 function Responses({ d, timezone }: { d: ResponseData; timezone: string }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? d.delayed : d.delayed.slice(0, SHOWN);
   const { current: a, previous: b } = d;
   return (
     <>
@@ -232,19 +222,16 @@ function Responses({ d, timezone }: { d: ResponseData; timezone: string }) {
       <h5 className="mt-5 text-[13.5px] font-medium">Waited more than an hour</h5>
       {d.delayedTotal === 0 ? <p className="mt-2 text-[13px] text-muted">Nobody waited more than an hour.</p> : (
         <>
-          <table className="tabular mt-1 w-full text-[13px]">
-            <thead><tr className="border-b border-line text-left text-[12px] text-faint"><th className="py-1.5 font-normal">Contact</th><th className="font-normal">Arrived</th><th className="text-right font-normal">First reply</th></tr></thead>
-            <tbody>{shown.map((r) => (
-              <tr key={r.contact + r.createdAt} className="border-b border-line">
-                <td className="py-2 font-mono text-[12px]">{r.contact}</td><td className="text-muted">{inZone(r.createdAt, timezone)}</td>
-                <td className="text-right">{r.minutes === null ? 'No reply' : wait(r.minutes)}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-muted">
-            {d.delayed.length > SHOWN && <Button variant="ghost" size="sm" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show ${d.delayed.length}`}</Button>}
-            {d.delayedTotal > d.delayed.length && <span>The {d.delayed.length} longest waits of {count(d.delayedTotal)} are saved.</span>}
-          </div>
+          <BriefTable label="Waited more than an hour" rows={d.delayed} limit={SHOWN} columns={[
+            { name: 'Contact', value: r => r.contact, cell: r => <span className="font-mono text-xs">{r.contact}</span> },
+            { name: 'Arrived', value: r => Date.parse(r.createdAt), show: r => inZone(r.createdAt, timezone) },
+            { name: 'First reply', numeric: true, value: r => r.minutes, show: r => r.minutes === null ? 'No reply' : wait(r.minutes) },
+          ]} extra={r => [
+            { name: 'Time zone', value: timezone },
+            { name: 'Arrival timestamp', value: r.createdAt },
+            { name: 'Minutes to reply', value: r.minutes === null ? 'No reply' : count(r.minutes) },
+          ]} />
+          {d.delayedTotal > d.delayed.length && <p className="mt-1.5 text-[12px] text-muted">The {d.delayed.length} longest waits of {count(d.delayedTotal)} are saved.</p>}
         </>
       )}
     </>

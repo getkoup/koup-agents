@@ -1,5 +1,5 @@
-import { GROUP_LABEL } from '@/lib/format';
-import type { StudioAgent } from './api';
+import { GROUP_LABEL, num } from '@/lib/format';
+import type { StudioAgent, StudioCounts } from './api';
 
 type Identity = Pick<StudioAgent, 'id' | 'name' | 'description' | 'templateName' | 'accessGroup' | 'model' | 'kind' | 'custom'>;
 export type AgentType = Identity['kind'] | 'system' | 'custom';
@@ -10,9 +10,19 @@ export function matchesType(agent: Pick<Identity, 'kind' | 'custom'>, type: Agen
   return agent.kind === type;
 }
 
+// Every personal agent uses the same coordinator. Its totals cover the whole team.
+export function studioName(agent: Pick<Identity, 'id' | 'name'>) {
+  return agent.id === 'mother' ? 'Personal coordinator' : agent.name;
+}
+
+export function successRate(counts: Pick<StudioCounts, 'succeededWeek' | 'unsuccessfulWeek'>) {
+  const finished = counts.succeededWeek + counts.unsuccessfulWeek;
+  return finished ? `${num(100 * counts.succeededWeek / finished, 1)}%` : '—';
+}
+
 export function matchesAgent(agent: Identity, search: string) {
   const terms = search.trim().toLowerCase().split(/\s+/);
-  const fields = [agent.name, agent.description, agent.id, agent.model, agent.templateName,
+  const fields = [studioName(agent), agent.name, agent.description, agent.id, agent.model, agent.templateName,
     agent.accessGroup && GROUP_LABEL[agent.accessGroup], agent.kind === 'ai' ? (agent.custom ? 'custom ai' : 'system ai') : agent.kind];
   const text = fields.join(' ').toLowerCase();
   return terms.every((term) => text.includes(term));

@@ -38,7 +38,7 @@ try {
       fail(`${t.schema}.${t.name}: ${missing.length ? `unavailable columns: ${missing.join(', ')}` : (err as Error).message}`);
     }
   }
-  if (tables.length !== 20) fail(`expected 20 foreign tables (18 in src plus the 2 src_pii masking tables), found ${tables.length}`);
+  if (tables.length !== 29) fail(`expected 29 foreign tables (18 agency, 9 Agent 1 and 2 masking tables), found ${tables.length}`);
 
   // 2. Scoped views, as the API role acting as the Owner.
   const api = postgres({ host: '127.0.0.1', port: appDbPort(), database: appDbName(), username: 'koup_agents_api', password: env('KOUP_API_DB_PASSWORD'), max: 1, onnotice: () => {} });

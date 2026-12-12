@@ -2,7 +2,7 @@ import { matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
 import type { Q } from './db.ts';
 
 type Period = { from: string; to: string };
-type ReportInput = { name?: string; client_id?: string; from?: string; to?: string };
+type ReportInput = { dimension?: string; update_of?: number; name?: string; client_id?: string; from?: string; to?: string };
 type Event = {
   seq: string; run_id: string; type: string; allowed: boolean;
   data: { toolCallId?: string | null; input?: ReportInput; isError?: boolean; ambiguous?: boolean;
@@ -55,9 +55,9 @@ export function completedReports(events: Event[]) {
     const start = call.event;
     const input = start.data.input;
     if (!start.allowed || event.data.isError !== false || event.data.ambiguous ||
-        (input?.name !== 'ad_breakdown' && input?.name !== 'creative_performance')) continue;
+        (!input?.name || !['creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance'].includes(input.name))) continue;
     const result = event.data.reportPeriod;
-    const period = validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? '') ?? validated(input.from, input.to);
+    const period = input.name === 'creative_uploads' ? undefined : validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? '') ?? validated(input.from, input.to);
     reports.push({ seq: Number(start.seq), input, period });
   }
   return reports;
@@ -75,7 +75,7 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
       where k.conversation_id=${conversation} and k.acting_user_id=${user}
         and app_private.conversation_visible(${user},k.conversation_id)
         and app_private.tool_allowed(${user},r.agent_id,'report')
-        and ((${seq}::bigint is not null and r.status='succeeded' and r.id=(
+        and r.status='succeeded' and ((${seq}::bigint is not null and r.id=(
             select run_id from app.run_event where seq=${seq} and conversation_id=${conversation}))
           or (${before}::timestamptz is not null and r.started_at<${before}))
       order by r.started_at desc limit 12

@@ -1,7 +1,7 @@
 import { VIEW_BY_NAME, VIEWS, type Col } from './catalog';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
-import { maskDigits } from './mask';
+import { maskDigits } from '@koup-agents/db';
 
 const MAX_CHARS = 20_000;
 const DAY_MS = 86_400_000;

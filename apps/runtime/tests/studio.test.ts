@@ -176,3 +176,48 @@ test('work the owner may not open keeps its subject private', () => {
   expect(workText(row).private).toBe(true); // fails closed
   expect(workText({ ...row, visible: true })).toMatchObject({ cardId: 'card-1', title: row.title, error: 'timeout' });
 });
+
+const owner = { id: '00000000-0000-4000-8000-000000000001', canKillSwitch: true };
+
+test('owner analytics are unavailable while viewing as another account', async () => {
+  const route = studioRoutes.find(r => r.path === '/studio/overview')!;
+  const queries: string[] = [];
+  const stub = Object.assign(async (sql: TemplateStringsArray) => { queries.push(sql.join('?')); return []; }, { json: (v: unknown) => v });
+  setDbForTests(stub as unknown as Sql);
+  const ctx = { user: owner, viewer: { ...owner, id: '00000000-0000-4000-8000-000000000002' }, url: new URL('http://x/studio/overview'), req: { method: 'GET' } };
+  await expect(route.handler(ctx as never, {} as never)).rejects.toThrow('Only the owner');
+  expect(queries).toHaveLength(1);
+  expect(queries[0]).toContain('app.audit_log');
+});
+
+test('coordinator analytics keep attempts separate from cards and redact private work', async () => {
+  const route = studioRoutes.find(r => r.path === '/studio/agents/:id' && r.method === 'GET')!;
+  const coordinator = { id: 'mother', name: 'Mother', kind: 'ai', enabled: true, access_group: 'front' };
+  const stub = async (sql: TemplateStringsArray, ...params: unknown[]) => {
+    const query = sql.join('?');
+    if (query.includes('select * from app.agent where id')) return [coordinator];
+    if (query.includes('as runs_total')) return [{
+      ...coordinator, runs_total: '9', runs_week: '6', runs_live: '1', succeeded_week: '3',
+      unsuccessful_week: '2', avg_success_ms: '4217', cards_total: '5', failed_week: '1',
+    }];
+    if (query.includes('generate_series')) {
+      expect(params.filter(p => p === 'mother')).toHaveLength(4);
+      return [{ day: '2026-12-10', runs: '3', cards: '2' }];
+    }
+    if (query.includes('app_private.card_visible')) return [{
+      id: 'private-card', agent_id: 'mother', visible: false, title: 'private question', progress: 'private details',
+      status: 'failed', last_error: 'private error', person: 'private name', client_name: 'private client',
+      model: 'private model', tokens: { total: 123 }, duration_ms: 2000,
+    }];
+    return [];
+  };
+  setDbForTests(stub as unknown as Sql);
+  const ctx = { user: owner, params: { id: 'mother' }, cfg: { timezone: 'Asia/Kolkata' } };
+  const result = await route.handler(ctx as never, {} as never);
+  expect(result).toMatchObject({
+    agent: { id: 'mother', counts: { runs: 9, runsWeek: 6, running: 1, succeededWeek: 3, unsuccessfulWeek: 2, avgSuccessMsWeek: 4217, cards: 5, failedWeek: 1 } },
+    days: [{ day: '2026-12-10', runs: 3, cards: 2 }],
+    recent: [{ cardId: null, private: true, title: 'Private work', model: null, tokens: null, durationMs: 2000 }],
+  });
+  expect(JSON.stringify(result)).not.toContain('private ');
+});

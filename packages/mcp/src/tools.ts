@@ -22,6 +22,7 @@ export async function runTool(tx: Tx, name: ToolName, args: Record<string, unkno
       const views = VIEWS.filter((v) => !only || v.name === only);
       if (only && views.length === 0) throw new ToolError('INVALID', `Unknown view ${only}.`);
       return { sources: {
+        agent1: 'Agent 1 Tasks and Upload Tracker. Use report creative_uploads for queue, verification, variations, file counts and tasks. read_board is the agent work queue.',
         windsor: 'Meta campaigns, ad sets, ads, creative copy, daily spend and reported_leads. Use source_accounts to check actual sync times.',
         ghl: 'Contacts, masked messages, appointments, opportunities. Won deal amounts and appointment prices are separate from verified payments.',
         koup: 'Attribution, daily booking goals and the client roster. Use report creative_performance for Advanced Analytics, including ROAS.',

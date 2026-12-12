@@ -1,17 +1,16 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Card } from '@koup-agents/contracts';
 import { api } from '@/lib/api';
-import { duration, STATUS_LABEL } from '@/lib/format';
+import { STATUS_LABEL } from '@/lib/format';
 import { useAsync, useBoardEvents } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { useOpenCard } from '../cards/CardDrawer';
 import { Icon } from '../icons';
 import { cx, Dot, ErrorState, IconButton, LoadingBlock, SectionLabel, Tag } from '../ui';
-import { ToolStep } from './Activity';
-import { toolLabel, type ChatState, type RunView } from './runs';
-
+import { progressLabel } from './Activity';
+import type { ChatState, RunView } from './runs';
 import { useAgentLabels } from './useAgentLabels';
 
 function isActive(c: Card) {
@@ -42,78 +41,69 @@ export function useMyWork() {
 
 type Work = ReturnType<typeof useMyWork>;
 
-function CardRow({ card, current }: { card: Card; current?: string }) {
+function TaskRow({ card, run, current }: { card?: Card; run?: RunView; current?: string }) {
   const { label } = useAgentLabels();
   const openCard = useOpenCard();
-  const otherChat = card.conversationId && card.conversationId !== current;
+  const task = card ?? run;
+  if (!task) return null;
+  const live = task.status === 'running';
+  const status = live ? 'In progress' : task.status === 'waiting_child' ? 'Waiting on a specialist'
+    : task.status === 'interrupted' ? 'Stopped' : task.status === 'failed' ? 'Couldn’t finish' : STATUS_LABEL[task.status];
+  const otherChat = card?.conversationId && card.conversationId !== current;
   return (
     <div className="border-b border-line py-2.5 last:border-b-0">
-      <button type="button" onClick={() => openCard(card.id)} className="group w-full rounded-lg py-1 text-left">
+      <button type="button" onClick={() => openCard('id' in task ? task.id : task.cardId)}
+        className="group w-full rounded-lg py-1 text-left hover:bg-hover">
         <span className="flex items-center gap-1.5">
-          <Dot tone={card.status === 'running' ? 'accent' : 'neutral'} pulse={card.status === 'running'} />
-          <span className="min-w-0 flex-1 truncate font-medium">{label(card.agentId)}</span>
-          <span className="text-xs text-muted">{STATUS_LABEL[card.status]}</span>
+          <span className="min-w-0 flex-1 truncate font-medium">{label(task.agentId)}</span>
+          <span className={cx('text-xs', live ? 'text-accent' : task.status === 'failed' ? 'text-warn' : 'text-muted')}>{status}</span>
           <Icon name="chevron" className="shrink-0 text-faint group-hover:text-fg" size={13} />
         </span>
-        <span className="mt-1 block truncate pl-3 text-[12.5px] text-muted">{card.clientName && card.clientName + ' · '}{card.progress || card.title}</span>
+        {card && <span className="mt-1 line-clamp-2 break-words text-[12.5px] text-muted">{card.clientName && card.clientName + ' · '}{card.title}</span>}
+        {live && run?.status === 'running' && <span className="mt-1 block text-xs text-muted">{progressLabel(run)}</span>}
       </button>
-      {otherChat && <Link href={'/c/' + card.conversationId} className="ml-3 inline-flex items-center gap-1 text-xs text-accent hover:underline">Open chat <Icon name="arrowRight" size={12} /></Link>}
-    </div>
-  );
-}
-
-function RunRow({ run, active, select, nested }: { run: RunView; active: boolean; select: () => void; nested: boolean }) {
-  const { label } = useAgentLabels();
-  const openCard = useOpenCard();
-  const live = run.status === 'running';
-  const tool = run.tools.findLast(t => t.status === 'running');
-  const summary = live ? (tool ? toolLabel(tool.name, true, tool.input) : run.text ? 'Writing an answer' : 'Working') :
-    [duration(run.durationMs), run.tools.length + (run.tools.length === 1 ? ' step' : ' steps')].join(' · ');
-  return (
-    <div className={cx('mb-1', nested && 'ml-3 border-l border-line pl-2')}>
-      <button type="button" onClick={select} aria-expanded={active}
-        className={cx('flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-hover', active && 'bg-sunken')}>
-        <span className={cx('grid size-7 shrink-0 place-items-center rounded-lg', live ? 'bg-accent-soft text-accent' : 'bg-bg text-muted')}>
-          <Icon name={run.agentId === 'mother' ? 'sparkle' : 'bot'} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{label(run.agentId)}</span>
-          <span className="block truncate text-xs text-muted">{summary}</span>
-        </span>
-        <span className={cx('text-xs capitalize', live ? 'text-accent' : run.status === 'done' ? 'text-ok' : 'text-danger')}>{run.status}</span>
-      </button>
-      {active && (
-        <div className="fade-in mx-1 space-y-2 pb-2 pt-2">
-          {run.tools.map(t => <ToolStep key={t.key} tool={t} />)}
-          {run.routes.map(route => (
-            <button type="button" key={route.cardId} onClick={() => openCard(route.cardId)}
-              className="flex items-center gap-1.5 rounded-md text-left text-[12.5px] text-muted hover:text-fg">
-              <Icon name="route" size={14} className="shrink-0 text-accent" />{label(route.fromAgentId)} → {label(route.toAgentId)}
-            </button>
-          ))}
-          {run.error && <p className="break-words text-xs text-danger">{run.error}</p>}
-          <div className="flex items-center gap-2 text-xs text-muted">
-            <span className="min-w-0 flex-1 truncate">{run.model}</span>
-            <button type="button" onClick={() => openCard(run.cardId)} className="inline-flex items-center gap-1 hover:text-fg">View task <Icon name="external" size={13} /></button>
-          </div>
-        </div>
-      )}
+      {otherChat && <Link href={'/c/' + card.conversationId} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">Open chat <Icon name="arrowRight" size={12} /></Link>}
+      {run?.routes.map(route => (
+        <button type="button" key={route.cardId} onClick={() => openCard(route.cardId)}
+          className="flex items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted hover:text-fg">
+          <Icon name="route" size={13} />Asked {label(route.toAgentId)}
+        </button>
+      ))}
+      {run?.error && <details className="text-xs text-muted">
+        <summary className="w-fit cursor-pointer hover:text-fg">Error details</summary>
+        <p className="mt-1 break-words text-danger">{run.error}</p>
+      </details>}
     </div>
   );
 }
 
 export function ActivityPanel({ work, chat, conversationId, close }: { work: Work; chat?: ChatState; conversationId?: string; close: () => void }) {
-  const [picked, setPicked] = useState<string | null>(null);
-  const [older, setOlder] = useState(false);
-  const runs = useMemo(() => chat?.order.map(id => chat.runs[id]) ?? [], [chat]);
-  const last = new Map(runs.map(run => [run.cardId, run.runId]));
-  const current = runs.filter(run => last.get(run.cardId) === run.runId).slice(-8);
-  const recent = older ? runs : current;
-  const active = picked === '' || recent.some(r => r.runId === picked)
-    ? picked : recent.findLast(r => r.status === 'running')?.runId;
-  const seen = new Set(runs.map(r => r.cardId));
-  const cards = work.cards.filter(c => !seen.has(c.id) || c.status.startsWith('waiting'));
-  const targets = new Set(runs.flatMap(r => r.routes.map(x => x.cardId)));
+  const { session } = useApp();
+  const [limit, setLimit] = useState(8);
+  const runs = chat?.order.map(id => chat.runs[id]).reverse() ?? [];
+  const cards = new Map(work.cards.map(c => [c.id, c]));
+  const current: { run: RunView; card?: Card }[] = [];
+  const history: RunView[] = [];
+  const seen = new Set<string>();
+  // Board state wins during retries. A stream can arrive before its card, or fail after the card leaves the board.
+  for (const run of runs) {
+    const card = cards.get(run.cardId);
+    const latestFailure = run === runs[0] && run.status === 'failed';
+    const show = card ? card.status !== 'queued' : run.status === 'running' || latestFailure;
+    if (show && !seen.has(run.cardId)) {
+      current.push({ run, card });
+      cards.delete(run.cardId);
+    } else history.push(run);
+    seen.add(run.cardId);
+  }
+  const here: Card[] = [];
+  const other: Card[] = [];
+  for (const card of cards.values()) {
+    if (conversationId && card.conversationId === conversationId) here.push(card);
+    else other.push(card);
+  }
+  const inChat = !!(current.length || here.length);
+  const hasTasks = inChat || !!other.length;
   return (
     <div className="flex h-full min-h-0 flex-col text-[13px]">
       <header className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3">
@@ -122,20 +112,27 @@ export function ActivityPanel({ work, chat, conversationId, close }: { work: Wor
         {!work.live && <Tag tone="warn">Reconnecting</Tag>}
         <IconButton label="Minimize activity" size="sm" onClick={close}><Icon name="x" /></IconButton>
       </header>
-      <div className="scroll-y min-h-0 flex-1 px-4 py-3">
-        {!!recent.length && (
-          <section className="mb-4">
-            <SectionLabel>This conversation</SectionLabel>
-            {runs.length > current.length && <button type="button" className="mb-2 text-xs text-muted hover:underline" onClick={() => setOlder(!older)}>{older ? 'Show recent runs' : 'Show earlier runs'}</button>}
-            {recent.map(r => <RunRow key={r.runId} run={r} nested={targets.has(r.cardId)} active={active === r.runId} select={() => setPicked(active === r.runId ? '' : r.runId)} />)}
-          </section>
-        )}
+      <div className="scroll-y min-h-0 flex-1 space-y-4 px-4 py-3">
+        {inChat && <section>
+          <SectionLabel>This conversation</SectionLabel>
+          {current.map(({ run, card }) => <TaskRow key={run.runId} card={card} run={run} current={conversationId} />)}
+          {here.map(card => <TaskRow key={card.id} card={card} current={conversationId} />)}
+        </section>}
         {work.error ? <ErrorState compact error={work.error} onRetry={work.reload} /> : work.loading ? <LoadingBlock rows={2} /> :
-          cards.length ? <section>
-            <SectionLabel>{recent.length ? 'Other open work' : 'Your open work'}</SectionLabel>
-            {cards.map(card => <CardRow key={card.id} card={card} current={conversationId} />)}
-          </section> : !recent.length && <p className="py-10 text-center text-muted">No open tasks. Active agents will appear here.</p>}
+          !hasTasks && <p className="py-6 text-center text-muted">No open tasks.</p>}
+        {!!other.length && <section>
+          <SectionLabel>{inChat ? 'Other open work' : 'Your open work'}</SectionLabel>
+          {other.map(card => <TaskRow key={card.id} card={card} current={conversationId} />)}
+        </section>}
+        {!!history.length && <details className="border-t border-line pt-3">
+          <summary className="cursor-pointer text-muted hover:text-fg">Earlier activity in this chat</summary>
+          {history.slice(0, limit).map(run => <TaskRow key={run.runId} run={run} />)}
+          {history.length > limit && <button type="button" className="py-2 text-xs text-muted hover:underline" onClick={() => setLimit(n => n + 8)}>Show earlier activity</button>}
+        </details>}
       </div>
+      {session.user.canKillSwitch && !session.viewingAs && <Link href="/agents" className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3 text-muted hover:text-fg">
+        <Icon name="chart" size={15} />Agent performance<Icon name="arrowRight" size={14} className="ml-auto" />
+      </Link>}
       <Link href="/board" className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3 text-muted hover:text-fg">
         <Icon name="board" size={15} />Open task board<Icon name="arrowRight" size={14} className="ml-auto" />
       </Link>
@@ -161,7 +158,7 @@ export function LiveWork() {
     <aside className="absolute bottom-4 right-4 z-30 max-w-[calc(100%-2rem)] rounded-2xl border border-line bg-surface shadow-pop" aria-label="Your agent activity">
       {open ? <div className="h-[min(540px,70dvh)] w-[350px] max-w-full"><ActivityPanel work={work} close={() => setOpen(false)} /></div> :
         <button type="button" onClick={() => setOpen(true)} className="flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-[13px] hover:bg-hover">
-          <Dot pulse tone="accent" />{work.running ? work.running + ' running' : active.length + ' queued'} <Icon name="layers" size={15} />
+          <Dot tone="accent" />{work.running ? work.running + ' running' : active.length + ' queued'} <Icon name="layers" size={15} />
         </button>}
     </aside>
   );

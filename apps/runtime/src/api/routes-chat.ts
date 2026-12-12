@@ -1,3 +1,4 @@
+import { openWorkspace } from '../workspace.ts';
 import { openCreatives } from '../creative.ts';
 import { z } from 'zod';
 import { checkFrontDoor, userClientIds } from '../access.ts';
@@ -28,6 +29,7 @@ async function assertChatAgent(agentId: string, q: Q = db()): Promise<Row> {
 }
 
 export const chatRoutes: Route[] = [
+  { method: 'GET', path: '/conversations/:id/reports/:seq', auth: 'user', handler: openWorkspace },
   { method: 'GET', path: '/conversations/:id/creatives/:seq', auth: 'user', handler: openCreatives },
   { method: 'GET', path: '/conversations', auth: 'user', async handler(c) {
     const limit = Math.min(200, Math.max(1, Number(c.url.searchParams.get('limit') ?? 50) || 50));

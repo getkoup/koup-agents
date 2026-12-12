@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { z } from 'zod/v4';
+import { uploadRecords, bookingRecords, bookingOverview } from '@koup-agents/db';
 import { reportPeriod } from '@koup-agents/contracts';
 import { buildQuery, queryData } from '../src/query';
 import { runTool, serialize } from '../src/tools';
@@ -71,4 +72,51 @@ test('a campaign match without an ad still qualifies for the campaign breakdown'
   expect(query).toContain('or b.id is not null');
   await runTool(tx,'report',{name:'ad_breakdown',level:'ad_set',client_id:id});
   expect(query).toContain('a.id=x.ad_set_id and a.campaign_id=x.campaign_id group by');
+});
+
+test('the structured report catalog accepts only declared component inputs',async()=>{
+  const client_id='00000000-0000-4000-8000-000000000012';
+  const spec=TOOL_SPECS.report.schema;
+  const upload={client_id,name:'creative_uploads',task_stage:'in_queue',dimension:'variation'};
+  expect(spec.safeParse(upload).success).toBe(true);
+  expect(spec.safeParse({...upload,sql:'select'}).success).toBe(false);
+  expect(spec.safeParse({...upload,task_stage:'success'}).success).toBe(false);
+  expect(spec.safeParse({client_id,name:'booking_breakdown',dimension:'source',update_of:12}).success).toBe(true);
+  const tx={unsafe:async()=>[{r:{data_as_of:'2026-12-11'}}]} as unknown as Tx;
+  await expect(runTool(tx,'report',{...upload,from:'2026-12-05'})).rejects.toThrow(/current snapshot/);
+  await expect(runTool(tx,'report',{...upload,dimension:'day'})).rejects.toThrow(/current snapshot/);
+});
+
+test('task previews and drill-downs mask seven digits in labels and filenames without changing dates or IDs',async()=>{
+  const client_id='00000000-0000-4000-8000-000000000012';
+  const due='2026-12-12T12:00:00Z';
+  const tx=Object.assign(async (sql:TemplateStringsArray)=>{
+    if (sql[0].includes('select name')) return [{name:'Client'}];
+    if (sql[0].includes('with jobs')) return [{groups:[{key:'Offer 5551234'}]}];
+    return [{id:client_id,title:'Call 5551234',offer:'Offer 5551234',variation:'5551234',
+      bucket:'Offer 5551234',assets:[{name:'image_5551234.png'}],due}];
+  },{unsafe:async()=>[{r:{}}]}) as unknown as Tx;
+  const tool=serialize(await runTool(tx,'report',{client_id,name:'creative_uploads',dimension:'offer'}));
+  expect(tool).not.toContain('5551234');
+  expect(tool).toContain('Call [number]');
+  expect(tool).toContain('Offer [number]');
+  const result=await uploadRecords(tx,{clientId:client_id,agent:null,dimension:'offer',offset:0,limit:10});
+  expect(JSON.stringify(result)).not.toContain('5551234');
+  expect(result.rows[0]).toMatchObject({id:client_id,due,assets:[{name:'image_[number].png'}]});
+  expect(result.rows[0]).not.toHaveProperty('bucket');
+});
+test('booking free text and contact tags are masked while structured identifiers and day groups survive',async()=>{
+  const date='2026-12-12';
+  const tx=(async (sql:TemplateStringsArray)=>{
+    if (sql[0].includes('select name')) return [{name:'Client'}];
+    if (sql[0].includes('with appts')) return [{groups:[{key:date}]}];
+    return [{service:'Call 5551234',calendar:'5551234',created:date,
+      contact:{tags:['5551234','t@example.com','555\u202f1234'],ad:'123456789',city:'5551234',key:'123456789abc'}}];
+  }) as unknown as Tx;
+  const a={clientId:'test',from:date,to:date,dimension:'day' as const,offset:0,limit:10};
+  const result=await bookingRecords(tx,a);
+  expect(JSON.stringify(result)).not.toContain('5551234');
+  expect(result.rows[0]).toMatchObject({created:date,contact:{
+    ad:'123456789',key:'123456789abc',tags:['[number]','[email]','[phone]']}});
+  expect((await bookingOverview(tx,a))?.groups[0].key).toBe(date);
 });

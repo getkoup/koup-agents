@@ -73,6 +73,7 @@
   overscroll-behavior: contain;
 }
 .page {
+  overflow-anchor: none;
   min-height: 0;
   flex: 1;
 }

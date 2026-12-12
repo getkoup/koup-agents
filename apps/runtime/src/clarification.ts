@@ -31,6 +31,18 @@ export async function clarification(q: Q, card: Row): Promise<Clarification | un
         and old.agent_id='mother' and (old.client_id is null or old.client_id=${card.client_id ?? null}))`;
   if (!row?.question) return;
   const history = await reportHistory(q,card.acting_user_id,card.conversation_id,{before:row.created_at});
-  const previousPeriod = history.reverse().find(r => !card.client_id || r.input.client_id === card.client_id)?.period;
+  const previousPeriod = history.reverse().find(r => r.period && (!card.client_id || r.input.client_id === card.client_id))?.period;
   return { request: row.question, previousPeriod };
+}
+
+/** Only registry metadata reaches the model. No prior output, contact values or unscoped card content. */
+export async function recentReports(q: Q, card: Row) {
+  if (card.kind !== 'question' || card.origin !== 'user' || !card.conversation_id || !card.created_at) return;
+  const prior = await reportHistory(q,card.acting_user_id,card.conversation_id,{before:card.created_at});
+  const allowed = prior.reverse().filter(r => isUuid(r.input.client_id)
+    && (!card.client_id || r.input.client_id === card.client_id)
+    && (!card.client_scope || card.client_scope.includes(r.input.client_id)));
+  return allowed.slice(0,5).map(({seq,input,period}) => ({
+    reportNumber:seq, client_id:input.client_id, name:input.name, ...period, dimension:input.dimension,
+  }));
 }

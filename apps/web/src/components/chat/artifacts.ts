@@ -1,9 +1,13 @@
+import type { Link, Selection } from './workspaceModel';
 import type { RunView } from './runs';
 import type { Message, Uuid } from '@koup-agents/contracts';
 import { normalizeAlignedTables } from './alignedTables';
 
 export interface Artifact {
   message: Message;
+  selection?: Selection;
+  revision?: Selection;
+  creativeUpdates?: (Link & {rootSeq:number})[];
   title: string;
   kind: 'Report' | 'Code' | 'Answer';
 }
@@ -61,9 +65,9 @@ export function availableTabs(tabs: ArtifactTabs, answers: ReadonlyMap<Uuid, Art
 }
 
 
-export function creativeEvents(run?: RunView) {
+export function creativeEvents(run?: RunView, updates: Artifact['creativeUpdates']=[]) {
   const entries = new Map<string, { seq: number; clientId: string; period: string }>();
-  if (run?.status !== 'done') return [];
+  if (run?.status !== 'done') return updates;
   for (const { seq, name, input, status, ambiguous } of run.tools) {
     if (ambiguous || !seq || name !== 'report' || status !== 'done' || !input || typeof input !== 'object') continue;
     if (!('name' in input) || (input.name !== 'ad_breakdown' && input.name !== 'creative_performance')) continue;
@@ -74,5 +78,8 @@ export function creativeEvents(run?: RunView) {
     const key = input.client_id + ':' + label;
     if (!entries.has(key)) entries.set(key, { seq, clientId: input.client_id, period: label });
   }
-  return [...entries.values()];
+  // Keep any other periods for the same client available in the picker.
+  const replaced = new Set(updates.map(u=>u.rootSeq));
+  const saved = [...entries.values()].filter(e=>!replaced.has(e.seq));
+  return [...updates,...saved.sort((a,b)=>Number(!!b.period)-Number(!!a.period))];
 }

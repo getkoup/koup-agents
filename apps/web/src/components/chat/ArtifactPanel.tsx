@@ -4,6 +4,7 @@ import { dateTime } from '@/lib/format';
 import { Icon } from '../icons';
 import { Markdown } from '../Markdown';
 import { cx, IconButton, MenuItem, MenuPanel, usePopover, useToast } from '../ui';
+import { ReportBlock } from './ReportBlock';
 import { CreativeExplorer } from './CreativeExplorer';
 import type { RunView } from './runs';
 import type { Artifact, ArtifactTabs } from './artifacts';
@@ -116,7 +117,7 @@ function AnswerPicker({ answers, tabs, onOpen }: Pick<Props, 'answers' | 'tabs' 
   );
 }
 
-function AnswerContent({ answer: { message, kind }, run, visible }: { answer: Artifact; run?: RunView; visible: boolean }) {
+function AnswerContent({ answer: { message, kind, selection, revision, creativeUpdates }, run, visible }: { answer: Artifact; run?: RunView; visible: boolean }) {
   const { label } = useAgentLabels();
   const toast = useToast();
   const [source, setSource] = useState(false);
@@ -139,8 +140,10 @@ function AnswerContent({ answer: { message, kind }, run, visible }: { answer: Ar
         <IconButton label="Copy answer" size="sm" onClick={copy}><Icon name="copy" size={15} /></IconButton>
       </div>
       <div hidden={source}>
-        <CreativeExplorer conversation={message.conversationId} run={run} visible={visible && !source} />
-        <Markdown text={message.content} />
+        <ReportBlock conversation={message.conversationId} selection={revision ?? selection} evidence={selection} active={visible && !source}>
+          <CreativeExplorer updates={creativeUpdates} conversation={message.conversationId} run={run} visible={visible && !source} />
+          <Markdown text={message.content} />
+        </ReportBlock>
       </div>
       {source && <pre className={styles.source} aria-label={'Original ' + kind.toLowerCase()}>{message.content}</pre>}
     </div>

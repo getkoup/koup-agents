@@ -35,7 +35,7 @@ export async function openCreatives(c: Ctx) {
   const q = db();
   const reports = await reportHistory(q,c.user.id,id,{seq});
   const event = reports.find(r => r.seq === seq);
-  if (!event) throw notFound('This report is unavailable.');
+  if (!event || !['ad_breakdown','creative_performance'].includes(event.input.name ?? '')) throw notFound('This report is unavailable.');
   if (!event.period) throw bad('The original report dates could not be recovered. Ask for a new report with explicit dates.');
   const args = creativeFilters(c.url.searchParams, event.input, event.period);
   const report = await withActingUser(c.user.id, [args.clientId], async tx => {
