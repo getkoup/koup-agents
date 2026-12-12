@@ -1,4 +1,4 @@
-import { BOOKING_STATUSES } from '@koup-agents/contracts';
+import { BOOKING_STATUSES, reportPeriod } from '@koup-agents/contracts';
 import type { Target } from './SourceRecords';
 import type { Link } from './workspaceModel';
 
@@ -6,14 +6,14 @@ const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const total=/^(?:grand total|total|all|all clients|all bookings|all leads|all contacts)$/i;
 const clientHeader=/^(?:client|account)(?: name)?$/;
 const groupHeader=/^(?:source|status|service|day)$/;
-const dayHeader=/^(?:\d{4}-\d\d-\d\d|[a-z]{3,9} \d{1,2})$/;
+const months='january february march april may june july august september october november december'.split(' ');
 // Allow known measures alongside a dimension. Unknown columns could be
 // additional groupings, which must never be silently dropped by a drill-down.
 const measure=/^(?:#|no\.?|rank|bookings|appointments|contacts|leads|total|count|spend|impressions|clicks|revenue|(?:booking |expected )?value|cost|cpl|cpa|cac|roas|ctr|cpc|cpm|conversion rate|booking rate|goal|share|%|unpriced|budget|daily budget|cost per (?:lead|booking)|booking roas)(?: \([a-z$%]+\))?$/;
 const ads = [
-  ['ad',/^(?:ad|creative)(?: name)?$/, /^(?:ad|creative) id$/,'Ad'],
-  ['ad_set',/^ad ?set(?: name)?$/, /^ad ?set id$/,'Ad set'],
-  ['campaign',/^campaign(?: name)?$/, /^campaign id$/,'Campaign']
+  ['ad',/^ad$/, /^ad id$/,'Ad'],
+  ['ad_set',/^ad set$/, /^ad set id$/,'Ad set'],
+  ['campaign',/^campaign$/, /^campaign id$/,'Campaign']
 ] as const;
 type Filters = Target['filters'];
 function labelFor(v:string) {
@@ -21,14 +21,44 @@ function labelFor(v:string) {
   if(h==='lead source') return 'source';
   if(h==='date') return 'day';
   if(h==='booking status') return 'status';
-  return h;
+  // Collapse aliases before checking duplicate columns. A row must identify
+  // each entity once, even if two different headers could supply its ID.
+  return h.replace(/^creative(?=$| name$| id$)/,'ad').replace(/^adset\b/,'ad set')
+    .replace(/^(ad|ad set|campaign) name$/,'$1')
+    .replace(/^ghl contact id$/,'contact id').replace(/^appointment id$/,'booking id')
+    .replace(/^creative task id$/,'task id');
+}
+
+// A pivoted row links to the entire saved period. Require one count for
+// each actual calendar day, including across year boundaries and leap days.
+function coversPeriod(headers:string[],period:string) {
+  const [from,to,extra]=period.split(' – ');
+  if (extra!==undefined || !to || typeof reportPeriod(from,to)==='string') return false;
+  const start=Date.parse(from),end=Date.parse(to);
+  if (headers.length!==(end-start)/86_400_000+1) return false;
+  const days=new Set(headers);
+  for(let t=start;t<=end;t+=86_400_000) {
+    const date=new Date(t);
+    if(days.delete(date.toISOString().slice(0,10))) continue;
+    const month=months[date.getUTCMonth()];
+    const day=' '+date.getUTCDate();
+    if(!days.delete(month+day) && !days.delete(month.slice(0,3)+day) &&
+        !(month==='september' && days.delete('sept'+day))) return false;
+  }
+  return days.size===0;
+}
+
+function adLevel(l:Link) {
+  if(l.name==='ad_breakdown') return l.level ?? 'ad';
+  if(l.name==='creative_performance') return 'ad';
+  return l.entity;
 }
 
 // Separate GHL contact sources from appointment sources and Meta forms.
 // Repeated pages can share a scope. Distinct status sets or dates cannot.
 function unique(candidates:Link[]) {
   const scopes=new Set(candidates.map(l=>JSON.stringify([
-    l.clientId,l.period,l.statuses ?? null,l.name,l.entity,l.level
+    l.clientId,l.period,l.statuses ?? null,l.name,l.entity,adLevel(l)
   ])));
   if(scopes.size===1) return candidates[0];
 }
@@ -65,19 +95,19 @@ export function rowTargets(conversation:string,links:Link[],headers:string[],val
     return {path:'/conversations/'+conversation+'/reports/'+link.seq,filters,title,
       note:[name(link.clientId),link.period||'Saved report period',reason].filter(Boolean).join(' · ')};
   }
-  const identifier=field(/^(?:appointment|booking) id$/);
+  const identifier=field(/^booking id$/);
   if (identifier && uuid.test(identifier)) {
     if (requested && requested!=='bookings') return [];
     const link=unique(possible.filter(l=>l.kind==='bookings'));
     return link ? [target(link,{kind:'bookings',mode:'rows',bookingId:identifier},'Booking')] : [];
   }
   for(const entity of ['contact','lead'] as const) {
-    const id=field(entity==='contact'?/^(?:ghl )?contact id$/:/^lead id$/);
+    const id=field(entity==='contact'?/^contact id$/:/^lead id$/);
     if(!id || !uuid.test(id) || (requested && requested!==entity+'s')) continue;
     const link=unique(possible.filter(l=>l.kind!=='tasks' && (!l.entity || l.entity===entity)));
     return link ? [target(link,{kind:'entity',entity,recordId:id},entity==='contact'?'GHL contact':'Form lead')] : [];
   }
-  const task=field(/^(?:creative )?task id$/);
+  const task=field(/^task id$/);
   if(task && uuid.test(task)){
     if(requested) return [];
     const link=possible.find(l=>l.kind==='tasks');
@@ -91,8 +121,7 @@ export function rowTargets(conversation:string,links:Link[],headers:string[],val
     const value=id||text!;
     if(total.test(value) || /^[-—]$/.test(value)) return [];
     const candidates=possible.filter(l=>l.name==='ad_breakdown' || l.name==='creative_performance' || l.entity===entity);
-    const same=candidates.filter(l=>l.entity===entity || l.level===entity ||
-      (entity==='ad' && l.name==='creative_performance'));
+    const same=candidates.filter(l=>adLevel(l)===entity);
     const link=unique(same.length?same:candidates);
     if(!link) return [];
     const {path,note}=target(link,{},'');
@@ -113,10 +142,16 @@ export function rowTargets(conversation:string,links:Link[],headers:string[],val
   const ordinary=possible.filter(l=>l.kind!=='tasks');
   const link=unique(ordinary);
   if(!link) return [];
-  const daily=!!client && link.name==='client_summary' && labels.some(h=>dayHeader.test(h));
-  if(labels.some(h=>!clientHeader.test(h) && !groupHeader.test(h) && !measure.test(h) && !(daily && dayHeader.test(h)))) return [];
+  const dates:string[]=[];
+  for(const [i,h] of labels.entries()){
+    if(clientHeader.test(h) || groupHeader.test(h) || measure.test(h)) continue;
+    if(!client || link.name!=='client_summary' || dimensions.length || !/^\d+$/.test(values[i].trim())) return [];
+    dates.push(h);
+  }
+  const daily=dates.length>0;
+  if(daily && !coversPeriod(dates,link.period)) return [];
   if(!client && !group && !total.test(values[0]?.trim()??'') && labels.length!==1) return [];
-  if(dimension==='day' && !/^\d{4}-\d\d-\d\d$/.test(group!)) return [];
+  if(dimension==='day' && typeof reportPeriod(group!,group!)==='string') return [];
 
   const options:Target[]=[];
   if(link.name==='lead_sources'){
