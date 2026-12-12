@@ -1,6 +1,6 @@
 import { matchingToolCalls, type AgentId, type Message, type StreamEvent, type Uuid } from '@koup-agents/contracts';
 
-export interface ToolView { seq?: number; key: string; toolCallId: string | null; name: string; input: unknown; status: 'running' | 'done' | 'error' | 'interrupted'; durationMs?: number; outputPreview?: string; ambiguous?: boolean }
+export interface ToolView { reportPeriod?: {from:string;to:string}; seq?: number; key: string; toolCallId: string | null; name: string; input: unknown; status: 'running' | 'done' | 'error' | 'interrupted'; durationMs?: number; outputPreview?: string; ambiguous?: boolean }
 export interface RouteView { fromAgentId: AgentId; toAgentId: AgentId; cardId: Uuid }
 export interface RunView {
   userMessageId?: Uuid; resuming?: boolean;
@@ -43,7 +43,7 @@ export function applyEvent(state: ChatState, ev: StreamEvent, seq: number): Chat
           ? r.tools.map(t => matches.includes(t) ? { ...t, ambiguous: true } : t)
           : r.tools.slice();
         const ambiguous = !!(ev.ambiguous || tools[idx].ambiguous);
-        tools[idx] = { ...tools[idx], ...(ambiguous ? { ambiguous: true } : {}), status: ambiguous ? 'interrupted' : ev.isError ? 'error' : 'done', durationMs: ev.durationMs, outputPreview: ambiguous ? undefined : ev.outputPreview };
+        tools[idx] = { ...tools[idx], ...(ambiguous ? { ambiguous: true } : {}), status: ambiguous ? 'interrupted' : ev.isError ? 'error' : 'done', durationMs: ev.durationMs, reportPeriod: ambiguous || ev.isError ? undefined : ev.reportPeriod, outputPreview: ambiguous ? undefined : ev.outputPreview };
         return { ...r, tools };
       });
     case 'route': return patchRun(state, ev.runId, (r) => ({ ...r, routes: [...r.routes, { fromAgentId: ev.fromAgentId, toAgentId: ev.toAgentId, cardId: ev.cardId }] }));

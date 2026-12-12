@@ -1,9 +1,9 @@
-import { maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview } from '@koup-agents/db';
-import { reportPeriod, type BookingStatus, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
+import { entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview } from '@koup-agents/db';
+import { type EntityKind, reportPeriod, type BookingStatus, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
 
-export interface ReportArgs { name: string; client_id: string; dimension?: BookingDimension | UploadDimension; task_stage?: string; update_of?: number; from?: string; to?: string; level?: 'ad' | 'ad_set' | 'campaign'; limit?: number; stale_days?: number; offset?: number; statuses?: BookingStatus[] }
+export interface ReportArgs { entity?:EntityKind; name: string; client_id: string; dimension?: BookingDimension | UploadDimension; task_stage?: string; update_of?: number; from?: string; to?: string; level?: 'ad' | 'ad_set' | 'campaign'; limit?: number; stale_days?: number; offset?: number; statuses?: BookingStatus[] }
 
 const DAY = 86_400_000;
 const mins = (v: unknown): number | null => (v === null || v === undefined ? null : Math.round(Number(v) * 10) / 10);
@@ -17,6 +17,7 @@ interface Ctx { tx: Tx; cid: string; from: string; to: string; dataAsOf: string;
 
 export async function runReport(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
+  if (a.entity && a.name!=='record_list') throw new ToolError('INVALID','Only record_list accepts entity.');
   if (a.name === 'creative_uploads') {
     const dimension = a.dimension ?? 'stage';
     if (a.statuses || a.from || a.to || !['stage','variation','offer'].includes(dimension)) {
@@ -39,6 +40,19 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   if (period === 'reversed') throw new ToolError('INVALID', 'to must not be before from.');
   if (period === 'limit') throw new ToolError('LIMIT', 'The date range may span at most 92 days.');
   const { from, to } = period;
+  if (a.name==='record_list') {
+    if (!a.entity || a.statuses || a.level) throw new ToolError('INVALID','Specify one entity type for record_list.');
+    await callFn(tx,'check_tool',{tool:'query_data'});
+    const [source] = await tx`select name,ghl_complete,meta_complete from koup_data.clients where client_id=${a.client_id}`;
+    if (!source || !(a.entity==='contact'?source.ghl_complete:source.meta_complete))
+      throw new ToolError('NOT_FOUND','Source is unavailable or incomplete.');
+    const page = await entityRecords(tx,{clientId:a.client_id,entity:a.entity,from,to,offset:a.offset??0,limit:Math.min(a.limit??10,20)});
+    // Contact fields and form answers are read on demand by the permitted viewer.
+    const personal = a.entity==='contact' || a.entity==='lead';
+    return {client:maskDigits(source.name),from,to,name:a.name,entity:a.entity,offset:page.offset,nextOffset:page.nextOffset,
+      basis:'The app shows the paged table and View details. Summarize briefly. Do not paste IDs, contacts or a duplicate table. Leads are individual form submissions, separate from platform lead totals.',
+      rows:page.rows.map(r=>personal ? {kind:r.kind} : {id:r.id,name:r.title,summary:r.subtitle})};
+  }
   const ctx: Ctx = { tx, cid: a.client_id, from, to, dataAsOf, currency: info.currency, cities: info.service_area_cities ?? [], client: info.client, limit: a.limit ?? 20 };
   if (a.name === 'booking_breakdown') {
     const dimension = a.dimension ?? 'source';

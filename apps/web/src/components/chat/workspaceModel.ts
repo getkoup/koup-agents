@@ -1,10 +1,11 @@
-import type { Message } from '@koup-agents/contracts';
+import { isArtifactContent } from './artifactProse';
+import type { EntityKind, Message } from '@koup-agents/contracts';
 import type { RunView } from './runs';
 import type { Artifact } from './artifacts';
 
-export type ReportKind = 'tasks' | 'bookings';
+export type ReportKind = 'tasks' | 'bookings' | 'records';
 export interface Link {
-  seq: number; clientId: string; name: string; dimension?: string;
+  entity?:EntityKind; level?:string; seq: number; clientId: string; name: string; dimension?: string;
   updateOf?: number; rootSeq?: number; period: string; kind: ReportKind;
 }
 export interface Selection { links: Link[]; kind: ReportKind; historical: boolean; revision?: boolean; hideDeck?: boolean }
@@ -16,12 +17,15 @@ export function reportLinks(run?: RunView): Link[] {
     if (tool.name!=='report' || !tool.seq || tool.status!=='done' || tool.ambiguous || !tool.input || typeof tool.input!=='object') continue;
     const arg = tool.input as Record<string,unknown>;
     if (typeof arg.client_id!=='string' || typeof arg.name!=='string' ||
-      !['booking_breakdown','creative_uploads','creative_performance','ad_breakdown','client_summary'].includes(arg.name)) continue;
-    links.push({seq:tool.seq,clientId:arg.client_id,name:arg.name,
+      !['lead_sources','lead_quality','record_list','booking_breakdown','creative_uploads','creative_performance','ad_breakdown','client_summary'].includes(arg.name)) continue;
+    const entity = arg.entity;
+    const kind = entity==='contact' || entity==='lead' || entity==='campaign' || entity==='ad_set' || entity==='ad' ? entity : undefined;
+    if (arg.name==='record_list' && !kind) continue;
+    links.push({entity:kind,level:typeof arg.level==='string'?arg.level:undefined,seq:tool.seq,clientId:arg.client_id,name:arg.name,
       updateOf:typeof arg.update_of==='number'?arg.update_of:undefined,
       dimension:typeof arg.dimension==='string'?arg.dimension:undefined,
-      period:[arg.from,arg.to].filter(v=>typeof v==='string').join(' – '),
-      kind:arg.name==='creative_uploads'?'tasks':'bookings'});
+      period:[tool.reportPeriod?.from??arg.from,tool.reportPeriod?.to??arg.to].filter(v=>typeof v==='string').join(' – '),
+      kind:arg.name==='creative_uploads'?'tasks':arg.name==='record_list'?'records':'bookings'});
   }
   return links;
 }
@@ -49,6 +53,7 @@ export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string,
   const ids = new Map<number,{id:string;clientId:string;rootSeq:number}>();
   const summaries = new Map<string,Link[]>();
   const prompts = new Map<string,string>();
+  const textOnly = new Set<string>();
   let previous = '';
   for (const m of messages) {
     if (m.role==='user') { previous=m.content; prompts.set(m.id,m.content); continue; }
@@ -60,9 +65,12 @@ export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string,
     for (const period of new Set(direct.filter(l=>l.name==='client_summary' && l.period.includes(' – ')).map(l=>l.period))) {
       summaries.set(period,direct.filter(l=>l.name==='client_summary' && l.period===period));
     }
-    if (!links.length) continue;
+    if (!links.length) {
+      if (!isArtifactContent(m.content)) answers.delete(m.id);
+      continue;
+    }
     const prompt = run?.userMessageId ? prompts.get(run.userMessageId) ?? '' : previous;
-    const primary = links.find(l=>l.name==='booking_breakdown' || l.name==='creative_uploads');
+    const primary = links.find(l=>l.name==='booking_breakdown' || l.name==='creative_uploads' || l.name==='record_list');
     const upload = /\bupload(?:s|ed|ing)?\b|agent\s*1|task manager|tax manager|pending ad/i.test(prompt);
     const hint = /bookings?|kpis?|upload|variation|task manager|tax manager/i.test(prompt+' '+m.content);
     const kind = primary?.kind ?? (upload?'tasks':'bookings');
@@ -71,8 +79,17 @@ export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string,
       return Number(l.kind===kind)*10 + Number(['creative_uploads','booking_breakdown'].includes(l.name))*4 +
         Number(l.name==='creative_performance')*2 + Number(!!l.period);
     }
-    const selection: Selection = {links:sorted,kind,historical:!primary,hideDeck:!primary && !hint};
-    answers.set(m.id,{...answer,selection,kind:'Report'});
+    const advertising = links.some(l=>l.level==='campaign' || l.level==='ad_set') || /\b(?:campaigns?|ad sets?|creatives?)\b/i.test(prompt);
+    const wantsReport = /\b(?:table|report|artifact|kpis?|breakdown|chart|dashboard|compare|visuali[sz]e|show all|list|by (?:day|service|source|status))\b/i.test(prompt);
+    const tabular = isArtifactContent(m.content);
+    const concise = /\b(?:text only|plain text|just (?:the )?(?:answer|count|number|total)|no (?:table|chart|report|artifact|breakdown)|one sentence)\b/i.test(prompt) ||
+      (!wantsReport && /\b(?:how many|what(?:'s| is) the total|total number of)\b/i.test(prompt));
+    if (concise && !tabular && !upload && primary?.name!=='record_list') textOnly.add(m.id);
+    const leadsOnly = links.every(l=>l.name==='lead_sources' || l.name==='lead_quality');
+    const selection: Selection = {links:sorted,kind,historical:!primary,hideDeck:!primary && !upload &&
+      (!hint || advertising || leadsOnly || !(wantsReport || tabular))};
+    const title = kind==='tasks' ? 'Creative uploads' : primary?.name==='booking_breakdown' ? 'Booking breakdown' : answer.title;
+    answers.set(m.id,{...answer,selection,title,kind:'Report'});
     // References belong only to successful calls on earlier turns. A revision's
     // number points back to the same root even after another specialist takes over.
     const targets = direct.map(link=>{
@@ -96,12 +113,17 @@ export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string,
       // targeted lineage. Keep an explicit KPI component alongside a revised ad.
       const keep = old.links.filter(l=> (l.rootSeq??l.seq)!==target.rootSeq ||
         (creative ? !isCreative(l) : l.kind!==link.kind));
-      const primary = creative && keep.find(l=>l.name==='booking_breakdown' || l.name==='creative_uploads');
+      const primary = creative && keep.find(l=>l.name==='booking_breakdown' || l.name==='creative_uploads' || l.name==='record_list');
       const revision:Selection = primary
         ? {...old,revision:true,kind:primary.kind,links:[primary,replacement,...keep.filter(l=>l!==primary)]}
         : {...selection,kind:link.kind,revision:true,hideDeck:creative && selection.hideDeck,links:[replacement,...keep]};
       answers.set(target.id,{...original,creativeUpdates,revision});
     });
+  }
+  for (const [id,a] of answers) {
+    if (!a.revision && !a.creativeUpdates?.length && (textOnly.has(id) ||
+      (a.selection?.hideDeck && a.selection.links.every(l=>l.name!=='creative_performance' && l.name!=='client_summary')
+        && !isArtifactContent(a.message.content)))) answers.delete(id);
   }
   return answers;
 }

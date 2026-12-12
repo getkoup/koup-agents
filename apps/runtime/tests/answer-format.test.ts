@@ -17,6 +17,32 @@ describe('chat answer format', () => {
     expect(prompt.endsWith('---\nStructure the data')).toBe(true);
   });
 
+  test('every chat agent answers conversationally and adds reports only when useful', () => {
+    for (const agent_id of ['mother', 'account_analyst', 'meta_manager']) {
+      const prompt = buildPrompt({ ...question, agent_id }, ctx);
+      expect(prompt).toContain('short, friendly text answer');
+      expect(prompt).toContain('conversational takeaway');
+      expect(prompt).toContain('without opening anything');
+      expect(prompt).toContain('rich report only when');
+      expect(prompt).toContain('written answer alongside');
+      expect(prompt).toContain('do not repeat a table');
+      expect(prompt).not.toContain('By default, compare numbers');
+    }
+  });
+
+  test('record lists, performance comparisons and booking KPIs use distinct tools', () => {
+    for (const agent_id of ['mother', 'account_analyst']) {
+      const prompt = buildPrompt({ ...question, agent_id }, ctx);
+      expect(prompt).toContain('record_list with the required entity set to one of "contact", "lead", "campaign", "ad_set" or "ad"');
+      expect(prompt).toContain('form submissions distinct from Meta reported leads');
+      expect(prompt).toContain('ad_breakdown with level "campaign", "ad_set" or "ad"');
+      expect(prompt).toMatch(/Markdown table with a Campaign, Ad set or Ad column, exact names/);
+      expect(prompt).toMatch(/ID column to distinguish duplicate names/);
+      expect(prompt).toContain('Omit unrelated task and upload views');
+      expect(prompt).toContain('booking_breakdown');
+    }
+  });
+
   test('specialist chat gets a standalone pipe table example even without a persona', () => {
     const prompt = buildPrompt({ ...question, agent_id: 'account_analyst' }, { ...ctx, specialist: 'Analyst' });
     expect(prompt).not.toContain('personal coordinator');

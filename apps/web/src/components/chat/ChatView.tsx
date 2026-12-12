@@ -18,9 +18,10 @@ import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
 import { ReportBlock } from './ReportBlock';
-import { connectAnswers, type Selection } from './workspaceModel';
+import { connectAnswers } from './workspaceModel';
 import { ArtifactPanel } from './ArtifactPanel';
-import { answerArtifacts, availableTabs, creativeEvents, closeTab, noTabs, openTab } from './artifacts';
+import { isHistoricalUpload, uploadSummary } from './artifactProse';
+import { answerArtifacts, availableTabs, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
 import { stageCoaching } from './coachingDraft';
 import { parseCommand, type Panel } from './commands';
@@ -455,7 +456,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                     </div>
                   )}
                   {items.map(item => {
-                    if (item.kind === 'run') return <RunBlock key={item.run.runId} run={item.run} routed={routedTo.has(item.run.cardId)} />;
+                    if (item.kind === 'run') return <RunBlock key={item.run.runId} run={item.run} minimized={visible} routed={routedTo.has(item.run.cardId)} />;
                     if (item.kind === 'task') {
                       const task = item.task;
                       return <TaskStatus key={task.cardId} task={task} busy={!!retrying || sending}
@@ -463,7 +464,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                     }
                     const m = item.message;
                     return <MessageBlock key={m.id} message={m} run={runByMessage.get(m.id)} routed={!!m.cardId && routedTo.has(m.cardId)}
-                      showActions={m.id === lastAssistantId} selection={answers.get(m.id)?.selection}
+                      showActions={m.id === lastAssistantId} artifact={answers.get(m.id)}
+                      minimized={visible} current={visible && currentTabs.active === m.id}
                       onOpen={answers.has(m.id) ? button => openAnswer(m.id, button) : undefined} />;
                   })}
                   {waiting && !live && (
@@ -605,8 +607,9 @@ function isHandoff(message: Message, run?: RunView) {
   return (message.agentId ?? run?.agentId) === MOTHER && !!run?.routes.length;
 }
 
-function MessageBlock({ message, run, routed, showActions, onOpen, selection }: {
-  message: Message; run?: RunView; routed: boolean; showActions: boolean; selection?: Selection; onOpen?: (button: HTMLButtonElement) => void;
+function MessageBlock({ message, run, routed, showActions, onOpen, artifact, minimized, current }: {
+  message: Message; run?: RunView; routed: boolean; showActions: boolean; artifact?: Artifact;
+  minimized: boolean; current: boolean; onOpen?: (button: HTMLButtonElement) => void;
 }) {
   const { session } = useApp();
   const { label, personal } = useAgentLabels();
@@ -629,19 +632,29 @@ function MessageBlock({ message, run, routed, showActions, onOpen, selection }: 
       </div>
     );
   }
+  const selection = artifact?.selection;
+  const historicalUpload = isHistoricalUpload(selection);
+  const text = historicalUpload ? uploadSummary : message.content;
+  const kind = historicalUpload ? 'upload tracker' : artifact?.kind === 'Code' ? 'code'
+    : artifact?.kind === 'Report' ? 'report' : 'document';
   return (
     <div className="group" data-role="assistant">
       <AnswerHeader agentId={aid} routed={routed} title={dateTime(message.createdAt)} />
-      <ReportBlock conversation={message.conversationId} selection={selection} active={showActions} compact>
-        <Markdown text={message.content} />
-      </ReportBlock>
+      {!artifact ? <Markdown text={text} /> : minimized ? <Markdown text={text} artifact="minimized" /> : (
+        <ReportBlock conversation={message.conversationId} selection={selection} active={showActions} compact>
+          <Markdown text={text} artifact="inline" />
+        </ReportBlock>
+      )}
       <div className="-ml-1.5 mt-1.5 flex flex-wrap items-center gap-0.5">
-        {onOpen && <button type="button" onClick={e => onOpen(e.currentTarget)}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted hover:bg-hover hover:text-fg">
-          <Icon name="sidebar" className="rotate-180" size={14} />{selection ? 'Open report' : creativeEvents(run).length ? 'Explore creatives' : 'Open in panel'}
+        {onOpen && artifact && <button type="button" onClick={e => onOpen(e.currentTarget)}
+          aria-current={current || undefined} title={historicalUpload ? 'Upload tracker' : artifact.title}
+          className={cx('inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium',
+            current ? 'border-transparent bg-accent-soft text-accent' : 'border-line text-muted hover:border-line-strong hover:bg-hover hover:text-fg')}>
+          <Icon name="sidebar" className="rotate-180" size={14} />
+          {current ? 'Viewing ' : 'Open '}{kind}
         </button>}
         <div className={cx('flex flex-wrap items-center gap-0.5 transition-opacity', !showActions && 'sm:opacity-0 sm:focus-within:opacity-100 sm:group-hover:opacity-100')}>
-          <Copy text={message.content} />
+          <Copy text={text} />
           {!session.viewingAs && <Link href={aid && aid !== MOTHER ? '/settings/personal?suggest=&agent=' + encodeURIComponent(aid) : '/settings/personal'}
             aria-label={aid && aid !== MOTHER ? 'Suggest an improvement for ' + label(aid) : 'Teach ' + personal}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-fg">
@@ -668,7 +681,7 @@ function TaskStatus({ task, onChange, busy }: { task: ChatTask; onChange?: () =>
   </div>;
 }
 
-function RunBlock({ run, routed }: { run: RunView; routed: boolean }) {
+function RunBlock({ run, routed, minimized }: { run: RunView; routed: boolean; minimized: boolean }) {
   const { label, personal } = useAgentLabels();
   const live = run.status === 'running';
   if (run.agentId === MOTHER && run.routes.length > 0 && !run.text.trim()) {
@@ -678,7 +691,7 @@ function RunBlock({ run, routed }: { run: RunView; routed: boolean }) {
     <div data-role="assistant-live">
       <AnswerHeader agentId={run.agentId} routed={routed}  />
       <div className={cx(run.text && 'mb-2.5')}><ActivityLine run={run} /></div>
-      {run.text && <div className={cx(live && 'caret')}><Markdown text={run.text} live={live} /></div>}
+      {run.text && <div className={cx(live && 'caret')}><Markdown text={run.text} live={live} artifact={minimized ? 'minimized' : undefined} /></div>}
     </div>
   );
 }

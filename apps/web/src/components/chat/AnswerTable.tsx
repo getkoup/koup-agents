@@ -1,14 +1,18 @@
 'use client';
 
-import { Fragment, Children, createContext, isValidElement, useContext, useId, useState, type ReactNode } from 'react';
+import { Children, createContext, isValidElement, useContext, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../icons';
-import { IconButton, Portal, Segmented, useOverlay, useToast } from '../ui';
+import { IconButton, Modal, Portal, Segmented, useOverlay, useToast } from '../ui';
 import { AnswerChart } from './AnswerChart';
 import { exportCells, reportData, series, sortedRows, type Point, type Report, type Sort } from './reportData';
 import styles from './AnswerTable.module.css';
 
 // Supplemental records are supplied by the owning answer. The table itself only knows displayed cells.
-export const RowDetailsContext = createContext<((headers: string[], values: string[]) => ReactNode) | null>(null);
+interface RowDetails {
+  (headers: string[], values: string[], columnIndex?: number): ReactNode;
+  canOpen?: (headers: string[], values: string[], column: number) => boolean;
+}
+export const RowDetailsContext = createContext<RowDetails | null>(null);
 
 type View = 'table' | 'bars' | 'trend';
 type Cell = { content: ReactNode; text: string };
@@ -24,6 +28,13 @@ function cellText(node: ReactNode): string {
     if (n.type === 'br') return ' ';
     return n.props.alt ?? cellText(n.props.children);
   }).join('');
+}
+
+// Markdown links use a custom component with href, sometimes inside strong/em.
+function hasControl(content: ReactNode): boolean {
+  return Children.toArray(content).some(child =>
+    isValidElement<{ children?: ReactNode; href?: string }>(child) &&
+    (child.type === 'a' || child.type === 'button' || child.props.href != null || hasControl(child.props.children)));
 }
 
 function cells(row: ReactNode, tag: 'th' | 'td'): Cell[] {
@@ -60,6 +71,7 @@ function ReportView({ data, rows, header, live }: TableData & { live?: boolean }
   const [expanded, setExpanded] = useState(false);
   const close = () => setExpanded(false);
   const overlay = useOverlay(expanded, close);
+  const measureSelect = useRef<HTMLSelectElement>(null);
   const toast = useToast();
   const options = [{ id: 'table' as const, label: 'Table', icon: 'table' },
     ...(data.compare ? [{ id: 'bars' as const, label: 'Compare', icon: 'bars' }] : []),
@@ -83,6 +95,13 @@ function ReportView({ data, rows, header, live }: TableData & { live?: boolean }
     setView(next);
     setPage(next === 'trend' ? 0 : selectedPage(nextOrder, selected));
     setSelectedDate(null);
+  }
+
+  function showTrend(row: number) {
+    setSelected(row);
+    switchView('trend');
+    // The initiating button disappears when switching to the trend chart.
+    requestAnimationFrame(() => measureSelect.current?.focus());
   }
 
   async function copy() {
@@ -123,12 +142,12 @@ function ReportView({ data, rows, header, live }: TableData & { live?: boolean }
             label={data.across ? data.labels[defaultRow] : data.headers[metric]}
             open={() => { setSelected(null); switchView('trend'); }} />}
           <AnswerGrid key={page} data={data} header={header} rows={rows} sort={sort} changeSort={next => { setSort(next); setPage(selectedPage(sortedRows(data, next), selected)); }}
-            order={order.slice(start, start + pageSize)} selected={expanded && !full ? null : selected} toggleRow={toggleRow}
-            showTrend={!live && data.across && data.trend ? () => switchView('trend') : undefined} />
+            order={order.slice(start, start + pageSize)} selected={selected} live={live}
+            showTrend={!live && data.across && data.trend ? showTrend : undefined} />
         </> : <>
           <div className={styles.chartHeader}>
             <span>{transposed ? data.headers[data.label] : 'Measure'}</span>
-            <select aria-label={transposed ? 'Trend series' : 'Chart measure'} value={current}
+            <select ref={!expanded || full ? measureSelect : undefined} aria-label={transposed ? 'Trend series' : 'Chart measure'} value={current}
               onChange={e => {
                 const value = Number(e.target.value);
                 if (transposed) setSelected(value === defaultRow ? null : value);
@@ -149,8 +168,8 @@ function ReportView({ data, rows, header, live }: TableData & { live?: boolean }
               selectedId={transposed ? selectedDate : selected}
               onSelect={transposed ? i => setSelectedDate(selectedDate === i ? null : i) : toggleRow} />
           </div>
-          {!transposed && selected !== null && (!expanded || full) && <Details key={selected} data={data} rows={rows} row={selected} close={() => toggleRow(selected)}
-            trend={data.across && data.trend ? () => switchView('trend') : undefined} />}
+          {!transposed && selected !== null && (!expanded || full) && <AnswerDetails key={selected} data={data} rows={rows} row={selected} close={() => toggleRow(selected)}
+            trend={data.across && data.trend ? () => showTrend(selected) : undefined} />}
         </>}
         {paged && <div className={styles.pager}>
           <span aria-live="polite">{start + 1}–{Math.min(start + pageSize, order.length)} of {order.length}</span>
@@ -192,29 +211,37 @@ function TrendPreview({ points, label, open }: { points: Point[]; label: string;
   );
 }
 
-function Details({ data, rows, row, close, trend }: Pick<TableData, 'data' | 'rows'> & {
-  row: number; close?: () => void; trend?: () => void;
+export function AnswerDetails({ data, rows, row, columnIndex, close, trend }: Pick<TableData, 'data' | 'rows'> & {
+  row: number; columnIndex?: number; close?: () => void; trend?: () => void;
 }) {
   const supplemental = useContext(RowDetailsContext);
+  const linked = supplemental?.(data.headers, data.cells[row], columnIndex);
+  const fields = data.headers.map((name, i) => ({ name, value: rows[row][i].text ? rows[row][i].content : '—' }));
   return (
-    <RowFields fields={data.headers.map((name, i) => ({ name, value: rows[row][i].text ? rows[row][i].content : '—' }))}
-      actions={<>
+    <div className={close ? styles.chartDetails : undefined}>
+      {(close || trend) && <div className={styles.detailHeader}>
+        {close && <span>Row details</span>}
         {trend && <button type="button" className={styles.link} onClick={trend}>Trend <Icon name="trend" size={14} /></button>}
         {close && <IconButton size="sm" label="Close details" onClick={close}><Icon name="x" size={14} /></IconButton>}
-      </>}>
-      {supplemental?.(data.headers, data.cells[row])}
-    </RowFields>
+      </div>}
+      {linked && !close ? <>
+        {linked}
+        <details className="mt-4 border-t border-line pt-3 text-sm">
+          <summary className="cursor-pointer pb-2 text-muted">Original row</summary>
+          <RowFields columnIndex={columnIndex} fields={fields} />
+        </details>
+      </> : <RowFields columnIndex={columnIndex} fields={fields}>{linked}</RowFields>}
+    </div>
   );
 }
 
-export function RowFields({ fields, actions, children }: {
-  fields: { name: string; value: ReactNode }[]; actions?: ReactNode; children?: ReactNode;
+export function RowFields({ fields, columnIndex, children }: {
+  fields: { name: string; value: ReactNode }[]; columnIndex?: number; children?: ReactNode;
 }) {
   return (
     <div className={styles.details}>
-      <div className={styles.detailHeader}><span className="mr-auto">Row details</span>{actions}</div>
       <dl className={styles.fields}>{fields.map(({ name, value }, i) =>
-        <div key={i}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+        <div key={i} aria-current={i === columnIndex || undefined}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
       {children}
     </div>
   );
@@ -222,76 +249,72 @@ export function RowFields({ fields, actions, children }: {
 
 type GridState = {
   order: number[]; sort: Sort | null; changeSort: (s: Sort | null) => void;
-  selected: number | null; toggleRow: (i: number) => void;
+  selected?: number | null;
 };
 
-export function AnswerGrid({ data, rows, header, showTrend, ...state }: TableData & GridState & { showTrend?: () => void }) {
+export function AnswerGrid({ data, rows, header, showTrend, live, ...state }: TableData & GridState & {
+  showTrend?: (row: number) => void; live?: boolean;
+}) {
+  const supplemental = useContext(RowDetailsContext);
   const bar = data.compare ? data.focus : undefined;
   const peak = bar ? data.body.reduce((max, i) => Math.max(max, bar.values[i] ?? 0), 0) : 0;
   const paint = bar && peak > 0 && !bar.values.some(n => n !== null && n < 0);
   return <RowGrid {...state} label="Report data" total={data.total}
     columns={data.columns.map(({ name, numeric }, i) => ({ name, numeric, content: header[i].content }))}
-    rowLabel={i => data.labels[i]}
-    renderCells={i => rows[i].map((cell, j) => {
+    rowLabel={i => data.labels[i]} dataValue={(row, column) => data.cells[row][column]}
+    renderCells={(i, openMetric) => rows[i].map((cell, j) => {
       const value = bar?.values[i];
       const width = paint && j === bar?.i && value && i !== data.total ? value / peak * 100 : 0;
-      return <td key={j} data-number={data.columns[j].numeric} data-metric={bar?.i === j}>
-        {j === data.label ? <div className={styles.name}>{cell.content}</div>
+      const column = data.columns[j];
+      // Validate this count independently of any text or missing values in other rows.
+      const clickable = supplemental && !live && /^(bookings|leads|contacts)$/i.test(column.name)
+        && column.values[i] !== null && /^[\d,]+(?:\.0+)?$/.test(cell.text) && !hasControl(cell.content)
+        && (supplemental.canOpen?.(data.headers, data.cells[i], j) ?? true);
+      const content = clickable ? <button type="button" className={styles.metric} aria-haspopup="dialog"
+        aria-label={`${cell.text} ${column.name} for ${data.labels[i] || 'row ' + (i + 1)}`} onClick={() => openMetric(j)}>
+        {cell.content}
+      </button> : cell.content;
+      return <td key={j} data-number={column.numeric} data-metric={bar?.i === j}>
+        {j === data.label ? <div className={styles.name}>{content}</div>
           : width ? <span className={styles.meter}>
-            <span aria-hidden="true" style={{width: width + '%'}} /><span>{cell.content}</span>
-          </span> : cell.content}
+            <span aria-hidden="true" style={{width: width + '%'}} /><span>{content}</span>
+          </span> : content}
       </td>;
     })}
-    renderDetails={i => <Details data={data} rows={rows} row={i} trend={showTrend} />} />;
+    renderDetails={(i, columnIndex) => <AnswerDetails data={data} rows={rows} row={i} columnIndex={columnIndex}
+      trend={showTrend && (() => showTrend(i))} />} />;
 }
 
 // Use source indices throughout, even when rows move during sorting or paging.
 type GridProps = GridState & {
   label: string; columns: { name: string; numeric?: boolean; content?: ReactNode }[]; total?: number | null;
-  rowLabel: (i: number) => string; renderCells: (i: number) => ReactNode; renderDetails: (i: number) => ReactNode;
+  rowLabel: (i: number) => string;
+  dataValue?: (i: number, column: number) => string;
+  renderCells: (i: number, openMetric: (columnIndex: number) => void) => ReactNode;
+  renderDetails: (i: number, columnIndex?: number) => ReactNode;
 };
 
-// Opening the sticky total can place its details far below the viewport. Scroll
-// only this grid and keep the triggering row in sight for keyboard users.
-function revealDetails(row: HTMLTableRowElement | null) {
-  const table = row?.closest('table');
-  const grid = table?.parentElement;
-  const trigger = row?.previousElementSibling;
-  if (!row || !table || !grid || !trigger || grid.scrollHeight <= grid.clientHeight) return;
-  const bounds = grid.getBoundingClientRect();
-  const top = bounds.top + (table.tHead?.offsetHeight ?? 0);
-  const bottom = bounds.bottom - (row.parentElement === table.tFoot ? 0 : table.tFoot?.offsetHeight ?? 0);
-  const overflow = row.getBoundingClientRect().bottom - bottom;
-  grid.scrollTop += Math.min(trigger.getBoundingClientRect().top - top, Math.max(0, overflow));
-}
-
 export function RowGrid({ label, columns, total, rowLabel, renderCells, renderDetails,
-  sort, changeSort, order, selected, toggleRow }: GridProps) {
-  const id = useId();
+  sort, changeSort, order, selected, dataValue }: GridProps) {
+  // Dialog state belongs only to the grid that opened it, independent of chart selection.
+  const [details, setDetails] = useState<{ row: number; columnIndex?: number } | null>(null);
+  function name(i: number) { return rowLabel(i) || 'row ' + (i + 1); }
   function sortColumn(i: number) {
     const numeric = !!columns[i].numeric;
     if (sort?.column !== i) changeSort({ column: i, descending: numeric });
     else changeSort(sort.descending === numeric ? { column: i, descending: !numeric } : null);
   }
   function line(i: number) {
-    const open = selected === i;
-    const target = id + '-' + i;
-    const action = open ? 'Hide' : 'View';
     return (
-      <Fragment key={i}>
-        <tr data-open={open}>
-          {renderCells(i)}
-          <td className={styles.action}>
-            <button className={styles.view} type="button" aria-expanded={open} aria-controls={open ? target : undefined}
-              aria-label={action + ' row details for ' + (rowLabel(i) || 'row ' + (i + 1))} onClick={() => toggleRow(i)}>
-              {action}<Icon name="chevronDown" size={13} />
-            </button>
-          </td>
-        </tr>
-        {open && <tr className={styles.extra} id={target} ref={revealDetails}><td colSpan={columns.length + 1}>
-          {renderDetails(i)}
-        </td></tr>}
-      </Fragment>
+      <tr key={i} data-selected={selected === i}>
+        {renderCells(i, columnIndex => setDetails({ row: i, columnIndex }))}
+        <td className={styles.action}>
+          <button className={styles.view} type="button" aria-haspopup="dialog"
+            aria-label={'View row details for ' + name(i)} onClick={() => setDetails({ row: i })}>
+            View<Icon name="chevron" size={13} />
+          </button>
+        </td>
+      </tr>
     );
   }
 
@@ -314,6 +337,11 @@ export function RowGrid({ label, columns, total, rowLabel, renderCells, renderDe
         <tbody>{order.map(line)}</tbody>
         {total != null && <tfoot>{line(total)}</tfoot>}
       </table>
+      {details && (details.row === total || order.includes(details.row)) && <Modal wide open onClose={() => setDetails(null)}
+        title={details.columnIndex === undefined || !dataValue ? 'Row details' : columns[details.columnIndex].name + ' · ' + dataValue(details.row, details.columnIndex)}
+        description={<span className="line-clamp-2 [overflow-wrap:anywhere]">{name(details.row)}</span>}>
+        {renderDetails(details.row, details.columnIndex)}
+      </Modal>}
     </div>
   );
 }

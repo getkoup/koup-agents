@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import { Icon } from './icons';
 
 import { AnswerTable } from './chat/AnswerTable';
+import { artifactProse } from './chat/artifactProse';
 import { normalizeAlignedTables } from './chat/alignedTables';
 
 function Snippet({ children }: { children?: ReactNode }) {
@@ -31,6 +32,9 @@ const components: Components = {
   a: ({ href, children }) => href ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a> : <>{children}</>,
   // Do not fetch remote tracking images embedded in an agent's answer.
   img: ({ alt }) => alt ? <span className="text-muted">{alt}</span> : null,
+  // Markdown includes a newline after a hard break. Preserve soft line
+  // breaks as well, without rendering the hard ones twice.
+  p: ({ children }) => <p className="whitespace-pre-line [&_br]:hidden">{children}</p>,
   table: AnswerTable,
   pre: Snippet,
 };
@@ -38,10 +42,18 @@ const components: Components = {
 // Avoid creating chart controls for partial rows as tokens arrive.
 const streaming: Components = { ...components, table: ({ children }) => <AnswerTable live>{children}</AnswerTable> };
 
-export const Markdown = memo(function Markdown({ text, live }: { text: string; live?: boolean }) {
+type MarkdownProps = { text: string; live?: boolean; artifact?: 'inline' | 'minimized' };
+
+export const Markdown = memo(function Markdown({ text, live, artifact }: MarkdownProps) {
+  const prose = artifact && artifactProse(text, live);
+  const minimized = artifact === 'minimized';
   return (
     <div className="md min-w-0">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={live ? streaming : components}>{normalizeAlignedTables(text)}</ReactMarkdown>
+      {artifact === 'inline' && prose?.generated && <p>{prose.text}</p>}
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={live ? streaming : components}
+        disallowedElements={minimized ? ['table', 'pre'] : undefined}>
+        {minimized && prose ? prose.text : normalizeAlignedTables(text)}
+      </ReactMarkdown>
     </div>
   );
 });

@@ -101,3 +101,4 @@ export { creativeReport } from './creative';
 
 export { bookingOverview, uploadOverview, bookingRecords, uploadRecords } from './workspace';
 export { maskDigits } from './mask';
+export { entityRecords } from './entities';

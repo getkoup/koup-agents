@@ -3,8 +3,10 @@ import { useState, type ReactNode } from 'react';
 import { BOOKING_DIMENSIONS, UPLOAD_DIMENSIONS, type ReportOverview } from '@koup-agents/contracts';
 import { useApp } from '../AppProvider';
 import { RowDetailsContext } from './AnswerTable';
-import { display, sourceForRow, type Link, type ReportKind, type Selection } from './workspaceModel';
-import { money, Pages, RecordLink, SourceDialog, Unavailable, useSource, type Target } from './SourceRecords';
+import { display, type Link, type ReportKind, type Selection } from './workspaceModel';
+import { rowTargets } from './rowTargets';
+import { EntityTable, LinkedRecords } from './LinkedRecords';
+import { money, Pages, SourceDialog, Unavailable, useSource, type Target } from './SourceRecords';
 import { Skeleton } from '../ui';
 import styles from './ReportBlock.module.css';
 
@@ -39,13 +41,14 @@ function Breakdown({report,path,change}:{report:ReportOverview;path:string;chang
           <th scope="row"><button type="button" onClick={()=>inspect(g.key)} title={label+' · '+Math.round(g.count/report.total*100)+'%'}>
             {label}<span className={styles.track} aria-hidden><i style={{width:(g.count/max*100)+'%'}}/></span>
           </button></th>
-          <td>{g.count}</td><td>{task?g.amount:g.missing===g.count?'—':money(g.amount)}</td>
-          <td><button type="button" className={styles.view} aria-label={'View '+label} onClick={()=>inspect(g.key)}>View</button></td>
+          <td><button type="button" aria-haspopup="dialog" className={styles.count} onClick={()=>inspect(g.key)}
+            aria-label={g.count+' '+(task?'tasks':'bookings')+' for '+label}>{g.count}</button></td><td>{task?g.amount:g.missing===g.count?'—':money(g.amount)}</td>
+          <td><button type="button" aria-haspopup="dialog" className={styles.view} aria-label={'View '+label} onClick={()=>inspect(g.key)}>View</button></td>
         </tr>;
       })}</tbody>
-      {report.total>0 && <tfoot><tr><th scope="row">{task?'All tasks':'All bookings'}</th><td>{report.total}</td>
+      {report.total>0 && <tfoot><tr><th scope="row">{task?'All tasks':'All bookings'}</th><td><button type="button" className={styles.count} onClick={()=>inspect()} aria-haspopup="dialog">{report.total}</button></td>
         <td>{task?report.amount:report.missing===report.total?'—':money(report.amount)}</td>
-        <td><button type="button" className={styles.view} onClick={()=>inspect()} aria-label={task?'View all tasks':'View all bookings'}>View</button></td>
+        <td><button type="button" aria-haspopup="dialog" className={styles.view} onClick={()=>inspect()} aria-label={task?'View all tasks':'View all bookings'}>View</button></td>
       </tr></tfoot>}
     </table>
     {!report.total && <div className="py-3 text-sm text-muted">{task?'No creative tasks found.':'No bookings in this period.'}</div>}
@@ -84,57 +87,57 @@ function Surface({conversation,selection,active}:{conversation:string;selection:
   const [kind,switchKind]=useState<ReportKind>(selection.kind);
   const clientChoices=links.filter((l,i)=>links.findIndex(c=>l.clientId===c.clientId)===i);
   const selected=links.find(l=>l.seq===seq)??links[0];
-  const allBookings=links.filter(l=>l.kind==='bookings' && l.clientId===selected.clientId);
-  const periods=allBookings.filter((l,i)=>l.period && allBookings.findIndex(c=>l.period===c.period)===i);
-  const current=kind==='tasks' ? clientChoices.find(l=>l.clientId===selected.clientId)! : selected;
-  const bookings=allBookings[0];
-  const source=kind==='bookings' && current.kind==='tasks' ? bookings : current;
-  const actual=source?kind:'tasks';
-  const link=source??current;
+  const same = links.filter(l=>l.clientId===selected.clientId);
+  const byKind = same.filter(l=>l.kind===kind);
+  const choices = byKind.length ? byKind : same;
+  const link = choices.find(l=>l.seq===seq) ?? choices[0];
+  const actual = selection.historical && selection.kind==='tasks' ? 'tasks' : link.kind;
+  const picker = choices.filter((l,i)=>choices.findIndex(c=>c.period===l.period && c.entity===l.entity)===i);
+  const options = [...new Set(same.map(l=>l.kind))];
+  const names={bookings:'Bookings',tasks:'Ad tasks',records:'Records'};
+  // Legacy upload questions may rely on a dated client report for access, but
+  // shouldn't show the unrelated performance and bookings tools by default.
+  const historicalTasks = selection.historical && selection.kind==='tasks';
   return <section aria-label="Connected report" className={styles.surface}>
     <div className={styles.header}>
       <div>
         <div className={styles.eyebrow}>{selection.revision?'Updated report':selection.historical?'Current source data':'Connected report'}</div>
-        <h3>{clientById(current.clientId)?.name??'Client report'}</h3>
+        <h3>{clientById(selected.clientId)?.name??'Client report'}</h3>
       </div>
-      <div className={styles.segment}>
-        {bookings && <button type="button" aria-pressed={actual==='bookings'} onClick={()=>switchKind('bookings')}>Bookings</button>}
-        <button type="button" aria-pressed={actual==='tasks'} onClick={()=>switchKind('tasks')}>Ad tasks</button>
-      </div>
+      {!historicalTasks && options.length>1 && <div className={styles.segment}>
+        {options.map(k=><button type="button" key={k} aria-pressed={actual===k} onClick={()=>switchKind(k)}>{names[k]}</button>)}
+      </div>}
     </div>
-    {clientChoices.length>1 && <select aria-label="Report client" value={current.clientId}
+    {clientChoices.length>1 && <select aria-label="Report client" value={selected.clientId}
       onChange={e=>{const l=clientChoices.find(x=>x.clientId===e.target.value);if(l) select(l.seq);}}>
       {clientChoices.map(l=><option key={l.seq} value={l.clientId}>{clientById(l.clientId)?.name}</option>)}
     </select>}
-    {actual==='bookings' && periods.length>1 && <select aria-label="Booking period" value={link.seq} onChange={e=>select(Number(e.target.value))}>
-      {periods.map(l=><option key={l.seq} value={l.seq}>{l.period}</option>)}
+    {!historicalTasks && picker.length>1 && <select aria-label="Report selection" value={link.seq} onChange={e=>select(Number(e.target.value))}>
+      {picker.map(l=><option key={l.seq} value={l.seq}>{[l.entity,l.period].filter(Boolean).join(' · ') || 'Original period'}</option>)}
     </select>}
-    <Deck key={link.seq+actual} conversation={conversation} link={link} active={active} kind={actual}/>
+    {actual==='records' && link.entity ?
+      <EntityTable key={link.seq} path={pathFor(conversation,link.seq)} active={active} entity={link.entity} period={link.period}/> :
+      <Deck key={link.seq+actual} conversation={conversation} link={link} active={active} kind={actual}/>}
+
   </section>;
 }
 
 // The same component catalog is used in chat and the artifact. Historic answers remain intact.
 export function ReportBlock({conversation,selection,evidence=selection,active,compact,children}:Props) {
   const {clientById}=useApp();
-  const [expanded,setExpanded]=useState(false);
   if (!selection || !evidence) return <>{children}</>;
-  const enabled=active||expanded;
   const first=selection.links[0];
-  return <RowDetailsContext.Provider value={(h,v)=>{
-    const datedClients = h.some(label=>/^(client|account)$/i.test(label)) && evidence.links.every(l=>l.name==='client_summary');
-    if (!datedClients && !h.some(label=>/book(?:ed|ings?)|appointment/i.test(label))) return null;
-    const row=sourceForRow(evidence.links,h,v,id=>clientById(id)?.name);
-    if (!row) return null;
-    const client=clientById(row.link.clientId)?.name;
-    const group=row.dimension?display(row.key??'',row.dimension):'All bookings';
-    return <RecordLink target={{path:pathFor(conversation,row.link.seq),title:group+' · '+client,
-      note:'GHL · Booking creation in UTC · Cancellations excluded · '+(row.link.period||'Saved report period'),
-      filters:{kind:'bookings',mode:'rows',dimension:row.dimension,key:row.key}}}>{row.dimension?'View matching bookings':'View client bookings'}</RecordLink>;
-  }}>
-    {selection.hideDeck ? null : compact && !enabled ? <button type="button" className={styles.reopen} onClick={()=>setExpanded(true)}>
-      View {selection.kind==='tasks'?'upload tracker':'booking report'} · {clientById(first.clientId)?.name} ↗</button> :
-      <div className={styles.wrap}><Surface key={first.seq} conversation={conversation} selection={selection} active={enabled}/></div>}
-    {compact && active && !selection.hideDeck && selection.historical?
-      <details className={styles.original}><summary>Original answer · Saved before this report</summary>{children}</details>:children}
+  const draw = !selection.hideDeck && (!compact || active);
+  const targets=(headers:string[],values:string[],column?:number)=>
+    rowTargets(conversation,evidence.links,headers,values,id=>clientById(id)?.name,column);
+  function details(headers:string[],values:string[],column?:number) {
+    const options=targets(headers,values,column);
+    return options.length ? <LinkedRecords options={options}/> : null;
+  }
+  details.canOpen=(headers:string[],values:string[],column:number)=>targets(headers,values,column).length>0;
+  return <RowDetailsContext.Provider value={details}>
+    {compact && children}
+    {draw && <div className={styles.wrap}><Surface key={first.seq} conversation={conversation} selection={selection} active={active}/></div>}
+    {!compact && children}
   </RowDetailsContext.Provider>;
 }

@@ -36,3 +36,28 @@ test('upload and booking instructions reach both personal and specialist chat pr
     for (const term of ['creative_uploads','booking_breakdown','update_of','85','Agent 1']) expect(prompt).toContain(term);
   }
 });
+
+test('record detail requires a valid entity, reference and compatible metric filters',()=>{
+  const parse=(s:string)=>workspaceRequest(new URLSearchParams(s));
+  const base='kind=entity&entity=';
+  for (const invalid of ['lead&metric=bookings','contact&matchName=Jane','ad&metric=leads',
+      'campaign&day=2026-10-22','ad_set&source=DM','lead&source=DM','campaign&matchName=',
+      'contact&client_id=foreign','lead&recordId=invalid','unknown','ad&statuses=confirmed']){
+    expect(()=>parse(base+invalid)).toThrow();
+  }
+  expect(parse(base+'campaign&matchName=Spring&metric=leads')).toMatchObject({kind:'entity',entity:'campaign',metric:'leads'});
+  expect(parse(base+'contact&source=Social')).toMatchObject({entity:'contact',source:'Social'});
+});
+
+test('individual and contact-source reports bind only to successful calls and keep dates from truncated results',()=>{
+  const base={allowed:true,run_id:'r'};
+  const period={from:'2026-01-02',to:'2026-01-09'};
+  for(const name of ['record_list','lead_sources','lead_quality']){
+    const input={client_id:'sample',name,...(name==='record_list'?{entity:'contact'}:{})};
+    const start={...base,seq:'12',type:'tool.started',data:{input}};
+    const outputPreview=JSON.stringify({...period,rows:'a'.repeat(800)}).slice(0,500);
+    const end={...base,seq:'13',type:'tool.completed',data:{isError:false,outputPreview}};
+    expect(completedReports([start,end])).toEqual([{seq:12,input,period}]);
+    expect(completedReports([start,{...end,data:{isError:true,outputPreview}}])).toHaveLength(0);
+  }
+});

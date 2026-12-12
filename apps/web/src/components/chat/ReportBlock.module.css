@@ -25,17 +25,16 @@
 .table td:last-child { padding-right:0 }
 .table thead th { color:var(--muted);font-size:12px;padding-block:6px }
 .table tfoot :is(th,td) { font-weight:550;border:none;padding-bottom:0 }
+.count { font-variant-numeric:tabular-nums; padding:5px; border-radius:5px; text-decoration:underline dotted var(--muted); text-underline-offset:4px }
+.count:hover { background:var(--accent-soft);color:var(--accent) }
 .track { display:block;width:90%;height:4px;border-radius:3px;background:var(--line);margin:5px 0 2px;overflow:hidden }
 .track i { display:block;background:var(--accent);border-radius:inherit;height:100%;min-width:2px;opacity:.85 }
 .table tbody tr:hover .track i { opacity:1 }
 .table tbody tr:hover { background:var(--hover) }
-.view,.reopen { display:inline-block;border:1px solid var(--line-strong);padding:5px 10px;font-size:12px;border-radius:8px;background:var(--surface);font-weight:500 }
-.view:hover,.reopen:hover,.record>button:hover .view { background:var(--hover);color:var(--fg) }
-.reopen { margin-block:5px 12px;color:var(--muted) }
+.view { display:inline-block;border:1px solid var(--line-strong);padding:5px 10px;font-size:12px;border-radius:8px;background:var(--surface);font-weight:500 }
+.view:hover,.record>button:hover .view { background:var(--hover);color:var(--fg) }
 .pagination { color:var(--muted);font-size:12px;margin-top:12px;gap:5px }
 .pagination>span { margin-right:auto }
-.original summary { color:var(--muted);cursor:pointer;font-size:13px;padding:4px 0 }
-.original[open] summary { margin-bottom:10px }
 .record { border-top:1px solid var(--line);font-size:13px;line-height:1.45 }
 .record>button { display:flex;width:100%;align-items:center;gap:10px;text-align:left;padding:11px 0 }
 .record>button>span:first-child { flex:1;min-width:0;overflow-wrap:anywhere }

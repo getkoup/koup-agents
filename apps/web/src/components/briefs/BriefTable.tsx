@@ -33,15 +33,13 @@ export function BriefTable<T>({ label, rows, columns, limit, extra, breakdown }:
   breakdown?: (row: T) => ReactNode;
 }) {
   const [sort, setSort] = useState<Sort | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
   const [all, setAll] = useState(false);
   const order = briefOrder(rows, columns, sort);
   const display = (column: BriefColumn<T>, row: T) => column.show?.(row) ?? String(column.value(row) ?? '—');
   return (
     <div className="@container tabular mt-2 min-w-0 text-[13px] [overflow-wrap:anywhere]">
       <RowGrid label={label} columns={columns} order={all ? order : order.slice(0, limit)}
-        sort={sort} changeSort={next => { setSort(next); setSelected(null); }}
-        selected={selected} toggleRow={i => setSelected(selected === i ? null : i)}
+        sort={sort} changeSort={setSort}
         rowLabel={i => display(columns[0], rows[i])}
         renderCells={i => columns.map((c, j) => (
           <td key={j} data-number={c.numeric}>{c.cell?.(rows[i]) ?? display(c, rows[i])}</td>
@@ -55,7 +53,7 @@ export function BriefTable<T>({ label, rows, columns, limit, extra, breakdown }:
           </RowFields>
         )} />
       {limit && rows.length > limit && <Button variant="ghost" size="sm" className="mt-1.5"
-        onClick={() => { setAll(!all); setSelected(null); }}>
+        onClick={() => setAll(!all)}>
         {all ? 'Show fewer' : `Show all ${rows.length}`}
       </Button>}
     </div>

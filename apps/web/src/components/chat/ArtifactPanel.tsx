@@ -4,6 +4,7 @@ import { dateTime } from '@/lib/format';
 import { Icon } from '../icons';
 import { Markdown } from '../Markdown';
 import { cx, IconButton, MenuItem, MenuPanel, usePopover, useToast } from '../ui';
+import { isHistoricalUpload } from './artifactProse';
 import { ReportBlock } from './ReportBlock';
 import { CreativeExplorer } from './CreativeExplorer';
 import type { RunView } from './runs';
@@ -121,6 +122,10 @@ function AnswerContent({ answer: { message, kind, selection, revision, creativeU
   const { label } = useAgentLabels();
   const toast = useToast();
   const [source, setSource] = useState(false);
+  const current = revision ?? selection;
+  const historicalUpload = isHistoricalUpload(selection);
+  const showCreative = !!creativeUpdates?.length || (!historicalUpload && (!current || current.hideDeck ||
+    current.links.some(l=>l.name==='creative_performance') && !current.historical));
   async function copy() {
     try {
       await navigator.clipboard.writeText(message.content);
@@ -136,13 +141,13 @@ function AnswerContent({ answer: { message, kind, selection, revision, creativeU
           <span className="font-medium text-fg">{label(message.agentId)}</span> · {dateTime(message.createdAt)}
         </span>
         <button type="button" aria-pressed={source} className={cx('h-7 rounded-md px-2 hover:bg-hover hover:text-fg', source && 'bg-sunken text-fg')}
-          onClick={() => setSource(!source)}>Source</button>
-        <IconButton label="Copy answer" size="sm" onClick={copy}><Icon name="copy" size={15} /></IconButton>
+          onClick={() => setSource(!source)}>{historicalUpload?'Original text':'Source'}</button>
+        {(!historicalUpload || source) && <IconButton label="Copy answer" size="sm" onClick={copy}><Icon name="copy" size={15} /></IconButton>}
       </div>
       <div hidden={source}>
         <ReportBlock conversation={message.conversationId} selection={revision ?? selection} evidence={selection} active={visible && !source}>
-          <CreativeExplorer updates={creativeUpdates} conversation={message.conversationId} run={run} visible={visible && !source} />
-          <Markdown text={message.content} />
+          {showCreative && <CreativeExplorer updates={creativeUpdates} conversation={message.conversationId} run={run} visible={visible && !source} />}
+          {!historicalUpload && <Markdown text={message.content} />}
         </ReportBlock>
       </div>
       {source && <pre className={styles.source} aria-label={'Original ' + kind.toLowerCase()}>{message.content}</pre>}

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import type { BookingRecord, SourcePage, TaskRecord } from '@koup-agents/contracts';
+import type { BookingRecord, EntityRecord, RecordPage, SourcePage, TaskRecord } from '@koup-agents/contracts';
 import { request, errorMessage } from '@/lib/api';
 import { Button, Modal, Skeleton } from '../ui';
 import { display } from './workspaceModel';
@@ -84,26 +84,37 @@ function Task({task,path}:{task:TaskRecord;path:string}) {
   </>;
 }
 
-function RecordList({target}:{target:Target}) {
+export function EntityFields({entity}:{entity:EntityRecord}) {
+  return <>{entity.sections.map(section=><div key={section.title} className="mb-4">
+    <h4 className={styles.label}>{section.title}</h4>
+    <Fields items={section.fields.map(({label,value})=>[label,value])}/>
+  </div>)}</>;
+}
+
+export function RecordList({target}:{target:Target}) {
   const [offset,change]=useState(0);
   const [selected,pick]=useState<string>();
-  const {data,error,retry}=useSource<SourcePage>(target.path,{...target.filters,offset});
+  const {data,error,retry}=useSource<RecordPage<TaskRecord | BookingRecord | EntityRecord>>(target.path,{...target.filters,offset});
   if (error) return <Unavailable error={error} retry={retry}/>;
   if (!data) return <Skeleton className="h-40"/>;
   return <div>
-    {!data.rows.length && <p className="py-3 text-sm text-muted">No records match these filters in the current data.</p>}
+    {!data.rows.length && <p className="py-3 text-sm text-muted">{target.filters.matchName ? 'No unique match for this name. Use the original record ID.' : 'No matching records for this period and selection.'}</p>}
     {data.rows.map(r=>{
-      const booking='contact' in r;
+      const entity = 'sections' in r;
+      const booking = 'contact' in r;
       const current=r.id===selected;
+      const title=entity?r.title:booking?r.service||r.calendar||'Booking':r.title;
+      const summary=entity?r.subtitle:booking?[date(r.created,true)+' UTC',r.source||'Unlabeled',display(r.status)].join(' · '):
+        [r.variation||'No variation',display(r.upload),r.files+' files'].join(' · ');
+      const details=entity?<EntityFields entity={r}/>:booking?<Booking b={r}/>:<Task task={r} path={target.path}/>;
+      if (!offset && data.rows.length===1 && data.nextOffset===null) return <div className={styles.drawer} key={r.id}>{details}</div>;
       return <div className={styles.record} key={r.id}>
         <button type="button" aria-expanded={current} onClick={()=>pick(current?undefined:r.id)}>
-          <span><strong>{booking?r.service||r.calendar||'Booking':r.title}</strong>
-            <small>{booking?[date(r.created,true)+' UTC',r.source||'Unlabeled',display(r.status)].join(' · '):
-              [r.variation||'No variation',display(r.upload),r.files+' files'].join(' · ')}</small></span>
+          <span><strong>{title}</strong><small>{summary}</small></span>
           {booking && <span>{money(r.value)}</span>}
           <span className={styles.view}>{current?'Hide':'View'}</span>
         </button>
-        {current && <div className={styles.drawer}>{booking?<Booking b={r}/>:<Task task={r} path={target.path}/>}</div>}
+        {current && <div className={styles.drawer}>{details}</div>}
       </div>;
     })}
     <Pages offset={offset} next={data.nextOffset} change={n=>{pick(undefined);change(n);}}/>
@@ -114,13 +125,4 @@ export function SourceDialog({target,close}:{target:Target;close:()=>void}) {
   return <Modal wide open onClose={close} title={target.title} description={target.note}>
     <RecordList key={target.path+JSON.stringify(target.filters)} target={target}/>
   </Modal>;
-}
-
-export function RecordLink({target,children}:{target:Target;children:string}) {
-  const [open,set]=useState(false);
-  return <>
-    <button type="button" className="my-2 rounded-md border border-line-strong bg-surface px-3 py-1.5 text-xs font-medium text-fg hover:bg-hover"
-      onClick={()=>set(true)}>{children} ↗</button>
-    {open && <SourceDialog target={target} close={()=>set(false)}/>}
-  </>;
 }

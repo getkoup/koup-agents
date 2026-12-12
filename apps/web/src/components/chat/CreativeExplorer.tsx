@@ -5,7 +5,8 @@ import { BOOKING_STATUSES, type CreativeReport } from '@koup-agents/contracts';
 import { errorMessage, request } from '@/lib/api';
 import { useApp } from '../AppProvider';
 import { Button, Input, Select, Skeleton } from '../ui';
-import { RecordLink } from './SourceRecords';
+import { LinkedRecords } from './LinkedRecords';
+import { adTargets } from './rowTargets';
 import { AnswerTable, RowDetailsContext } from './AnswerTable';
 import { creativeEvents, type Artifact } from './artifacts';
 import type { RunView } from './runs';
@@ -100,13 +101,13 @@ function LiveReport({ path, visible }: { path: string; visible: boolean }) {
       {sources.attributionAvailable ? <>Exact Meta ad matches{statuses.includes('cancelled')?', including cancellations':''}. Expected value excludes {totals.unpriced} {totals.unpriced === 1 ? 'booking' : 'bookings'} without a price. Payments are separate.</> : 'Attribution unavailable. Check source connections before comparing bookings.'}
       {(!sources.metaComplete || !sources.ghlComplete) && ' Only enabled sources are included.'}
     </p>
-    {rows.length ? <div className="md"><RowDetailsContext.Provider value={(headers,values)=>{
+    {rows.length ? <div className="md"><RowDetailsContext.Provider value={(headers,values,column)=>{
       const adId=values[headers.indexOf('Ad ID')];
       const ad=rows.find(r=>r.adId===adId);
-      if (!ad || !ad.bookings) return null;
-      return <RecordLink target={{path:path.replace('/creatives/','/reports/'),title:ad.ad||'Creative bookings',
-        note:report.client+' · Exact ad matches · '+from+' – '+to+' · '+report.timezone,
-        filters:{kind:'ad',adId,from,to,statuses:statuses.join(',')}}}>View attributed bookings</RecordLink>;
+      if (!ad) return null;
+      const options=adTargets(path.replace('/creatives/','/reports/'),'ad',{recordId:adId},headers,column,
+        report.client+' · '+from+' – '+to+' · '+report.timezone,{from,to},statuses.join(','));
+      return <LinkedRecords options={options}/>;
     }}><AnswerTable>
       <thead><tr><th>Creative</th><th>Spend ({currency})</th><th>Leads</th><th>Bookings</th><th>Value (USD)</th><th>ROAS</th><th>Unpriced</th><th>Headline</th><th>Ad ID</th></tr></thead>
       <tbody>{rows.map(r => {

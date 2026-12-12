@@ -67,12 +67,14 @@ export function availableTabs(tabs: ArtifactTabs, answers: ReadonlyMap<Uuid, Art
 
 export function creativeEvents(run?: RunView, updates: Artifact['creativeUpdates']=[]) {
   const entries = new Map<string, { seq: number; clientId: string; period: string }>();
-  if (run?.status !== 'done') return updates;
-  for (const { seq, name, input, status, ambiguous } of run.tools) {
+  const ads = updates.filter(l=>!l.level || l.level==='ad');
+  if (run?.status !== 'done') return ads;
+  for (const { seq, name, input, status, ambiguous, reportPeriod } of run.tools) {
     if (ambiguous || !seq || name !== 'report' || status !== 'done' || !input || typeof input !== 'object') continue;
     if (!('name' in input) || (input.name !== 'ad_breakdown' && input.name !== 'creative_performance')) continue;
+    if (input.name==='ad_breakdown' && 'level' in input && input.level!=='ad') continue;
     if (!('client_id' in input) || typeof input.client_id !== 'string') continue;
-    const period = ['from' in input && input.from, 'to' in input && input.to].filter(v => typeof v === 'string').join(' – ');
+    const period = [reportPeriod?.from ?? ('from' in input && input.from), reportPeriod?.to ?? ('to' in input && input.to)].filter(v => typeof v === 'string').join(' – ');
     const filter = 'statuses' in input && Array.isArray(input.statuses) ? input.statuses.join(', ') : '';
     const label = [period, filter].filter(Boolean).join(' · ');
     const key = input.client_id + ':' + label;
@@ -81,5 +83,5 @@ export function creativeEvents(run?: RunView, updates: Artifact['creativeUpdates
   // Keep any other periods for the same client available in the picker.
   const replaced = new Set(updates.map(u=>u.rootSeq));
   const saved = [...entries.values()].filter(e=>!replaced.has(e.seq));
-  return [...updates,...saved.sort((a,b)=>Number(!!b.period)-Number(!!a.period))];
+  return [...ads,...saved.sort((a,b)=>Number(!!b.period)-Number(!!a.period))];
 }

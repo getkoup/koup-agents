@@ -110,3 +110,36 @@ test('a compound or ambiguous row never links to a broader set of records',()=>{
   equal(sourceForRow(links,['Source','Service','Bookings'],['DM','PPF','4'],()=>undefined),undefined);
   equal(sourceForRow(links,['Day','Bookings'],['Friday','4'],()=>undefined),undefined);
 });
+
+test('prose stays a message while record lists render without a Markdown table',()=>{
+  const plain=msg('m1'), list=msg('m2'),r=run(2);
+  plain.content='Good morning, how can I help?';
+  list.content='Here are the contacts created last week.';
+  r.tools[0].input={name:'record_list',entity:'contact',client_id:'a'};
+  const messages=[plain,list];
+  const result=connectAnswers(answerArtifacts(messages,'conv'),new Map([['m2',r]]),messages);
+  equal([...result.keys()],['m2']);
+  equal(result.get('m2')?.selection?.kind,'records');
+  equal(result.get('m2')?.selection?.links[0].entity,'contact');
+});
+test('a campaign comparison never draws the general booking or upload panel',()=>{
+  const r=run(1);
+  r.tools[0].input={name:'ad_breakdown',level:'campaign',client_id:'a'};
+  const m=msg('m1');
+  m.content='| Campaign | Bookings |\n| --- | ---: |\n| Spring | 3 |';
+  const result=connectAnswers(answerArtifacts([m],'conv'),new Map([['m1',r]]),[m]);
+  equal(result.get('m1')?.selection?.hideDeck,true);
+  equal(creativeEvents(r),[]);
+});
+
+test('a request for just the total gets a written reply even if the agent consulted a report',()=>{
+  const m=msg('m1'),prompt={...msg('u1'),role:'user' as const,content:'How many bookings? Just the number.'};
+  m.content='There were 8 bookings on January 1.';
+  const messages=[prompt,m];
+  equal(connectAnswers(answerArtifacts(messages,'conv'),new Map([['m1',run(1)]]),messages).size,0);
+});
+test('a campaign revision cannot reopen the ad-level explorer',()=>{
+  const r=run(1);
+  r.tools[0].input={name:'ad_breakdown',client_id:'a',level:'ad'};
+  equal(creativeEvents(r,[{...reportLinks(r)[0],seq:2,level:'campaign',rootSeq:1}]),[]);
+});

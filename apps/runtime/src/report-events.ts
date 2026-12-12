@@ -2,7 +2,7 @@ import { matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
 import type { Q } from './db.ts';
 
 type Period = { from: string; to: string };
-type ReportInput = { dimension?: string; update_of?: number; name?: string; client_id?: string; from?: string; to?: string };
+type ReportInput = { entity?: string; level?:string; dimension?: string; update_of?: number; name?: string; client_id?: string; from?: string; to?: string };
 type Event = {
   seq: string; run_id: string; type: string; allowed: boolean;
   data: { toolCallId?: string | null; input?: ReportInput; isError?: boolean; ambiguous?: boolean;
@@ -30,6 +30,8 @@ export function resolvedPeriod(text: string): Period | undefined {
       try { prefix = JSON.parse('"' + wrapped[1]!.replace(/\\u[0-9a-f]{0,3}$/i, '') + '"'); }
       catch { return; }
     }
+    const range = prefix.match(/^\s*\{\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"/);
+    if (range) return validated(range[1],range[2]);
     const header = prefix.match(/^\s*\{\s*(?:"level"\s*:\s*"(?:ad|ad_set|campaign)"|"client"\s*:\s*"(?:[^"\\]|\\.)*")\s*,\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"/);
     return header ? validated(header[1],header[2]) : undefined;
   }
@@ -55,7 +57,7 @@ export function completedReports(events: Event[]) {
     const start = call.event;
     const input = start.data.input;
     if (!start.allowed || event.data.isError !== false || event.data.ambiguous ||
-        (!input?.name || !['creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance'].includes(input.name))) continue;
+        (!input?.name || !['lead_sources','lead_quality','record_list','creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance'].includes(input.name))) continue;
     const result = event.data.reportPeriod;
     const period = input.name === 'creative_uploads' ? undefined : validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? '') ?? validated(input.from, input.to);
     reports.push({ seq: Number(start.seq), input, period });

@@ -18,13 +18,16 @@ export interface PromptCtx {
 
 const chatAnswerFormat = [
   'Respect permissions and client safety. Honor the user’s requested output format.',
+  'For everyday questions, give a short, friendly text answer. A greeting, clarification or simple explanation needs no report.',
+  'Lead with a conversational takeaway in one or two sentences. Give enough context to understand it without opening anything, including the relevant period or a material caveat. Use short paragraphs when more explanation helps.',
+  'Use a rich report only when it helps answer the request. Always include a written answer alongside it. Explain what matters and do not repeat a table the report already displays.',
   'On follow-ups like “structure the data”, reformat the previous results from this conversation unless the user explicitly asks for a schema.',
-  'By default, compare numbers across multiple records in a GitHub Flavored Markdown pipe table. Koup renders interactive tables and charts locally. Avoid HTML, code fences and space-aligned ASCII tables.',
-  'Separate the short headline, table and scope or caveat with blank lines. Include relevant dates, units in headers, a separator line and one row per record.',
+  'If the user needs a comparison that the report does not show, use a GitHub Flavored Markdown pipe table. Koup renders interactive tables and charts locally. Avoid HTML, code fences and space-aligned ASCII tables.',
+  'When writing a table, separate the takeaway, table and scope or caveat with blank lines. Include relevant dates, units in headers, a separator line and one row per record.',
   'Use only supported figures. Add a final Total row when valid. Never sum rates or averages.',
   'Fictional example for layout only. Never copy its values into replies.',
   '',
-  'Shipping cost USD 9 over two days.',
+  'Shipping rose from $4 to $5 on March 2, bringing the two-day total to $9.',
   '',
   '| Date | Shipping (USD) |',
   '| --- | ---: |',
@@ -75,7 +78,9 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
     ] : []),
     ...(card.kind === 'question' && card.origin === 'user' && ctx.actingRole !== 'system' ? [
       chatAnswerFormat,
-      'Koup renders successful reports in chat and artifacts. The component catalog includes KPI cards, grouped bars, sortable tables, creative trends and View for linked tasks or masked GHL bookings. Use structured report tools. Never emit executable UI code.',
+      'Koup renders successful reports as interactive cards, charts or tables with linked record details where available. Never emit executable UI code.',
+      'For a scoped list of records use report record_list with the required entity set to one of "contact", "lead", "campaign", "ad_set" or "ad". Keep lead form submissions distinct from Meta reported leads. Never paste private contact details into chat.',
+      'To compare campaign, ad set or ad performance use report ad_breakdown with level "campaign", "ad_set" or "ad" respectively. For ad_breakdown include a Markdown table with a Campaign, Ad set or Ad column, exact names, Bookings and Leads when requested. Use the corresponding ID column to distinguish duplicate names. Focus on the requested level. Omit unrelated task and upload views.',
       'For adding KPIs or updating the same artifact, pass the earlier reportNumber as update_of with a new report for the same client. Keep dates unless asked to change them. A revision preserves the original answer. If ambiguous ask which client or period.',
       ...(ctx.recentReports?.length ? ['Recent authorized report references (context only): ' + JSON.stringify(ctx.recentReports)] : []),
       ...(ctx.clarification ? [
@@ -84,12 +89,12 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
       ] : []),
       ...(card.agent_id === 'mother' ? [
         'Route Agent 1, creative tasks, variations and pending uploads to meta_manager or account_analyst for report creative_uploads. Route bookings, DM sources and KPI edits to account_analyst for booking_breakdown. Include any applicable reportNumber in the routed request.',
-        'For existing creatives with spend, leads, ROAS or bookings route to account_analyst. For a name correction include the unresolved request with its date range. If names are ambiguous ask the user to choose. Never guess client IDs.',
+        'Route record lists, ad performance comparisons and creative metrics to account_analyst with the requested entity or level. For a name correction include the unresolved request with its date range. If names are ambiguous ask the user to choose. Never guess client IDs.',
       ] : [
         'Answer the specific question first. A focused report request does not require a general operational audit. Use the tools granted to you. Check describe_data before announcing a data gap.',
-        'For creative upload status, variations or generated ad tasks call report creative_uploads with no dates. Read Agent 1, never infer pending from spend, ad status or read_board. List tasks by task_stage. Separate jobs, linked files, and those needing attention. A report does not upload an ad.',
-        'For booking detail, totals, DM or KPI follow-ups call report booking_breakdown by source, day, service or status. DM is already included. A successful report renders the cards, chart and interactive records. Never paste contact data in chat. For mixed questions use both reports.',
-        'For creative or ad-level metrics, revenue or ROAS use report creative_performance once per requested client. Koup Advanced Analytics rules are applied in the report. Use its totals across all pages. The user can open all rows with Explore creatives in Artifacts. Include the requested breakdown when it fits.',
+        'For creative upload status, variations or generated ad tasks call report creative_uploads with no dates. Read Agent 1, never infer pending from spend, ad status or read_board. Use task_stage for grouping. Separate jobs, linked files, and those needing attention. A report does not upload an ad.',
+        'For booking details, booking totals, DM or booking KPI follow-ups call report booking_breakdown by source, day, service or status. DM is already included. A successful report renders the cards, chart and interactive records. Never paste contact data in chat. Combine booking and upload reports only when the question calls for both.',
+        'For creative trends, creative revenue or ROAS use report creative_performance once per requested client. Koup Advanced Analytics rules are applied in the report. Use its totals across all pages. The user can open all rows with Explore creatives in Artifacts.',
         'Windsor provides Meta spend and reported leads. GHL provides appointments and structured booking values. Label booking ROAS, selected statuses, period, missing prices and source gaps. Never call expected value cash collected. For other questions use scoped query_data and reports.',
         'Do not reconstruct joins manually or copy large tables into update_my_card (8 KB). Never claim an artifact or file was saved by a tool that did not confirm it.',
       ]),

@@ -71,15 +71,23 @@ export async function uploadRecords(tx: Tx, a: UploadArgs & { key?: string; task
 
 // One appointment is counted once. The daily booking definition uses creation time in UTC.
 // Creative-specific details use the same status, ownership and timezone rules as creativeReport.
-type AdScope = { adId: string; statuses: readonly BookingStatus[] };
+type AdScope = { level?: 'ad'|'ad_set'|'campaign'; adId: string; statuses: readonly BookingStatus[] };
 function bookingBase(tx: Tx, a: BookingArgs, ad?: AdScope) {
   const zone = ad ? tx`(select reporting_timezone from koup_data.clients where client_id=${a.clientId})` : tx`'UTC'`;
+  // An exact campaign match need not resolve an individual ad. Use the same
+  // ownership test as ad_breakdown for the specific hierarchy level requested.
+  const ownership = !ad ? null : ad.level==='campaign'
+    ? tx`x.campaign_id=${ad.adId} and exists(select from koup_data.campaigns c where c.client_id=x.client_id and c.id=x.campaign_id)`
+    : ad.level==='ad_set'
+    ? tx`x.ad_set_id=${ad.adId} and exists(select from koup_data.ad_sets s where s.client_id=x.client_id
+         and s.id=x.ad_set_id and s.campaign_id=x.campaign_id)`
+    : tx`x.ad_id=${ad.adId} and exists(select from koup_data.ads d
+        join koup_data.campaigns c on c.client_id=d.client_id and c.id=d.campaign_id
+        join koup_data.source_accounts s on s.client_id=c.client_id and s.id=c.source_account_id and s.platform in ('facebook','meta')
+        where d.client_id=x.client_id and d.id=x.ad_id and d.campaign_id=x.campaign_id and d.ad_set_id=x.ad_set_id)`;
   const eligible = ad ? tx`not b.deleted and b.status=any(${[...ad.statuses]}::text[])
-    and exists(select from koup_data.attribution x
-      join koup_data.ads d on d.client_id=x.client_id and d.id=x.ad_id and d.campaign_id=x.campaign_id and d.ad_set_id=x.ad_set_id
-      join koup_data.campaigns c on c.client_id=d.client_id and c.id=d.campaign_id
-      join koup_data.source_accounts s on s.client_id=c.client_id and s.id=c.source_account_id and s.platform in ('facebook','meta')
-      where x.client_id=b.client_id and x.appointment_id=b.id and x.source='meta' and x.match_level='exact' and x.ad_id=${ad.adId})`
+    and exists(select from koup_data.attribution x where x.client_id=b.client_id and x.appointment_id=b.id
+        and x.source='meta' and x.match_level='exact' and ${ownership})`
     : tx`not coalesce(b.deleted,false) and b.status <> 'cancelled'`;
   return tx`select b.*, coalesce(lower(btrim(b.analytics_lead_source)),'') as label,
     coalesce(case ${a.dimension}::text when 'service' then regexp_replace(app_private.mask_text(btrim(b.analytics_service),null),${groupDigits},'[number]','g') when 'status' then b.status
@@ -108,11 +116,14 @@ export async function bookingOverview(tx: Tx, a: BookingArgs): Promise<BookingOv
   return { client:maskDigits(scope.name),from:a.from,to:a.to,name:'booking_breakdown',dimension:a.dimension,...r,groups:groupFields(r.groups,a.dimension),...pagination(a,r.groupCount) };
 }
 
-export async function bookingRecords(tx: Tx, a: BookingArgs & { key?: string; ad?: AdScope }) {
+export async function bookingRecords(tx: Tx, a: BookingArgs & { key?: string; bookingId?: string; contactSource?: string; ad?: AdScope }) {
   const rows = await tx<BookingRecord[]>`
     with chosen as materialized (
       select * from (${bookingBase(tx,a,a.ad)}) b
       where (${a.key ?? null}::text is null or b.bucket=${a.key ?? null})
+        ${a.contactSource!==undefined ? tx`and coalesce((select nullif(c.source,'') from koup_data.contacts c
+          where c.client_id=${a.clientId} and c.id=b.contact_id),'unknown')=${a.contactSource}` : tx``}
+        and (${a.bookingId??null}::uuid is null or b.id=${a.bookingId??null})
       order by b.created_at desc,b.id limit ${a.limit+1} offset ${a.offset}
     )
     select b.id,b.created_at as created,b.starts_at as starts,b.status,
