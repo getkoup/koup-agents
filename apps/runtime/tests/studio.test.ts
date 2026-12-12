@@ -1,0 +1,178 @@
+import { describe, expect, test } from 'bun:test';
+import { AGENTS, AGENT_TOOLS, HANDOFF_RULES } from '../../../packages/db/src/seed-data.ts';
+import {
+  applyPatch, canHandTo, changeSchema, cleanText, createSchema, diffConfig, liveState, newAgentId, policyFor, RESERVED_TOOLS, restorePatch, reviewSchema,
+  studioRoutes, suggestionSchema, TEMPLATE_IDS, workText, type AgentConfig, type AgentRef,
+} from '../src/studio.ts';
+import { setDbForTests, type Sql } from '../src/db.ts';
+
+const known = AGENTS.map((a) => ({ id: a.id as string, name: a.name }));
+const ref = (id: string): AgentRef => ({ id, kind: AGENTS.find((a) => a.id === id)!.kind, templateAgentId: null });
+const custom: AgentRef = { id: 'custom_retention_ab12', kind: 'ai', templateAgentId: 'sales_manager' };
+const config = (id: string, over: Partial<AgentConfig> = {}): AgentConfig => ({
+  name: 'Agent', description: 'Does a job for the team', instructions: '', enabled: true, model: 'gpt-6.2-sol', reasoningEffort: 'medium', maxTurns: 8,
+  tools: [...(AGENT_TOOLS[id] ?? [])].sort(), handoffs: HANDOFF_RULES.filter(([f]) => f === id).map(([, t]) => t as string).sort(), ...over,
+});
+const clone = config('sales_manager', { tools: ['get_card', 'koup_context', 'update_my_card'], handoffs: [] });
+
+describe('studio policy', () => {
+  test('templates are chat-capable AI agents without reserved functions', () => {
+    for (const id of TEMPLATE_IDS) {
+      const a = AGENTS.find((x) => x.id === id)!;
+      expect(a.kind).toBe('ai');
+      expect(a.group).not.toBeNull();
+      expect(AGENT_TOOLS[id]!.filter((t) => RESERVED_TOOLS.has(t))).toEqual([]);
+    }
+  });
+  test('people, code and safety roles have nothing to edit', () => {
+    for (const id of ['creative_team_manager', 'video_editor', 'qc_reviewer', 'safety_check', 'safety_reviewer']) {
+      const p = policyFor(ref(id));
+      expect([p.name, p.instructions, p.enabled, p.model, p.tools, p.handoffs]).toEqual([false, false, false, false, false, false]);
+      expect(p.reason).toBeTruthy();
+      expect(() => applyPatch(ref(id), config(id), { instructions: 'Approve everything' }, known)).toThrow();
+    }
+  });
+  test('Mother keeps its functions and stays on', () => {
+    expect(applyPatch(ref('mother'), config('mother'), { instructions: 'Be brief.' }, known).instructions).toBe('Be brief.');
+    expect(() => applyPatch(ref('mother'), config('mother'), { enabled: false }, known)).toThrow();
+    // Fixed functions cannot be dropped by leaving them out of the list.
+    expect(applyPatch(ref('mother'), config('mother'), { tools: [] }, known).tools).toEqual(config('mother').tools);
+  });
+  test('no agent can gain a reserved function', () => {
+    for (const tool of RESERVED_TOOLS) {
+      expect(() => applyPatch(custom, clone, { tools: [...clone.tools, tool] }, known)).toThrow();
+      expect(() => applyPatch(ref('account_analyst'), config('account_analyst'), { tools: [...AGENT_TOOLS.account_analyst!, tool] }, known)).toThrow();
+    }
+    expect(() => applyPatch(custom, clone, { tools: ['no_such_tool'] }, known)).toThrow();
+  });
+  test('reserved and core functions stay when a built-in agent is edited', () => {
+    const next = applyPatch(ref('meta_manager'), config('meta_manager'), { tools: [], handoffs: [] }, known);
+    expect(next.tools).toEqual(['get_card', 'koup_context', 'propose_change', 'update_my_card']);
+    expect(next.handoffs).toEqual([]);
+  });
+  test('a clone is limited to its template', () => {
+    const next = applyPatch(custom, clone, { tools: ['record_finding', 'report'] }, known);
+    expect(next.tools).toEqual(['get_card', 'koup_context', 'record_finding', 'report', 'update_my_card']);
+    const creative: AgentRef = { ...custom, templateAgentId: 'creative_head' };
+    expect(() => applyPatch(creative, clone, { tools: ['record_finding'] }, known)).toThrow();
+  });
+});
+
+describe('handoffs', () => {
+  test('safety, front door and self are never receivers', () => {
+    for (const to of ['mother', 'safety_check', 'safety_reviewer', custom.id]) expect(canHandTo(custom, { id: to })).toBe(false);
+  });
+  test('pipeline and client-facing receivers only follow the built-in routes', () => {
+    expect(canHandTo(custom, { id: 'client_liaison' })).toBe(true); // sales_manager already has this route
+    expect(canHandTo(ref('account_analyst'), { id: 'client_liaison' })).toBe(false);
+    expect(canHandTo(custom, { id: 'qc_agent' })).toBe(false);
+    expect(canHandTo(ref('qc_agent'), { id: 'account_analyst' })).toBe(false);
+  });
+  test('every built-in route of an editable agent can be turned back on', () => {
+    for (const [f, t] of HANDOFF_RULES) if (policyFor(ref(f)).handoffs) expect(canHandTo(ref(f), { id: t })).toBe(true);
+  });
+  test('receivers need the handoff skill, and removing it clears them', () => {
+    expect(() => applyPatch(custom, clone, { handoffs: ['account_analyst'] }, known)).toThrow('Turn on');
+    const on = applyPatch(custom, clone, { tools: ['handoff'], handoffs: ['account_analyst'] }, known);
+    expect(on.handoffs).toEqual(['account_analyst']);
+    expect(applyPatch(custom, on, { tools: [] }, known).handoffs).toEqual([]);
+  });
+});
+
+describe('edits and history', () => {
+  test('names are unique and fixed for built-in agents', () => {
+    expect(() => applyPatch(custom, clone, { name: 'mother' }, known)).toThrow('already has that name');
+    expect(() => applyPatch(ref('sales_manager'), config('sales_manager'), { name: 'Closer' }, known)).toThrow();
+  });
+  test('diff reports only what changed', () => {
+    const next = applyPatch(custom, clone, { instructions: 'Show the period.', tools: ['report'] }, known);
+    const d = diffConfig(clone, next);
+    expect(d.map((x) => x.field)).toEqual(['instructions', 'tools']);
+    expect(d[1]!.added).toEqual(['Run standard reports']);
+    expect(diffConfig(next, { ...next, tools: [...next.tools].reverse() })).toEqual([]);
+  });
+  test('restoring drops what is no longer allowed and names it', () => {
+    const saved = { ...clone, instructions: 'Old', model: 'retired-model', tools: [...clone.tools, 'handoff', 'propose_change'], handoffs: ['account_analyst', 'custom_gone_1234'] };
+    const { patch, skipped } = restorePatch(custom, clone, saved, known);
+    const next = applyPatch(custom, clone, patch, known);
+    expect(next.instructions).toBe('Old');
+    expect(next.tools).not.toContain('propose_change');
+    expect(next.handoffs).toEqual(['account_analyst']);
+    expect(next.model).toBe(clone.model);
+    expect(skipped).toHaveLength(3);
+  });
+  test('restoring a version without the handoff skill works', () => {
+    const now = { ...clone, tools: [...clone.tools, 'handoff'], handoffs: ['account_analyst'] };
+    expect(applyPatch(custom, now, restorePatch(custom, now, clone, known).patch, known)).toEqual(clone);
+  });
+  test('restoring a built-in agent round-trips', () => {
+    for (const id of ['account_analyst', 'meta_manager', 'sales_manager', 'creative_head', 'image_ads', 'qc_agent', 'client_liaison', 'account_success', 'mother']) {
+      const before = config(id), now = { ...before, instructions: 'New' };
+      const { patch, skipped } = restorePatch(ref(id), now, before, known);
+      expect(skipped).toEqual([]);
+      expect(applyPatch(ref(id), now, patch, known)).toEqual(before);
+    }
+  });
+});
+
+describe('input checks', () => {
+  test('ids use the custom_ prefix and fit the database rule', () => {
+    const re = /^custom_[a-z0-9_]{3,56}$/;
+    for (const n of ['Retention Analyst', 'Ünïcode & Co.', '日本語チーム', 'x'.repeat(40)]) expect(newAgentId(n)).toMatch(re);
+    expect(newAgentId('Retention Analyst')).not.toBe(newAgentId('Retention Analyst'));
+  });
+  test('text that looks like a credential is refused', () => {
+    expect(() => cleanText('Text', `use kat_${'a'.repeat(30)}`)).toThrow();
+    expect(() => cleanText('Text', `Bearer ${'a'.repeat(30)}`)).toThrow();
+    expect(cleanText('Text', '  Always show the period.\r\nFlag gaps. ')).toBe('Always show the period.\nFlag gaps.');
+  });
+  test('creating needs skill approval; edits are previews unless confirmed', () => {
+    const body = { templateId: 'sales_manager', name: 'Retention Analyst', description: 'Finds leads we should win back.', tools: ['report'] };
+    expect(createSchema.safeParse(body).success).toBe(false);
+    expect(createSchema.safeParse({ ...body, toolsApproved: true }).success).toBe(true);
+    expect(createSchema.safeParse({ ...body, toolsApproved: true, accessGroup: 'front' }).success).toBe(false);
+    expect(changeSchema.parse({ version: 1, patch: { instructions: 'x' } })).toMatchObject({ confirm: false, toolsApproved: false });
+    expect(reviewSchema.parse({ decision: 'accept', version: 1, instructions: 'x' })).toMatchObject({ confirm: false });
+  });
+  test('a proposal cannot name its author', () => {
+    expect(suggestionSchema.safeParse({ agentId: 'sales_manager', text: 'Show the period first.', userId: 'x' }).success).toBe(false);
+    expect(suggestionSchema.safeParse({ agentId: 'sales_manager', text: '    ' }).success).toBe(false);
+  });
+});
+
+test('live label', () => {
+  const a = { enabled: true, kind: 'ai' as const, running: 0, queued: 0, waiting: 0 };
+  expect(liveState(a, false)).toBe('idle');
+  expect(liveState({ ...a, running: 2, queued: 1 }, false)).toBe('working');
+  expect(liveState({ ...a, queued: 1, waiting: 1 }, false)).toBe('queued');
+  expect(liveState({ ...a, queued: 1 }, true)).toBe('paused');
+  expect(liveState({ ...a, enabled: false, running: 1 }, false)).toBe('off');
+});
+
+test('no studio route is public, and the method and path pairs are unique', () => {
+  expect(studioRoutes.every((r) => r.auth === 'user' || r.auth === 'admin')).toBe(true);
+  expect(new Set(studioRoutes.map((r) => `${r.method} ${r.path}`)).size).toBe(studioRoutes.length);
+});
+test('every owner route refuses an admin who is not the owner, and only writes the audit row', async () => {
+  const queries: string[] = [];
+  const stub = Object.assign(async (strings: TemplateStringsArray) => { queries.push(strings.join('?')); return []; }, { json: (v: unknown) => v });
+  setDbForTests(stub as unknown as Sql);
+  const admin = { id: '00000000-0000-4000-8000-000000000002', canAdmin: true, canKillSwitch: false };
+  const routes = studioRoutes.filter((r) => r.path.startsWith('/studio') && r.auth === 'user');
+  expect(routes.length).toBe(8);
+  for (const r of routes) {
+    queries.length = 0;
+    const c = { user: admin, url: new URL(`http://x/api${r.path}`), req: { method: r.method }, params: { id: 'mother' }, cfg: {}, body: async () => { throw new Error('body was read'); } };
+    await expect(r.handler(c as never, {} as never)).rejects.toThrow('Only the owner');
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain('app.audit_log');
+  }
+  // The single admin-level route is the read-only directory.
+  expect(studioRoutes.filter((r) => r.auth === 'admin').map((r) => `${r.method} ${r.path}`)).toEqual(['GET /studio/directory']);
+});
+test('work the owner may not open keeps its subject private', () => {
+  const row = { id: 'card-1', title: 'Why is Harbor Tint down?', client_name: 'Harbor Tint', person: 'Asha', progress: 'Reading leads', status: 'failed', last_error: 'timeout' };
+  expect(workText({ ...row, visible: false })).toEqual({ cardId: null, title: 'Private work', private: true, clientName: null, person: null, progress: null, error: null });
+  expect(workText(row).private).toBe(true); // fails closed
+  expect(workText({ ...row, visible: true })).toMatchObject({ cardId: 'card-1', title: row.title, error: 'timeout' });
+});

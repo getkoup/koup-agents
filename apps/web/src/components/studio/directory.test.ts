@@ -1,0 +1,35 @@
+import { deepStrictEqual, strictEqual } from 'node:assert/strict';
+import { test } from 'node:test';
+import { agentTotals, matchesAgent, matchesType } from './directory';
+
+const analyst = {
+  kind: 'ai', custom: false, id: 'account_analyst', name: 'Account Analyst',
+  description: 'Checks spend', templateName: null, accessGroup: 'analyst', model: 'model-1',
+} as const;
+
+test('counts multiple AI instances independently of agents and excludes running cards for people and checks', () => {
+  deepStrictEqual(agentTotals([
+    { ...analyst, counts: { running: 3 } },
+    { kind: 'ai', custom: false, counts: { running: 0 } },
+    { kind: 'ai', custom: true, counts: { running: 2 } },
+    { kind: 'human', custom: false, counts: { running: 4 } },
+    { kind: 'code', custom: false, counts: { running: 1 } },
+  ]), { total: 3, system: 2, custom: 1, instances: 5, active: 2 });
+});
+
+test('system and custom filters distinguish AI agents from other roles', () => {
+  strictEqual(matchesType(analyst, 'system'), true);
+  strictEqual(matchesType({ ...analyst, custom: true }, 'system'), false);
+  strictEqual(matchesType({ ...analyst, custom: true }, 'ai'), true);
+  strictEqual(matchesType({ ...analyst, custom: true }, 'custom'), true);
+  strictEqual(matchesType({ kind: 'human', custom: false }, 'system'), false);
+  strictEqual(matchesType({ kind: 'code', custom: false }, 'system'), false);
+});
+
+test('search combines words across names, team, template, model and role', () => {
+  const agent = { ...analyst, custom: true, name: 'Quarterly', templateName: 'Budget', accessGroup: 'front' as const };
+  strictEqual(matchesAgent(agent, '  QUARTERLY model-1   door budget custom  '), true);
+  strictEqual(matchesAgent(agent, 'spend account_analyst'), true);
+  strictEqual(matchesAgent(agent, 'quarterly missing'), false);
+  strictEqual(matchesAgent(analyst, '  '), true);
+});

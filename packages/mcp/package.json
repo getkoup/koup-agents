@@ -1,0 +1,22 @@
+{
+  "name": "@koup-agents/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/server.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@koup-agents/db": "workspace:*",
+    "@koup-agents/contracts": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.17.0",
+    "postgres": "^3.4.7",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.9.0"
+  }
+}

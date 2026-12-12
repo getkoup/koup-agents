@@ -1,0 +1,19 @@
+-- Least-privilege grants. Re-applied on every migrate. Runs as koup_agents_owner (owner of every object).
+revoke all on schema app, app_private, app_mcp, src, src_pii, koup_data from public;
+revoke all on all tables in schema app, src, src_pii, koup_data from public;
+revoke all on all functions in schema app_private, app_mcp from public;
+
+-- koup_agents_api: runtime and API. Full DML on app.*, SELECT on koup_data.*, helper functions.
+grant usage on schema app, app_private, koup_data to koup_agents_api;
+grant select, insert, update, delete on all tables in schema app to koup_agents_api;
+grant usage, select on all sequences in schema app to koup_agents_api;
+grant select on all tables in schema koup_data to koup_agents_api;
+grant execute on all functions in schema app_private to koup_agents_api;
+
+-- koup_ai_runtime: the MCP server only. EXECUTE on app_mcp.*, acting_client_ids() and SELECT on koup_data.*.
+-- Direct src.*, src_pii.* and app.* access is denied (no schema usage, no table grants).
+grant usage on schema app_mcp, app_private, koup_data to koup_ai_runtime;
+grant execute on all functions in schema app_mcp to koup_ai_runtime;
+grant execute on function app_private.acting_client_ids() to koup_ai_runtime;
+grant execute on function app_private.mask_text(text, text) to koup_ai_runtime;  -- called from koup_data.messages (functions in a view run as the caller)
+grant select on all tables in schema koup_data to koup_ai_runtime;

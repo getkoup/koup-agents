@@ -1,0 +1,332 @@
+// Explicit local integration check. All writes roll back. No daemon or provider runs.
+import assert from 'node:assert/strict';
+import { emitRunEvent } from '../src/events.ts';
+import { createApp } from '../src/app.ts';
+import { loadConfig } from '../src/config.ts';
+import { db, setDbForTests, type Sql } from '../src/db.ts';
+import { FakeRunner } from '../src/runner/fake.ts';
+import { signSession } from '../src/api/http.ts';
+import { buildPrompt } from '../src/prompt.ts';
+import type { ChatTask } from '@koup-agents/contracts';
+import { withActingUser } from '@koup-agents/db';
+
+const cfg = { ...loadConfig(), sessionSecret: crypto.randomUUID() };
+const url = new URL(process.env.KOUP_DATABASE_URL!);
+assert(['localhost','127.0.0.1'].includes(url.hostname) && url.port === '55450' && url.pathname === '/koup_agents', 'Local Koup Agents development database required');
+const pool = db();
+const rollback = new Error('finished');
+let checks = 0;
+try {
+  // A delayed message transaction and an independent run stream must not
+  // publish in reverse sequence order. Both writers roll back.
+  const conversationId = crypto.randomUUID();
+  const event = {type:'text.delta' as const,runId:crypto.randomUUID(),text:'Ordering probe'};
+  const writer = Promise.withResolvers<number>();
+  let pending: Promise<void> | undefined;
+  let firstSeq = 0;
+  let secondSeq = 0;
+  const rollbackOnly = (error:unknown) => { if (error !== rollback) throw error; };
+  await pool.begin(async first => {
+    firstSeq = await emitRunEvent(first,event,{conversationId});
+    pending = pool.begin(async second => {
+      await second`set local statement_timeout='5s'`;
+      const [worker] = await second`select pg_backend_pid() as pid`;
+      writer.resolve(Number(worker!.pid));
+      secondSeq = await emitRunEvent(second,event,{conversationId});
+      throw rollback;
+    }).then(()=>{},rollbackOnly);
+    const pid = await writer.promise;
+    let ordered = false;
+    for (let i=0;i<100 && !secondSeq;i++) {
+      const [wait] = await first`select pg_backend_pid()=any(pg_blocking_pids(${pid}::int)) as ordered`;
+      if (wait?.ordered) { ordered = true; break; }
+      await Bun.sleep(10);
+    }
+    assert(ordered,'A later event must wait for an uncommitted message in the same chat');
+    throw rollback;
+  }).then(()=>{},rollbackOnly);
+  await pending;
+  assert(secondSeq>firstSeq);
+  await pool.begin(async tx => {
+    setDbForTests(new Proxy(tx, {get(target, prop) {
+      return prop === 'begin' ? target.savepoint.bind(target) : Reflect.get(target, prop);
+    }}) as unknown as Sql);
+    let failOnce = true;
+    let failChild = true;
+    let delegated = '';
+    let handoff = '';
+    const runner = new FakeRunner(input => {
+      if (input.prompt.endsWith('Test recovery') && failOnce) {
+        failOnce = false;
+        return { fail:true, events:[
+          {type:'tool_use',name:'report',input:{name:'client_summary'}},
+          {type:'tool_result',name:'report',output:'{}',is_error:false},
+        ] };
+      }
+      if (input.prompt.endsWith('Delegate recovery')) return { effect:async () => {
+        const [child] = await tx`select app_private.spawn_card(c.id, 'account_analyst', 'question',
+            c.client_id,'Synthetic delegated question',c.input || '{"text":"Simulated lookup"}'::jsonb,
+            c.origin,c.client_scope,true,c.conversation_id,null,'agent','mother') as id
+          from app.card c join app.run r on c.id=r.card_id where r.id=${input.runId}`;
+        delegated = child!.id as string;
+      } };
+      if (input.prompt.endsWith('Simulated lookup') && failChild) {
+        failChild = false;
+        return {fail:true};
+      }
+      if (input.prompt.endsWith('Start without provider')) throw Error('Synthetic startup failure');
+      if (input.prompt.endsWith('Ask Sales for evidence')) return { effect:async () => {
+        // Mirror app_mcp.handoff's background AI card. Only the root has a messageId.
+        const [child] = await tx`select app_private.spawn_card(c.id,'sales_manager','handoff',
+            c.client_id,'Check sales','{"brief":"Inspect lead responses"}'::jsonb,app_private.child_origin(c.id),
+            array[c.client_id],false,c.conversation_id,null,'agent','account_analyst') as id
+          from app.card c join app.run r on c.id=r.card_id where r.id=${input.runId}`;
+        handoff = child!.id as string;
+      } };
+      if (input.prompt.endsWith('Inspect lead responses')) return {delayMs:1600};
+      if (input.prompt.endsWith('Attempted write')) return { fail:true,events:[{type:'tool_use',name:'handoff'}] };
+      if (input.prompt.endsWith('Slow question')) return { delayMs:450 };
+      return {text:'ok'};
+    });
+    const app = createApp(cfg, runner);
+    const [owner] = await tx`select id from app.app_user where active and can_kill_switch`;
+    const [admin] = await tx`select id from app.app_user where active and can_admin and not can_kill_switch and role<>'system'`;
+    const [member] = await tx`select u.id, c.client_id from app.app_user u join app.user_client_access c on u.id=c.user_id
+      where active and not can_admin and role <> 'system' and app_private.tool_allowed(u.id,'account_analyst','report') limit 1`;
+    assert(owner && admin && member,'Requires local Owner, Admin and member with Analyst access.');
+    const me = member.id as string;
+    const boss = owner.id as string;
+    const manager = admin.id as string;
+    const client = member.client_id as string;
+    const cookie = (id:string)=>'ka_session='+signSession(cfg.sessionSecret,id);
+    async function call(as:string, path:string, method='GET', body?:object, code=200) {
+      const res = await app.handle(new Request('http://127.0.0.1/api'+path, {
+        method, headers:{cookie:as.startsWith('ka_session=') ? as : cookie(as),'content-type':'application/json'},
+        body:body ? JSON.stringify(body) : undefined,
+      }),{requestIP:()=>null,timeout:()=>{}});
+      const data = await res.json() as Record<string, unknown>;
+      assert.equal(res.status,code,method+' '+path.split('/')[1]+' returned '+res.status+' expected '+code+(res.status===400?' '+JSON.stringify(data.error):''));
+      checks++;
+      return {data, cookie:res.headers.get('set-cookie')?.split(';')[0]};
+    }
+    for (const path of ['/agents','/access','/cards?live=1&mine=1','/connections','/studio/overview','/studio/work','/studio/agents/account_analyst','/studio/directory','/briefs','/briefs/options','/user-agents/'+me]) await call(boss,path);
+    const list=await call(manager,'/access');
+    assert(!JSON.stringify(list.data).includes(boss));
+    await call(manager,'/access/users/'+boss,'PUT',{clientOrdinals:[]},403);
+    await call(manager,'/access/users/'+manager,'PUT',{clientOrdinals:[]},403);
+    await call(manager,'/access/users/'+me,'PUT',{clientOrdinals:[],canAdmin:true},403);
+    await call(manager,'/connections/meta','PATCH',{enabled:false},403);
+    await call(manager,'/studio/overview','GET',undefined,403);
+    await call(me,'/view-as','POST',{userId:manager},403);
+    const preview=await call(boss,'/view-as','POST',{userId:me});
+    assert(preview.cookie);
+    assert((await call(preview.cookie,'/session')).data.viewingAs);
+    await call(preview.cookie,'/conversations','POST',{},403);
+    await call(preview.cookie,'/session','POST',{userId:boss},403);
+    await call(preview.cookie,'/persona','PATCH',{},403);
+    const restored=await call(preview.cookie,'/view-as','DELETE');
+    assert(restored.cookie);
+    await call(restored.cookie,'/studio/overview');
+    const persona={name:'Alba',style:'Concise' as const,instructions:'Focus on new bookings'};
+    await call(me,'/persona','PATCH',persona);
+    assert.deepEqual((await call(me,'/session')).data.persona,persona);
+    const ctx={persona,clientName:null,clientOrdinal:null,actingName:'Member',actingRole:'account_manager',dataAsOf:null};
+    assert(buildPrompt({kind:'question',agent_id:'mother'},ctx).includes(persona.instructions));
+    assert(!buildPrompt({kind:'daily_run'},ctx).includes(persona.instructions));
+    const custom = await call(boss,'/studio/agents','POST',{name:'Test Researcher',templateId:'account_analyst',description:'Checks channel performance',instructions:'Review bookings.',tools:['report'],toolsApproved:true});
+    assert.equal((await tx`select app_private.agent_level(${me},${custom.data.id as string}) as level`)[0]?.level,0);
+    const conv = await call(me,'/conversations','POST',{pinnedAgentId:'account_analyst'});
+    const messages = '/conversations/'+conv.data.id+'/messages';
+    await call(me,messages,'POST',{content:'Test',agentId:'mother'},400);
+    const card = await call(me,messages,'POST',{content:'Test private question',clientId:client},202);
+    await call(manager,'/cards/'+card.data.cardId,'GET',undefined,404);
+    await call(me,'/cards/'+card.data.cardId);
+    const brief = await call(me,'/briefs','POST',{clientId:client,days:'daily',time:'05:57',timezone:'Asia/Kolkata'});
+    const grant={agentId:'account_analyst',level:1,disabledTools:['report']};
+    await call(boss,'/user-agents/'+me,'PUT',grant);
+    const [row] = await tx`select status, app_private.tool_allowed(${me},'account_analyst','report') as allowed from app.brief where id=${brief.data.id as string}`;
+    assert(row?.status==='paused' && row.allowed===false);
+    await call(boss,'/user-agents/'+me,'PUT',{...grant,level:0});
+    assert.equal((await tx`select status from app.card where id=${card.data.cardId as string}`)[0]?.status,'cancelled');
+    assert.equal(await withActingUser(me,[],async q=>(await q`select * from koup_data.clients limit 1`).length),0);
+    assert.equal(await withActingUser(me,[client],async q=>(await q`select * from koup_data.clients limit 2`).length),1);
+    const schedule = await call(boss,'/briefs','POST',{clientId:client,days:'monday',time:'06:17',timezone:'Asia/Kolkata'});
+    const run = await call(boss,'/briefs/'+schedule.data.id+'/run','POST');
+    const reportId=(run.data.report as {id:string}).id;
+    for (let attempt=0; attempt<1200; attempt++) {
+      const [r] = await tx`select status,content->'bookings'->>'state' as bookings,content->'ads'->>'state' as ads,
+        content->'response'->>'state' as response from app.brief_report where id=${reportId}`;
+      if (r?.status!=='running') {
+        assert.equal(r?.status,'ready');
+        console.log('Brief evidence:',r.bookings,r.ads,r.response);
+        break;
+      }
+      await Bun.sleep(100);
+    }
+    await call(boss,'/briefs/reports/'+reportId);
+    await call(me,'/briefs/reports/'+reportId,'GET',undefined,404);
+
+    // Exercise the gate while access is current and after a pending request is revoked.
+    const meta = {agentId:'meta_manager',level:2,disabledTools:[]};
+    await call(boss,'/user-agents/'+me,'PUT',meta);
+    const changeId = crypto.randomUUID();
+    const [proposal] = await tx`insert into app.card (kind,status,agent_id,client_id,title,origin,acting_user_id,client_scope,change_request_id)
+      values ('change_proposal','waiting_human','safety_check',${client},'Test approval','user',${me},array[${client}::uuid],${changeId}) returning id`;
+    await tx`insert into app.change_request (id,card_id,proposed_by_card_id,proposed_by_agent_id,acting_user_id,client_id,origin,steps,rationale,expected_effect,status)
+      values (${changeId},${proposal!.id},${card.data.cardId as string},'meta_manager',${me},${client},'user','[]','Test','Test','awaiting_approval')`;
+    const [approval] = await tx`insert into app.approval (change_request_id,required_power,expires_at)
+      values (${changeId},'all',now()+interval '1 hour') returning id`;
+    const proposalLive = async () => (await tx`select app_private.card_access_ok(c) as valid from app.card c where c.id=${proposal!.id}`)[0]?.valid;
+    assert.equal(await proposalLive(),true);
+    await tx`update app.specialist_access set disabled_tools=array['propose_change'] where user_id=${me} and agent_id='meta_manager'`;
+    assert.equal(await proposalLive(),false);
+    await call(boss,'/approvals/'+approval!.id+'/approve','POST',{},409);
+    await call(boss,'/user-agents/'+me,'PUT',{...meta,disabledTools:['propose_change']});
+    await call(boss,'/approvals/'+approval!.id+'/approve','POST',{},409);
+    const [blocked]=await tx`select c.status,a.status as decision,cr.applied_at from app.card c join app.change_request cr on cr.card_id=c.id
+      join app.approval a on a.change_request_id=cr.id where c.id=${proposal!.id}`;
+    assert(blocked?.status==='cancelled' && blocked.decision==='expired' && !blocked.applied_at);
+
+    // Old messages, event replay, board detail and titles must all disappear together.
+    await call(boss,'/user-agents/'+me,'PUT',{...grant,disabledTools:[]});
+    await call(me,'/conversations/'+conv.data.id);
+    await call(manager,'/access/users/'+me,'PUT',{clientOrdinals:[]});
+    await call(me,'/conversations/'+conv.data.id,'GET',undefined,404);
+    await call(me,'/conversations/'+conv.data.id+'/stream','GET',undefined,404);
+    await call(me,'/cards/'+card.data.cardId,'GET',undefined,404);
+    assert(!JSON.stringify((await call(me,'/conversations')).data).includes(conv.data.id as string));
+    await call(boss,'/user-agents/'+me,'PUT',{...grant,level:0});
+    await tx`update app.app_user set active=false where id=${me}`;
+    const access = (await call(boss,'/user-agents/'+me)).data.agents as {id:string,level:number,configuredLevel:number}[];
+    const suspended=access.find(a=>a.id==='meta_manager');
+    assert(suspended?.level===0 && suspended.configuredLevel===2);
+    await tx`update app.app_user set active=true where id=${me}`;
+
+    // Do not touch other live work, even inside the rollback-only test.
+    const [active]=await tx`select count(*)::int as total from app.card where status='running'
+       or (status='queued' and (not_before is null or not_before<=now()))`;
+    assert.equal(active?.total,0,'Run this check with an idle queue');
+    const personal = await call(me,'/conversations','POST',{});
+    const testMessage = await call(me,'/conversations/'+personal.data.id+'/messages','POST',{content:'Test my personal preferences'},202);
+    const customChat = await call(boss,'/conversations','POST',{pinnedAgentId:custom.data.id});
+    const other = await call(boss,'/conversations/'+customChat.data.id+'/messages','POST',{content:'Test my custom agent'},202);
+    app.dispatcher.start();
+    try {
+      for(let i=0;i<80;i++){
+        const [tasks] = await tx`select count(*)::int as done from app.card where status='done' and id in (${testMessage.data.cardId as string},${other.data.cardId as string})`;
+        if(tasks?.done===2 && !app.dispatcher.running) break;
+        await Bun.sleep(100);
+      }
+      assert.equal(runner.calls.length,2);
+      assert(runner.calls.some(c=>c.profile==='koup-mother' && c.prompt.includes(persona.instructions) && !c.prompt.includes('account_analyst (Account Analyst,')));
+      assert(runner.calls.some(c=>c.profile==='koup-analyst' && c.prompt.includes('Review bookings.') && !c.prompt.includes(persona.instructions)));
+      const [completed] = await tx`select count(*)::int as done from app.card where status='done' and id in (${testMessage.data.cardId as string},${other.data.cardId as string})`;
+      assert.equal(completed?.done,2);
+
+      const retryChat = await call(boss,'/conversations','POST',{pinnedAgentId:'account_analyst'});
+      const path='/conversations/'+retryChat.data.id;
+      const ask = async (content:string) => {
+        const reply = await call(boss,path+'/messages','POST',{content,clientId:client},202);
+        return reply.data.cardId as string;
+      };
+      async function waitFor(id:string, status:string) {
+        for(let attempt=0;attempt<120;attempt++){
+          const [row]=await tx`select status from app.card where id=${id}`;
+          if(row?.status===status) return;
+          await Bun.sleep(50);
+        }
+        assert.fail('Expected chat task to become '+status);
+      }
+      const failed = await ask('Test recovery');
+      await waitFor(failed,'failed');
+      const first = runner.calls.find(c=>c.prompt.endsWith('Test recovery'))!;
+      const payload = {cardId:failed,runId:first.runId};
+      const status = await call(boss,path+'/tasks');
+      assert((status.data.tasks as ChatTask[]).find(t=>t.cardId===failed)?.canRetry);
+      await call(manager,path+'/retry','POST',payload,404);
+      await call(boss,path+'/retry','POST',{cardId:failed,runId:crypto.randomUUID()},404);
+      await call(boss,path+'/retry','POST',payload);
+      await waitFor(failed,'done');
+      const second = runner.calls.filter(c=>c.prompt.endsWith('Test recovery'))[1]!;
+      assert.equal(second.resumeSessionId,'fake-'+first.runId.slice(0,8));
+      assert(second.prompt.includes('Successful tools on the prior attempt: ["report"]'));
+      const snapshot = await call(boss,path);
+      assert.equal((snapshot.data.messages as unknown[]).length,2,'One question and one final answer');
+      assert.equal((snapshot.data.tasks as ChatTask[])[0]?.attempts,2);
+      await call(boss,path+'/retry','POST',payload,404);
+      const slow = await ask('Slow question');
+      await waitFor(slow,'running');
+      const next = await ask('Queued follow-up');
+      const discard = await ask('Remove this');
+      await call(boss,path+'/unqueue','POST',{cardId:discard});
+      await waitFor(discard,'cancelled');
+      await waitFor(next,'queued');
+      await waitFor(slow,'done');
+      await waitFor(next,'done');
+      assert.equal(runner.calls.at(-1)?.resumeSessionId,second.resumeSessionId);
+      assert(!runner.calls.some(c=>c.prompt.endsWith('Remove this')));
+      // Cancelling the active question must not discard a later turn.
+      const stop = await ask('Slow question');
+      await waitFor(stop,'running');
+      const keep = await ask('Keep this one');
+      await call(boss,path+'/cancel','POST',{});
+      await waitFor(stop,'cancelled');
+      await waitFor(keep,'done');
+
+      // A delegated card's automatic backoff holds its original position.
+      const delegatedChat = await call(boss,'/conversations','POST',{});
+      const delegatedPath = '/conversations/'+delegatedChat.data.id;
+      await call(boss,delegatedPath+'/messages','POST',{content:'Delegate recovery',clientId:client},202);
+      for(let i=0; i<120 && !delegated; i++) await Bun.sleep(50);
+      assert(delegated);
+      for(let i=0; i<120; i++) {
+        const [backoff] = await tx`select not_before from app.card where id=${delegated}`;
+        if (backoff?.not_before) break;
+        await Bun.sleep(50);
+      }
+      const duringBackoff = await call(boss,delegatedPath+'/tasks');
+      const auto = (duringBackoff.data.tasks as ChatTask[]).find(t=>t.cardId===delegated);
+      assert(auto?.retryAt && auto.status==='queued' && !auto.canRetry && !auto.canRemove);
+      const later=await call(boss,delegatedPath+'/messages','POST',{content:'After recovery',clientId:client},202);
+      await app.dispatcher.tick();
+      await waitFor(later.data.cardId as string,'queued');
+      await tx`update app.card set not_before=null where id=${delegated}`;
+      await waitFor(delegated,'done');
+      await waitFor(later.data.cardId as string,'done');
+      const attempts = runner.calls.filter(c=>c.prompt.endsWith('Simulated lookup'));
+      assert.equal(attempts.length,2);
+      assert.equal(attempts[1]!.resumeSessionId,'fake-'+attempts[0]!.runId.slice(0,8));
+
+      const lookup = await ask('Ask Sales for evidence');
+      for(let i=0; i<120 && !handoff; i++) await Bun.sleep(50);
+      assert(handoff);
+      await waitFor(handoff,'running');
+      const afterSales = await ask('After Sales');
+      await app.dispatcher.tick();
+      const handoffTasks = (await call(boss,path+'/tasks')).data.tasks as ChatTask[];
+      const parent = handoffTasks.find(t=>t.cardId===lookup);
+      const sales = handoffTasks.find(t=>t.cardId===handoff);
+      assert(parent && sales && sales.userMessageId===parent.userMessageId && sales.status==='running');
+      assert.equal(handoffTasks.find(t=>t.cardId===afterSales)?.status,'queued');
+      await call(boss,path+'/cancel','POST',{});
+      await waitFor(handoff,'cancelled');
+      await waitFor(afterSales,'done');
+
+      const startup = await ask('Start without provider');
+      await waitFor(startup,'failed');
+      const records = await tx`select type from app.run_event where card_id=${startup} order by seq`;
+      assert.deepEqual(records.map(row=>row.type),['run.started','run.failed']);
+      const unsafe=await ask('Attempted write');
+      await waitFor(unsafe,'failed');
+      await call(boss,path+'/retry','POST',{cardId:unsafe,runId:runner.calls.at(-1)!.runId},409);
+      // An interrupted worker must release its lease without repeating a write.
+      await tx`update app.card set status='running',lease_owner='old',lease_expires_at=now()-interval '1 minute',
+        max_attempts=3 where id=${unsafe}`;
+      await app.dispatcher.sweep();
+      await waitFor(unsafe,'failed');
+    } finally { await app.dispatcher.stop(); }
+    throw rollback;
+  });
+} catch(e) { if (e!==rollback) throw e; }
+finally { setDbForTests(pool); await pool.end(); }
+console.log(checks+' HTTP checks passed, database changes rolled back.');

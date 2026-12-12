@@ -1,0 +1,14 @@
+_config_version: 49
+model: { default: "{{model}}", provider: openai-codex, base_url: https://chatgpt.com/backend-api/codex }
+timezone: "{{timezone}}"
+agent: { max_turns: {{maxTurns}}, reasoning_effort: "{{reasoning}}" }
+memory: { memory_enabled: false, user_profile_enabled: false }
+tools: { tool_search: { enabled: "off" } }
+platform_toolsets: { cli: [koup] }
+mcp_servers:
+  koup:
+    command: "{{bunBin}}"
+    args: ["--env-file={{repo}}/.env", "{{repo}}/packages/mcp/src/server.ts"]
+    env: { KOUP_RUN_TOKEN: "${KOUP_RUN_TOKEN}" }
+    timeout: 30
+    connect_timeout: 20

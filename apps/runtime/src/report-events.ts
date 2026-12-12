@@ -1,0 +1,91 @@
+import { matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
+import type { Q } from './db.ts';
+
+type Period = { from: string; to: string };
+type ReportInput = { name?: string; client_id?: string; from?: string; to?: string };
+type Event = {
+  seq: string; run_id: string; type: string; allowed: boolean;
+  data: { toolCallId?: string | null; input?: ReportInput; isError?: boolean; ambiguous?: boolean;
+    reportPeriod?: Period; outputPreview?: string };
+};
+
+function validated(from: unknown, to: unknown): Period | undefined {
+  if (typeof to !== 'string' || (from !== undefined && typeof from !== 'string')) return;
+  const p = reportPeriod(from, to);
+  return typeof p === 'string' ? undefined : p;
+}
+
+// Capture the resolved dates before the output is reduced to a 500-character preview.
+export function resolvedPeriod(text: string): Period | undefined {
+  try {
+    const outer = JSON.parse(text);
+    const value = typeof outer?.result === 'string' ? JSON.parse(outer.result) : outer?.result ?? outer;
+    return validated(value?.from, value?.to);
+  } catch {
+    // Hermes can truncate a report before it reaches the dispatcher. Decode only
+    // a bounded prefix of the optional string wrapper and anchor to known headers.
+    let prefix = text.slice(0, 2048);
+    const wrapped = prefix.match(/^\s*\{\s*"result"\s*:\s*"((?:[^"\\]|\\.)*)/);
+    if (wrapped) {
+      try { prefix = JSON.parse('"' + wrapped[1]!.replace(/\\u[0-9a-f]{0,3}$/i, '') + '"'); }
+      catch { return; }
+    }
+    const header = prefix.match(/^\s*\{\s*(?:"level"\s*:\s*"(?:ad|ad_set|campaign)"|"client"\s*:\s*"(?:[^"\\]|\\.)*")\s*,\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"/);
+    return header ? validated(header[1],header[2]) : undefined;
+  }
+}
+
+export function completedReports(events: Event[]) {
+  const reports: { seq: number; input: ReportInput; period?: Period }[] = [];
+  const active = new Map<string, { name: string; toolCallId?: string | null; event: Event; ambiguous: boolean }[]>();
+  for (const event of events) {
+    const calls = active.get(event.run_id) ?? [];
+    if (event.type === 'tool.started') {
+      calls.push({ name: 'report', toolCallId: event.data.toolCallId, event, ambiguous: false });
+      active.set(event.run_id, calls);
+      continue;
+    }
+    if (event.type !== 'tool.completed') continue;
+    const matches = matchingToolCalls(calls, 'report', event.data.toolCallId);
+    const call = matches[0];
+    if (!call) continue;
+    if (matches.length > 1) for (const candidate of matches) candidate.ambiguous = true;
+    calls.splice(calls.indexOf(call), 1);
+    if (call.ambiguous) continue;
+    const start = call.event;
+    const input = start.data.input;
+    if (!start.allowed || event.data.isError !== false || event.data.ambiguous ||
+        (input?.name !== 'ad_breakdown' && input?.name !== 'creative_performance')) continue;
+    const result = event.data.reportPeriod;
+    const period = validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? '') ?? validated(input.from, input.to);
+    reports.push({ seq: Number(start.seq), input, period });
+  }
+  return reports;
+}
+
+// Read all report events from the selected run (or a bounded set of recent runs
+// for a clarification). Never correlate calls across runs, cards or conversations.
+export async function reportHistory(q: Q, user: string, conversation: string, selection: {seq:number} | {before:Date}) {
+  const seq = 'seq' in selection ? selection.seq : null;
+  const before = 'before' in selection ? selection.before : null;
+  const events = await q<Event[]>`
+    with candidates as (
+      select r.id, k.client_id, k.client_scope
+      from app.run r join app.card k on k.id=r.card_id and k.agent_id=r.agent_id
+      where k.conversation_id=${conversation} and k.acting_user_id=${user}
+        and app_private.conversation_visible(${user},k.conversation_id)
+        and app_private.tool_allowed(${user},r.agent_id,'report')
+        and ((${seq}::bigint is not null and r.status='succeeded' and r.id=(
+            select run_id from app.run_event where seq=${seq} and conversation_id=${conversation}))
+          or (${before}::timestamptz is not null and r.started_at<${before}))
+      order by r.started_at desc limit 12
+    )
+    select e.seq,e.type,e.run_id,e.data,
+      ((k.client_id is null or k.client_id::text=e.data->'input'->>'client_id')
+       and (k.client_scope is null or e.data->'input'->>'client_id'=any(k.client_scope::text[]))) as allowed
+    from candidates k join app.run_event e on e.run_id=k.id
+    where e.conversation_id=${conversation} and e.type in ('tool.started','tool.completed')
+      and e.data->>'name'='report' and (${before}::timestamptz is null or e.created_at<${before})
+    order by e.seq limit 2000`;
+  return completedReports(events);
+}

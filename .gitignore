@@ -1,0 +1,20 @@
+# Secrets: every env file except the committed example
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+
+# Dependencies and builds
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Runtime state
+.run/
+*.log
+*.pid

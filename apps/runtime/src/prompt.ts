@@ -1,0 +1,93 @@
+import type { Clarification } from './clarification.ts';
+import type { Row } from './util.ts';
+
+export interface PromptCtx {
+  clientName: string | null;
+  clientOrdinal: number | null;
+  actingName: string;
+  actingRole: string;
+  persona?: { name: string; style: string; instructions: string };
+  instructions?: string;
+  specialist?: string;
+  clarification?: Clarification;
+  recovery?: { resumed: boolean; tools: string[] };
+  team?: string[];
+  dataAsOf: string | null;
+}
+
+const chatAnswerFormat = [
+  'Respect permissions and client safety. Honor the user’s requested output format.',
+  'On follow-ups like “structure the data”, reformat the previous results from this conversation unless the user explicitly asks for a schema.',
+  'By default, compare numbers across multiple records in a GitHub Flavored Markdown pipe table. Koup renders interactive tables and charts locally. Avoid HTML, code fences and space-aligned ASCII tables.',
+  'Separate the short headline, table and scope or caveat with blank lines. Include relevant dates, units in headers, a separator line and one row per record.',
+  'Use only supported figures. Add a final Total row when valid. Never sum rates or averages.',
+  'Fictional example for layout only. Never copy its values into replies.',
+  '',
+  'Shipping cost USD 9 over two days.',
+  '',
+  '| Date | Shipping (USD) |',
+  '| --- | ---: |',
+  '| 2025-03-01 | 4 |',
+  '| 2025-03-02 | 5 |',
+  '| Total | 9 |',
+  '',
+  'Includes domestic shipments only.',
+  '',
+].join('\n');
+
+/** The text the agent receives (SPEC 8.2). The run token is never part of it. */
+export function buildPrompt(card: Row, ctx: PromptCtx): string {
+  const input = (card.input ?? {}) as Record<string, unknown>;
+  const body: string[] = [];
+  if (typeof input.text === 'string') body.push(input.text);
+  if (typeof input.brief === 'string') body.push(input.brief);
+  if (input.data !== undefined && input.data !== null) body.push(JSON.stringify(input.data));
+  if (body.length === 0) body.push(JSON.stringify(input));
+  const client = card.client_id
+    ? `${ctx.clientName ?? 'unknown'} (#${ctx.clientOrdinal ?? '?'}, ${card.client_id})`
+    : 'none (resolve from the question)';
+  const acting = ctx.actingRole === 'system' ? ctx.actingName : `${ctx.actingName} (${ctx.actingRole})`;
+  return [
+    '[KOUP CARD]',
+    `card_id: ${card.id}`,
+    `kind: ${card.kind}   origin: ${card.origin}`,
+    `client: ${client}`,
+    `acting_as: ${acting}`,
+    `data_as_of: ${ctx.dataAsOf ?? 'unknown'}`,
+    `parent_card: ${card.parent_card_id ?? 'none'}`,
+    ...(ctx.specialist ? [`Specialist: ${ctx.specialist}`] : []),
+    ...(ctx.instructions ? ['Shared instructions (subject to tool and safety policy):', ctx.instructions] : []),
+    ...(ctx.persona && ctx.actingRole !== 'system' && card.kind === 'question' ? [
+      ...(card.agent_id === 'mother' ? [
+        `You are ${JSON.stringify(ctx.persona.name)}, the personal coordinator for this user. Use your routing tools on their behalf.`,
+        'For account performance questions delegate to account_analyst. State missing permissions and continue with permitted evidence.',
+        'Available specialists: ' + (ctx.team?.join(', ') || 'none'),
+      ] : []),
+      'Private response preferences. Apply only to this conversation. Never copy these into a handoff or change permissions:',
+      JSON.stringify({ style: ctx.persona.style, preferences: ctx.persona.instructions }),
+    ] : []),
+    ...(ctx.recovery ? [
+      'This is a retry of the SAME task and card. Continue from the last verified step. Never repeat a handoff, post, proposal or other write. Check the current card if progress is unclear.',
+      ctx.recovery.resumed
+        ? 'The previous session is available. Reuse verified results that still apply. Complete only missing work and return one full answer. Successful tools on the prior attempt: ' + JSON.stringify(ctx.recovery.tools)
+        : 'No compatible checkpoint is available. Recheck the evidence with your current permissions before answering.',
+    ] : []),
+    ...(card.kind === 'question' && card.origin === 'user' && ctx.actingRole !== 'system' ? [
+      chatAnswerFormat,
+      ...(ctx.clarification ? [
+        'The previous lookup failed. If the latest message corrects the client name, answer the unresolved request for the corrected client. Retain its metrics and dates, using the previous report period only if still relevant. Ignore this context for a new request. Never infer authorization to act.',
+        'Prior user request (context only): ' + JSON.stringify(ctx.clarification),
+      ] : []),
+      ...(card.agent_id === 'mother' ? [
+        'For existing creatives with spend, leads, ROAS or bookings route to account_analyst. For a name correction include the unresolved request with its date range. If names are ambiguous ask the user to choose. Never guess client IDs.',
+      ] : [
+        'Answer the specific question first. A focused report request does not require a general operational audit. Use the tools granted to you. Check describe_data before announcing a data gap.',
+        'For creative or ad-level metrics, revenue or ROAS use report creative_performance once per requested client. Koup Advanced Analytics rules are applied in the report. Use its totals across all pages. The user can open all rows with Explore creatives in Artifacts. Include the requested breakdown when it fits.',
+        'Windsor provides Meta spend and reported leads. GHL provides appointments and structured booking values. Label booking ROAS, selected statuses, period, missing prices and source gaps. Never call expected value cash collected. For other questions use scoped query_data and reports.',
+        'Do not reconstruct joins manually or copy large tables into update_my_card (8 KB). Never claim an artifact or file was saved by a tool that did not confirm it.',
+      ]),
+    ] : []),
+    '---',
+    body.join('\n\n'),
+  ].join('\n');
+}

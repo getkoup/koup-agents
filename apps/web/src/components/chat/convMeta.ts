@@ -1,0 +1,35 @@
+'use client';
+/**
+ * Conversation has no "last answering agent" field (see docs/NOTES-UI.md), so the chat view
+ * remembers it locally to show as quiet metadata in the sidebar. Per browser, best effort.
+ */
+const KEY = 'ka_conv_agent';
+type Map = Record<string, string>;
+const listeners = new Set<() => void>();
+
+export function readConvAgents(): Map {
+  try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Map; } catch { return {}; }
+}
+export function rememberConvAgent(conversationId: string, agentId: string) {
+  const m = readConvAgents();
+  if (m[conversationId] === agentId) return;
+  m[conversationId] = agentId;
+  const keys = Object.keys(m);
+  if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) delete m[k];
+  try { localStorage.setItem(KEY, JSON.stringify(m)); } catch { /* ignore */ }
+  for (const l of listeners) l();
+}
+export function onConvAgents(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; }
+
+/** Drafts are kept per conversation (`new` for the empty chat). */
+export const draftKey = (conversationId: string | undefined) => `ka_draft:${conversationId ?? 'new'}`;
+export function readDraft(conversationId: string | undefined): string {
+  try { return localStorage.getItem(draftKey(conversationId)) ?? ''; } catch { return ''; }
+}
+export function writeDraft(conversationId: string | undefined, text: string) {
+  try { if (text) localStorage.setItem(draftKey(conversationId), text); else localStorage.removeItem(draftKey(conversationId)); } catch { /* ignore */ }
+}
+
+/** Cross-component signals (shortcuts). */
+export const FOCUS_COMPOSER = 'ka:focus-composer';
+export const focusComposer = () => window.dispatchEvent(new Event(FOCUS_COMPOSER));
