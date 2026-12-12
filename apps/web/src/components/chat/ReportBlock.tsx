@@ -51,7 +51,7 @@ function Breakdown({report,path,change}:{report:ReportOverview;path:string;chang
     {!report.total && <div className="py-3 text-sm text-muted">{task?'No creative tasks found.':'No bookings in this period.'}</div>}
     <Pages offset={report.offset} next={report.nextOffset} change={change} total={report.groupCount}/>
     <p className={styles.note}>{task?
-      'Pending counts upload jobs in the queue. A task can contain several files. Delivery and spend are separate.' :
+      'Pending counts tasks in the queue. Uploaded includes verified jobs closed after review. Delivery and spend are separate.' :
       `DM is included. ${report.unlabeled} without a source · ${report.missing} unpriced. Excludes cancellations. Expected value is separate from collected payments.`}</p>
     {target && <SourceDialog target={target} close={()=>open(undefined)}/>}
   </>;

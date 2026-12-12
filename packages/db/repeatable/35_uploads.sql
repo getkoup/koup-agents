@@ -21,6 +21,19 @@ create foreign table if not exists src.agent_task_assignment (task_id uuid, assi
 create foreign table if not exists src.agent_assignment (id uuid, client_id uuid, video_name text, status text, upload_status text)
   server koup_copy options (schema_name 'public', table_name 'agent_assignment');
 
+-- Agent 1 preserves need_attention in the history after a retry succeeds or
+-- a person verifies the upload. Such jobs leave the active board.
+create or replace function app_private.upload_state(p_stage text, p_active boolean, p_verification text)
+returns text language sql immutable set search_path = pg_catalog as $$
+  select case
+    when p_active then p_stage
+    when p_stage='uploaded' or (p_stage='need_attention' and p_verification='verified') then 'uploaded'
+    else 'untracked'
+  end
+$$;
+revoke all on function app_private.upload_state(text,boolean,text) from public;
+grant execute on function app_private.upload_state(text,boolean,text) to koup_agents_api;
+
 -- A local specialist needs reporting access AND the person needs the Meta or Creative
 -- reporting skill. No editor roster, personal assignments, raw notes or media links.
 create or replace function app_private.upload_rows(p_client uuid, p_agent text, p_task uuid default null, p_offset int default 0)
@@ -51,7 +64,7 @@ begin
     select t.* from src.agent_task t where t.client_id=p_client and t.deleted_at is null
       and (p_task is null or t.id=p_task)
   ), joined as (
-    select t.*,u.stage as state,u.queued_at,u.uploaded_at,u.verification_state,u.attention_code,u.verified_at,
+    select t.*,app_private.upload_state(u.stage,u.is_active,u.verification_state) as state,u.queued_at,u.uploaded_at,u.verification_state,u.attention_code,u.verified_at,
            h.category_name,h.offer_name,h.due_at,h.priority,
            coalesce(t.stage='done' and (u.is_active or u.stage <> 'in_queue') and h.invalidated_at is null
               and (u.current_handoff_id is null or h.id is not null),false) as tracked

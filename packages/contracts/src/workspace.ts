@@ -4,7 +4,7 @@ export const BOOKING_DIMENSIONS = ['source','service','status','day'] as const;
 export type UploadDimension = typeof UPLOAD_DIMENSIONS[number];
 export type BookingDimension = typeof BOOKING_DIMENSIONS[number];
 export interface GroupRow { key: string; count: number; amount: number; missing: number }
-export interface Overview {
+interface Overview {
   client: string; dimension: UploadDimension | BookingDimension;
   groups: GroupRow[]; groupCount: number; total: number; amount: number;
   missing: number; offset: number; nextOffset: number | null;

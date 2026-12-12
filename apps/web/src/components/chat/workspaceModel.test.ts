@@ -82,3 +82,31 @@ test('editing one creative period preserves another for the same client',()=>{
   const root=connectAnswers(answerArtifacts(messages,'conv'),new Map([['m1',original],['m3',revision]]),messages).get('m1')!;
   equal(creativeEvents(original,root.creativeUpdates).map(l=>l.seq),[3,2]);
 });
+
+test('replacing one booking period through repeated edits preserves the other period',()=>{
+  const original=run(1);
+  original.tools[0].input={name:'booking_breakdown',client_id:'a',to:'2026-01-01'};
+  original.tools.push({...original.tools[0],seq:2,input:{name:'booking_breakdown',client_id:'a',to:'2026-01-02'}});
+  const reports=[original,run(3,'a',1),run(4,'a',3)];
+  const messages=reports.map(r=>msg(r.messageId!));
+  const root=connectAnswers(answerArtifacts(messages,'conv'),new Map(reports.map(r=>[r.messageId!,r])),messages).get('m1')!;
+  equal(root.revision?.links.map(l=>l.seq),[4,2]);
+  equal(root.selection?.links.map(l=>l.seq),[1,2]);
+});
+test('a revised creative drives booking dates alongside an untouched upload component',()=>{
+  const original=run(1);
+  original.tools[0].input={name:'creative_uploads',client_id:'a'};
+  original.tools.push({...original.tools[0],seq:2,input:{name:'creative_performance',client_id:'a',to:'2026-01-02'}});
+  const revision=run(3);
+  revision.tools[0].input={name:'creative_performance',client_id:'a',to:'2026-01-03',update_of:2};
+  const messages=[msg('m1'),msg('m3')];
+  const root=connectAnswers(answerArtifacts(messages,'conv'),new Map([['m1',original],['m3',revision]]),messages).get('m1')!;
+  equal(root.revision?.links.map(l=>l.seq),[1,3]);
+  equal(root.revision?.kind,'tasks');
+  equal(creativeEvents(original,root.creativeUpdates).map(l=>l.seq),[3]);
+});
+test('a compound or ambiguous row never links to a broader set of records',()=>{
+  const links=reportLinks(run(1));
+  equal(sourceForRow(links,['Source','Service','Bookings'],['DM','PPF','4'],()=>undefined),undefined);
+  equal(sourceForRow(links,['Day','Bookings'],['Friday','4'],()=>undefined),undefined);
+});

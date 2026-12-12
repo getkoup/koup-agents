@@ -5,7 +5,7 @@ import type { Artifact } from './artifacts';
 export type ReportKind = 'tasks' | 'bookings';
 export interface Link {
   seq: number; clientId: string; name: string; dimension?: string;
-  updateOf?: number; period: string; kind: ReportKind;
+  updateOf?: number; rootSeq?: number; period: string; kind: ReportKind;
 }
 export interface Selection { links: Link[]; kind: ReportKind; historical: boolean; revision?: boolean; hideDeck?: boolean }
 
@@ -86,15 +86,20 @@ export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string,
       const original = answers.get(target.id);
       if (!original?.selection) return;
       const old = original.revision ?? original.selection;
-      const creative = link.name==='ad_breakdown' || link.name==='creative_performance';
+      const isCreative = (l:Link)=>l.name==='ad_breakdown' || l.name==='creative_performance';
+      const creative = isCreative(link);
+      const replacement = {...link,rootSeq:target.rootSeq};
       const changes = original.creativeUpdates ?? [];
       const creativeUpdates = creative
-        ? [{...link,rootSeq:target.rootSeq},...changes.filter(c=>c.rootSeq!==target.rootSeq)] : changes;
-      const keep = old.links.filter(l=>l.clientId!==link.clientId || l.kind!==link.kind);
-      // A creative explorer revision does not replace an explicit task or booking component.
-      const showPrior = creative && old.links.some(l=>l.name==='booking_breakdown' || l.name==='creative_uploads');
-      const revision = showPrior ? old : {...selection,kind:link.kind,revision:true,hideDeck:creative && selection.hideDeck,
-        links:[link,...keep]};
+        ? [replacement,...changes.filter(c=>c.rootSeq!==target.rootSeq)] : changes;
+      // A client can have two different periods in one answer. Only replace the
+      // targeted lineage. Keep an explicit KPI component alongside a revised ad.
+      const keep = old.links.filter(l=> (l.rootSeq??l.seq)!==target.rootSeq ||
+        (creative ? !isCreative(l) : l.kind!==link.kind));
+      const primary = creative && keep.find(l=>l.name==='booking_breakdown' || l.name==='creative_uploads');
+      const revision:Selection = primary
+        ? {...old,revision:true,kind:primary.kind,links:[primary,replacement,...keep.filter(l=>l!==primary)]}
+        : {...selection,kind:link.kind,revision:true,hideDeck:creative && selection.hideDeck,links:[replacement,...keep]};
       answers.set(target.id,{...original,creativeUpdates,revision});
     });
   }
@@ -120,12 +125,17 @@ export function sourceForRow(links: Link[],headers:string[],values:string[],name
   const possible = at<0 ? matching : matching.filter(l=>name(l.clientId) && normalized(name(l.clientId))===normalized(values[at]));
   if (new Set(possible.map(l=>l.clientId)).size!==1 || new Set(possible.map(l=>l.period).filter(Boolean)).size>1) return;
   const link = possible[0];
-  const col = headers.findIndex(h=>/^(?:lead )?source$|^status$|^service$|^date$|^day$/i.test(h.trim()));
+  // The records endpoint accepts one dimension. Never turn a compound row
+  // into an apparently exact link to a broader set of bookings.
+  const dimensions = headers.map((h,i)=>/^(?:lead )?source$|^status$|^service$|^date$|^day$/i.test(h.trim()) ? i : -1)
+    .filter(i=>i>=0);
+  if (dimensions.length>1) return;
+  const col = dimensions[0] ?? -1;
   if (col<0) return {link};
   const label = values[col]?.trim();
   if (!label || /^(?:all|total|grand total)\b/i.test(label)) return {link};
   const dimension = headers[col].trim().toLowerCase().replace('lead ','').replace('date','day');
-  if (dimension==='day' && !/^\d{4}-\d\d-\d\d$/.test(label)) return {link};
+  if (dimension==='day' && !/^\d{4}-\d\d-\d\d$/.test(label)) return;
   let key = dimension==='service'?label:label.toLowerCase();
   if (key==='unlabeled' || key==='Unlabeled') key='';
   if (dimension==='status' && key==='no show') key='noshow';

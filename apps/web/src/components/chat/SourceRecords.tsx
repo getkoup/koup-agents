@@ -6,7 +6,7 @@ import { Button, Modal, Skeleton } from '../ui';
 import { display } from './workspaceModel';
 import styles from './ReportBlock.module.css';
 
-export type Filters = Record<string,string|number|undefined>;
+type Filters = Record<string,string|number|undefined>;
 export interface Target { path: string; filters: Filters; title: string; note: string }
 
 export function useSource<T>(path: string, filters: Filters, active=true) {

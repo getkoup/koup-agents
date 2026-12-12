@@ -29,7 +29,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     const tasks = await uploadRecords(tx,{...scope,dimension:'stage',key:stage==='all'?undefined:stage,
       offset:a.offset ?? 0,limit:Math.min(a.limit ?? 8,12)});
     return { ...result, groupNextOffset:result.nextOffset, taskStage:stage, offset:tasks.offset, nextOffset:tasks.nextOffset,
-      basis:'Agent 1 current snapshot. total counts creative tasks. amount counts linked files. in_queue alone means pending upload. need_attention, uploaded, production and untracked are separate. Aggregates cover all stages. Rows use taskStage. More groups and file details are available in the artifact.',
+      basis:'Agent 1 current snapshot. total counts creative tasks. amount counts linked files. in_queue alone means pending upload. Only active jobs need attention. Uploaded includes verified jobs closed after review. Production and untracked are separate. Aggregates cover all stages. Rows use taskStage. More groups and file details are available in the artifact.',
       rows:tasks.rows.map(({id,title,variation,offer,files,upload,stage,verification,due})=>({id,title,variation,offer,files,upload,stage,verification,due})) };
   }
   if (a.task_stage || (a.dimension && a.name !== 'booking_breakdown')) throw new ToolError('INVALID','Choose dimensions and stage for the correct report.');
