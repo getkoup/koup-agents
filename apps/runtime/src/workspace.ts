@@ -16,8 +16,6 @@ const options = z.discriminatedUnion('kind',[
     day:z.string().regex(/^\d{4}-\d\d-\d\d$/).optional(),source:z.string().trim().max(255).optional(),
     metric:z.enum(['leads','bookings']).optional(),from:z.string().optional(),to:z.string().optional(),statuses:z.string().optional()}).strict(),
   z.object({kind:z.literal('bookings'),bookingId:z.string().uuid().optional(),dimension:z.enum(BOOKING_DIMENSIONS).default('source'),...columns}).strict(),
-  z.object({kind:z.literal('ad'),adId:z.string().uuid(),offset:index,from:z.string().optional(),
-    to:z.string().optional(),statuses:z.string().optional()}).strict(),
 ]);
 
 export function workspaceRequest(params: URLSearchParams) {
@@ -32,20 +30,20 @@ export function workspaceRequest(params: URLSearchParams) {
     return v;
   }
   if (v.kind==='bookings' && v.bookingId && v.mode!=='rows') throw bad('Select a booking record.');
-  if (v.kind!=='ad' && v.unlabeled) {
+  if (v.unlabeled) {
     if (v.key!==undefined) throw bad('Choose one group.');
     v.key='';
   }
-  if (v.kind!=='ad' && v.mode==='overview' && (v.key!==undefined || v.kind==='tasks' && v.task)) throw bad('Select rows to see records.');
+  if (v.mode==='overview' && (v.key!==undefined || v.kind==='tasks' && v.task)) throw bad('Select rows to see records.');
   return v;
 }
 
 type Input = ReturnType<typeof workspaceRequest>;
 async function authorized(q: Q, user: string, conversation: string, seq: number, client: string, input: Input) {
   const tasks = input.kind==='tasks';
-  const detail = input.kind==='ad' || input.kind==='entity' || input.mode==='rows';
+  const detail = input.kind==='entity' || input.mode==='rows';
   const platform = input.kind==='entity' && input.entity!=='contact' ? 'meta' : 'ghl';
-  const attribution = input.kind==='ad' || (input.kind==='entity' && input.metric==='bookings');
+  const attribution = (input.kind==='entity' && input.metric==='bookings');
   const [row] = await q<{agent_id:string}[]>`
     select r.agent_id from app.run_event e join app.run r on r.id=e.run_id
     where e.seq=${seq} and e.conversation_id=${conversation} and r.status='succeeded'
@@ -72,7 +70,6 @@ export async function openWorkspace(c: Ctx) {
   const clientId = report?.input.client_id;
   if (!report || !isUuid(clientId)) throw notFound('This report is unavailable.');
   const period = report.period;
-  if (v.kind==='ad' && !['creative_performance','ad_breakdown'].includes(report.input.name ?? '')) throw notFound();
   const original = report.input;
   if (v.kind==='entity' && original.name==='record_list' && original.entity!==v.entity) throw notFound();
   if (v.kind==='entity' && (v.from || v.to || v.statuses) && !['ad_breakdown','creative_performance'].includes(original.name??'')) {
@@ -88,28 +85,24 @@ export async function openWorkspace(c: Ctx) {
         return uploadRecords(tx,{...a,key:v.key,task:v.task,fileOffset:v.fileOffset});
       }
       if (!period) throw bad('The original dates are unavailable. Ask for a report with dates.');
-      if (v.kind==='ad' || v.kind==='entity') {
+      if (v.kind==='entity') {
         const params = new URLSearchParams();
         if (v.from) params.set('from',v.from);
         if (v.to) params.set('to',v.to);
         if (v.statuses) params.set('statuses',v.statuses);
         const filters = creativeFilters(params,original,period);
-        if (v.kind==='entity') {
-          const {entity,recordId,matchName,source,day}=v;
-          const range={...scope,from:filters.from,to:filters.to};
-          if (day && (day<range.from || day>range.to || !Number.isFinite(Date.parse(day)) ||
-              new Date(day).toISOString().slice(0,10)!==day)) throw bad('Choose a day within the report.');
-          if (!v.metric) return entityRecords(tx,{...range,entity,recordId,matchName,source,day});
-          if (entity==='contact' || entity==='lead') throw bad('Choose an advertising entity.');
-          // Never expand an unresolved label to all client records.
-          const found=await entityRecords(tx,{...range,entity,recordId,matchName,offset:0,limit:2});
-          if (found.rows.length!==1 || found.nextOffset!==null) throw notFound('No unique match for this row.');
-          const parentId=found.rows[0].id;
-          if (v.metric==='leads') return entityRecords(tx,{...range,entity:'lead',parentKind:entity,parentId});
-          return bookingRecords(tx,{...range,dimension:'source',ad:{adId:parentId,level:entity,statuses:filters.statuses??BOOKING_STATUSES}});
-        }
-        return bookingRecords(tx,{...scope,from:filters.from,to:filters.to,dimension:'source',
-          ad:{adId:v.adId,statuses:filters.statuses ?? BOOKING_STATUSES}});
+        const {entity,recordId,matchName,source,day}=v;
+        const range={...scope,from:filters.from,to:filters.to};
+        if (day && (day<range.from || day>range.to || !Number.isFinite(Date.parse(day)) ||
+            new Date(day).toISOString().slice(0,10)!==day)) throw bad('Choose a day within the report.');
+        if (!v.metric) return entityRecords(tx,{...range,entity,recordId,matchName,source,day});
+        if (entity==='contact' || entity==='lead') throw bad('Choose an advertising entity.');
+        // Never expand an unresolved label to all client records.
+        const found=await entityRecords(tx,{...range,entity,recordId,matchName,offset:0,limit:2});
+        if (found.rows.length!==1 || found.nextOffset!==null) throw notFound('No unique match for this row.');
+        const parentId=found.rows[0].id;
+        if (v.metric==='leads') return entityRecords(tx,{...range,entity:'lead',parentKind:entity,parentId});
+        return bookingRecords(tx,{...range,dimension:'source',ad:{adId:parentId,level:entity,statuses:filters.statuses??BOOKING_STATUSES}});
       }
       const a = {...scope,...period,dimension:v.dimension};
       if (original.name==='lead_sources' && v.mode==='rows' && v.dimension==='source'){

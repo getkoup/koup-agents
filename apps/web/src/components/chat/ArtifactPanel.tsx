@@ -124,8 +124,7 @@ function AnswerContent({ answer: { message, kind, selection, revision, creativeU
   const [source, setSource] = useState(false);
   const current = revision ?? selection;
   const historicalUpload = isHistoricalUpload(selection);
-  const showCreative = !!creativeUpdates?.length || (!historicalUpload && (!current || current.hideDeck ||
-    current.links.some(l=>l.name==='creative_performance') && !current.historical));
+  const showCreative = !!creativeUpdates?.length || (!historicalUpload && !current?.historical);
   async function copy() {
     try {
       await navigator.clipboard.writeText(message.content);

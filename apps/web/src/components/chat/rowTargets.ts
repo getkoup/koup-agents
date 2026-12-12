@@ -1,18 +1,37 @@
-import type { EntityKind } from '@koup-agents/contracts';
+import { BOOKING_STATUSES } from '@koup-agents/contracts';
 import type { Target } from './SourceRecords';
-import { sourceForRow, type Link } from './workspaceModel';
+import type { Link } from './workspaceModel';
 
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const total=/^(?:grand total|total|all|all clients|all bookings)$/i;
-const segment=/^(?:city|location|state|country|category|region|form|pipeline|owner|stage|rep|salesperson|week|month|hour|channel|team|agent|variation|offer|tag|medium|platform|type|segment|audience|device|age|gender|placement|period|date range|network|objective|market|branch|location id)$/;
-const personal=/^(?:lead|contact|booking|appointment)(?: name| id)?$/;
+const total=/^(?:grand total|total|all|all clients|all bookings|all leads|all contacts)$/i;
+const clientHeader=/^(?:client|account)(?: name)?$/;
+const groupHeader=/^(?:source|status|service|day)$/;
+const dayHeader=/^(?:\d{4}-\d\d-\d\d|[a-z]{3,9} \d{1,2})$/;
+// Allow known measures alongside a dimension. Unknown columns could be
+// additional groupings, which must never be silently dropped by a drill-down.
+const measure=/^(?:#|no\.?|rank|bookings|appointments|contacts|leads|total|count|spend|impressions|clicks|revenue|(?:booking |expected )?value|cost|cpl|cpa|cac|roas|ctr|cpc|cpm|conversion rate|booking rate|goal|share|%|unpriced|budget|daily budget|cost per (?:lead|booking)|booking roas)(?: \([a-z$%]+\))?$/;
 const ads = [
   ['ad',/^(?:ad|creative)(?: name)?$/, /^(?:ad|creative) id$/,'Ad'],
   ['ad_set',/^ad ?set(?: name)?$/, /^ad ?set id$/,'Ad set'],
   ['campaign',/^campaign(?: name)?$/, /^campaign id$/,'Campaign']
 ] as const;
 type Filters = Target['filters'];
-const labelFor=(v:string)=>v.trim().replaceAll('_',' ').toLowerCase();
+function labelFor(v:string) {
+  const h=v.trim().toLowerCase().replace(/[_\s]+/g,' ');
+  if(h==='lead source') return 'source';
+  if(h==='date') return 'day';
+  if(h==='booking status') return 'status';
+  return h;
+}
+
+// Separate GHL contact sources from appointment sources and Meta forms.
+// Repeated pages can share a scope. Distinct status sets or dates cannot.
+function unique(candidates:Link[]) {
+  const scopes=new Set(candidates.map(l=>JSON.stringify([
+    l.clientId,l.period,l.statuses ?? null,l.name,l.entity,l.level
+  ])));
+  if(scopes.size===1) return candidates[0];
+}
 
 export function adTargets(path:string,entity:'ad'|'ad_set'|'campaign',identity:Filters,labels:string[],column:number|undefined,
     note:string,period:Filters={},statuses?:string) {
@@ -33,19 +52,18 @@ export function rowTargets(conversation:string,links:Link[],headers:string[],val
     name:(id:string)=>string|undefined,column?:number):Target[] {
   const labels=headers.map(labelFor);
   const field=(pattern:RegExp)=>values[labels.findIndex(h=>pattern.test(h))]?.trim();
-  const client=field(/^(?:client|account)(?: name)?$/);
+  if (headers.length!==values.length || new Set(labels).size!==labels.length ||
+      labels.filter(h=>clientHeader.test(h)).length>1) return [];
+  const client=field(clientHeader);
+  if(client!==undefined && !client) return [];
   const possible=links.filter(l=>!client || name(l.clientId)?.trim().toLowerCase()===client.toLowerCase());
   if(new Set(possible.map(l=>l.clientId)).size!==1) return [];
   const requested=column===undefined?'':labels[column];
-  const segmented=labels.some(h=>segment.test(h));
+  if (column!==undefined && !requested) return [];
   const eligible=(h:string)=>requested ? requested===h : labels.includes(h);
   function target(link:Link,filters:Filters,title:string,reason?:string):Target {
     return {path:'/conversations/'+conversation+'/reports/'+link.seq,filters,title,
       note:[name(link.clientId),link.period||'Saved report period',reason].filter(Boolean).join(' · ')};
-  }
-  function unique(candidates:Link[]) {
-    if(new Set(candidates.map(l=>l.period)).size!==1) return;
-    return candidates[0];
   }
   const identifier=field(/^(?:appointment|booking) id$/);
   if (identifier && uuid.test(identifier)) {
@@ -68,10 +86,11 @@ export function rowTargets(conversation:string,links:Link[],headers:string[],val
   for (const [entity,byName,byId] of ads) {
     const id=field(byId);
     const text=field(byName);
-    if(!id && !text) continue;
+    if(id===undefined && text===undefined) continue;
+    if(!id && !text) return [];
     const value=id||text!;
     if(total.test(value) || /^[-—]$/.test(value)) return [];
-    const candidates=possible.filter(l=>l.kind!=='tasks' && (!l.entity || l.entity===entity));
+    const candidates=possible.filter(l=>l.name==='ad_breakdown' || l.name==='creative_performance' || l.entity===entity);
     const same=candidates.filter(l=>l.entity===entity || l.level===entity ||
       (entity==='ad' && l.name==='creative_performance'));
     const link=unique(same.length?same:candidates);
@@ -80,47 +99,55 @@ export function rowTargets(conversation:string,links:Link[],headers:string[],val
     const identity=uuid.test(value)?{recordId:value}:{matchName:value};
     // A dated or segmented advertising row requires an intersection that this
     // modal cannot infer from a label. The entity itself is still safe to show.
-    const grouped=segmented || labels.some(h=>/^(?:day|date|service|source|lead source|booking status|contact source)$/.test(h));
+    const grouped=labels.some(h=>!measure.test(h) && !clientHeader.test(h) &&
+      !ads.some(([,title,id])=>title.test(h) || id.test(h)) && !/^(?:headline|ad status|campaign status|ad set status)$/.test(h));
     if(grouped && requested) return [];
     return adTargets(path,entity,identity,grouped?[]:labels,column,note);
   }
+  const dimensions=labels.flatMap((h,i)=>groupHeader.test(h)?[i]:[]);
+  if(dimensions.length>1) return [];
+  const index=dimensions[0];
+  const group=index===undefined ? undefined : values[index]?.trim();
+  if(index!==undefined && !group) return [];
+  const dimension=group && !total.test(group) ? labels[index] : undefined;
+  const ordinary=possible.filter(l=>l.kind!=='tasks');
+  const link=unique(ordinary);
+  if(!link) return [];
+  const daily=!!client && link.name==='client_summary' && labels.some(h=>dayHeader.test(h));
+  if(labels.some(h=>!clientHeader.test(h) && !groupHeader.test(h) && !measure.test(h) && !(daily && dayHeader.test(h)))) return [];
+  if(!client && !group && !total.test(values[0]?.trim()??'') && labels.length!==1) return [];
+  if(dimension==='day' && !/^\d{4}-\d\d-\d\d$/.test(group!)) return [];
+
   const options:Target[]=[];
-  if(segmented || labels.some(h=>personal.test(h) || /^(?:name|id)$/.test(h))) return [];
-  const dimension=labels.findIndex(h=>/^(?:lead source|source|status|service|day|date)$/.test(h));
-  const group=dimension>=0?values[dimension]?.trim():'';
-  const whole=!!client || (dimension>=0 && !!group) || total.test(values[0]?.trim()??'') || headers.length===1;
-  if(!whole) return [];
-  const sourced=unique(possible.filter(l=>l.name==='lead_sources'));
-  if (sourced && (labels[dimension]==='source' || labels[dimension]==='lead source')) {
-    if (!group || labels.some(h=>/^(?:service|status|day|date)$/.test(h))) return [];
-    const source=total.test(group)?undefined:group;
-    if(eligible('bookings')) options.push(target(sourced,{kind:'bookings',mode:'rows',dimension:'source',key:source},
+  if(link.name==='lead_sources'){
+    if(dimension && dimension!=='source') return [];
+    const source=dimension ? group : undefined;
+    if(eligible('bookings')) options.push(target(link,{kind:'bookings',mode:'rows',dimension:'source',key:source},
       'Bookings','GHL · Contact source'));
-    if(eligible('leads') || eligible('contacts')) options.push(target(sourced,{kind:'entity',entity:'contact',source},
+    if(eligible('leads') || eligible('contacts')) options.push(target(link,{kind:'entity',entity:'contact',source},
       'Contacts','GHL · Leads grouped by contact source'));
     return options;
   }
-  const daily=!!client && possible.every(l=>l.name==='client_summary') &&
-    labels.some(h=>/^(?:\d{4}-\d\d-\d\d|[a-z]{3,9} \d{1,2})$/i.test(h));
-  if(eligible('bookings') || (!requested && (daily || labels.includes('appointments')))){
-    const row=sourceForRow(possible,headers,values,name);
-    if(row) options.push(target(row.link,{kind:'bookings',mode:'rows',dimension:row.dimension,key:row.key},
-      'Bookings','GHL · Created in UTC · Cancellations excluded'));
-  }
-  for(const entity of ['lead','contact'] as const satisfies readonly EntityKind[]) {
-    if(!eligible(entity+'s')) continue;
-    const link=unique(possible.filter(l=>l.kind!=='tasks' && (!l.entity || l.entity===entity)));
-    if(!link) continue;
-    const filters:Filters={kind:'entity',entity};
-    let valid=true;
-    for(const [i,h] of labels.entries()){
-      const value=values[i]?.trim();
-      if(!/^(?:lead source|source|status|service|day|date)$/.test(h) || total.test(value)) continue;
-      if((h==='day' || h==='date') && /^\d{4}-\d\d-\d\d$/.test(value)) filters.day=value;
-      else if(entity==='contact' && h.endsWith('source') && value) filters.source=value;
-      else valid=false;
+
+  // A Meta attribution count cannot be reproduced by listing all GHL appointments.
+  const ghl=link.name==='booking_breakdown' || link.name==='client_summary';
+  if(ghl && (eligible('bookings') || (!requested && (daily || labels.includes('appointments'))))){
+    let key=dimension==='service' ? group : dimension ? group!.toLowerCase() : undefined;
+    if(key?.toLowerCase()==='unlabeled') key='';
+    if(dimension==='status'){
+      if(key==='no show') key='noshow';
+      if(!BOOKING_STATUSES.some(s=>s===key)) return [];
     }
-    if(valid) options.push(target(link,filters,entity==='contact'?'Contacts':'Form leads',
+    options.push(target(link,{kind:'bookings',mode:'rows',dimension,key},'Bookings','GHL · Created in UTC · Cancellations excluded'));
+  }
+  for(const entity of ['lead','contact'] as const) {
+    if(!eligible(entity+'s') || (link.entity && link.entity!==entity)) continue;
+    if(!['client_summary','lead_quality','record_list'].includes(link.name)) continue;
+    const filters:Filters={kind:'entity',entity};
+    if(dimension==='day') filters.day=group;
+    else if(dimension==='source' && entity==='contact') filters.source=group;
+    else if(dimension) continue;
+    options.push(target(link,filters,entity==='contact'?'Contacts':'Form leads',
       entity==='contact'?'GHL · Created in UTC':'Form submissions only. Reported leads can include conversations.'));
   }
   return options;

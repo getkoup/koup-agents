@@ -7,7 +7,7 @@ test('record filters cannot select a client, widen a booking period or supply ar
   const parse=(s:string)=>workspaceRequest(new URLSearchParams(s));
   for(const invalid of ['kind=tasks&client_id=x','kind=bookings&from=2026-10-01','kind=tasks&dimension=status',
     'kind=tasks&offset=-10','kind=bookings&unlabeled=1&key=test&mode=rows','kind=bookings&dimension=title',
-    'kind=bookings&task=x','kind=ad&adId=no','kind=bookings&key=x']){
+    'kind=bookings&task=x','kind=bookings&key=x']){
     expect(()=>parse(invalid)).toThrow();
   }
   expect(parse('kind=bookings&mode=rows&unlabeled=1')).toMatchObject({key:'',dimension:'source',offset:0});

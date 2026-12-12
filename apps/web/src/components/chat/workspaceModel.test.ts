@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import {deepStrictEqual as equal} from 'node:assert/strict';
 import type { Message } from '@koup-agents/contracts';
-import { display, connectAnswers, reportLinks, sourceForRow } from './workspaceModel';
+import { display, connectAnswers, reportLinks } from './workspaceModel';
+import { rowTargets } from './rowTargets';
+import { isHistoricalUpload } from './artifactProse';
 import { answerArtifacts, creativeEvents } from './artifacts';
 import type { RunView } from './runs';
 
@@ -25,11 +27,12 @@ test('reopening an artifact applies only successful revisions for the same clien
 test('matching a row never guesses the client across a multi-client report',()=>{
   const links=[...reportLinks(run(1)),...reportLinks(run(2,'b'))];
   const name=(id:string)=>id==='a'?'First':'Other';
-  equal(sourceForRow(links,['Client'],['Other'],name)?.link.clientId,'b');
-  equal(sourceForRow(links,['Client'],['All'],name),undefined);
-  equal(sourceForRow(links,['Status'],['New'],name),undefined);
-  equal(sourceForRow(links.slice(0,1),['Source'],['DM lead'],name)?.key,'dm lead');
-  equal(sourceForRow(links.slice(0,1),['Source'],['Unlabeled'],name)?.key,'');
+  const targets=(group:string,label:string,all=links)=>rowTargets('conv',all,[group,'Bookings'],[label,'3'],name,1);
+  equal(targets('Client','Other')[0]?.path,'/conversations/conv/reports/2');
+  equal(targets('Client','All'),[]);
+  equal(targets('Status','New'),[]);
+  equal(targets('Source','DM lead',links.slice(0,1))[0]?.filters.key,'dm lead');
+  equal(targets('Source','Unlabeled',links.slice(0,1))[0]?.filters.key,'');
 });
 
 test('a reformatted daily fact table keeps evidence only for the exact same saved dates',()=>{
@@ -55,7 +58,8 @@ test('a chain of three edits updates the first artifact and leaves the earlier r
   const messages=reports.map(r=>msg(r.messageId!));
   const root=connectAnswers(answerArtifacts(messages,'conv'),new Map(reports.map(r=>[r.messageId!,r])),messages).get('m1')!;
   equal(root.revision?.links[0].seq,4);
-  equal(sourceForRow(root.selection!.links,['Bookings'],['2'],()=>undefined)?.link.period,'2026-01-01 – 2026-01-01');
+  equal(rowTargets('conv',root.selection!.links,['Bookings'],['2'],()=>undefined)[0].path,'/conversations/conv/reports/1');
+  equal(root.selection!.links[0].period,'2026-01-01 – 2026-01-01');
   equal(root.revision?.links[0].period,'2026-01-04 – 2026-01-04');
 });
 test('creative reports are addressable without keywords, and revisions select the updated creative event',()=>{
@@ -107,8 +111,8 @@ test('a revised creative drives booking dates alongside an untouched upload comp
 });
 test('a compound or ambiguous row never links to a broader set of records',()=>{
   const links=reportLinks(run(1));
-  equal(sourceForRow(links,['Source','Service','Bookings'],['DM','PPF','4'],()=>undefined),undefined);
-  equal(sourceForRow(links,['Day','Bookings'],['Friday','4'],()=>undefined),undefined);
+  equal(rowTargets('conv',links,['Source','Service','Bookings'],['DM','PPF','4'],()=>undefined),[]);
+  equal(rowTargets('conv',links,['Day','Bookings'],['Friday','4'],()=>undefined),[]);
 });
 
 test('prose stays a message while record lists render without a Markdown table',()=>{
@@ -142,4 +146,38 @@ test('a campaign revision cannot reopen the ad-level explorer',()=>{
   const r=run(1);
   r.tools[0].input={name:'ad_breakdown',client_id:'a',level:'ad'};
   equal(creativeEvents(r,[{...reportLinks(r)[0],seq:2,level:'campaign',rootSeq:1}]),[]);
+});
+
+function advertisingAnswer(prompt:string, name:string,level?:string,mixed=false) {
+  const r=run(1);
+  r.tools[0].input={name,level,client_id:'a'};
+  if (mixed) r.tools.push({...r.tools[0],seq:2,input:{name:'client_summary',client_id:'a'}});
+  const messages=[{...msg('u1'),role:'user' as const,content:prompt},msg('m1')];
+  const selection=connectAnswers(answerArtifacts(messages,'conv'),new Map([['m1',r]]),messages).get('m1')?.selection;
+  return {selection,entries:creativeEvents(r)};
+}
+test('verified advertising tools take precedence over generic bookings and negated upload wording',()=>{
+  for (const name of ['creative_performance','ad_breakdown']) {
+    const {selection,entries}=advertisingAnswer('Compare ads by bookings and spend',name,name==='ad_breakdown'?'ad':undefined);
+    equal(selection?.hideDeck,true);
+    equal(selection?.historical,false);
+    equal(entries.map(e=>e.seq),[1]);
+  }
+  for (const prompt of ['Compare all campaigns, no uploads','Campaigns without the upload queue','Compare campaigns by bookings, not pending uploads']) {
+    const {selection,entries}=advertisingAnswer(prompt,'ad_breakdown','campaign',true);
+    equal(isHistoricalUpload(selection),false);
+    equal(selection?.hideDeck,true);
+    equal(entries,[]);
+  }
+});
+test('mixed legacy runs preserve the scoped Mango task and KPI requests independently',()=>{
+  const tasks=advertisingAnswer('Why not add KPIs? Did you not check the agent tax manager?','creative_performance',undefined,true);
+  equal(isHistoricalUpload(tasks.selection),true);
+  equal(isHistoricalUpload(advertisingAnswer('Ads pending to be uploaded','ad_breakdown','ad',true).selection),true);
+  equal(isHistoricalUpload(advertisingAnswer('All the ads are pending to be uploaded for Mango', 'creative_performance').selection),true);
+  equal(isHistoricalUpload(advertisingAnswer('Compare ads waiting to be uploaded versus active ads', 'creative_performance').selection),false);
+  const kpi=advertisingAnswer('Add KPI in the same artifact','creative_performance',undefined,true);
+  equal(kpi.selection?.hideDeck,false);
+  equal(kpi.selection?.links[0].name,'client_summary');
+  equal(isHistoricalUpload(kpi.selection),false);
 });
