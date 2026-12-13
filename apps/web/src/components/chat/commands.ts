@@ -79,7 +79,8 @@ const dashboardHelp = 'Use /dashboard with one accessible client name or number,
 
 function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
   let days: string | undefined;
-  let title = input.trim().replace(/[.?!]+$/, '');
+  let title = input.trim();
+  if (!exactClient(title,scope.clients)) title = title.replace(/[.?!]+$/, '');
   // Parse only trailing options. Never route a partial name, multiple clients or
   // an unknown client to whichever account happens to be selected in chat.
   const period = /(?:^|\s)(?:--period[= ]|period=|(?:for )?(?:the )?(?:last |past )?)(1|7|14|30)(?: days?)?$/i;

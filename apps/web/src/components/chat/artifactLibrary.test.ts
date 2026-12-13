@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { ArtifactView, Message } from '@koup-agents/contracts';
 import { artifactLibrary, canPromote } from './artifactLibrary';
-import { noTabs, openTab } from './artifacts';
+import { historicalUploads } from './workspaceModel';
+import { availableTabs, noTabs, openTab } from './artifacts';
 import type { RunView } from './runs';
 
 function answer(id:string,content:string):Message {
@@ -74,4 +75,28 @@ test('earlier links preview eligible originals without promoting or changing the
     equal(artifactLibrary(messages,'chat',runs,[view('2')],link).latest?.message.id,'2');
   }
   equal(artifactLibrary(messages,'chat',runs,[],'unknown').answers.size,0);
+});
+
+
+test('older upload inferences stay suppressed inline without entering the board', () => {
+  const prompt:Message = {...answer('q','Show pending uploads'),role:'user',runId:null,cardId:null};
+  const reply = answer('2','An outdated conclusion.');
+  const source = run('2');
+  source.userMessageId = prompt.id;
+  source.tools[0].input = {name:'client_summary',client_id:'c'};
+  const thread = [prompt,{...prompt,id:'next',content:'Change subject'},reply];
+  const sources = new Map([[reply.id,source]]);
+  equal([...historicalUploads(thread,sources)],[reply.id]);
+  equal(artifactLibrary(thread,'chat',sources,[],null).answers.size,0);
+  source.tools[0].input = {name:'creative_uploads',client_id:'c'};
+  equal(historicalUploads(thread,sources).size,0);
+});
+
+test('a refreshed board loses access to revoked tabs and cannot reopen the old saved view as a preview', () => {
+  const prior = artifactLibrary(messages,'chat',runs,[view('4')],null);
+  const tabs = openTab(noTabs,'4',prior.answers);
+  const revoked = artifactLibrary(messages,'chat',runs,[],null);
+  equal(availableTabs(tabs,revoked.answers),noTabs);
+  equal(revoked.answers.has('4'),false);
+  equal(revoked.timeline,[]);
 });

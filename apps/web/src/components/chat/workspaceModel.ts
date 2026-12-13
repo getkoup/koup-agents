@@ -65,6 +65,22 @@ function legacyUpload(prompt:string, links:Link[]) {
   return /\b(?:agent (?:task|tax) manager|pending (?:ad |creative )?uploads?|pending to be uploaded|waiting (?:for|to be) upload(?:ed)?|upload (?:queue|tracker|status|tasks?)|ads? (?:to upload|pending upload))\b/i.test(prompt);
 }
 
+// Preserve the historical upload warning inline even for unsaved answers.
+// This classification is independent of the artifact board.
+export function historicalUploads(messages: Message[], runs: Map<string,RunView>) {
+  const prompts = new Map<string,string>();
+  const uploads = new Set<string>();
+  let previous = '';
+  for (const m of messages) {
+    if (m.role === 'user') { previous=m.content; prompts.set(m.id,m.content); continue; }
+    const run = runs.get(m.id);
+    if (!run || run.status !== 'done' || run.routes.length) continue;
+    const prompt = run.userMessageId ? prompts.get(run.userMessageId) ?? '' : previous;
+    if (legacyUpload(prompt,reportLinks(run))) uploads.add(m.id);
+  }
+  return uploads;
+}
+
 // Replay successful, same-client revisions. Neither the historic text nor its source link is mutated.
 // An unknown target, a cross-client reference or a failed tool leaves the original artifact unchanged.
 export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string, RunView>, messages: Message[]) {

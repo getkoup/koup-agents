@@ -18,9 +18,10 @@ import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
 import { artifactLibrary, canPromote } from './artifactLibrary';
+import { historicalUploads } from './workspaceModel';
 import { useArtifactViews } from './useArtifactViews';
 import { ArtifactPanel } from './ArtifactPanel';
-import { isHistoricalUpload, uploadSummary } from './artifactProse';
+import { uploadSummary } from './artifactProse';
 import { availableTabs, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
 import { stageCoaching } from './coachingDraft';
@@ -90,7 +91,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const [conversation, setConversation] = useState<Conversation | null>(initial?.conversation ?? null);
   const [loading, setLoading] = useState(!!conversationId && !initial);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const {views,ready,saving,sync:syncArtifacts,preview} = useArtifactViews(conversationId,artifactParam,setLoadError);
+  const {views,ready,saving,sync:syncArtifacts,invalidate:invalidateArtifacts,preview} = useArtifactViews(conversationId,artifactParam,setLoadError);
   const [pendingArtifact,setPendingArtifact] = useState(initial?.pendingArtifact);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [replaying, setReplaying] = useState(!!conversationId);
@@ -291,12 +292,16 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       return true;
     } catch (e) {
       dispatch({ t: 'removeMessage', id: tmp.id });
+      if (artifactSourceId && e instanceof ApiRequestError && [403,404].includes(e.status)) {
+        invalidateArtifacts();
+        void syncArtifacts();
+      }
       const msg = e instanceof ApiRequestError && e.status === 423 ? 'The kill switch is on, so nothing was sent.'
         : errorMessage(e);
       setSendError(msg);
       return false;
     } finally { setSending(false); }
-  }, [disabledReason, sending, panel, tabs.active, views, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
+  }, [disabledReason, sending, panel, tabs.active, views, syncArtifacts, invalidateArtifacts, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
 
   const stop = useCallback(async () => {
     if (!conversationId || readOnly) return;
@@ -354,6 +359,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     return s;
   }, [chat]);
 
+  const oldUploads = useMemo(() => historicalUploads(chat.messages,runByMessage),[chat.messages,runByMessage]);
   const {answers,sources,timeline:catalog,latest} = useMemo(() =>
     artifactLibrary(chat.messages,conversationId,runByMessage,views,ready && !replaying ? preview : null),
     [chat.messages,conversationId,runByMessage,views,ready,replaying,preview]);
@@ -369,7 +375,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const promote = async (id: string, trigger: HTMLButtonElement) => {
     if (readOnly || saving) return;
     const result = await syncArtifacts({messageId:id});
-    if (!result?.some(v => v.messageId === id)) return;
+    if (!result?.views.some(v => v.messageId === id)) return;
     opener.current = trigger;
     setTabs(previous => openTab(previous,id));
     setPanel('artifacts');
@@ -399,8 +405,13 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     if (stick.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
   }, [split, visible]);
   const toolPanel = panel === 'artifacts' || panel === 'board' ? null : panel;
-  const openAnswer = (id: string, trigger?: HTMLButtonElement) => {
+  const openBoard = async () => {
+    if (await syncArtifacts()) setPanel('board');
+  };
+  const openAnswer = async (id: string, trigger?: HTMLButtonElement) => {
     if (!answers.has(id)) return;
+    const current = await syncArtifacts();
+    if (!current || (current.previewId !== id && !current.views.some(v => v.messageId === id))) return;
     if (trigger) opener.current = trigger;
     setTabs(openTab(currentTabs, id, answers));
     setPanel('artifacts');
@@ -454,7 +465,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
               onClick={e => {
                 if (board) { close(); return; }
                 opener.current = e.currentTarget;
-                setPanel('board');
+                void openBoard();
               }}
               className={cx('flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium', visible ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-hover hover:text-fg')}>
               <Icon name="layers" size={16} />
@@ -510,7 +521,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                     const m = item.message;
                     const saved = answers.get(m.id)?.view ? answers.get(m.id) : undefined;
                     return <MessageBlock key={m.id} message={m} run={runByMessage.get(m.id)} routed={!!m.cardId && routedTo.has(m.cardId)}
-                      showActions={m.id === lastAssistantId} artifact={saved}
+                      showActions={m.id === lastAssistantId} artifact={saved} historicalUpload={oldUploads.has(m.id)}
                       minimized={visible} current={visible && !board && currentTabs.active === m.id}
                       onPromote={!saved && ready && !disabledReason && !saving && canPromote(m,runByMessage.get(m.id))
                         ? button => void promote(m.id,button) : undefined}
@@ -535,7 +546,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
           </>
         )}
       </div>
-      <ArtifactPanel board={board} timeline={catalog} onBoard={() => setPanel('board')}
+      <ArtifactPanel board={board} timeline={catalog} onBoard={openBoard}
         actions={disabledReason ? undefined : {
           busy:saving || sending, error:sendError,
           promote, pin:(artifactId,pinned) => void syncArtifacts({artifactId,pinned}),
@@ -666,8 +677,9 @@ function isHandoff(message: Message, run?: RunView) {
   return (message.agentId ?? run?.agentId) === MOTHER && !!run?.routes.length;
 }
 
-function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, minimized, current }: {
+function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, historicalUpload, minimized, current }: {
   message: Message; run?: RunView; routed: boolean; showActions: boolean; artifact?: Artifact;
+  historicalUpload: boolean;
   onPromote?: (button: HTMLButtonElement) => void;
   minimized: boolean; current: boolean; onOpen?: (button: HTMLButtonElement) => void;
 }) {
@@ -692,8 +704,6 @@ function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, ar
       </div>
     );
   }
-  const selection = artifact?.selection;
-  const historicalUpload = isHistoricalUpload(selection);
   const text = historicalUpload ? uploadSummary : message.content;
   const kind = historicalUpload ? 'upload tracker' : artifact?.kind === 'Code' ? 'code'
     : artifact?.kind === 'Report' ? 'report' : 'document';
