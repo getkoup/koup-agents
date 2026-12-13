@@ -1,6 +1,36 @@
-# Koup Agents · Baseline progress
+# Koup Agents · Progress
 
-Skip to the [Batch 1 candidate assessment](#batch-1-candidate-at-94532ad). The checklist and observations below retain their original baseline status.
+[Release process](release-process.md) · [Batch B](#batch-b-at-handoff) · [Baseline](#baseline-at-63fc9a0) · [Earlier A checks](#batch-1-candidate-at-8a3c3b3) · [Earlier B branches](#batch-2-branch-snapshot)
+
+## Batch A at a590032
+
+**13 December 2026 · Final verdict pending.** No blocker was reported at handoff. Since `8a3c3b3`, `ea96679` adjusted four-column tables for phones and `a590032` refined booking and time zone follow-ups. Earlier results stay with the commits tested.
+
+| Stage | Status at handoff | Owner and next action |
+| --- | --- | --- |
+| Compile and build | Awaiting evidence | Integrator records build and typecheck results for `a590032`. |
+| Tests | Awaiting evidence | Integrator reports the suites run, including valid and invalid time zone follow-ups. |
+| Fable visual | Awaiting evidence | Fable checks the numeric answer and all four daily columns on desktop and phone. |
+| Fable functional | Awaiting evidence | Fable checks that “How many were cancelled?” keeps the booking dates and that unrelated arithmetic drops the booking context. |
+| Independent review | Verdict pending | The Astra release reviewer checks the exact changes, results and any objections. |
+| Merged | No | Only that reviewer may merge the approved commit into local `main` after all checks pass. |
+| Tagged | No | Tracker records any new local tag and its target. `v0.1.1` points to `9fc0f02`, the local `main` at handoff. |
+| Running | Unverified | Integrator identifies the revision actually running locally. |
+
+## Batch B at handoff
+
+The coordinator reported these individual checks. The combined candidate will need its own checks and independent verdict.
+
+| Feature | Status | Next action |
+| --- | --- | --- |
+| [B1 · Confirm client switches and keep chat fluid](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:786ed1857ef17e7c1c498ebc5de72b2af6957f7bc16753760210c8a941e22830) | `1864338` independently checked | Integrator verifies that cancelling a switch preserves the draft. |
+| [B2 · Apply corrections and choose who remembers](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:7d9fe1996526aa5801a86bb4a2211d4beeaa2cf7f0dade53abc45fc9f644c6c8) | `09ac57e` independently checked | Integrator checks that private edits stay with the right account. |
+| [B3 · Explain effective access and synced sources](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:e4586a568020eb6cba0d724ea51eda40b497e19e367d91b125c18829cbd5f0b2) | `d9330fb` independently checked | Integrator checks that a stale edit cannot undo revocation. |
+| [B4 · Private pinned artifacts across chats](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:da22907e4e810e87a637677e184cac8a0c12e3fa792a131324a4cc217a657f05) | In progress | B4 owner finishes the change and supplies the exact commit for checking. |
+
+## Baseline at 63fc9a0
+
+The checklist and earlier assessments below retain their status at those revisions.
 
 **13 December 2026 · `63fc9a0` · All 20 items have open acceptance work.** Only docs changed between the [guide](README.md) revision `e5e8514`, local tag `v0.1.0` at `b31c5a4` and this baseline. The [manifest](../../package.json) says `0.0.0`. A1–E4 are [program identifiers](program.md). See the [delivery record](../PROJECT_BOARD.md) for releases.
 
@@ -124,4 +154,30 @@ The A3 and A4 fixtures address both [baseline observations](#evidence-and-limits
 
 **Integration owner’s evidence at `69f7750`.** The owner reported 132 runtime, 127 web and 64 isolated SQL and release tests passing, along with five typechecks, the MCP build, an isolated web production build and 164 HTTP checks in a rolled-back transaction. The compiled support component passed visual inspection with placeholder data at 1100×725 and 375×812.
 
-**Still open.** Final checks including the source-failure change in `55ee7ea` merged at `94532ad`, installed Hermes instruction sync and user smoke. Runtime prerequisites include migrations `0011` and `0012` plus the updated repeatable SQL. This comparison did not inspect installed state.
+**Open at `94532ad`.** Final checks including the source-failure change in `55ee7ea` merged at `94532ad`, installed Hermes instruction sync and user smoke. Runtime prerequisites include migrations `0011` and `0012` plus the updated repeatable SQL. This comparison did not inspect installed state.
+
+## Batch 1 candidate at 8a3c3b3
+
+**13 December 2026 · `integration/intelligence-a` · Rechecks underway.** Source comparison against [founder decisions](#founder-decisions). The integration owner supplied the operational evidence below. The user designated Fable to perform live checks.
+
+| Item · decisions | Evidence and remaining checks |
+| --- | --- |
+| A1 · 1, 8 | Mira returned 4 with zero tools. Fable found that Markdown rendered `4.` as an empty list. Recheck [the text fix](../../apps/web/src/components/Markdown.tsx). Direct counts require Analyst reporting but work with queries off. Investigations still route to the Analyst. |
+| A2 · 3, 10, 11 | The user confirmed the rule in `access-and-data.md` at `8a3c3b3`. Count distinct non-deleted creations by local day, show current cancellations within that group and list deletions separately. Live scope, clock and counts matched the authorized query. Daily rows appeared as bullets. Recheck [uniform lists as tables](../../apps/web/src/components/chat/alignedTables.ts). Side-by-side zones and GHL freshness remain unverified. |
+| A3 · 4, 5 | [Follow-ups](../../apps/runtime/src/clarification.ts) distinguish “In UTC?” from standalone arithmetic. Interrupted reports require fresh reads. [Saved reports](../../apps/runtime/src/artifacts.ts) recheck sources at dispatch and handoff. Verify revocation while queued. Run for yesterday remains open. |
+| A4 · 7 | Fable checked View as (permissions, no chat titles) and Return to Owner before the coordinator label changed. Opening a chat requires a separate audited read. Migration `0013` revokes previews on authority loss. Recheck “Bookings only” and ensure an old tab cannot restore a revoked chat. |
+
+The approved installer backed up and updated ten existing `SOUL.md` files. The recheck found no differences. Local Agents migrations reached `0013`. PGlite workflow checks passed for creative fixes through human review, reinvestigation and Liaison outcomes. Replaying confirmation left exactly two follow-ups, on days 3 and 7. No live actions were taken.
+
+### Batch 2 branch snapshot
+
+These commits are separate from `8a3c3b3`. The last column lists checks for the combined build.
+
+| Branch · decision | Present on branch | Outstanding check |
+| --- | --- | --- |
+| `work/b1-conversation` · `1864338` · 2 | Client confirmation, a choice for ambiguous names and a new chat for a different specialist. | Cancel keeps the draft. A confirmed repeat carries authorized filters without prior client evidence. |
+| `work/b2-coaching` · `09ac57e` · 6 | Chat corrections, versioned private preferences (`0014`) and named suggestions. | Switching accounts cannot apply a stale draft. Only Owner review changes shared rules. |
+| `work/b3-access` · `d9330fb` · 8, 9 | Per-client permissions, source status, removal warnings and stale edit checks. | Admins still need delegation to assign groups. A stale edit cannot restore a revoked client or restart paused briefs. |
+| `work/b4-library` · `8c10dd0` · 4, 5 | Save without another run, pin a private revision (`0015`) and recheck source coverage. | A failed refresh preserves the pin. Losing the last source hides its title and blocks its link. |
+
+Decisions 12–15 on reusable dashboards, date defaults, invitations and shared editing remain with D1 and D2.
