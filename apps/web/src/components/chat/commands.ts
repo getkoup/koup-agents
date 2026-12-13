@@ -88,7 +88,12 @@ function dashboardClients(title: string, clients: Client[]) {
 function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
   let days: string | undefined;
   let title = input.trim();
-  if (!dashboardClients(title,scope.clients).length) title = title.replace(/[.?!]+$/, '');
+  // A period or exclamation mark may be part of a client's actual name.
+  // Prefer the longest match before peeling off sentence punctuation.
+  while (/[.?!]$/.test(title) && !dashboardClients(title,scope.clients).length) {
+    title = title.slice(0,-1).trimEnd();
+  }
+  if (input.trim() && !title) return { error: dashboardHelp };
   // Parse only trailing options. Never route a partial name, multiple clients or
   // an unknown client to whichever account happens to be selected in chat.
   const period = /(?:^|\s)(?:--period[= ]|period=|(?:for )?(?:the )?(?:last |past )?)(1|7|14|30)(?: days?)?$/i;

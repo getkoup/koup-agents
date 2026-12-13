@@ -1,9 +1,14 @@
 import { isArtifactAnswer, type ArtifactView, type Message } from '@koup-agents/contracts';
 import { answerArtifacts, artifactTimeline, type Artifact } from './artifacts';
 import type { RunView } from './runs';
-import { connectAnswers } from './workspaceModel';
+import { connectAnswers, historicalUploads } from './workspaceModel';
+import { isHistoricalUpload, uploadSummary } from './artifactProse';
 
 export type ArtifactSnapshot = { views:ArtifactView[]; previewId?:string; checkingTabs:boolean };
+
+export function accessLost(status: number) {
+  return status === 401 || status === 403 || status === 404;
+}
 
 // An unsuccessful replacement check cannot authorize switching tabs. An
 // unrelated transient error leaves the existing, already opened views intact.
@@ -20,7 +25,7 @@ export function canPromote(message: Message, run?: RunView) {
 // Only the server's saved IDs enter the board. Each answer retains its own
 // evidence and the latest view represents its entire group on the board.
 export function artifactLibrary(messages: Message[], chat: string | undefined, runs: Map<string, RunView>,
-  views: ArtifactView[], link: string | null) {
+  views: ArtifactView[], link: string | null, oldUploads = historicalUploads(messages,runs)) {
   const saved = new Map(views.map(v => [v.messageId,v]));
   const answers = answerArtifacts(messages.filter(m => saved.has(m.id)),chat);
   const sources = new Map<string,RunView>();
@@ -32,6 +37,14 @@ export function artifactLibrary(messages: Message[], chat: string | undefined, r
     if (run) sources.set(id,{...run,tools:run.tools.filter(t => t.seq && view.reportSeqs.includes(t.seq))});
   }
   connectAnswers(answers,sources,messages);
+  // A daily bookings query can explain an old mistake but grants no report
+  // access. Keep the correction in the saved view without borrowing a link.
+  for (const id of oldUploads) {
+    const answer = answers.get(id);
+    if (!answer || isHistoricalUpload(answer.selection)) continue;
+    const content = 'This earlier answer could not verify the upload queue. ' + uploadSummary;
+    answers.set(id,{...answer,title:'Creative uploads',message:{...answer.message,content}});
+  }
   const groups = new Map<string, Artifact[]>();
   for (const item of artifactTimeline(answers)) {
     const view = item.view!;

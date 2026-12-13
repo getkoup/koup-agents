@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { ArtifactView, Message } from '@koup-agents/contracts';
-import { afterArtifactFailure, artifactLibrary, canPromote } from './artifactLibrary';
+import { accessLost, afterArtifactFailure, artifactLibrary, canPromote } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
-import { artifactPanelState, availableTabs, closeTab, noTabs, openTab } from './artifacts';
+import { artifactNavigation, artifactPanelState, availableTabs, closeTab, noTabs, openTab } from './artifacts';
 import type { RunView } from './runs';
 
 function answer(id:string,content:string):Message {
@@ -119,41 +119,60 @@ test('an unsaved daily reformat keeps the upload safeguard only for the same sum
   const sources = new Map([['1',summary],['2',daily]]);
   equal([...historicalUploads(thread,sources)],['2']);
   equal(artifactLibrary(thread,'chat',sources,[],null).timeline,[]);
+  const saved = artifactLibrary(thread,'chat',sources,[view('2')],'2');
+  equal(saved.latest?.title,'Creative uploads');
+  equal(saved.answers.get('2')?.message.content.includes('could not verify the upload queue'),true);
+  equal(saved.answers.get('2')?.selection,undefined);
+  equal(saved.sources.get('2')?.tools,[]);
+  equal(thread[2].content,'Old inference');
   range[1] = '2026-01-08';
   equal(historicalUploads(thread,sources).size,0);
+  equal(artifactLibrary(thread,'chat',sources,[view('2')],null).latest?.message.content,'Old inference');
 });
 
 
 test('dismissing the panel while checking the last close keeps it dismissed after the response', () => {
   const tabs = closeTab(openTab(noTabs,'4'),'4');
-  equal(artifactPanelState('artifacts',tabs,true),{board:true,visible:true,checking:true});
-  equal(artifactPanelState(null,tabs,true).visible,false);
-  equal(artifactPanelState(null,tabs,false),{board:false,visible:false,checking:false});
+  equal(artifactPanelState('artifacts',tabs,true,new Map()),{tabs,board:true,visible:true,checking:true});
+  equal(artifactPanelState(null,tabs,true,new Map()).visible,false);
+  equal(artifactPanelState(null,tabs,false,new Map()),{tabs,board:false,visible:false,checking:false});
+});
+
+test('an access check cannot navigate after dismissal or replace a newer selection', async () => {
+  const navigation = artifactNavigation();
+  for (const target of ['board','answer','promotion']) {
+    const request = navigation.check(Promise.resolve(target));
+    navigation.cancel();
+    equal(await request,undefined);
+  }
+  const first = navigation.check(Promise.resolve('board'));
+  const second = navigation.check(Promise.resolve('answer'));
+  equal(await Promise.all([first,second]),[undefined,'answer']);
 });
 
 test('two rapid closes are applied before a replacement is authorized', () => {
   const tabs = {ids:['4','5','6'],active:'6'};
-  const first = closeTab(tabs,'6');
-  equal(artifactPanelState('artifacts',first,true).checking,true);
-  const both = closeTab(first,'5');
-  equal(artifactPanelState('artifacts',both,true).checking,true);
   const fresh = artifactLibrary(messages,'chat',runs,[view('4'),view('5'),view('6')],null);
-  const remaining = availableTabs(both,fresh.answers);
-  equal(remaining,{ids:['4'],active:'4'});
-  equal(artifactPanelState('artifacts',remaining,false),{board:false,visible:true,checking:false});
+  const first = closeTab(tabs,'6');
+  equal(artifactPanelState('artifacts',first,true,fresh.answers).checking,true);
+  const both = closeTab(first,'5');
+  equal(artifactPanelState('artifacts',both,true,fresh.answers).checking,true);
+  equal(artifactPanelState('artifacts',both,false,fresh.answers),{
+    tabs:{ids:['4'],active:'4'},board:false,visible:true,checking:false,
+  });
 });
 
 test('transient errors retain existing views unless a tab replacement needs authorization', () => {
   const snapshot = {views:[view('4'),view('5')],previewId:'3',checkingTabs:false};
   equal(afterArtifactFailure(snapshot),snapshot);
   equal(afterArtifactFailure({...snapshot,checkingTabs:true}),{views:[],checkingTabs:false});
-  equal(afterArtifactFailure(snapshot,true),{views:[],checkingTabs:false});
+  for (const status of [401,403,404]) equal(afterArtifactFailure(snapshot,accessLost(status)),{views:[],checkingTabs:false});
+  for (const status of [0,429,500]) equal(afterArtifactFailure(snapshot,accessLost(status)),snapshot);
 });
 
 test('closing the active tab with its only sibling revoked falls back to the fresh board unless dismissed', () => {
   const tabs = closeTab({ids:['4','5'],active:'5'},'5');
   const fresh = artifactLibrary(messages,'chat',runs,[view('6')],null);
-  const allowed = availableTabs(tabs,fresh.answers);
-  equal(artifactPanelState('artifacts',allowed,false),{board:true,visible:true,checking:false});
-  equal(artifactPanelState(null,allowed,false).visible,false);
+  equal(artifactPanelState('artifacts',tabs,false,fresh.answers),{tabs:noTabs,board:true,visible:true,checking:false});
+  equal(artifactPanelState(null,tabs,false,fresh.answers),{tabs:noTabs,board:false,visible:false,checking:false});
 });

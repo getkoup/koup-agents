@@ -72,12 +72,27 @@ export function openTab(tabs: ArtifactTabs, id: Uuid, answers?: ReadonlyMap<stri
   return { ids: tabs.ids.includes(id) ? tabs.ids : [...tabs.ids, id], active: id };
 }
 
-// Panel visibility is always derived from the current navigation state. A late
-// access check can update data but cannot reverse a close or reopen the panel.
-export function artifactPanelState(panel: string | null, tabs: ArtifactTabs, checking: boolean) {
+// Reads may still update permissions after dismissal. Only the latest user
+// navigation may change which panel is shown.
+export function artifactNavigation() {
+  let generation = 0;
+  return {
+    cancel() { generation++; },
+    async check<T>(request: Promise<T>) {
+      const current = ++generation;
+      const result = await request;
+      return current === generation ? result : undefined;
+    },
+  };
+}
+
+// Losing the last authorized tab goes back to the board only if it is still open.
+export function artifactPanelState(panel: string | null, previous: ArtifactTabs, checking: boolean,
+  answers: ReadonlyMap<Uuid, Artifact>) {
+  const tabs = availableTabs(previous, answers);
   const board = panel === 'board' || (panel === 'artifacts' && !tabs.active);
   const visible = board || panel === 'artifacts';
-  return { board, visible, checking:visible && checking };
+  return { tabs, board, visible, checking:visible && checking };
 }
 
 export function closeTab(tabs: ArtifactTabs, id: Uuid): ArtifactTabs {

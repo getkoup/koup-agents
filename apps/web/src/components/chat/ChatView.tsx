@@ -17,12 +17,12 @@ import { Composer, MOTHER, usableAgent, type ComposerHandle } from './Composer';
 import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
-import { artifactLibrary, canPromote } from './artifactLibrary';
+import { accessLost, artifactLibrary, canPromote } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
 import { useArtifactViews } from './useArtifactViews';
 import { ArtifactPanel } from './ArtifactPanel';
 import { uploadSummary } from './artifactProse';
-import { artifactPanelState, availableTabs, closeTab, noTabs, openTab, type Artifact } from './artifacts';
+import { artifactNavigation, artifactPanelState, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
 import { stageCoaching } from './coachingDraft';
 import { parseCommand, type Panel } from './commands';
@@ -73,9 +73,15 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const clients = useMemo(() => roster.filter(c => session.clientIds.includes(c.id)), [roster, session.clientIds]);
   const { personal, label } = useAgentLabels();
   const work = useMyWork();
-  const [panel, setPanel] = useState<Panel | 'artifacts' | 'board' | null>(null);
+  const [panel, selectPanel] = useState<Panel | 'artifacts' | 'board' | null>(null);
+  const [navigation] = useState(artifactNavigation);
+  const setPanel = useCallback((next: Parameters<typeof selectPanel>[0]) => {
+    navigation.cancel();
+    selectPanel(next);
+  }, [navigation]);
   const [tabs, setTabs] = useState(noTabs);
   const artifactParam = useSearchParams().get('artifact');
+  useLayoutEffect(() => () => navigation.cancel(), [navigation,artifactParam]);
   const openedParam = useRef<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const narrow = useNarrow(1080);
@@ -292,7 +298,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       return true;
     } catch (e) {
       dispatch({ t: 'removeMessage', id: tmp.id });
-      if (artifactSourceId && e instanceof ApiRequestError && [403,404].includes(e.status)) {
+      if (artifactSourceId && e instanceof ApiRequestError && accessLost(e.status)) {
         invalidateArtifacts();
         void syncArtifacts();
       }
@@ -311,7 +317,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const close = useCallback(() => {
     setPanel(null);
     setExpanded(false);
-  }, []);
+  }, [setPanel]);
 
   // A focused overlay gets first use of Escape.
   useEffect(() => {
@@ -361,8 +367,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
 
   const oldUploads = useMemo(() => historicalUploads(chat.messages,runByMessage),[chat.messages,runByMessage]);
   const {answers,sources,timeline:catalog,latest} = useMemo(() =>
-    artifactLibrary(chat.messages,conversationId,runByMessage,views,ready && !replaying ? preview : null),
-    [chat.messages,conversationId,runByMessage,views,ready,replaying,preview]);
+    artifactLibrary(chat.messages,conversationId,runByMessage,views,ready && !replaying ? preview : null,oldUploads),
+    [chat.messages,conversationId,runByMessage,views,ready,replaying,preview,oldUploads]);
   useEffect(() => {
     if (!pendingArtifact) return;
     const item = views.find(v => runByMessage.get(v.messageId)?.userMessageId === pendingArtifact && answers.has(v.messageId));
@@ -371,10 +377,10 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     opener.current = artifactButton.current;
     setTabs(previous => openTab(previous,item.messageId,answers));
     setPanel('artifacts');
-  },[pendingArtifact,views,runByMessage,answers]);
+  },[pendingArtifact,views,runByMessage,answers,setPanel]);
   const promote = async (id: string, trigger: HTMLButtonElement) => {
     if (readOnly || saving) return;
-    const result = await syncArtifacts({messageId:id});
+    const result = await navigation.check(syncArtifacts({messageId:id}));
     if (!result?.views.some(v => v.messageId === id)) return;
     opener.current = trigger;
     setTabs(previous => openTab(previous,id));
@@ -395,9 +401,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     opener.current = artifactButton.current;
     setTabs(previous => openTab(previous, id, answers));
     setPanel('artifacts');
-  }, [artifactParam, answers, latest, loading, replaying, ready]);
-  const currentTabs = availableTabs(tabs, answers);
-  const {board,visible,checking} = artifactPanelState(panel,currentTabs,checkingTabs);
+  }, [artifactParam, answers, latest, loading, replaying, ready, setPanel]);
+  const {tabs:currentTabs,board,visible,checking} = artifactPanelState(panel,tabs,checkingTabs,answers);
   const split = visible && !narrow && !expanded;
   useLayoutEffect(() => {
     // Reflowing a long answer can move the last message below the composer.
@@ -405,14 +410,14 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   }, [split, visible]);
   const toolPanel = panel === 'artifacts' || panel === 'board' ? null : panel;
   const openBoard = async () => {
-    if (await syncArtifacts()) setPanel('board');
+    if (await navigation.check(syncArtifacts())) setPanel('board');
   };
   const openAnswer = async (id: string, trigger?: HTMLButtonElement) => {
     if (!answers.has(id)) return;
-    const current = await syncArtifacts();
+    const current = await navigation.check(syncArtifacts());
     if (!current || (current.previewId !== id && !current.views.some(v => v.messageId === id))) return;
     if (trigger) opener.current = trigger;
-    setTabs(openTab(currentTabs, id, answers));
+    setTabs(previous => openTab(previous, id, answers));
     setPanel('artifacts');
   };
 
@@ -556,6 +561,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
         runs={sources} answers={answers} tabs={currentTabs} visible={visible} narrow={narrow} expanded={expanded}
         onExpand={() => setExpanded(value => !value)} onOpen={openAnswer} onClose={close}
         onRemove={id => {
+          navigation.cancel();
           setTabs(previous => closeTab(previous,id));
           recheckTabs();
         }} />
