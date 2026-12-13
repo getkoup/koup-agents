@@ -1,54 +1,185 @@
-import { reportHistory } from './report-events.ts';
+import { BOOKING_DIMENSIONS, isArtifactAnswer, UPLOAD_DIMENSIONS } from '@koup-agents/contracts';
+import { z } from 'zod';
+import { permittedReports, reportHistory, REPORT_RUN_LIMIT } from './report-events.ts';
 import type { Q } from './db.ts';
-import { isUuid, type Row } from './util.ts';
+import { DENY_CLIENT, isUuid, type Row } from './util.ts';
 
 export interface Clarification {
   request: string;
   previousPeriod?: { from: string; to: string };
 }
 
-// Carry only the person's unresolved question and a prior report period across a scope
-// change. Never give the scoped child its unscoped parent card or its tool results.
-export async function clarification(q: Q, card: Row): Promise<Clarification | undefined> {
-  const id: unknown = card.input?.messageId;
-  if (!isUuid(id) || !card.conversation_id || card.kind !== 'question' || card.origin !== 'user' ||
-      !card.interactive || (card.input?.intent && card.input.intent !== 'ask')) return;
-  const [row] = await q`
-    with previous as (
-      select m.id, m.role, m.content, m.agent_id, m.author_user_id, m.created_at
-      from app.message now_msg join app.message m on m.conversation_id=now_msg.conversation_id and m.created_at < now_msg.created_at
-      where now_msg.id=${id} and now_msg.conversation_id=${card.conversation_id} and now_msg.role='user'
-        and now_msg.author_user_id=${card.acting_user_id}
-        and app_private.conversation_visible(${card.acting_user_id},now_msg.conversation_id)
-      order by m.created_at desc,m.id desc limit 2
+type Answer = {
+  run_id: string; card_id: string; scope: string[]; report: boolean;
+  question: string; current_text: string; reply: string; lookup_allowed: boolean; delegated: boolean;
+};
+
+// Use the root question's order even for a retry or a background handoff. Pick
+// the preceding user message BEFORE checking success, so a denial, cancellation
+// or failed turn cannot silently substitute an older answer.
+async function previousAnswers(q: Q, card: Row, skip: 0 | 1) {
+  const { acting_user_id:user, conversation_id:chat } = card;
+  return q<Answer[]>`
+    with recursive anchor as (
+      select root.id, root.created_at, m.id as message_id, m.created_at as sent, m.content
+      from app.card live join app.card root on root.id=coalesce(live.root_card_id,live.id)
+      join app.message m on m.id::text=root.input->>'messageId' and m.conversation_id=root.conversation_id
+      where live.id=${card.id} and live.agent_id=${card.agent_id} and live.acting_user_id=${user}
+        and root.conversation_id=${chat} and m.role='user' and m.author_user_id=${user}
+        and app_private.conversation_visible(${user},${chat})
+    ), previous as (
+      -- Use the same (created_at,id) tuple as the dispatcher, without
+      -- truncating timestamps to JS milliseconds. Cardless refusals count too.
+      select root.id,m.author_user_id,left(m.content,2000) as question from anchor a
+      join app.message m on m.conversation_id=${chat} and m.role='user' and m.created_at<=a.sent
+      left join app.card root on root.conversation_id=m.conversation_id and root.kind='question'
+        and root.parent_card_id is null and root.root_card_id is null and root.input->>'messageId'=m.id::text
+      where m.id<>a.message_id and (coalesce(root.created_at,m.created_at),coalesce(root.id,m.id))<(a.created_at,a.id)
+      order by coalesce(root.created_at,m.created_at) desc,coalesce(root.id,m.id) desc limit 1 offset ${skip}
+    ), family as (
+      select c.id, c.id as root, c.agent_id, c.id=a.id as current_turn, c.input->>'messageId' as message_id,
+        case when c.client_id is not null then array[c.client_id]
+          else coalesce(c.client_scope,array(select client_id from app.user_client_access where user_id=${user})) end as scope
+      from anchor a cross join previous p cross join app.card c
+      where p.author_user_id=${user} and c.conversation_id=${chat} and c.acting_user_id=${user}
+        and c.kind='question' and c.origin='user' and c.interactive
+        and c.root_card_id is null and c.parent_card_id is null and coalesce(c.input->>'intent','ask')='ask'
+        and (c.client_id is null or c.client_scope is null or c.client_id=any(c.client_scope))
+        and (c.id=a.id or (c.id=p.id
+          and c.status in ('done','waiting_child') and c.lease_owner is null))
+        and app_private.card_access_ok(c)
+      union all
+      select c.id, f.root, c.agent_id, f.current_turn, f.message_id,
+        case when c.client_id is not null then array[c.client_id] else coalesce(c.client_scope,f.scope) end
+      from family f join app.card c on c.parent_card_id=f.id and c.root_card_id=f.root
+      where c.conversation_id=${chat} and c.acting_user_id=${user} and coalesce(c.input->>'intent','ask')='ask'
+        and ((c.kind='question' and c.origin='user' and c.interactive and c.input->>'messageId'=f.message_id)
+          or (c.kind='handoff' and c.origin='handoff'))
+        and (f.current_turn or (c.status in ('done','waiting_child') and c.lease_owner is null))
+        and (c.client_id is null or c.client_id=any(f.scope))
+        and (c.client_scope is null or (c.client_scope <@ f.scope and (c.client_id is null or c.client_id=any(c.client_scope))))
+        and app_private.card_access_ok(c)
+        and app_private.tool_allowed(${user},f.agent_id,case when c.kind='question' then 'route_to_agent' else 'handoff' end)
     )
-    select left(p.content,2000) as question,p.created_at
-    from previous p join previous reply on reply.created_at>p.created_at
-    where p.role='user' and p.author_user_id=${card.acting_user_id} and reply.role='assistant' and reply.agent_id='mother'
-      and trim(reply.content)='No client by that name in your accounts.'
-      and exists(select from app.card old where old.conversation_id=${card.conversation_id}
-        and old.input->>'messageId'=p.id::text
-        and old.agent_id='mother' and (old.client_id is null or old.client_id=${card.client_id ?? null}))`;
-  if (!row?.question) return;
-  const history = await reportHistory(q,card.acting_user_id,card.conversation_id,{before:row.created_at});
-  const previousPeriod = history.reverse().find(r => r.period && (!card.client_id || r.input.client_id === card.client_id))?.period;
-  return { request: row.question, previousPeriod };
+    select r.id as run_id, prior.id as card_id, p.question, a.content as current_text, reply.content as reply,
+      array(select id from unnest(prior.scope) id where id=any(live.scope)) as scope,
+      app_private.tool_allowed(${user},prior.agent_id,'resolve_client')
+        and app_private.tool_allowed(${user},live.agent_id,'resolve_client') as lookup_allowed,
+      exists(select from app.card child where child.parent_card_id=prior.id) as delegated,
+      exists(select from app.run_event e where e.run_id=r.id and e.conversation_id=${chat}
+        and e.type='tool.started' and e.data->>'name' in ('report','booking_counts')) as report
+    from family live join family prior on not prior.current_turn and prior.scope && live.scope
+    cross join previous p cross join anchor a
+    join lateral (select id,agent_id,status from app.run where card_id=prior.id
+      order by started_at desc,id desc limit 1) r on r.status='succeeded' and r.agent_id=prior.agent_id
+    join app.message reply on reply.run_id=r.id and reply.card_id=prior.id and reply.agent_id=r.agent_id
+      and reply.role='assistant' and reply.conversation_id=${chat}
+    where live.current_turn and live.id=${card.id}
+    order by reply.created_at desc,reply.id desc limit 26`;
 }
 
-/** Only registry metadata reaches the model. No prior output, contact values or unscoped card content. */
-export async function recentReports(q: Q, card: Row) {
-  if (card.kind !== 'question' || card.origin !== 'user' || !card.conversation_id || !card.created_at) return;
-  const prior = await reportHistory(q,card.acting_user_id,card.conversation_id,{before:card.created_at});
-  const allowed = prior.reverse().filter(r => isUuid(r.input.client_id)
-    && (!card.client_id || r.input.client_id === card.client_id)
-    && (!card.client_scope || card.client_scope.includes(r.input.client_id)));
-  return allowed.slice(0,5).map(({seq,input,period}) => ({
-    reportNumber:seq, client_id:input.client_id, name:input.name, ...period, dimension:input.dimension,
-    ...(input.entity ? {entity:input.entity} : {}), ...(input.level ? {level:input.level} : {}),
-    ...(input.statuses ? {statuses:input.statuses} : {}),
-    ...(input.stale_days ? {stale_days:input.stale_days} : {}),
-    ...(input.task_stage ? {task_stage:input.task_stage} : {}),
-    ...(input.limit !== undefined ? {limit:input.limit} : {}),
-    ...(input.offset !== undefined ? {offset:input.offset} : {}),
-  }));
+type Report = Awaited<ReturnType<typeof reportHistory>>[number];
+const filters = z.object({
+  client_id:z.string().uuid(), name:z.string(),
+  level:z.enum(['campaign','ad_set','ad']).optional(),
+  entity:z.enum(['campaign','ad_set','ad','contact','lead']).optional(),
+  dimension:z.enum([...BOOKING_DIMENSIONS,...UPLOAD_DIMENSIONS]).optional(),
+  task_stage:z.enum(['in_queue','need_attention','uploaded','production','untracked','all']).optional(),
+  stale_days:z.number().int().min(1).max(365).optional(),
+  limit:z.number().int().min(1).max(50).optional(),
+  offset:z.number().int().min(0).max(1_000_000).optional(),
+});
+
+// Deliver only registry parameters. Never include tool previews, raw contact
+// values, parent card data or an unresolved period that would default to today.
+export function recentReports(reports: Report[]) {
+  const references = [];
+  for (let i=reports.length-1;i>=0 && references.length<5;i--) {
+    const {seq,input,period} = reports[i]!;
+    if (!period && input.name !== 'creative_uploads' && input.name !== 'stuck_opportunities') continue;
+    const parsed = filters.safeParse(input);
+    if (!parsed.success || !Number.isSafeInteger(seq) || seq < 1) continue;
+    references.push({ reportNumber:seq, ...parsed.data, ...period, ...(input.statuses ? {statuses:input.statuses} : {}) });
+  }
+  return references;
+}
+
+async function references(q: Q, card: Row, answers: Answer[], correctedClient?: string) {
+  const sources = answers.filter(a => a.report && isArtifactAnswer(a.reply)).slice(0,REPORT_RUN_LIMIT);
+  if (!sources.length) return [];
+  const { acting_user_id:user, conversation_id:chat } = card;
+  const reports = await reportHistory(q,user,chat,{runs:sources.map(a=>a.run_id)});
+  const allowed = await permittedReports(q,user,chat,reports.map(r=>r.seq),card.agent_id);
+  return recentReports(reports.filter(({seq,input}) => isUuid(input.client_id) &&
+    (!correctedClient || input.client_id===correctedClient) &&
+    sources.find(a=>a.run_id===allowed.get(seq))?.scope.includes(input.client_id)));
+}
+
+function emptyLookup(preview: string) {
+  try {
+    const outer = JSON.parse(preview);
+    const value = typeof outer?.result === 'string' ? JSON.parse(outer.result) : outer?.result ?? outer;
+    return Array.isArray(value?.matches) && value.matches.length===0;
+  } catch { return false; }
+}
+
+// The assistant may paraphrase the refusal. Verify a completed, unambiguous
+// resolver lookup on that same delivered attempt. A route/access denial, later
+// success, or a mixed answer must not become a pending client correction.
+async function missingClient(q: Q, chat: string, answer: Answer) {
+  if (!answer.lookup_allowed || answer.delegated) return false;
+  const standard = answer.reply.trim()===DENY_CLIENT;
+  if (!standard && !isArtifactAnswer(answer.reply)) return false;
+  const events = await q<{type:string; name:string; call_id:string|null; ok:boolean; preview:string}[]>`
+    select type,data->>'name' as name,data->>'toolCallId' as call_id,
+      (data->'isError'='false'::jsonb and coalesce(data->'ambiguous','false'::jsonb)='false'::jsonb) as ok,
+      case when data->>'name'='resolve_client' then data->>'outputPreview' end as preview
+    from app.run_event where run_id=${answer.run_id} and conversation_id=${chat}
+      and (card_id is null or card_id=${answer.card_id})
+      and (type='route' or (type in ('tool.started','tool.completed')
+        and coalesce(data->>'name','') not in ('koup_context','list_clients','update_my_card')))
+    order by seq limit 81`;
+  if (!events.length) return standard; // Older replies can predate tool history.
+  if (events.length%2) return false;
+  for (let i=0;i<events.length;i+=2) {
+    const start=events[i]!, end=events[i+1]!;
+    if (start.type!=='tool.started' || end.type!=='tool.completed' || start.name!=='resolve_client' ||
+        end.name!==start.name || start.call_id!==end.call_id || !end.ok || !emptyLookup(end.preview)) return false;
+  }
+  return true;
+}
+
+// This only bounds which context may be supplied. The resolver still owns
+// client selection. Never pass the roster, lookup output or suggested IDs.
+async function correctionMatches(q: Q, user: string, answer: Answer) {
+  const text = answer.current_text.trim().replace(/^(?:i meant|i mean|it['’]s|the client is|sorry[, ]+i meant)\s+/i,'');
+  const words = (value:string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const tokens = words(text);
+  if (!tokens.length || text.length>100) return [];
+  const clients = await q<{client_id:string;name:string;ordinal:number}[]>`
+    select r.client_id,r.name,r.ordinal from app.client_roster r join app.user_client_access u using(client_id)
+    where u.user_id=${user} and r.client_id=any(${answer.scope}::uuid[]) limit 50`;
+  return clients.filter(c => {
+    const name = words(c.name);
+    return text==='#'+c.ordinal || tokens.every(token=>name.includes(token));
+  });
+}
+
+export async function followupContext(q: Q, card: Row) {
+  if (!isUuid(card.id) || !card.conversation_id || card.client_scope?.length===0 ||
+      !(card.kind === 'question' && card.origin === 'user' && card.interactive ||
+        card.kind === 'handoff' && card.origin === 'handoff') ||
+      (card.input?.intent && card.input.intent !== 'ask')) return {};
+  const answers = await previousAnswers(q,card,0);
+  if (answers.some(a=>a.report)) return { recentReports:await references(q,card,answers) };
+  const leaves = answers.filter(a=>!a.delegated);
+  const miss = leaves[0];
+  if (!miss || leaves.length!==1 || !await missingClient(q,card.conversation_id,miss)) return {};
+  const matches = await correctionMatches(q,card.acting_user_id,miss);
+  if (!matches.length) return {};
+  const reports = matches.length===1 ? await references(q,card,await previousAnswers(q,card,1),matches[0]!.client_id) : [];
+  const dated = reports.find(r=>r.from && r.to);
+  const clarification: Clarification = {request:miss.question};
+  if (dated?.from && dated.to) clarification.previousPeriod = {from:dated.from,to:dated.to};
+  return { clarification, recentReports:reports };
 }

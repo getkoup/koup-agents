@@ -31,7 +31,7 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
   const runs = [...new Set(allowed.values())];
   const verified = new Set<number>();
   for (let i=0; i<runs.length; i+=REPORT_RUN_LIMIT) {
-    const reports = await reportHistory(q,user,chat,{runs:runs.slice(i,i+REPORT_RUN_LIMIT),forArtifact:true});
+    const reports = await reportHistory(q,user,chat,{runs:runs.slice(i,i+REPORT_RUN_LIMIT)});
     for (const report of reports) if (resolved(report)) verified.add(report.seq);
   }
   const visible = rows.filter(row => row.report_seqs.every((seq:string) =>

@@ -1,0 +1,239 @@
+import { beforeAll, expect, test } from 'bun:test';
+import { BOOKING_STATUSES } from '@koup-agents/contracts';
+import { followupContext } from '../src/clarification';
+import { buildPrompt } from '../src/prompt';
+import type { Row } from '../src/util';
+import { reportFixture } from './report-fixture';
+
+const { q, user, other, client, second, different } = reportFixture();
+const period = {from:'2026-12-09',to:'2026-12-11'};
+const campaign = {client_id:client,name:'ad_breakdown',level:'campaign' as const,statuses:['confirmed','showed'],limit:15,offset:30};
+
+beforeAll(async () => {
+  await q`insert into app.agent_tool values ('mother','resolve_client'),('mother','route_to_agent'),
+    ('account_analyst','resolve_client'),('account_analyst','handoff'),('meta_manager','resolve_client')`;
+  await q`insert into app.handoff_rule values ('account_analyst','meta_manager')`;
+  await q`update app.client_roster set name='Mango Hand Car Wash' where client_id=${client}`;
+});
+
+async function conversation() {
+  const id = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${id},${user},'Chat')`;
+  return id;
+}
+
+async function ask(chat:string, text:string, agent='mother', scope:string[] | null=[client,second]) {
+  const message = crypto.randomUUID();
+  await q`insert into app.message(id,conversation_id,role,author_user_id,content,created_at)
+    values (${message},${chat},'user',${user},${text},clock_timestamp())`;
+  const [card] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_id,client_scope,
+    conversation_id,input,interactive,created_at)
+    values ('question',${agent},'Fixture','user',${user},${scope?.length===1 ? scope[0]! : null},${scope}::uuid[],
+      ${chat},${JSON.stringify({messageId:message,text})}::jsonb,true,clock_timestamp()) returning *`;
+  return card!;
+}
+
+// Mirror route_to_agent and handoff, including the absence of messageId on a handoff.
+async function child(parent:Row, agent:string, selected:string | null=client) {
+  const routed = parent.agent_id==='mother';
+  const input = routed ? {messageId:parent.input.messageId,intent:'ask',text:'Check details'} : {brief:'Check details'};
+  const [card] = await q`select app_private.spawn_card(${parent.id},${agent},${routed ? 'question':'handoff'},
+    ${selected},'Check details',${JSON.stringify(input)}::jsonb,${routed ? 'user':'handoff'},
+    ${selected ? [selected] : parent.client_scope}::uuid[],${routed},${parent.conversation_id},null,'agent',${parent.agent_id}) as id`;
+  return (await q`select * from app.card where id=${card!.id}`)[0]!;
+}
+
+async function answer(card:Row, reply='Done', status:'succeeded'|'failed'|'cancelled'='succeeded') {
+  const run = crypto.randomUUID();
+  await q`insert into app.run(id,card_id,agent_id,hermes_profile,model,status,started_at)
+    values (${run},${card.id},${card.agent_id},'fixture','fixture',${status},clock_timestamp())`;
+  await q`update app.card set status=${status==='succeeded'?'done':status} where id=${card.id}`;
+  if (status==='succeeded' && reply) await q`insert into app.message(conversation_id,role,agent_id,run_id,card_id,content,created_at)
+    values (${card.conversation_id},'assistant',${card.agent_id},${run},${card.id},${reply},clock_timestamp())`;
+  return run;
+}
+
+async function tool(run:string, input:object, completion:object={reportPeriod:period}, name='report') {
+  const toolCallId = crypto.randomUUID();
+  const [start] = await q`insert into app.run_event(run_id,card_id,conversation_id,type,data)
+    select r.id,c.id,c.conversation_id,'tool.started',${JSON.stringify({name,input,toolCallId})}::jsonb
+    from app.run r join app.card c on c.id=r.card_id where r.id=${run} returning seq`;
+  await q`insert into app.run_event(run_id,card_id,conversation_id,type,data)
+    select run_id,card_id,conversation_id,'tool.completed',${JSON.stringify({name,toolCallId,isError:false,...completion})}::jsonb
+    from app.run_event where seq=${start!.seq}`;
+  return Number(start!.seq);
+}
+
+async function refs(card:Row) {
+  return (await followupContext(q,card)).recentReports ?? [];
+}
+
+test('queued question and its specialists inherit only the earlier completed turn, even when its handoff ran later',async()=>{
+  const chat = await conversation();
+  const old = await ask(chat,'Unrelated earlier report','account_analyst');
+  await tool(await answer(old),{...campaign,offset:1});
+  const original = await ask(chat,'Compare campaign bookings');
+  const queued = await ask(chat,'Add revenue');
+  const later = await ask(chat,'Later request','account_analyst');
+  const analyst = await child(original,'account_analyst');
+  const meta = await child(analyst,'meta_manager');
+  await answer(original,'Asking the Analyst');
+  await answer(analyst,'Checking with Meta');
+  await tool(await answer(meta,'','failed'),{...campaign,offset:2});
+  const run = await answer(meta,'Private result must stay in the transcript');
+  const reportNumber = await tool(run,{...campaign,extra:'Do not repeat'},{reportPeriod:period,outputPreview:'Private preview'});
+  await tool(run,{...campaign,client_id:second});
+  await tool(run,{...campaign,limit:1},{isError:true});
+  await tool(run,{...campaign,offset:5},{ambiguous:true});
+  await tool(await answer(later),{...campaign,offset:3});
+  await tool(await answer(await ask(different,'Other chat','account_analyst')),{...campaign,offset:4});
+  const expected = [{...campaign,...period,reportNumber}];
+  expect(await refs(queued)).toEqual(expected);
+  const routed = await child(queued,'account_analyst');
+  const handoff = await child(routed,'meta_manager');
+  await tool(await answer(routed),{...campaign,offset:6});
+  expect(await refs(routed)).toEqual(expected);
+  expect(await refs(handoff)).toEqual(expected);
+  expect(await refs(await child(queued,'account_analyst',second))).toEqual([]);
+  expect(await refs({...queued,acting_user_id:other})).toEqual([]);
+  expect(await refs({...queued,client_scope:[]})).toEqual([]);
+  expect(await refs({...queued,conversation_id:different})).toEqual([]);
+  expect(await refs({...handoff,origin:'daily'})).toEqual([]);
+  await q`update app.source_connection set enabled=false where platform='meta'`;
+  try {
+    expect(await refs(queued)).toEqual([]);
+  } finally {
+    await q`update app.source_connection set enabled=true where platform='meta'`;
+  }
+});
+
+test('the recipient, report source, enabled tools, user grants and effective scopes must all agree',async()=>{
+  const chat = await conversation();
+  const original = await ask(chat,'Book appointments','account_analyst',null);
+  const run = await answer(original);
+  await tool(run,{name:'record_list',entity:'contact',client_id:client});
+  await tool(run,{name:'booking_breakdown',dimension:'service',client_id:client});
+  await tool(run,{...campaign,client_id:second});
+  await tool(run,{...campaign,client_id:other});
+  const current = await ask(chat,'Repeat for this client','mother',[client]);
+  const limited = await child(current,'account_analyst');
+  expect((await refs(current)).map(r=>r.name)).toEqual(['booking_breakdown','record_list']);
+  expect((await refs(limited)).map(r=>r.name)).toEqual(['booking_breakdown','record_list']);
+  const broken = await child(current,'account_analyst',second);
+  expect(await refs(broken)).toEqual([]);
+  await q`insert into app.specialist_access(user_id,agent_id,disabled_tools)
+    values (${user},'account_analyst','{query_data}')`;
+  try {
+    expect((await refs(current)).map(r=>r.name)).toEqual(['booking_breakdown']);
+    await q`update app.source_connection set enabled=false where platform='ghl'`;
+    expect(await refs(current)).toEqual([]);
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+    await q`update app.specialist_access set disabled_tools='{report}' where user_id=${user}`;
+    expect(await refs(current)).toEqual([]);
+    await q`update app.specialist_access set disabled_tools='{}' where user_id=${user}`;
+    await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
+    expect(await refs(current)).toEqual([]);
+  } finally {
+    await q`insert into app.user_client_access values (${user},${client}) on conflict do nothing`;
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+    await q`delete from app.specialist_access where user_id=${user}`;
+  }
+});
+
+test('cancelled, failed, undelivered or denied questions never fall back to an unrelated older report',async()=>{
+  const chat = await conversation();
+  for (const state of ['failed','cancelled','undelivered','denied'] as const) {
+    await tool(await answer(await ask(chat,'Older','account_analyst')),campaign);
+    const source = await ask(chat,'Last question','account_analyst');
+    if (state==='denied') await q`delete from app.card where id=${source.id}`;
+    else await tool(await answer(source,'',state==='undelivered'?'succeeded':state),campaign);
+    expect(await refs(await ask(chat,'Add revenue'))).toEqual([]);
+  }
+});
+
+test('only the five latest validated references survive, preserving resolved defaults and dropping unknown dates',async()=>{
+  const chat = await conversation();
+  const run = await answer(await ask(chat,'Campaign pages','account_analyst'));
+  for (let offset=0;offset<7;offset++) await tool(run,{name:'ad_breakdown',client_id:client,offset});
+  await tool(run,{...campaign,offset:10},{});
+  await tool(run,{...campaign,level:'private answer text'});
+  const reports = await refs(await ask(chat,'Repeat'));
+  expect(reports.map(r=>r.offset)).toEqual([6,5,4,3,2]);
+  expect(reports[0]).toMatchObject({...period,statuses:[...BOOKING_STATUSES],level:'ad'});
+});
+
+const question = 'Compare campaigns, bookings and spend Dec 9–11 for Mangoo.';
+const noMatch = {outputPreview:JSON.stringify({result:JSON.stringify({matches:[],reply_if_empty:'Private tool text'})})};
+
+test('a queued correction follows a paraphrased specialist lookup back to its question, even across a handoff',async()=>{
+  const chat = await conversation();
+  const source = await ask(chat,'Campaign status','account_analyst');
+  const wrong = await ask(chat,question);
+  const corrected = await ask(chat,'Mango Hand Car Wash.');
+  const later = await ask(chat,'Unrelated future request','account_analyst');
+  const run = await answer(source);
+  const reportNumber = await tool(run,campaign);
+  await tool(run,{...campaign,client_id:second},{reportPeriod:{...period,from:'2026-12-04'}});
+  await tool(await answer(later),{...campaign,offset:10});
+  const lookup = await child(wrong,'account_analyst',null);
+  const refusal = await answer(lookup,'I couldn’t find Mangoo in the roster. Which account did you mean?');
+  await tool(refusal,{query:'Mangoo'},noMatch,'resolve_client');
+  // The routing notice arrives last. Unless tied to the child's run it is irrelevant.
+  await answer(wrong,'Asking the Analyst');
+  const analyst = await child(corrected,'account_analyst');
+  const meta = await child(analyst,'meta_manager');
+  for (const card of [corrected,analyst,meta]) {
+    const ctx = await followupContext(q,card);
+    expect(ctx.clarification).toEqual({request:question,previousPeriod:period});
+    expect(ctx.recentReports).toEqual([{...campaign,...period,reportNumber}]);
+    const prompt = buildPrompt(card,{...ctx,clientName:null,clientOrdinal:null,dataAsOf:null,
+      actingRole:'account_manager',actingName:'Member',replyMode:'chat'});
+    expect(prompt).toContain(question);
+    expect(prompt).toContain(period.from);
+    expect(prompt).toContain('Never infer authorization');
+    expect(prompt).not.toContain('Private tool text');
+    expect(prompt).not.toContain(second);
+  }
+  await q`insert into app.specialist_access(user_id,agent_id,disabled_tools)
+    values (${user},'account_analyst','{report}')`;
+  try {
+    expect(await followupContext(q,corrected)).toEqual({clarification:{request:question},recentReports:[]});
+    await q`update app.specialist_access set disabled_tools='{resolve_client}' where user_id=${user}`;
+    expect(await followupContext(q,corrected)).toEqual({});
+  } finally {
+    await q`delete from app.specialist_access where user_id=${user}`;
+  }
+});
+
+test('legacy no-match replies work for a reordered name while a new request or a different scope starts clean',async()=>{
+  const chat = await conversation();
+  const miss = async () => answer(await ask(chat,question,'mother',[client]),'No client by that name in your accounts.');
+  await miss();
+  const correction = await ask(chat,'I meant Mango Car Hand Wash','account_analyst');
+  expect((await followupContext(q,correction)).clarification?.request).toBe(question);
+  await miss();
+  expect(await followupContext(q,await ask(chat,'Write a poem'))).toEqual({});
+  await miss();
+  expect(await followupContext(q,await ask(chat,'Second'))).toEqual({});
+  await miss();
+  expect(await followupContext(q,await ask(chat,'Mango','mother',[second]))).toEqual({});
+  await miss();
+  await answer(await ask(chat,'Other question'),'Yes');
+  expect(await followupContext(q,await ask(chat,'Mango'))).toEqual({});
+});
+
+test('an access denial, a successful match, or a failed or ambiguous attempt cannot reinstate the previous request',async()=>{
+  const chat = await conversation();
+  for (const state of ['denied','found','later match','error','ambiguous','assignment','failed run','unpaired']) {
+    const original = await ask(chat,question);
+    const run = await answer(original,'No client by that name in your accounts.',state==='failed run' ? 'failed':'succeeded');
+    const output = {outputPreview:JSON.stringify({matches:[{client_id:client}]})};
+    const call = await tool(run,{query:'Mangoo'},state==='found' ? output :
+      {...noMatch,isError:state==='error',ambiguous:state==='ambiguous'},state==='denied'?'route_to_agent':'resolve_client');
+    if (state==='later match') await tool(run,{query:'Mango'},output,'resolve_client');
+    if (state==='unpaired') await q`update app.run_event set data=data-'toolCallId' where seq=${call}`;
+    const current = await ask(chat,'Mango Hand Car Wash');
+    if (state==='assignment') await q`update app.card set input=input||'{"intent":"assign"}'::jsonb where id=${current.id}`;
+    expect(await followupContext(q,current)).toEqual({});
+  }
+});
