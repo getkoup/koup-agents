@@ -57,6 +57,9 @@ const panel: Components = { ...components, table: AnswerTable };
 type MarkdownProps = { text: string; live?: boolean; artifact?: 'inline' | 'minimized' | 'panel' };
 
 export const Markdown = memo(function Markdown({ text, live, artifact }: MarkdownProps) {
+  // A standalone "4." is a complete answer. CommonMark would turn it into
+  // an empty ordered list, leaving no selectable or accessible text.
+  if (/^\d+[.)]$/.test(text.trim())) return <div className="md min-w-0"><p>{text.trim()}</p></div>;
   const prose = artifact && artifact !== 'panel' ? artifactProse(text, live) : undefined;
   const minimized = artifact === 'minimized';
   return (

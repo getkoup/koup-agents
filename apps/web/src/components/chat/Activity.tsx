@@ -11,6 +11,7 @@ export function WorkingMark() {
 export function progressLabel(run: RunView): string {
   const current = run.tools.findLast(t => t.status === 'running');
   switch (current?.name) {
+    case 'booking_counts': return 'Checking bookings';
     case 'report': return 'Preparing your report';
     case 'query_data':
     case 'describe_data': return 'Checking the numbers';

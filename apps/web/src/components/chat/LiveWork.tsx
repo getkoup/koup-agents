@@ -49,6 +49,8 @@ function TaskRow({ card, run, current }: { card?: Card; run?: RunView; current?:
   const live = task.status === 'running';
   const status = live ? 'In progress' : task.status === 'waiting_child' ? 'Waiting on a specialist'
     : task.status === 'interrupted' ? 'Stopped' : task.status === 'failed' ? 'Couldn’t finish' : STATUS_LABEL[task.status];
+  const checkedBookings = run?.status === 'done' && run.tools.some(t =>
+    t.name === 'booking_counts' && t.status === 'done' && !t.ambiguous && t.reportPeriod);
   const otherChat = card?.conversationId && card.conversationId !== current;
   return (
     <div className="border-b border-line py-2.5 last:border-b-0">
@@ -60,6 +62,7 @@ function TaskRow({ card, run, current }: { card?: Card; run?: RunView; current?:
           <Icon name="chevron" className="shrink-0 text-faint group-hover:text-fg" size={13} />
         </span>
         {card && <span className="mt-1 line-clamp-2 break-words text-[12.5px] text-muted">{card.clientName && card.clientName + ' · '}{card.title}</span>}
+        {checkedBookings && <span className="mt-1 block text-xs text-muted">Checked synced GHL bookings</span>}
         {live && run?.status === 'running' && <span className="mt-1 block text-xs text-muted">{progressLabel(run)}</span>}
       </button>
       {otherChat && <Link href={'/c/' + card.conversationId} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">Open chat <Icon name="arrowRight" size={12} /></Link>}

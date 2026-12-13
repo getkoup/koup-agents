@@ -25,6 +25,21 @@ function pipeRow(cells: string[]) {
 }
 
 function recoverReport(lines: string[], from: number, to: number) {
+  // A complete daily count list can be shown as the same plain table as
+  // a newly formatted reply. Never reinterpret a partial or mixed list.
+  if (to - from >= 2 && lines[from].startsWith('- ')) {
+    const daily = /^- ((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}|\d{4}-\d\d-\d\d): (\d+) created, (\d+) cancelled, (\d+) remaining\.?$/;
+    const rows = ['| Date | Created | Cancelled | Remaining |', '| --- | ---: | ---: | ---: |'];
+    for (let i = from; i < to; i++) {
+      const cells = daily.exec(lines[i].trimEnd());
+      if (!cells) return;
+      rows.push(pipeRow(cells.slice(1)));
+    }
+    const newline = lines[from].endsWith('\r\n') ? '\r\n' : '\n';
+    lines[from] = rows.join(newline) + (lines[to-1].endsWith('\n') ? newline : '');
+    lines.fill('',from+1,to);
+    return;
+  }
   // Leave Markdown paragraphs alone, including multiline inline code and list continuations.
   for (let i = from; i < to; i++) {
     if (blockMarkup.test(lines[i]) || inlineMarkup.test(lines[i])) return;
@@ -77,7 +92,7 @@ function recoverReport(lines: string[], from: number, to: number) {
 
 /** Recover only unambiguous numeric reports in plain text outside fenced code. */
 export function normalizeAlignedTables(text: string): string {
-  if (!text.includes('\n') || !/ {2}|\t/.test(text)) return text;
+  if (!text.includes('\n') || !/ {2}|\t| created, \d+ cancelled, /.test(text)) return text;
   // Raw HTML code blocks can span blank paragraphs. Leave those messages alone.
   if (/^ {0,3}<(?:!--|(?:pre|code|script|style|textarea)\b)/im.test(text)) return text;
   const lines = text.split(/(?<=\n)/);
@@ -90,11 +105,11 @@ export function normalizeAlignedTables(text: string): string {
       if (match?.[1].startsWith(marker) && !line.slice(match[0].length).trim()) marker = '';
     } else {
       if (!match && line.trim()) continue;
-      if (i - start >= 3) recoverReport(lines, start, i);
+      if (i - start >= 2) recoverReport(lines, start, i);
       marker = match?.[1] ?? '';
     }
     start = i + 1;
   }
-  if (lines.length - start >= 3) recoverReport(lines, start, lines.length);
+  if (lines.length - start >= 2) recoverReport(lines, start, lines.length);
   return lines.join('');
 }

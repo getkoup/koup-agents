@@ -86,3 +86,23 @@ test('a data gap is presented as a note without modifying code or emphasized cav
   match(html, /<strong>Data note. <\/strong>Live status <strong>unknown<\/strong>/);
   match(html, /<code>DATA_GAP: verbatim/);
 });
+
+test('a one-number answer remains real text, while proper lists and code keep their meaning', () => {
+  for (const live of [true,false]) {
+    const number = renderToStaticMarkup(<Markdown text={'4.\n'} live={live} />);
+    match(number, /<p>4\.<\/p>/);
+    doesNotMatch(number, /<ol/);
+  }
+  match(renderToStaticMarkup(<Markdown text={'4. Fourth item\n5. Last item'} />), /<ol start="4">/);
+  match(renderToStaticMarkup(<Markdown text={'~~~\n4.\n~~~'} />), /<code>4\./);
+});
+
+test('uniform daily booking counts are a plain table with surrounding prose intact', () => {
+  const rows = '- Dec 9: 13 created, 1 cancelled, 12 remaining\n- Dec 10: 26 created, 3 cancelled, 23 remaining';
+  const html = renderToStaticMarkup(<Markdown text={'Totals\n\n'+rows+'\n\nCounts as of yesterday.'} />);
+  match(html, /Totals.*<table.*Created.*Cancelled.*Remaining.*Dec 9.*13.*12.*Dec 10.*26.*23.*Counts as of yesterday/s);
+  doesNotMatch(html, /<button|View details/);
+  for (const text of [rows+'\n- Not available', rows.replace('26 created', 'unknown'), '~~~\n'+rows+'\n~~~']) {
+    doesNotMatch(renderToStaticMarkup(<Markdown text={text}/>), /<table/);
+  }
+});
