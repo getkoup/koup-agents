@@ -176,6 +176,20 @@ const PERIOD = { from: '2026-12-09', to: '2026-12-11', timezone: 'America/Denver
 const BASELINE = { from: '2026-12-06', to: '2026-12-08' };
 // A deliberately unsupported figure: it exists only in the prior answer text.
 const PRIOR_ANSWER = 'SYNTHETIC PRIOR ANSWER: Mango had 977 bookings from Campaign Zeta.';
+// UUID segments contain at least four hex characters, so the planted figure
+// can occur inside a card ID but never as a standalone word in one.
+const PRIOR_FIGURE = /\b977\b/;
+
+test('the prior figure check ignores UUID fragments and catches a copied number', () => {
+  const card = 'card_id: cd4c985a-1227-4159-8a56-8087977c34ab';
+  const parent = 'parent_card: 977dfe29-b324-471a-81d6-56279074886e';
+  expect(card).not.toMatch(PRIOR_FIGURE);
+  expect(parent).not.toMatch(PRIOR_FIGURE);
+  for (const leak of [PRIOR_ANSWER, '977', 'Total (977).', '{"bookings":977}', card + ' 977']) {
+    expect(leak).toMatch(PRIOR_FIGURE);
+  }
+});
+
 const referencesIn = (prompt: string) => {
   const line = prompt.split('\n').find(l => l.startsWith('Recent authorized report references (context only): '));
   return line ? JSON.parse(line.slice(line.indexOf(': ') + 2)) : [];
@@ -289,7 +303,7 @@ test('evidence follow-up: Mira receives the routed Analyst report parameters, no
   expect(await card(id)).toMatchObject({ agent_id: 'mother', client_id: mango, client_scope: [mango] });
   expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
   expect(mira.input.prompt).toContain('If the user asks how sure you are or where a figure came from');
-  expect(mira.input.prompt).not.toContain('977');
+  expect(mira.input.prompt).not.toMatch(PRIOR_FIGURE);
   expect(mira.input.prompt).not.toContain('Campaign Zeta');
   expect(mira.input.prompt).not.toContain('Asking the Analyst.');
   // A fresh, granted single-window read with the carried client, dates and zone.
@@ -319,7 +333,7 @@ async function campaignFollowup(c: Awaited<ReturnType<typeof investigate>>) {
   expect(await card(childId)).toMatchObject({ root_card_id: id, client_id: mango, client_scope: [mango] });
   // The routed specialist gets the same verified parameters from the database, not from Mira's text.
   expect(referencesIn(analyst.input.prompt)).toEqual(expectedReference(c.reportNumber));
-  expect(analyst.input.prompt).not.toContain('977');
+  expect(analyst.input.prompt).not.toMatch(PRIOR_FIGURE);
   expect(analyst.input.prompt).toContain('ad_breakdown accepts no timezone');
   const campaigns = await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango,
     from: PERIOD.from, to: PERIOD.to });
