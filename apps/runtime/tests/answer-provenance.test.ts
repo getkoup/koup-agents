@@ -11,6 +11,7 @@ const withReport: PromptCtx = { ...ctx, recentReports: [
 const ask = 'How sure are you? Where did you get the figure?';
 const question = { id: 'q1', kind: 'question', origin: 'user', agent_id: 'mother', client_id: 'c1', input: { text: ask } };
 const marker = 'If the user asks how sure you are or where a figure came from';
+const gaps = 'Booking and campaign reports have no vehicle or model, deposit note, first-touch or cross-channel conflict fields.';
 const handoff = { ...question, kind: 'handoff', origin: 'handoff', agent_id: 'account_analyst',
   input: { brief: 'Check details' } };
 
@@ -31,6 +32,9 @@ describe('answer provenance guidance', () => {
     expect(prompt).toContain('For other reports, ask account_analyst with the same inputs');
     expect(prompt).toContain('Never substitute another lookup or quote a figure from a revoked report');
     expect(prompt).not.toContain('repeat only a granted report');
+    expect(prompt).toContain(gaps);
+    expect(prompt).toContain('across the selected statuses, with unpriced bookings counted apart. It is not commission revenue from confirmed or showed bookings.');
+    expect(prompt.split(gaps)).toHaveLength(2);
   });
 
   test('Analyst handoffs get the same basis and use only granted reports', () => {
@@ -39,6 +43,7 @@ describe('answer provenance guidance', () => {
     expect(prompt).toContain('repeat only a granted report with the same inputs');
     expect(prompt).not.toContain('use granted single-window booking_counts directly');
     expect(prompt).not.toContain('For other reports, ask account_analyst');
+    expect(prompt).toContain(gaps);
   });
 
   test('excluded contexts get no provenance guidance', () => {
@@ -57,6 +62,10 @@ describe('answer provenance guidance', () => {
       [{ ...question, agent_id: 'meta_manager' }, withReport],
       [{ ...handoff, agent_id: 'meta_manager' }, withReport],
     ];
-    for (const [card, c] of cases) expect(buildPrompt(card as never, c)).not.toContain(marker);
+    for (const [card, c] of cases) {
+      const prompt = buildPrompt(card as never, c);
+      expect(prompt).not.toContain(marker);
+      expect(prompt).not.toContain(gaps);
+    }
   });
 });
