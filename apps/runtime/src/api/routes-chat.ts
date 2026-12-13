@@ -124,13 +124,18 @@ export const chatRoutes: Route[] = [
           or (status='waiting_child' and lease_owner is not null))`;
       if (Number(pending?.n) >= 8) throw conflict('This chat has eight questions in progress. Wait for an answer or remove a queued question.');
       if (locked.pinned_agent_id && body.agentId && locked.pinned_agent_id !== body.agentId) throw bad('This chat is pinned to another agent.');
-      const correction = await resolveCorrection(q, c.user.id, conv.id, body);
-      const targetId = locked.pinned_agent_id ?? body.agentId ?? correction?.agentId ?? 'mother';
+      // A confirmed switch accompanies any new question, including /artifact.
+      // Edits and corrections must stay bound to the selected answer instead.
+      const selectedAgent = locked.pinned_agent_id ?? body.agentId;
+      const correction = await resolveCorrection(q, c.user.id, conv.id, body, selectedAgent);
+      if (body.repeatFromClientId && (correction || body.artifactSourceId)) {
+        throw bad('Switch clients separately from editing an answer or artifact.');
+      }
+      const targetId = selectedAgent ?? correction?.agentId ?? 'mother';
       const target = await assertChatAgent(targetId,q);
 
       const request = correction ? undefined : await artifactRequest(q,c.user.id,conv.id,body);
       const clientId = body.clientId ?? correction?.clientId ?? (request?.scope?.length === 1 ? request.scope[0] : undefined);
-      if (body.repeatFromClientId && (correction || request)) throw bad('Switch clients separately from editing an answer or artifact.');
       const repeatOf = await repeatReportSource(q,c.user.id,conv.id,body);
       const [um] = await q`insert into app.message (conversation_id, role, author_user_id, content, created_at) values (${conv.id}, 'user', ${c.user.id}, ${body.content},clock_timestamp()) returning *`;
       if (locked.title === 'New chat') await q`update app.conversation set title = ${body.content.replace(/\s+/g, ' ').trim().slice(0, 60)}, updated_at = now() where id = ${conv.id}`;

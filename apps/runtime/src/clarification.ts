@@ -127,14 +127,18 @@ const filters = z.object({
 
 // Deliver only registry parameters. Never include tool previews, raw contact
 // values, parent card data or an unresolved period that would default to today.
+export function reportReference({seq,input,period}: Report) {
+  if (!period && input.name !== 'creative_uploads' && input.name !== 'stuck_opportunities') return;
+  const parsed = filters.safeParse(input);
+  if (!parsed.success || !Number.isSafeInteger(seq) || seq < 1) return;
+  return { reportNumber:seq, ...parsed.data, ...period, ...(input.statuses ? {statuses:input.statuses} : {}) };
+}
+
 export function recentReports(reports: Report[]) {
   const references = [];
   for (let i=reports.length-1;i>=0 && references.length<5;i--) {
-    const {seq,input,period} = reports[i]!;
-    if (!period && input.name !== 'creative_uploads' && input.name !== 'stuck_opportunities') continue;
-    const parsed = filters.safeParse(input);
-    if (!parsed.success || !Number.isSafeInteger(seq) || seq < 1) continue;
-    references.push({ reportNumber:seq, ...parsed.data, ...period, ...(input.statuses ? {statuses:input.statuses} : {}) });
+    const reference = reportReference(reports[i]!);
+    if (reference) references.push(reference);
   }
   return references;
 }

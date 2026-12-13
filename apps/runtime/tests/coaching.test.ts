@@ -5,6 +5,9 @@ import { createApp } from '../src/app';
 import { COOKIE, signSession } from '../src/api/http';
 import type { Config } from '../src/config';
 import * as database from '../src/db';
+import { artifactAtDispatch, saveArtifact } from '../src/artifacts';
+import { sessionForRun } from '../src/chat-session';
+import { followupContext } from '../src/clarification';
 import { clientPreference } from '../src/preferences';
 import { chatCoaching } from '../src/coaching';
 import { buildPrompt } from '../src/prompt';
@@ -39,6 +42,7 @@ beforeAll(async () => {
   });
   const mock = spyOn(database, 'db').mockReturnValue(sql as unknown as database.Sql);
   restore = () => mock.mockRestore();
+  await q`insert into app.agent_tool values ('mother','route_to_agent')`;
   await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
 });
 
@@ -156,6 +160,92 @@ test('a late routing notice targets its delivered child and only successful repl
   expect(await chatCoaching(q,followUp!)).toBeUndefined();
   await q`update app.card set status='cancelled' where id=${reply.id}`;
   expect(await chatCoaching(q,followUp!)).toBeUndefined();
+});
+
+test('a confirmed switch can create an artifact or repeat, never edit a saved view or correct an answer', async () => {
+  const conversation = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Switch')`;
+  const path = '/conversations/' + conversation + '/messages';
+  const send = (content:string, body:object, status = 202) =>
+    call<{cardId:string}>(user, path, 'POST', {content,agentId:'account_analyst',...body}, status);
+  const first = await send('/artifact Lead sources for Test', {clientId:client,repeatFromClientId:second});
+  const {answer} = await delivered(first.cardId, true, conversation);
+  expect(await saveArtifact(q,user,conversation,answer)).toBe(true);
+  const switched = {clientId:second,repeatFromClientId:client};
+  const repeat = await send('/artifact Same report for Second', switched);
+  const [card] = await q`select * from app.card where id=${repeat.cardId}`;
+  expect(card).toMatchObject({client_id:second,client_scope:[second],input:{artifact:{action:'create'},text:'Same report for Second'}});
+  expect(JSON.stringify(card!.input)).not.toContain(client);
+  expect(await followupContext(q,card!)).toEqual({repeatReports:[
+    {name:'lead_sources',client_id:second,from:'2026-11-12',to:'2026-11-14'},
+  ]});
+  await send('Use rows', {clientId:client,repeatFromClientId:second,correctionOf:answer}, 400);
+  await send(correction, {clientId:client,repeatFromClientId:second}, 400);
+  for (const content of ['Refresh this artifact','Add totals to this artifact']) {
+    await send(content, {clientId:client,repeatFromClientId:second,artifactSourceId:answer}, 400);
+    const change = await send(content, {clientId:client,artifactSourceId:answer});
+    const [edit] = await q`select * from app.card where id=${change.cardId}`;
+    expect(edit!.input.text).toBe(content);
+    expect(JSON.stringify(edit!.input)).not.toContain('2026-11-12');
+    expect(await artifactAtDispatch(q,edit!,undefined)).toContain('2026-11-12');
+  }
+});
+
+test('a correction checks the receiving specialist, exact scope and resolved period on send and dispatch', async () => {
+  const original = await ask('Show last week by source');
+  const {answer,run} = await delivered(original.cardId,true);
+  const path = '/conversations/' + chat + '/messages';
+  const body = {content:'Show totals',correctionOf:answer,agentId:'meta_manager'};
+  const turn = await call<{cardId:string}>(user,path,'POST',body,202);
+  const [card] = await q`select * from app.card where id=${turn.cardId}`;
+  expect((await chatCoaching(q,card!))?.revise?.reports).toHaveLength(1);
+  await expect(chatCoaching(q,{...card,client_scope:[client,second]})).rejects.toThrow('unavailable');
+  await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'meta_manager','{report}')`;
+  try {
+    await call(user,path,'POST',body,404);
+    await expect(chatCoaching(q,card!)).rejects.toThrow('unavailable');
+  } finally {
+    await q`delete from app.specialist_access where user_id=${user} and agent_id='meta_manager'`;
+  }
+  await q`update app.run_event set data=jsonb_set(data,'{input}',(data->'input')-'from'-'to')
+    where run_id=${run} and type='tool.started'`;
+  await call(user,path,'POST',body,404);
+  await expect(chatCoaching(q,card!)).rejects.toThrow('unavailable');
+});
+
+test('only the same correction, private preference version and access can resume a chat session', async () => {
+  const original = await ask('Weekly leads');
+  const {answer} = await delivered(original.cardId,true);
+  const path = '/conversations/' + chat + '/messages';
+  const turn = await call<{cardId:string}>(user,path,'POST',{content:'Add totals',correctionOf:answer},202);
+  const [card] = await q`select * from app.card where id=${turn.cardId}`;
+  const coaching = await chatCoaching(q,card!);
+  const context = {preferenceVersion:2,correctionId:coaching!.correctionId};
+  const session = await sessionForRun(q,card!,1,{...context,revise:!!coaching?.revise});
+  expect(session.followup).toEqual({});
+  await q`insert into app.agent_session(conversation_id,agent_id,hermes_session_id,access_fingerprint)
+    values (${chat},'account_analyst','corrected',${session.fingerprint})`;
+  await delivered(turn.cardId,true);
+  const next = await ask('Now yesterday');
+  const [followup] = await q`select * from app.card where id=${next.cardId}`;
+  expect((await chatCoaching(q,followup!))?.correctionId).toBe(context.correctionId);
+  const resume = async (overrides = {}) => (await sessionForRun(q,followup!,1,{...context,...overrides})).resume;
+  expect(await resume()).toBe('corrected');
+  expect(await resume({preferenceVersion:3})).toBeNull();
+  expect(await resume({correctionId:crypto.randomUUID()})).toBeNull();
+  await q`update app.source_connection set enabled=false where platform='ghl'`;
+  try {
+    expect(await resume()).toBeNull();
+  } finally {
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+  }
+  await q`update app.app_user set approval_power='own_clients' where id=${user}`;
+  try {
+    expect(await resume()).toBeNull();
+  } finally {
+    await q`update app.app_user set approval_power='none' where id=${user}`;
+  }
+  await delivered(next.cardId);
 });
 
 test('answer action checks the exact run, chat, person, client and report grants again at dispatch', async () => {

@@ -179,13 +179,16 @@ export class Dispatcher {
       await this.failOrRetry(card,'Cannot verify the selected artifact. Reopen it and check your access.',true);
       return;
     }
-    const preference = await clientPreference(q, card);
+    let preference;
     let coaching;
     try {
+      preference = await clientPreference(q, card);
       coaching = await chatCoaching(q, card);
     } catch (error) {
-      if (!(error instanceof HttpError)) throw error;
-      await this.failOrRetry(card, error.message, true);
+      if (!(error instanceof HttpError)) {
+        log('dispatcher','Could not verify chat preferences or correction', {cardId:card.id, error:error instanceof Error ? error.name : 'unknown'});
+      }
+      await this.failOrRetry(card, error instanceof HttpError ? error.message : 'Cannot verify the chat preferences or selected answer. Try again.', true);
       return;
     }
     const { user:u, fingerprint, pendingKey, chatSession, followup, recovery, resume } = await sessionForRun(

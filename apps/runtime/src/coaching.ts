@@ -1,4 +1,5 @@
 import { separatesDmLeads } from '@koup-agents/contracts';
+import { reportReference } from './clarification.ts';
 import type { Q } from './db.ts';
 import { permittedReports, reportHistory } from './report-events.ts';
 import { bad, isUuid, notFound, type Row } from './util.ts';
@@ -7,7 +8,7 @@ const unavailable = () => notFound('This answer is unavailable for correction. A
 
 // Resolve the delivered answer, including routed answers, without trusting a
 // client, question, agent or report reference from the browser.
-export async function coachingSource(q: Q, user: string, chat: string, id: string) {
+export async function coachingSource(q: Q, user: string, chat: string, id: string, recipient?: string) {
   if (!isUuid(id)) throw unavailable();
   const [row] = await q<{
     agent_id: string; client_id: string | null; client_scope: string[] | null;
@@ -27,32 +28,37 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
     where m.id=${id} and m.conversation_id=${chat} and m.role='assistant' and r.status='succeeded'
       and c.acting_user_id=${user} and root.acting_user_id=c.acting_user_id
       and root.origin='user' and root.kind='question' and root.interactive and c.kind in ('question','handoff')
+      and c.status not in ('failed','cancelled') and root.status not in ('failed','cancelled')
+      and coalesce(c.input->>'intent','ask')='ask' and coalesce(root.input->>'intent','ask')='ask'
       and (root.client_id is null or c.client_id is null or root.client_id=c.client_id)
       and app_private.conversation_visible(${user},m.conversation_id)
       and app_private.card_access_ok(c) and app_private.card_access_ok(root)
       and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')`;
   if (!row || row.report_count > 20) throw unavailable();
-  const reports = row.report_count ? await reportHistory(q, user, chat, {runs:[row.run_id], forArtifact:true}) : [];
-  const allowed = await permittedReports(q, user, chat, reports.map(r => r.seq));
-  if (reports.length !== row.report_count || reports.some(r => allowed.get(r.seq) !== row.run_id)) throw unavailable();
-  const clients = [...new Set(reports.map(r => r.input.client_id).filter(isUuid))];
+  const history = row.report_count ? await reportHistory(q, user, chat, {runs:[row.run_id]}) : [];
+  if (history.length !== row.report_count) throw unavailable();
+  // A selected answer must be reproducible in full by the current recipient,
+  // including after a queued correction is routed to a different specialist.
+  const allowed = await permittedReports(q, user, chat, history.map(r => r.seq), recipient ?? row.agent_id);
+  const reports = history.map(r => {
+    const reference = reportReference(r);
+    if (!reference || allowed.get(r.seq) !== row.run_id) throw unavailable();
+    return reference;
+  });
+  const clients = [...new Set(reports.map(r => r.client_id))];
   if (clients.some(id => (row.client_id && id !== row.client_id) ||
       (row.client_scope && !row.client_scope.includes(id)))) throw unavailable();
   const clientId = row.client_id ?? (clients.length === 1 ? clients[0]! : null);
   return {
     clientId, agentId:row.agent_id, scope:clientId ? [clientId] : clients.length ? clients : row.client_scope,
     questionId:row.question_id, question:row.question,
-    reports:reports.map(({ seq, input, period }) => ({
-      reportNumber:seq, name:input.name, client_id:input.client_id, ...period, dimension:input.dimension,
-      entity:input.entity, level:input.level, statuses:input.statuses, task_stage:input.task_stage,
-      offset:input.offset, limit:input.limit, stale_days:input.stale_days,
-    })),
+    reports,
   };
 }
 
 export async function resolveCorrection(q: Q, user: string, chat: string, body: {
   content: string; correctionOf?: string; artifactSourceId?: string; clientId?: string;
-}) {
+}, recipient?: string) {
   let id = body.correctionOf;
   if (!id && !separatesDmLeads(body.content)) return;
   if (body.artifactSourceId || !body.content.trim() || body.content.length > 1000) throw bad('Use a correction of 1 to 1,000 characters.');
@@ -77,7 +83,7 @@ export async function resolveCorrection(q: Q, user: string, chat: string, body: 
   // An opening preference has no prior answer to revise. Keep it in this
   // chat only, with the same scope as a regular first message.
   if (!id) return { id:null };
-  const source = await coachingSource(q, user, chat, id);
+  const source = await coachingSource(q, user, chat, id, recipient);
   if (body.clientId && body.clientId !== source.clientId) {
     throw bad('The answer has a different client scope. Return to its scope before correcting it.');
   }
@@ -85,8 +91,9 @@ export async function resolveCorrection(q: Q, user: string, chat: string, body: 
 }
 
 async function revisionFor(q: Q, card: Row, id: string) {
-  const source = await coachingSource(q, card.acting_user_id, card.conversation_id, id);
-  if (source.clientId !== card.client_id || source.scope?.some(client => !card.client_scope?.includes(client))) {
+  const source = await coachingSource(q, card.acting_user_id, card.conversation_id, id, card.agent_id);
+  if (source.clientId !== card.client_id || source.scope?.length !== card.client_scope?.length ||
+      source.scope?.some(client => !card.client_scope?.includes(client))) {
     throw unavailable();
   }
   return { question:source.question, reports:source.reports };

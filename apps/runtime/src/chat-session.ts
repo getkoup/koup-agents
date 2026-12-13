@@ -9,7 +9,8 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number,
   context: { preferenceVersion?: number; correctionId?: string; revise?: boolean } = {}) {
   const scope = card.client_scope == null ? null : [...new Set<string>(card.client_scope)].sort();
   const [user] = await q`select display_name, role, persona_name, persona_style, persona_instructions,
-    md5(concat_ws(':', access_revision,persona_name,persona_style,persona_instructions,
+    md5(concat_ws(':', access_revision,u.role,u.active,u.can_admin,u.can_kill_switch,u.approval_power,
+      persona_name,persona_style,persona_instructions,
       (select string_agg(client_id::text,',' order by client_id) from app.user_client_access where user_id=u.id),
       (select string_agg(access_group::text || level::text,',' order by access_group) from app.user_agent_access where user_id=u.id),
       (select string_agg(x::text,',' order by x.agent_id) from app.specialist_access x where x.user_id=u.id),
@@ -38,7 +39,10 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number,
       });
     }
   }
-  const [saved] = followup ? await q`select hermes_session_id from app.agent_session
+  // A completed authorization check can also return no usable references.
+  // Do not recover the same evidence from the agent's previous conversation.
+  const canResume = followup && followup.recentReports?.length !== 0 && followup.repeatReports?.length !== 0;
+  const [saved] = canResume ? await q`select hermes_session_id from app.agent_session
     where conversation_id=${card.conversation_id} and agent_id=${card.agent_id}
       and access_fingerprint=${retry ? pendingKey : fingerprint}
       and app_private.conversation_visible(${card.acting_user_id},conversation_id)` : [];

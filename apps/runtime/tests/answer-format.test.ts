@@ -17,10 +17,13 @@ describe('chat answer format', () => {
     expect(prompt).toContain('booking_counts directly');
     expect(prompt).toContain('Date, Created, Cancelled and Remaining');
     expect(prompt).toContain('recent changes may be missing');
+    expect(prompt).toContain('saved GHL booking data');
+    expect(prompt).toContain('last sync time is unknown');
     expect(prompt).toContain('delegate to account_analyst');
     expect(prompt).not.toContain('use report ');
     const specialist = buildPrompt({ ...selected, agent_id:'account_analyst' }, ctx);
     expect(specialist).toContain('use report booking_counts');
+    expect(specialist).toContain('last sync time is unknown');
     expect(specialist).not.toContain('booking_counts directly');
   });
 

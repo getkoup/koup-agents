@@ -12,6 +12,13 @@ export interface RunView {
 export interface ChatState { messages: Message[]; runs: Record<Uuid, RunView>; order: Uuid[] }
 export const emptyChat: ChatState = { messages: [], runs: {}, order: [] };
 
+export function bookingSourceLabel(run?: RunView) {
+  if (run?.status === 'done' && run.tools.some(t =>
+    t.name === 'booking_counts' && t.status === 'done' && !t.ambiguous && t.reportPeriod)) {
+    return 'Read GHL booking data';
+  }
+}
+
 // Cancelled or interrupted streams don't always emit a completion for each tool.
 function finishTools(run: RunView): ToolView[] {
   return run.tools.map(t => t.status === 'running' ? { ...t, status: 'interrupted' } : t);

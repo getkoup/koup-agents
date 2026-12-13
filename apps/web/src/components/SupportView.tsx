@@ -6,7 +6,7 @@ import { clock, dateTime, LEVEL_LABEL, ROLE_LABEL } from '@/lib/format';
 import { checkPreview, previewStatus } from '@/lib/support';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from './AppProvider';
-import { POWER_LABEL } from './settings/PeopleAccess';
+import { POWER_LABEL } from './settings/effectiveAccess';
 import { Button, Disclosure, ErrorState, Field, InlineError, LoadingBlock, Notice, plainName, Select } from './ui';
 
 // Mounted instead of every workspace page, including direct chat, card and report links.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
-import { applyEvent, emptyChat, isLive, settleReplay, type ChatState } from './runs';
+import { applyEvent, bookingSourceLabel, emptyChat, isLive, settleReplay, type ChatState } from './runs';
 
 function start(state: ChatState, id: string, seq: number) {
   const started = applyEvent(state, {
@@ -37,4 +37,22 @@ test('replaying a handoff keeps both active specialists live', () => {
   const replay = settleReplay(pair, new Set(['analyst', 'sales']), 4);
   equal(replay.runs.analyst.status, 'running');
   equal(replay.runs.sales.status, 'running');
+});
+
+test('Activity names the GHL read only on a completed run with a verified booking period', () => {
+  const runId = 'bookings';
+  const start = applyEvent(emptyChat, { type:'run.started', runId, cardId:'q', agentId:'mother', agentName:'Mira', model:'test' }, 1);
+  const tool = { runId, name:'booking_counts', toolCallId:'booking' };
+  const pending = applyEvent(start, { ...tool, type:'tool.started', input:{} }, 2);
+  const completed = { ...tool, type:'tool.completed' as const, isError:false, durationMs:20, outputPreview:'',
+    reportPeriod:{from:'2026-10-01',to:'2026-10-02',timezone:'UTC'} };
+  const finish = (s: ChatState) => applyEvent(s, { type:'run.completed', runId, messageId:'answer', durationMs:30, tokens:null }, 4);
+  const read = applyEvent(pending, completed, 3);
+  equal(bookingSourceLabel(read.runs[runId]), undefined);
+  equal(bookingSourceLabel(finish(read).runs[runId]), 'Read GHL booking data');
+  equal(bookingSourceLabel(finish(pending).runs[runId]), undefined);
+  equal(bookingSourceLabel(applyEvent(read, { type:'run.failed', runId, error:'stopped' }, 4).runs[runId]), undefined);
+  for (const change of [{ isError:true }, { ambiguous:true }, { reportPeriod:undefined }, { toolCallId:'unmatched' }]) {
+    equal(bookingSourceLabel(finish(applyEvent(pending, { ...completed, ...change }, 3)).runs[runId]), undefined);
+  }
 });
