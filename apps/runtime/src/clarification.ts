@@ -214,10 +214,38 @@ const FIGURE = '(?:(?:the|your|that|this|those|these) )?(?:figures?|numbers?|tot
 const EVIDENCE = [
   /^(?:(?:what(?:['’]s| is| was| are) )?(?:the |your )?)?(?:sources?|evidence|proof|citations?)$/i,
   /^(?:how (?:sure|confident|certain) are you|are you (?:sure|certain|confident))$/i,
-  /^(?:agent,\s+)?how sure are you about where the data came from$/i,
+  new RegExp(`^how (?:sure|confident|certain) are you (?:about|of) where ${FIGURE} (?:came|come|comes) from$`,'i'),
   new RegExp(`^(?:where did you (?:get|find|pull) ${FIGURE}|where (?:did|does|do) ${FIGURE} come from)$`,'i'),
   new RegExp(`^how (?:(?:was|were|is|are) ${FIGURE} |did you )(?:calculated?|computed?|derived?|counted|count|worked out|work (?:it|that|this|them) out)(?: ${FIGURE})?$`,'i'),
 ];
+// An optional leading address, as in “Agent, how sure are you?”.
+const addressed = (text: string) => text.replace(/^agent,\s*/i, '');
+
+// A short question about the price coverage, collection status, missing value
+// or ROAS completeness of the last money figure. Anchor the whole message, with
+// no standalone keyword, so “How many had a price increase?” or “Is that money
+// laundering?” never selects pricing guidance.
+const SUBSET = '(?: (?:bookings?|appointments?|of them|of those|of these))?';
+const MONEY = '(?:that|this|it|those|these|the)(?: (?:money|amount|value|booking value|revenue|total|figure|number|\\$[\\d,.]+))?';
+const ZERO = '(?:\\$0(?:\\.00)?|0 dollars|zero(?: dollars)?)';
+const PRICING = [
+  new RegExp(`^how many${SUBSET} (?:had|have|has|got|came with|carried|(?:did not|didn['’]t|do not|don['’]t) have|(?:were|are) (?:missing|without)|lacked) (?:a |any |no )?(?:structured )?(?:prices?|price data)$`,'i'),
+  new RegExp(`^how many${SUBSET} (?:were|are|was|is) (?:un)?priced$`,'i'),
+  new RegExp(`^(?:is|was|has|have|are|were) ${MONEY} (?:been )?(?:actually |really )?(?:collected|received|(?:actual|real|collected) (?:cash|money))$`,'i'),
+  new RegExp(`^(?:did|have|has) (?:we|they|the client) (?:actually |really )?(?:collect(?:ed)?|receive[d]?) (?:that|this|it)(?: money)?$`,'i'),
+  /^how much(?: (?:money|value|booking value|revenue))? (?:is|was|are|were) (?:missing|unpriced|not priced)$/i,
+  /^(?:what(?:['’]s| is| was) )?(?:the )?(?:price|pricing) coverage$/i,
+  new RegExp(`^(?:is|was) (?:that|this|it|the)(?: the)?(?: booking)?(?: roas)? (?:partial|full|complete|incomplete)(?: (?:booking )?roas)?$`,'i'),
+  new RegExp(`^(?:is|was) (?:that|this|it) (?:really |actually |a )?(?:(?:real|genuine|true|known) )?${ZERO}(?: (?:real|genuine|correct|right))?$`,'i'),
+  new RegExp(`^why (?:is|was) ${MONEY} ${ZERO}$`,'i'),
+];
+// Reports whose rows carry booking prices, or whose bookings they describe.
+const PRICED_REPORTS = new Set(['booking_counts','booking_breakdown','ad_breakdown','creative_performance']);
+function pricingFollowup(text: string) {
+  const parts = addressed(text.trim()).replace(/^(?:and|but|so|ok(?:ay)?),?\s+/i,'').replace(/[.!?\s]+$/,'').split(/\?+\s*/);
+  return parts.every(part => PRICING.some(pattern => pattern.test(part)));
+}
+
 // A short question about booking details the reports lack. Anchor the whole
 // message so "What car models does Toyota make?" or "How do bank deposits
 // work?" stay ordinary conversation.
@@ -248,7 +276,7 @@ function mayReferToReport(card: Row) {
   if (/\d/.test(math) && /^[\d\s.,'’+*/^%!?=×÷()−-]+$/.test(math)) return false;
   const modifier = modifierOf(text);
   // A paired “How sure are you? Where did you get the figure?” must match in full.
-  if (modifier.split(/\?+\s*/).every(part => EVIDENCE.some(pattern => pattern.test(part)))) return true;
+  if (modifier.split(/\?+\s*/).every(part => EVIDENCE.some(pattern => pattern.test(addressed(part))))) return true;
   if (REPORT_GAP.test(modifier)) return true;
   if (/^(?:utc|gmt|[ecmp][sd]?t|ist|time ?zone|cancel(?:led|ed|lations?)|remaining|deleted|created|appointments?)$/i.test(modifier)) return true;
   // Validate the whole zone with the same calendar implementation as the
@@ -275,6 +303,12 @@ export async function followupContext(q: Q, card: Row) {
     return { repeatReports: reports.map(({reportNumber, ...params}) => ({ ...params, client_id:target })) };
   }
   if (answers.some(a=>a.report)) {
+    // A routed or handed-off card carries a brief. Use the user's own message.
+    const delegated = card.kind === 'handoff' || card.root_card_id;
+    if (pricingFollowup(String((delegated ? answers[0]?.current_text : card.input?.text) ?? ''))) {
+      const priced = (await references(q,card,answers)).filter(r => PRICED_REPORTS.has(r.name));
+      if (priced.length) return { recentReports:priced, pricingFollowup:true as const };
+    }
     if (mayReferToReport(card)) return { recentReports:await references(q,card,answers) };
     if (!SPEED_FOLLOWUP.test(modifierOf(String(card.input?.text ?? '').trim()))) return {};
     // Carry it only when the latest verified reference is speed_to_lead, so the
