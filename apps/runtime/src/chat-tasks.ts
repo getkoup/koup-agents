@@ -46,6 +46,13 @@ export async function chatTasks(q: Q, conversationId: string, userId: string): P
   const rows = await q`select c.id, c.agent_id, root.input->>'messageId' as message_id,c.attempts,c.not_before,
     c.parent_card_id, c.status, c.lease_owner, last_run.id as run_id, last_run.status as run_status,
     case when c.status='failed' then app_private.card_access_ok(c) else false end as allowed,
+    -- Display hint only, with no message content. The coaching endpoint
+    -- rechecks the full correction lineage and grants when it is opened.
+    (c.status='done' and root.status in ('waiting_child','done')
+      and jsonb_typeof(root.input->'correctionOf')='string' and last_run.status='succeeded'
+      and exists(select from app.message m where m.run_id=last_run.id and m.card_id=c.id
+        and m.conversation_id=c.conversation_id and m.role='assistant')
+      and not exists(select from app.run_event e where e.run_id=last_run.id and e.type='route')) as revised,
     (select m.id::text from app.message m where m.conversation_id=${conversationId} and m.role='user'
       order by m.created_at desc, m.id desc limit 1) as latest
     from app.card c join app.card root on root.id=coalesce(c.root_card_id,c.id)
@@ -67,6 +74,7 @@ export async function chatTasks(q: Q, conversationId: string, userId: string): P
       attempts:row.attempts, retryAt:status === 'queued' && row.attempts ? iso(row.not_before) : null,
       canRetry:eligible ? await repeatable(q,row.id) : false,
       canRemove:status === 'queued' && !row.parent_card_id && !row.attempts,
+      ...(row.revised === true && { revised:true as const }),
     });
   }
   return tasks;
