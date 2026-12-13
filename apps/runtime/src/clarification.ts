@@ -46,5 +46,6 @@ export async function recentReports(q: Q, card: Row) {
     reportNumber:seq, client_id:input.client_id, name:input.name, ...period, dimension:input.dimension,
     ...(input.entity ? {entity:input.entity} : {}), ...(input.level ? {level:input.level} : {}),
     ...(input.statuses ? {statuses:input.statuses} : {}),
+    ...(input.stale_days ? {stale_days:input.stale_days} : {}),
   }));
 }

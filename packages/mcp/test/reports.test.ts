@@ -65,6 +65,16 @@ async function report(args: Record<string,unknown> = {}) {
   return JSON.parse(serialize(await runTool(f.tx,'report',input)));
 }
 
+test('stuck opportunities count includes stages beyond the displayed top 50',async()=>{
+  await f.setup(`
+    insert into src.agency_ghl_opportunity (id,integration_mapping_id,status,pipeline_id,pipeline_stage_id,provider_updated_at)
+      select md5('stage'||i)::uuid,md5('ghl')::uuid,'open','test',i::text,'2020-01-02'
+      from generate_series(1,51) i`);
+  const summary=await report({name:'stuck_opportunities',stale_days:15});
+  expect(summary).toMatchObject({count:51,totalStages:51,stale_days:15});
+  expect(summary.by_stage).toHaveLength(50);
+});
+
 test('adding expected value to campaign rows keeps daily spend separate and reconciles selected bookings', async () => {
   const first = await report({level:'campaign',limit:1});
   expect(first).toMatchObject({ ...period, timezone:'America/New_York', totalRows:2, nextOffset:1, bookingCurrency:'USD',

@@ -4,7 +4,13 @@ import type { Q } from './db.ts';
 
 type Period = { from: string; to: string };
 const statusFilter = z.array(z.enum(BOOKING_STATUSES)).min(1).max(6);
-type ReportInput = { entity?: string; level?:string; statuses?:unknown; dimension?: string; update_of?: number; name?: string; client_id?: string; from?: string; to?: string };
+type ReportInput = {
+  entity?: string; level?: string; statuses?: unknown; dimension?: string; update_of?: number;
+  name?: string; client_id?: string; from?: string; to?: string; stale_days?: number;
+};
+// Aggregate reports can be repeated without becoming keys to other record endpoints.
+const summaryReports = new Set(['square_payments','speed_to_lead','appointment_outcomes','stuck_opportunities']);
+const detailReports = new Set(['lead_sources','lead_quality','record_list','creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance']);
 type Event = {
   seq: string; run_id: string; type: string; allowed: boolean;
   data: { toolCallId?: string | null; input?: ReportInput; isError?: boolean; ambiguous?: boolean;
@@ -59,13 +65,14 @@ export function completedReports(events: Event[], forContext = false) {
     const start = call.event;
     const input = start.data.input;
     if (!start.allowed || event.data.isError !== false || event.data.ambiguous || !input?.name) continue;
-    // Payment summaries inform follow-ups but can never unlock a booking or ad details endpoint.
-    if (input.name === 'square_payments' ? !forContext :
-      !['lead_sources','lead_quality','record_list','creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance'].includes(input.name)) continue;
+    if (!detailReports.has(input.name) && !(forContext && summaryReports.has(input.name))) continue;
+    if (input.stale_days !== undefined && (input.name !== 'stuck_opportunities' ||
+        !Number.isInteger(input.stale_days) || input.stale_days < 1 || input.stale_days > 365)) continue;
     if (input.statuses !== undefined && (!['ad_breakdown','creative_performance'].includes(input.name) ||
         !statusFilter.safeParse(input.statuses).success)) continue;
     const result = event.data.reportPeriod;
-    const period = input.name === 'creative_uploads' ? undefined : validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? '') ?? validated(input.from, input.to);
+    const snapshot = input.name === 'creative_uploads' || input.name === 'stuck_opportunities';
+    const period = snapshot ? undefined : validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? '') ?? validated(input.from, input.to);
     reports.push({ seq: Number(start.seq), input, period });
   }
   return reports;

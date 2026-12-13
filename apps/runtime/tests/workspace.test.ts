@@ -22,6 +22,25 @@ test('follow-ups retain paid campaign filters and dates while payments never gra
   expect(completedReports([{...start,data:{input:{...start.data.input,statuses:['irrelevant']}}},end])).toHaveLength(0);
 });
 
+test('Sales context keeps filters and snapshot semantics without becoming a detail source',async()=>{
+  const client_id = crypto.randomUUID();
+  const dates = {from:'2026-12-01',to:'2026-12-10'};
+  const runs = ['speed_to_lead','appointment_outcomes','stuck_opportunities'];
+  const events = runs.flatMap((name,i)=>{
+    const input = {name,client_id,...(i===2?{stale_days:15}:dates)};
+    return [
+      {seq:String(2*i+1),run_id:name,type:'tool.started',allowed:true,data:{input}},
+      {seq:String(2*i+2),run_id:name,type:'tool.completed',allowed:true,data:{isError:false,reportPeriod:dates}},
+    ];
+  });
+  expect(completedReports(events)).toEqual([]);
+  const query=(async()=>events) as unknown as Q;
+  const refs=await recentReports(query,{kind:'question',origin:'user',created_at:new Date(),conversation_id:'c',client_id});
+  expect(refs).toMatchObject([{name:'stuck_opportunities',stale_days:15},{name:'appointment_outcomes',...dates},{name:'speed_to_lead',...dates}]);
+  expect(refs?.[0]).not.toHaveProperty('from');
+  expect(completedReports([{...events[4]!,data:{input:{name:'stuck_opportunities',stale_days:-2}}},events[5]!],true)).toEqual([]);
+});
+
 test('record filters cannot select a client, widen a booking period or supply arbitrary grouping',()=>{
   const parse=(s:string)=>workspaceRequest(new URLSearchParams(s));
   for(const invalid of ['kind=tasks&client_id=x','kind=bookings&from=2026-10-01','kind=tasks&dimension=status',

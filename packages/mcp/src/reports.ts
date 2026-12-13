@@ -192,11 +192,12 @@ async function appointmentOutcomes(c: Ctx) {
 
 async function stuckOpportunities(c: Ctx, staleDays: number) {
   const cutoff = iso(Date.parse(c.dataAsOf) - staleDays * DAY);
-  const rows = await q<{ pipeline_id: string; pipeline_stage_id: string; n: string; oldest: string }>(c.tx,
-    `select pipeline_id, pipeline_stage_id, count(*) as n, ($3::date - min(updated_at)::date) as oldest
+  const rows = await q<{ pipeline_id: string; pipeline_stage_id: string; n: string; oldest: string; total:string; stages:string }>(c.tx,
+    `select pipeline_id, pipeline_stage_id, count(*) as n, ($3::date - min(updated_at)::date) as oldest,
+            sum(count(*)) over () as total, count(*) over () as stages
      from koup_data.opportunities where client_id = $1::uuid and status = 'open' and updated_at < $2::date
-     group by 1, 2 order by n desc limit 50`, [c.cid, cutoff, c.dataAsOf]);
-  return { stale_days: staleDays, as_of: c.dataAsOf, count: rows.reduce((s, r) => s + num(r.n), 0),
+     group by 1, 2 order by n desc, pipeline_id, pipeline_stage_id limit 50`, [c.cid, cutoff, c.dataAsOf]);
+  return { stale_days: staleDays, as_of: c.dataAsOf, count: num(rows[0]?.total), totalStages:num(rows[0]?.stages),
            by_stage: rows.map((r) => ({ pipeline_id: r.pipeline_id, pipeline_stage_id: r.pipeline_stage_id, count: num(r.n), oldest_days: num(r.oldest) })) };
 }
 
