@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { ArtifactView, Message } from '@koup-agents/contracts';
-import { artifactLibrary, canPromote } from './artifactLibrary';
+import { afterArtifactFailure, artifactLibrary, canPromote } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
 import { artifactPanelState, availableTabs, closeTab, noTabs, openTab } from './artifacts';
 import type { RunView } from './runs';
@@ -141,4 +141,19 @@ test('two rapid closes are applied before a replacement is authorized', () => {
   const remaining = availableTabs(both,fresh.answers);
   equal(remaining,{ids:['4'],active:'4'});
   equal(artifactPanelState('artifacts',remaining,false),{board:false,visible:true,checking:false});
+});
+
+test('transient errors retain existing views unless a tab replacement needs authorization', () => {
+  const snapshot = {views:[view('4'),view('5')],previewId:'3',checkingTabs:false};
+  equal(afterArtifactFailure(snapshot),snapshot);
+  equal(afterArtifactFailure({...snapshot,checkingTabs:true}),{views:[],checkingTabs:false});
+  equal(afterArtifactFailure(snapshot,true),{views:[],checkingTabs:false});
+});
+
+test('closing the active tab with its only sibling revoked falls back to the fresh board unless dismissed', () => {
+  const tabs = closeTab({ids:['4','5'],active:'5'},'5');
+  const fresh = artifactLibrary(messages,'chat',runs,[view('6')],null);
+  const allowed = availableTabs(tabs,fresh.answers);
+  equal(artifactPanelState('artifacts',allowed,false),{board:true,visible:true,checking:false});
+  equal(artifactPanelState(null,allowed,false).visible,false);
 });

@@ -417,10 +417,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   };
 
   useLayoutEffect(() => {
-    if (tabs !== currentTabs) {
-      setTabs(currentTabs);
-      if (panel === 'artifacts' && !currentTabs.active) close();
-    }
+    if (tabs !== currentTabs) setTabs(currentTabs);
     if (!visible && opener.current) {
       if (!panel && (document.activeElement === document.body || document.activeElement?.closest('[hidden]'))) {
         const trigger = opener.current.isConnected ? opener.current : artifactButton.current;
@@ -428,7 +425,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       }
       opener.current = null;
     }
-  }, [tabs, currentTabs, visible, panel, close]);
+  }, [tabs, currentTabs, visible, panel]);
 
   const empty = !conversationId;
 

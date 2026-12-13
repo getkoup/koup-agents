@@ -3,6 +3,14 @@ import { answerArtifacts, artifactTimeline, type Artifact } from './artifacts';
 import type { RunView } from './runs';
 import { connectAnswers } from './workspaceModel';
 
+export type ArtifactSnapshot = { views:ArtifactView[]; previewId?:string; checkingTabs:boolean };
+
+// An unsuccessful replacement check cannot authorize switching tabs. An
+// unrelated transient error leaves the existing, already opened views intact.
+export function afterArtifactFailure(current: ArtifactSnapshot, denied = false): ArtifactSnapshot {
+  return denied || current.checkingTabs ? {views:[], checkingTabs:false} : current;
+}
+
 export function canPromote(message: Message, run?: RunView) {
   return message.role === 'assistant' && !!message.runId && !!message.cardId &&
     isArtifactAnswer(message.content) &&
