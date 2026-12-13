@@ -33,6 +33,8 @@ import { AnswerCoaching } from './AnswerCoaching';
 import { useAgentLabels } from './useAgentLabels';
 import { useMyWork } from './LiveWork';
 import { rememberConvAgent } from './convMeta';
+import { ReportingRulesDialog } from '../settings/ReportingRulesEditor';
+import { canManageReportingRules } from '../settings/reportingRules';
 
 type Action = { t: 'reset'; state: ChatState } | { t: 'event'; ev: Parameters<typeof applyEvent>[1]; seq: number } | { t: 'addMessages'; msgs: Message[] } | { t: 'removeMessage'; id: string } | { t: 'settle'; active: ReadonlySet<Uuid>; lastSeq: number };
 function reducer(s: ChatState, a: Action): ChatState {
@@ -128,6 +130,9 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const agentId = pinned ?? selectedAgent;
   const [clientId, setClientId] = useState<Uuid | ''>(initial?.clientId ?? '');
   const [sendError, setSendError] = useState<string | null>(null);
+  // Unsent text for the Owner's reporting defaults. Held in memory only and dropped on close.
+  const [ruleNote, setRuleNote] = useState<string | null>(null);
+  const manageRules = canManageReportingRules(session);
   const [chosen, setChosen] = useState(false);
   const chooseAgent = (id: AgentId) => {
     if (readOnly || loading || sending) return;
@@ -512,7 +517,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const composerEl = (
     <Composer ref={composer} draftKey={session.user.id + ':' + (conversationId ?? 'new:' + (direct?.id ?? MOTHER))} agents={agents} clients={clients} agentId={agentId} onAgent={chooseAgent} clientId={clientId} onClient={setClientId}
       pinned={!!pinned} onSend={send} onStop={() => void stop()} busy={sending} running={running} disabledReason={disabledReason} autoFocus
-      placeholder={empty ? 'Ask ' + label(agentId) + ' anything, or type / for commands' : 'Reply or type / for commands'} />
+      placeholder={empty ? 'Ask ' + label(agentId) + ' anything, or type / for commands' : 'Reply or type / for commands'}
+      onReportingRules={manageRules ? setRuleNote : undefined} />
   );
 
   const lastAssistantId = [...chat.messages].reverse().find((m) => m.role === 'assistant')?.id;
@@ -524,6 +530,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   };
   return (
     <div className="relative flex h-full min-h-0">
+      {manageRules && <ReportingRulesDialog teaching={ruleNote} onClose={() => setRuleNote(null)} />}
       <div className="flex min-w-0 flex-1 flex-col" inert={visible && !split}>
         <ChatHeader conversation={conversation} streamState={conversationId ? streamState : 'open'} agent={label(agentId)}>
           <ChatTools work={work} panel={toolPanel} toggle={toggle} running={live}>

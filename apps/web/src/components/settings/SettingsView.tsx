@@ -12,6 +12,8 @@ import { DailyRunForm, HardLimitsForm } from './Limits';
 import { AgentsList, AuditTable, KillSwitchPanel } from './Other';
 import { PersonalAgent } from './PersonalAgent';
 import { Connections } from './Connections';
+import { ReportingRulesEditor } from './ReportingRulesEditor';
+import { canManageReportingRules } from './reportingRules';
 import { AgentDirectory } from '../studio/AgentDirectory';
 import { groups, searchSections, visibleSections, type SectionId } from './navigation';
 export type { SectionId } from './navigation';
@@ -110,6 +112,9 @@ function SectionBody({ id }: { id: SectionId }) {
     );
     case 'metrics': return <>
       <Head title="Reporting rules" sub="Chat and creative reports use the same Advanced Analytics definitions. Change the dates and booking statuses inside a report." />
+      {canManageReportingRules(session) && <Section title="Report layout defaults" description="Choose what chat reports show first for the agency or one client. A client override replaces the agency default. Every change is reviewed on a synthetic example before it is published.">
+        <ReportingRulesEditor />
+      </Section>}
       <Section title="Creative performance">
         <dl className="divide-y divide-line">
           {CREATIVE_RULES.map(([title,rule]) => <div key={title} className="grid gap-1 py-4 @lg:grid-cols-[150px_1fr] @lg:gap-4">
