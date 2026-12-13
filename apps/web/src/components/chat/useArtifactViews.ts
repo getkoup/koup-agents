@@ -11,12 +11,14 @@ export function useArtifactViews(chat: string | undefined, link: string | null, 
   const [previewId, setPreviewId] = useState<string>();
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [checkingTabs,setCheckingTabs] = useState(false);
   const generation = useRef(0);
   const toast = useToast();
 
   const invalidate = useCallback(() => {
     ++generation.current;
     setViews([]);
+    setCheckingTabs(false);
     setPreviewId(undefined);
   },[]);
 
@@ -30,6 +32,7 @@ export function useArtifactViews(chat: string | undefined, link: string | null, 
         method,`/conversations/${chat}/artifacts`,{body:change,query:link?.length === 36 ? {messageId:link} : undefined});
       if (version !== generation.current) return;
       setViews(result.views);
+      setCheckingTabs(false);
       setPreviewId(result.previewId);
       setReady(!result.readOnly);
       return result;
@@ -38,11 +41,18 @@ export function useArtifactViews(chat: string | undefined, link: string | null, 
         invalidate();
         if (!change) { onDenied(error); return; }
         void sync();
+      } else if (version === generation.current) {
+        // A replacement must never display an old snapshot after a failed check.
+        invalidate();
       }
       toast('danger',errorMessage(error));
     } finally {
       if (change) setSaving(false);
     }
   },[chat,link,onDenied,toast,invalidate]);
-  return { views, ready, saving, sync, invalidate, preview:previewId === link ? link : null };
+  const recheckTabs = () => {
+    setCheckingTabs(true);
+    void sync();
+  };
+  return { views, ready, saving, sync, invalidate, checkingTabs, recheckTabs, preview:previewId === link ? link : null };
 }

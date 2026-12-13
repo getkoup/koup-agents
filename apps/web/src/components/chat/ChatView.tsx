@@ -22,7 +22,7 @@ import { historicalUploads } from './workspaceModel';
 import { useArtifactViews } from './useArtifactViews';
 import { ArtifactPanel } from './ArtifactPanel';
 import { uploadSummary } from './artifactProse';
-import { availableTabs, closeTab, noTabs, openTab, type Artifact } from './artifacts';
+import { artifactPanelState, availableTabs, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
 import { stageCoaching } from './coachingDraft';
 import { parseCommand, type Panel } from './commands';
@@ -91,7 +91,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const [conversation, setConversation] = useState<Conversation | null>(initial?.conversation ?? null);
   const [loading, setLoading] = useState(!!conversationId && !initial);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const {views,ready,saving,sync:syncArtifacts,invalidate:invalidateArtifacts,preview} = useArtifactViews(conversationId,artifactParam,setLoadError);
+  const {views,ready,saving,sync:syncArtifacts,invalidate:invalidateArtifacts,checkingTabs,recheckTabs,preview} = useArtifactViews(conversationId,artifactParam,setLoadError);
   const [pendingArtifact,setPendingArtifact] = useState(initial?.pendingArtifact);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [replaying, setReplaying] = useState(!!conversationId);
@@ -397,8 +397,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     setPanel('artifacts');
   }, [artifactParam, answers, latest, loading, replaying, ready]);
   const currentTabs = availableTabs(tabs, answers);
-  const board = panel === 'board';
-  const visible = board || (panel === 'artifacts' && !!currentTabs.active);
+  const {board,visible,checking} = artifactPanelState(panel,currentTabs,checkingTabs);
   const split = visible && !narrow && !expanded;
   useLayoutEffect(() => {
     // Reflowing a long answer can move the last message below the composer.
@@ -546,7 +545,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
           </>
         )}
       </div>
-      <ArtifactPanel board={board} timeline={catalog} onBoard={openBoard}
+      <ArtifactPanel board={board} checking={checking} timeline={catalog} onBoard={openBoard}
         actions={disabledReason ? undefined : {
           busy:saving || sending, error:sendError,
           promote, pin:(artifactId,pinned) => void syncArtifacts({artifactId,pinned}),
@@ -559,14 +558,9 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
         }}
         runs={sources} answers={answers} tabs={currentTabs} visible={visible} narrow={narrow} expanded={expanded}
         onExpand={() => setExpanded(value => !value)} onOpen={openAnswer} onClose={close}
-        onRemove={async id => {
-          const current = await syncArtifacts();
-          if (!current) return;
-          const allowed = new Set(current.views.map(v => v.messageId));
-          if (current.previewId) allowed.add(current.previewId);
-          const next = availableTabs(closeTab(currentTabs,id),allowed);
-          setTabs(next);
-          if (!next.active) setPanel('board');
+        onRemove={id => {
+          setTabs(previous => closeTab(previous,id));
+          recheckTabs();
         }} />
       <ChatPanel narrow={narrow} panel={toolPanel} work={work} chat={chat} conversationId={conversationId} client={briefClient}
         close={close} onAgent={id => { chooseAgent(id); composer.current?.focus(); }} />
