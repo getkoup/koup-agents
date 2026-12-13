@@ -21,7 +21,7 @@ const reports = {
   speed_to_lead: 'GHL first human response and automated replies.',
   appointment_outcomes: 'GHL statuses by scheduled start, including cancellations.',
   stuck_opportunities: 'Open GHL deals by stale_days at data_as_of. Deal amounts do not prove collection.',
-  lead_quality: 'Lead-form area answers and city coverage.',
+  lead_quality: 'Lead-form area answers and city coverage. Requires complete Meta and GHL connections.',
   lead_sources: 'GHL contacts and non-cancelled bookings by contact source.',
 } satisfies Record<typeof TOOL_SPECS.report.schema.shape.name.options[number],string>;
 
@@ -42,6 +42,7 @@ export async function describeData(tx: Tx, args: {client_id?: string; view?: str
   const permitted = access.report ? Object.entries(reports).filter(([name]) => {
     if (name === 'creative_uploads') return access.uploads;
     if (name === 'record_list') return access.query && (!coverage || coverage.metaConnectionsComplete || coverage.ghlComplete);
+    if (name === 'lead_quality' && coverage && !coverage.metaConnectionsComplete) return false;
     if (GHL_REPORTS.includes(name)) return !coverage || coverage.ghlComplete;
     return true;
   }) : [];

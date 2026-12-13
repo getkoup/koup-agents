@@ -85,6 +85,22 @@ test('operational summaries keep independent sources, UTC days, and covered zero
   }
 });
 
+test('lead quality distinguishes empty periods from absent or incomplete connections',async()=>{
+  const quality=()=>report({name:'lead_quality',from:'2025-02-01',to:'2025-02-02'});
+  const discovery=()=>runTool(f.tx,'describe_data',{client_id:client});
+  expect(await discovery()).toHaveProperty('reports.lead_quality');
+  expect(await quality()).toMatchObject({leads:0,contacts:0,data_gap:'No leads in this range.'});
+  for(const available of ['meta','ghl','neither']) {
+    try {
+      await f.setup(`update app.source_connection set enabled=(platform='${available}') where platform in ('meta','ghl')`);
+      expect(await discovery()).not.toHaveProperty('reports.lead_quality');
+      await expect(quality()).rejects.toThrow(/GHL/);
+    } finally {
+      await f.setup("update app.source_connection set enabled=true where platform in ('meta','ghl')");
+    }
+  }
+});
+
 test('stuck opportunities count includes stages beyond the displayed top 50',async()=>{
   await f.setup(`
     insert into src.agency_ghl_opportunity (id,integration_mapping_id,status,pipeline_id,pipeline_stage_id,provider_updated_at)

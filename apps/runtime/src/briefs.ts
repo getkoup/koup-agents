@@ -274,7 +274,7 @@ async function readBookings(tx: Tx, clientId: string, p: Period): Promise<Bookin
     { current: n(contacts.find((r) => r.current)?.count), previous: n(contacts.find((r) => !r.current)?.count) }, p);
 }
 
-async function readAds(tx: Tx, clientId: string, p: Period, bookings: Pair | null): Promise<Section<AdsData>> {
+export async function readAds(tx: Tx, clientId: string, p: Period, bookings: Pair | null): Promise<Section<AdsData>> {
   const scope = await metaReportScope(tx,clientId,p.to);
   if (!scope?.sources.visibleMetaAccounts) return {state:'unavailable',reason:'source',message:'No Meta spend connection is available.'};
   const rows = whole(await tx`

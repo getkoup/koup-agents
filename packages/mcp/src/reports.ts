@@ -92,8 +92,11 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     throw new ToolError('INVALID', 'Use ad_breakdown or creative_performance for status filters and paging.');
   }
   if (GHL_REPORTS.includes(a.name)) {
-    const [source] = await tx`select ghl_complete from koup_data.clients where client_id=${a.client_id}`;
+    const [source] = await tx`select ghl_complete,meta_complete from koup_data.clients where client_id=${a.client_id}`;
     if (!source?.ghl_complete) throw new ToolError('NOT_FOUND','Complete GHL connection required. Check the client locations in Settings.');
+    if (a.name==='lead_quality' && !source.meta_complete) {
+      throw new ToolError('NOT_FOUND','Lead quality needs complete Meta and GHL connections. Use lead_sources for GHL contact counts.');
+    }
   }
   switch (a.name) {
     case 'square_payments':

@@ -16,6 +16,7 @@ async function permittedReports(q: Q, user: string, chat: string, seqs: number[]
     join app.user_client_access u on u.user_id=${user} and u.client_id::text=e.data->'input'->>'client_id'
     where e.seq=any(${seqs}::bigint[]) and e.conversation_id=${chat} and e.type='tool.started'
       and e.data->>'name'='report' and app_private.tool_allowed(${user},r.agent_id,'report')
+      and (e.data->'input'->>'name'<>'lead_quality' or app_private.connection_complete(u.client_id,'meta'))
       and case
         when e.data->'input'->>'name'='record_list' then app_private.tool_allowed(${user},r.agent_id,'query_data')
           and app_private.connection_complete(u.client_id,

@@ -35,6 +35,7 @@ beforeAll(async () => {
   await q`insert into app.client_roster(ordinal,client_id,name) values (1,${client},'Test'),(2,${second},'Second')`;
   await q`insert into src.client values (${client},'active')`;
   await q`insert into src.agent_client_settings values (${client},false)`;
+  await q`insert into src.agency_source_account values (gen_random_uuid(),${client},'facebook','Forms','active')`;
   await q`insert into src.agency_integration_mapping values
     (gen_random_uuid(),${client},'ghl','one'),(gen_random_uuid(),${second},'ghl','two')`;
   await q`insert into app.agent(id,name,kind,access_group,description,sort)
@@ -224,7 +225,7 @@ test('all clients and reports are required for a successful refresh',async () =>
 });
 
 test('source-specific revocations exclude views from previews, promotion, listing, pin and updates',async () => {
-  for (const reportName of ['record_list','creative_uploads','booking_breakdown','appointment_outcomes']) {
+  for (const reportName of ['record_list','creative_uploads','booking_breakdown','appointment_outcomes','lead_quality']) {
     const id = await answer('/artifact report',{report:'ok',reportName});
     const legacy = await answer('Show the report',{report:'ok',reportName});
     expect(await saveArtifact(q,user,chat,id)).toBe(true);
@@ -238,7 +239,7 @@ test('source-specific revocations exclude views from previews, promotion, listin
       expect((await artifactViews(q,user,chat,id))).toHaveLength(1);
       await q`update app.user_agent_access set level=0 where user_id=${user} and access_group='creative'`;
     } else {
-      await q`update app.source_connection set enabled=false where platform='ghl'`;
+      await q`update app.source_connection set enabled=false where platform=${reportName==='lead_quality'?'meta':'ghl'}`;
     }
     try {
       expect((await artifactBoard(q,user,chat,legacy)).previewId).toBeUndefined();
@@ -251,7 +252,7 @@ test('source-specific revocations exclude views from previews, promotion, listin
     } finally {
       await q`update app.specialist_access set disabled_tools='{}' where user_id=${user}`;
       await q`update app.user_agent_access set level=1 where user_id=${user} and access_group in ('creative','meta')`;
-      await q`update app.source_connection set enabled=true where platform='ghl'`;
+      await q`update app.source_connection set enabled=true where platform in ('ghl','meta')`;
     }
   }
 });
