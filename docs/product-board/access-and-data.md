@@ -96,11 +96,11 @@ Use existing reporting logic and perform aggregation in the database. Do not hav
 
 ### Which question maps to which result?
 
-These are current sources. The founder chose **all bookings created** for the future headline, including a cancellation breakdown. The existing operational report excludes cancellations. It cannot supply the new headline on its own. A new authorized calculation should count distinct appointment IDs within the same creation window, distinguish current cancellation status from the date of cancellation, and report deletions separately if retained. Confirm deletion handling before implementation. Preserve the operational series for historical comparisons.
+**Booking decision, 13 December 2026.** Count distinct, non-deleted appointments created during the requested local day. Include cancellations in that headline and show how many of the same appointments are currently cancelled. Show deleted appointments separately. The new `booking_counts` report uses this rule. For historical comparisons, `booking_breakdown` retains the older UTC series that excludes cancellations.
 
 | Ask | Preferred source | Guard against |
 | --- | --- | --- |
-| How many bookings did Mango get? | `booking_breakdown`, GHL appointment creation in UTC excluding deleted and cancelled records | Counting appointment start dates, or calling an incomplete day zero |
+| How many bookings did Mango get? | `booking_counts`, distinct GHL creations by day including cancellations and excluding deletions | Counting appointment start dates, or calling an incomplete day zero |
 | Who attended? | `appointment_outcomes` by scheduled start | Treating created and scheduled dates as interchangeable |
 | How many Meta leads? | Windsor performance by reporting day. Count DM conversations, website leads or instant forms once per row. | Adding multiple counters for the same row or treating GHL contacts as the same metric |
 | Which campaigns or ads drove bookings? | `ad_breakdown` with explicit level, dates and statuses. Match owned entities at that level. | Requiring an ad match for a campaign, double counting, hiding unallocated bookings, or silently changing statuses |

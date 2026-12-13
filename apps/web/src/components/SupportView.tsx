@@ -118,13 +118,14 @@ export function SupportView({ previewId }: { previewId: string }) {
             ? <Chooser chats={choices.chats} busy={busy} open={open} cancel={() => setChoosing(false)} />
             : <Button disabled={busy} onClick={() => { setFailure(''); setChoosing(true); }}>Choose a chat</Button>}
         </section>
+        <p className="text-[12px] text-muted">Reports still require client access and an enabled data source.</p>
         <table className="w-full text-left text-[13px]">
           <thead className="text-muted"><tr>{['Specialist', 'Access', 'Reports', 'Queries'].map(label =>
             <th key={label} className="py-2 pr-1 font-medium">{label}</th>)}</tr></thead>
           <tbody>{data.specialists.map((agent, i) => <tr key={i} className="border-t border-line">
             <td className="py-2.5 pr-2 [overflow-wrap:anywhere]">{agent.name}</td>
             <td className="pr-2">{agent.enabled ? LEVEL_LABEL[agent.level] : 'Disabled'}</td>
-            <td>{agent.reports ? 'Yes' : 'No'}</td><td>{agent.queries ? 'Yes' : 'No'}</td>
+            <td>{agent.reports ? 'Yes' : agent.bookings ? 'Bookings only' : 'No'}</td><td>{agent.queries ? 'Yes' : 'No'}</td>
           </tr>)}</tbody>
         </table>
       </>}

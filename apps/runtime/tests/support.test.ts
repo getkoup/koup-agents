@@ -40,9 +40,9 @@ beforeAll(async () => {
     (${member},'member','Member','account_manager',false,false,'PRIVATE preferences')`;
   await sql`insert into app.client_roster(ordinal,client_id,name) values (1,${client},'Assigned'),(2,gen_random_uuid(),'PRIVATE client')`;
   await sql`insert into app.user_client_access values (${member},${client})`;
-  await sql`insert into app.agent(id,name,kind,access_group,description,sort) values ('account_analyst','Analyst','ai','analyst','',1)`;
+  await sql`insert into app.agent(id,name,kind,access_group,description,sort) values ('account_analyst','Analyst','ai','analyst','',1), ('mother','Mira','ai','front','',2)`;
   await sql`insert into app.user_agent_access values (${member},'analyst',1)`;
-  await sql`insert into app.agent_tool values ('account_analyst','report'), ('account_analyst','query_data')`;
+  await sql`insert into app.agent_tool values ('account_analyst','report'), ('account_analyst','query_data'), ('mother','booking_counts')`;
   await sql`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${member},'account_analyst','{query_data}')`;
   await sql`insert into app.conversation(id,user_id,title,archived_at) values
     (${chat},${member},'PRIVATE title',null), (${other},${member},'PRIVATE second',null),
@@ -113,8 +113,16 @@ test('default preview limits even an Admin to permissions, counts and a masked c
   expect((await call<SupportPreview>(as, '/view-as')).data).toEqual({
     previewId, user: expect.objectContaining({ id: member, approvalPower: 'none' }), canReadGroups: false,
     clients: ['Assigned'], activity: { running: 0, waiting: 1 }, read: null,
-    specialists: [{ name: 'Analyst', level: 1, enabled: true, reports: true, queries: false }],
+    specialists: [{ name: 'Analyst', level: 1, enabled: true, reports: true, bookings: false, queries: false },
+      { name: 'Mira', level: 1, enabled: true, reports: false, bookings: true, queries: false }],
   });
+  await sql`update app.specialist_access set disabled_tools='{query_data,report}' where user_id=${member}`;
+  try {
+    const current = (await call<SupportPreview>(as, '/view-as')).data;
+    expect(current.specialists.find(s=>s.name==='Mira')?.bookings).toBe(false);
+  } finally {
+    await sql`update app.specialist_access set disabled_tools='{query_data}' where user_id=${member}`;
+  }
   const list = (await call<SupportChats>(as, '/view-as/chats')).data;
   expect(list.previewId).toBe(previewId);
   expect(list.chats.map(c => c.id).sort()).toEqual([chat, other].sort());

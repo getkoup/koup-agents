@@ -46,7 +46,7 @@ export interface SupportPreview {
   user: User;
   canReadGroups: boolean;
   clients: string[];
-  specialists: { name: string; level: AccessLevel; enabled: boolean; reports: boolean; queries: boolean }[];
+  specialists: { name: string; level: AccessLevel; enabled: boolean; reports: boolean; bookings: boolean; queries: boolean }[];
   activity: { running: number; waiting: number };
   read: SupportRead | null;
 }

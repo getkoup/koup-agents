@@ -80,7 +80,8 @@ async function permissions(c: Ctx): Promise<SupportPreview> {
   const clients = await q`select r.name from app.client_roster r join app.user_client_access a on a.client_id=r.client_id
     where a.user_id=${p.user} order by r.ordinal`;
   const specialists = await q`select name, enabled, app_private.agent_level(${p.user}, id) as level,
-    app_private.tool_allowed(${p.user}, id, 'report') as reports, app_private.tool_allowed(${p.user}, id, 'query_data') as queries
+    app_private.tool_allowed(${p.user}, id, 'report') as reports,
+    app_private.tool_allowed(${p.user}, id, 'booking_counts') as bookings, app_private.tool_allowed(${p.user}, id, 'query_data') as queries
     from app.agent where access_group is not null order by sort, name limit 100`;
   const [counts] = await q`select app_private.tool_allowed(${p.user}, 'client_liaison', 'read_client_group') as groups,
     count(*) filter (where status='running')::int as running,
@@ -92,7 +93,7 @@ async function permissions(c: Ctx): Promise<SupportPreview> {
   return {
     previewId: p.id, user: c.user, canReadGroups: counts!.groups,
     clients: clients.map(r => r.name),
-    specialists: specialists.map(r => ({ name: r.name, level: r.level, enabled: r.enabled, reports: r.reports, queries: r.queries })),
+    specialists: specialists.map(r => ({ name: r.name, level: r.level, enabled: r.enabled, reports: r.reports, bookings: r.bookings, queries: r.queries })),
     activity: { running: Number(counts!.running), waiting: Number(counts!.waiting) },
     read: active?.read ?? null,
   };
