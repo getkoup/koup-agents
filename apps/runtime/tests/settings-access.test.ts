@@ -1,0 +1,170 @@
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { PGlite, type Transaction } from '@electric-sql/pglite';
+import { expandSql } from '../../../packages/db/src/expand-sql.ts';
+import type { EffectiveAccess } from '@koup-agents/contracts';
+import { createApp } from '../src/app.ts';
+import { COOKIE, signSession } from '../src/api/http.ts';
+import type { Config } from '../src/config.ts';
+import * as database from '../src/db.ts';
+import { FakeRunner } from '../src/runner/fake.ts';
+
+// Real permissions, scoped views and API role. Replace only the foreign transport
+// and the postgres.js connection, with no listener, worker or persistent database.
+const pg = new PGlite();
+function query(conn: PGlite | Transaction) {
+  return Object.assign(async (parts: TemplateStringsArray, ...args: unknown[]) => {
+    const sql = parts.reduce((text, part, i) => text + '$' + i + part);
+    return (await conn.query(sql, args)).rows;
+  }, { json: JSON.stringify });
+}
+const sql = Object.assign(query(pg), {
+  begin: <T>(fn: (tx: database.Tx) => Promise<T>) => pg.transaction(async conn => {
+    const tx = Object.assign(query(conn), {
+      async savepoint(read: (q: database.Tx) => Promise<unknown>) {
+        await conn.exec('savepoint source');
+        try { return await read(tx); }
+        catch (error) { await conn.exec('rollback to source'); throw error; }
+      },
+    }) as unknown as database.Tx;
+    return fn(tx);
+  }),
+});
+const origin = 'http://127.0.0.1:4400';
+const cfg = { host: '127.0.0.1', port: 4410, corsOrigins: [origin], sessionSecret: crypto.randomUUID() } as Config;
+const app = createApp(cfg, new FakeRunner());
+const owner = crypto.randomUUID(), admin = crypto.randomUUID(), user = crypto.randomUUID();
+const system = crypto.randomUUID(), legacyOwner = crypto.randomUUID(), client = crypto.randomUUID();
+const location = crypto.randomUUID(), second = crypto.randomUUID();
+let restore: () => void;
+
+beforeAll(async () => {
+  await pg.exec(`create role koup_agents_api; create role koup_ai_runtime; create role koup_agents_owner;
+    grant create on database postgres to koup_agents_owner; set role koup_agents_owner;`);
+  for (const folder of ['migrations', 'repeatable']) {
+    const dir = resolve(import.meta.dir, '../../../packages/db', folder);
+    for (const file of readdirSync(dir).filter(f => f.endsWith('.sql')).sort()) {
+      await pg.exec(expandSql(readFileSync(resolve(dir, file), 'utf8'))
+        .replace(/create foreign table/gi, 'create table').replace(/server koup_copy options \([^;]+\)/gi, ''));
+    }
+  }
+  await sql`insert into src.client(id,status) values (${client},'active'), (${second},'active')`;
+  await sql`insert into src.agency_integration_mapping(id,client_id,provider,external_location_id) values
+    (${location},${client},'ghl','PRIVATE location'), (gen_random_uuid(),${client},'ghl','another')`;
+  await sql`insert into src.agency_source_account(id,client_id,platform,status,data_provider,connector,external_account_name,last_synced_at)
+    values (gen_random_uuid(),${client},'facebook','active','windsor','facebook_leads','PRIVATE forms','2025-03-12'),
+           (gen_random_uuid(),${second},'meta','active','windsor','facebook','PRIVATE spend','2025-03-11')`;
+  await pg.exec('reset role; set session authorization koup_agents_api');
+  await sql`insert into app.client_roster(ordinal,client_id,name) values (1,${client},'Assigned'),(2,${second},'PRIVATE client')`;
+  await sql`insert into app.app_user(id,handle,display_name,role,can_kill_switch,can_admin) values
+    (${owner},'owner','Owner','owner',true,true), (${admin},'ops','Admin','ops_manager',false,true),
+    (${user},'member','Member','account_manager',false,false), (${system},'system','System','system',false,false),
+    (${legacyOwner},'legacy','Legacy','owner',false,false)`;
+  await sql`insert into app.user_client_access values (${user},${client}),(${owner},${second})`;
+  await sql`insert into app.user_agent_access values (${user},'analyst',1)`;
+  await sql`insert into app.agent(id,name,kind,access_group,description,sort,instructions) values
+    ('mother','Mother','ai','front','',1,''), ('account_analyst','Analyst','ai','analyst','',2,'PRIVATE instructions'),
+    ('sales_manager','PRIVATE sales','ai','sales','',3,''), ('safety_reviewer','PRIVATE safety','ai',null,'',4,'')`;
+  await sql`insert into app.agent_tool values ('mother','report'),('mother','query_data'),('account_analyst','report'),
+    ('account_analyst','query_data'),('account_analyst','handoff'),('sales_manager','report'),('safety_reviewer','report')`;
+  await sql`insert into app.handoff_rule values ('account_analyst','sales_manager')`;
+  await sql`insert into app.specialist_access(user_id,agent_id,disabled_tools)
+    values (${user},'account_analyst','{query_data,legacy_tool}')`;
+  const pool = spyOn(database, 'db').mockReturnValue(sql as unknown as database.Sql);
+  const scoped = spyOn(database, 'withActingUser').mockImplementation((id, scope, fn) => sql.begin(async tx => {
+    await tx`select set_config('app.acting_user',${id},true), set_config('app.client_scope',${scope ? '{'+scope.join(',')+'}' : ''},true)`;
+    return fn(tx);
+  }));
+  restore = () => { scoped.mockRestore(); pool.mockRestore(); };
+}, 20000);
+afterAll(async () => { restore?.(); await pg.close(); });
+
+async function call<T = unknown>(actor: string, path: string, status = 200, method = 'GET', body?: object) {
+  const res = await app.handle(new Request(origin + '/api' + path, {
+    method, headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, actor), 'content-type': 'application/json' },
+    body: body && JSON.stringify(body),
+  }), { requestIP: () => null, timeout() {} });
+  expect(res.status, method + ' ' + path).toBe(status);
+  if (status === 200 && path.startsWith('/access/effective/')) expect(res.headers.get('cache-control')).toContain('no-store');
+  const text = await res.text();
+  if (status !== 200) expect(text).not.toContain('PRIVATE');
+  return JSON.parse(text) as T;
+}
+const access = (actor: string, target = actor, status = 200) => call<EffectiveAccess>(actor, '/access/effective/' + target, status);
+
+test('only self and authorized managers see effective grants, with no setup, foreign inventory or blocked skills', async () => {
+  for (const target of [admin, owner, crypto.randomUUID(), 'invalid']) await access(user, target, 404);
+  for (const target of [owner, legacyOwner, system]) await access(admin, target, 404);
+  await access(owner, system, 404);
+  await call(user, '/user-agents/' + user, 403);
+  const self = await access(user);
+  expect(self.clients).toEqual([{ ordinal: 1, name: 'Assigned', coverage: { ghl: 'complete', meta: 'complete', metaSpend: false } }]);
+  expect(self.specialists).toEqual([{ id: 'account_analyst', name: 'Analyst', kind: 'ai', level: 1,
+    skills: [{ tool: 'report', label: 'Run standard reports' }] }]);
+  expect(JSON.stringify(self)).not.toMatch(/PRIVATE|legacy_tool|query_data|handoff/);
+  expect(await access(admin, user)).toEqual(self);
+  expect(await access(owner, user)).toEqual(self);
+  expect(await access(admin)).toMatchObject({ clients: [], manageClients: true, assignGroups: false });
+  expect((await access(owner)).clients[0]?.coverage).toMatchObject({ metaSpend: true, ghl: 'incomplete' });
+});
+
+test('legacy coordinator grants do not imply booking counts, and current overrides and sources take effect', async () => {
+  expect((await access(user)).directBookingSkill).toBe(false);
+  await sql`insert into app.agent_tool values ('mother','booking_counts')`;
+  try {
+    expect((await access(user)).directBookingSkill).toBe(true);
+    await sql`insert into app.source_account_access(account_id,enabled,updated_by) values (${location},false,${owner})`;
+    expect((await access(user)).clients[0]?.coverage?.ghl).toBe('incomplete');
+    await sql`update app.source_connection set enabled=false where platform='ghl'`;
+    expect((await access(user)).clients[0]?.coverage?.ghl).toBe('disabled');
+    await sql`update app.specialist_access set disabled_tools='{report}' where user_id=${user}`;
+    const blocked = await access(user);
+    expect(blocked.directBookingSkill).toBe(false);
+    expect(blocked.specialists[0]?.skills.map(s => s.tool)).toEqual(['query_data']);
+    await sql`update app.specialist_access set level=0,disabled_tools='{}' where user_id=${user}`;
+    expect(await access(user)).toMatchObject({ directBookingSkill: false, specialists: [], clients: [{ coverage: null }] });
+    await sql`update app.app_user set active=false where id=${user}`;
+    expect(await access(admin, user)).toMatchObject({ active: false, clients: [], specialists: [] });
+  } finally {
+    await sql`update app.app_user set active=true where id=${user}`;
+    await sql`update app.specialist_access set level=null,disabled_tools='{query_data,legacy_tool}' where user_id=${user}`;
+    await sql`update app.source_connection set enabled=true where platform='ghl'`;
+    await sql`delete from app.source_account_access where account_id=${location}`;
+    await sql`delete from app.agent_tool where agent_id='mother' and tool='booking_counts'`;
+  }
+});
+
+test('Admin client management is independent of delegation, individual limits and data access', async () => {
+  const path = '/access/users/' + user;
+  const levels = { front: 1, analyst: 2, meta: 0, creative: 0, sales: 0, liaison: 0, success: 0 };
+  const change = { clientOrdinals: [1], agentLevels: levels };
+  await call(admin, path, 403, 'PUT', change);
+  await call(admin, path, 403, 'PUT', { clientOrdinals: [1], canAdmin: true });
+  await call(admin, path, 200, 'PUT', { clientOrdinals: [] });
+  expect((await access(user)).clients).toEqual([]);
+  await call(owner, '/admin-assign', 200, 'PUT', { enabled: true });
+  try {
+    expect((await access(admin)).assignGroups).toBe(true);
+    for (const id of [owner, legacyOwner, admin]) await call(admin, '/access/users/' + id, 403, 'PUT', change);
+    await call(admin, '/user-agents/' + user, 403, 'PUT', { agentId: 'account_analyst', level: 2, disabledTools: [] });
+    await call(admin, path, 200, 'PUT', change);
+    expect((await access(user)).specialists[0]?.level).toBe(2);
+    expect((await access(admin)).clients).toEqual([]);
+  } finally {
+    await call(owner, '/admin-assign', 200, 'PUT', { enabled: false });
+    await sql`update app.user_agent_access set level=1 where user_id=${user} and access_group='analyst'`;
+  }
+  await call(admin, path, 403, 'PUT', change);
+});
+
+test('an unreadable source preserves local grants without reporting a usable mapping', async () => {
+  await pg.exec('set session authorization postgres; revoke select on koup_data.clients from koup_agents_api; set session authorization koup_agents_api');
+  try {
+    const result = await access(user);
+    expect(result.clients).toEqual([{ ordinal: 1, name: 'Assigned', coverage: null }]);
+    expect(result.specialists[0]?.skills.map(s => s.tool)).toEqual(['report']);
+  } finally {
+    await pg.exec('set session authorization postgres; grant select on koup_data.clients to koup_agents_api; set session authorization koup_agents_api');
+  }
+});

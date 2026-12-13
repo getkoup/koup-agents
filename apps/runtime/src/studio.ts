@@ -528,12 +528,49 @@ const fixedRoutes = new Map([
   ['safety_check', { skill: null, to: ['safety_reviewer', 'account_success'] }],
 ]);
 
+interface SkillRow {
+  id: string; name: string; kind: AgentKind; level: AccessLevel; enabled: boolean; allowed: string[]; recipients: string[];
+}
+const assigned = (r: SkillRow) => r.enabled && r.kind === 'ai' && N(r.level) > 0;
+
+function skillAccess(r: SkillRow, rows: SkillRow[]) {
+  const allowed = new Set<string>(assigned(r) ? r.allowed : []);
+  // Liaison handoffs run as the system on incoming client messages only.
+  if (r.id === 'client_liaison') allowed.delete('handoff');
+  const fixed = fixedRoutes.get(r.id);
+  const recipients: string[] = fixed?.to ?? r.recipients;
+  const targets = rows.filter((b) => recipients.includes(b.id));
+  // The coordinator routes questions dynamically. A human handoff creates an assignment.
+  const transfer = r.id === 'mother' ? 'route_to_agent' : fixed?.skill ?? 'handoff';
+  const myHandoffs = !allowed.has(transfer) ? [] : r.id === 'mother'
+    ? rows.filter((b) => b.id !== 'mother' && assigned(b))
+    : targets.filter((b) => b.enabled && N(b.level) >= (b.kind === 'human' ? 2 : 1));
+  // A transfer grant alone cannot complete a call without an eligible recipient.
+  if (!myHandoffs.length) allowed.delete(transfer);
+  return { allowed, targets, myHandoffs };
+}
+
+// Settings reads only grants. Never project a teammate's activity or shared configuration here.
+export async function specialistGrants(q: Q, userId: string) {
+  const rows = await q<SkillRow[]>`
+    select a.id, a.name, a.kind, a.enabled, app_private.agent_level(${userId},a.id) as level,
+      array(select tool from app.agent_tool t where t.agent_id=a.id
+        and app_private.tool_allowed(${userId},a.id,t.tool) order by tool) as allowed,
+      array(select to_agent from app.handoff_rule where from_agent=a.id) as recipients
+    from app.agent a where a.access_group is not null order by a.sort, a.name limit 100`;
+  return rows.filter(r => assigned(r) || (r.kind === 'human' && r.enabled && r.level === 2)).map(r => {
+    const { allowed } = skillAccess(r, rows);
+    return { id: r.id, name: r.name, kind: r.kind, level: r.level,
+      skills: Array.from(allowed, tool => ({ tool, label: toolInfo(tool).label })) };
+  });
+}
+
 // The admin directory includes shared setup. The personal list only exposes usable AI agents and skills.
 // The same database checks used when running a tool include individual limits and ask-only access.
 async function directory(c: Ctx, setup: boolean) {
   const userId = c.user.id;
   const team = setup && c.user.canKillSwitch && !c.viewer;
-  const rows = await db()`
+  const rows = await db()<(Row & SkillRow)[]>`
     select a.id, a.name, a.description, a.kind, a.access_group, a.enabled, a.model, a.reasoning_effort, a.max_turns,
       a.instructions, a.config_version, a.updated_at, t.name as template_name, app_private.agent_level(${userId}, a.id) as level,
       array(select tool from app.agent_tool x where x.agent_id = a.id order by tool) as tools,
@@ -543,21 +580,8 @@ async function directory(c: Ctx, setup: boolean) {
        where r.agent_id = a.id and r.status in ('starting', 'running')
        and (${team} or (w.acting_user_id = ${userId} and app_private.card_visible(${userId}, w)))) as running
     from app.agent a left join app.agent t on t.id = a.template_agent_id order by a.sort, a.name`;
-  const assigned = (r: Row) => r.enabled && r.kind === 'ai' && N(r.level) > 0;
   return { agents: rows.filter((r) => setup || assigned(r)).map((r) => {
-    const allowed = new Set<string>(assigned(r) ? r.allowed : []);
-    // Liaison handoffs run as the system on incoming client messages only.
-    if (r.id === 'client_liaison') allowed.delete('handoff');
-    const fixed = fixedRoutes.get(r.id);
-    const recipients: string[] = fixed?.to ?? r.recipients;
-    const targets = rows.filter((b) => recipients.includes(b.id));
-    // The coordinator routes questions dynamically. A human handoff creates an assignment.
-    const transfer = r.id === 'mother' ? 'route_to_agent' : fixed?.skill ?? 'handoff';
-    const myHandoffs = !allowed.has(transfer) ? [] : r.id === 'mother'
-      ? rows.filter((b) => b.id !== 'mother' && assigned(b))
-      : targets.filter((b) => b.enabled && N(b.level) >= (b.kind === 'human' ? 2 : 1));
-    // A transfer grant alone cannot complete a call without an eligible recipient.
-    if (!myHandoffs.length) allowed.delete(transfer);
+    const { allowed, targets, myHandoffs } = skillAccess(r, rows);
     return {
       id: r.id as string, name: r.name as string, description: r.description as string, kind: r.kind as AgentKind,
       accessGroup: r.access_group as AccessGroup | null, enabled: r.enabled as boolean, custom: isCustom(r.id),

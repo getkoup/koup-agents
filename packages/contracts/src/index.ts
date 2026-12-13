@@ -124,6 +124,20 @@ export interface DailyRunSettings { clientLimit: number; clientIds: Uuid[] | nul
 export interface KillSwitch { enabled: boolean; reason: string | null; changedByUserId: Uuid | null; changedAt: Iso | null }
 export interface Settings { hardLimits: HardLimits; dailyRun: DailyRunSettings; killSwitch: KillSwitch; dataAsOf: string }
 export interface AccessMatrixRow { user: User; agentLevels: Record<AccessGroup, AccessLevel>; clientOrdinals: number[] }
+export interface ClientCoverage {
+  ghl: 'complete' | 'incomplete' | 'disabled';
+  meta: 'complete' | 'incomplete' | 'disabled';
+  metaSpend: boolean;
+}
+export interface EffectiveAccess {
+  active: boolean;
+  approvalPower: ApprovalPower;
+  manageClients: boolean;
+  assignGroups: boolean;
+  directBookingSkill: boolean;
+  clients: { ordinal: number; name: string; coverage: ClientCoverage | null }[];
+  specialists: { id: string; name: string; kind: AgentKind; level: AccessLevel; skills: { tool: string; label: string }[] }[];
+}
 export interface DailyRun { id: Uuid; clientId: Uuid; clientName: string; runDate: string; triggeredBy: 'cron' | 'manual'; ticketCardId: Uuid | null; ticketStatus: CardStatus | null }
 export interface AuditEntry { id: number; at: Iso; actorKind: 'user' | 'agent' | 'system'; actorUserId: Uuid | null; actorName: string | null; agentId: string | null; action: string; targetType: string | null; targetId: string | null; clientId: Uuid | null; outcome: 'allowed' | 'denied' | 'error' | 'info'; details: Record<string, unknown> }
 export interface Health { ok: boolean; db: boolean; sourceDb: boolean; hermes: { bin: string; version: string | null; profilesInstalled: string[] }; killSwitch: boolean; runs: { running: number; queued: number }; dataAsOf: string | null }

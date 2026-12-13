@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { db } from '../db.ts';
 import { audit } from '../audit.ts';
 import { bad, forbidden, isUuid, notFound } from '../util.ts';
+import { effectiveAccess } from '../effective-access.ts';
+import { json } from './http.ts';
 import type { Route } from './router.ts';
 
 async function grantTarget(userId: string, isOwner: boolean) {
@@ -23,6 +25,9 @@ export const personalRoutes: Route[] = [
     await db()`update app.owner_options set admin_can_assign=${body.enabled} where singleton`;
     await audit(db(), {actorKind:'user',actorUserId:c.user.id,action:'access_update',targetType:'admin_assign',outcome:'allowed',details:body});
     return body;
+  }},
+  { method:'GET', path:'/access/effective/:userId', auth:'user', async handler(c) {
+    return json(await effectiveAccess(c.user, c.params.userId!), 200, { 'cache-control': 'private, no-store' });
   }},
   { method:'GET', path:'/user-agents/:userId', auth:'admin', async handler(c) {
     const id = c.params.userId!;
