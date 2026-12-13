@@ -29,6 +29,8 @@ export function clientAccess(access: EffectiveAccess, ordinal: number | undefine
     client, reports, queries, directBlocker,
     bookings: ghl && reports.length > 0,
     leadQuality: ghl && meta && reports.length > 0,
+    attribution: ghl && meta && coverage?.attribution === true && coverage.metaSpend === true && reports.length > 0,
+    uploadSkill: reports.some(a => a.id === 'meta_manager' || a.id === 'creative_head'),
     contacts: ghl ? details : [],
     adRecords: meta ? details : [],
   } as const;

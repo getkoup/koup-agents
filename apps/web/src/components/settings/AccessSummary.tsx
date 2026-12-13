@@ -14,7 +14,7 @@ const bookingHelp = {
   analyst: 'Requires the Account Analyst’s report skill.',
   skill: 'The direct booking skill is unavailable. Ask the Account Analyst instead.',
   unknown: 'The client’s GHL coverage could not be verified.',
-  ghl: 'Requires every mapped GHL location to be enabled.',
+  ghl: 'Requires a GHL location and all mapped locations enabled.',
 };
 const sourceLabel = {
   complete: 'All mappings enabled',
@@ -33,7 +33,7 @@ export function AccessSummary({ userId }: { userId: string }) {
   if (error || !data) return <ErrorState compact error={error} onRetry={() => void reload()} />;
 
   const { clients, specialists } = data;
-  const { client, reports, queries, directBlocker, bookings, leadQuality, contacts, adRecords } =
+  const { client, reports, queries, directBlocker, bookings, leadQuality, attribution, uploadSkill, contacts, adRecords } =
     clientAccess(data, selected ?? clients[0]?.ordinal);
   const coverage = client?.coverage;
   const personalAgent = session.user.id === userId ? session.persona?.name || 'Mira' : 'Personal agent';
@@ -60,8 +60,8 @@ export function AccessSummary({ userId }: { userId: string }) {
             [<span className="break-words" key="bookings">{personalAgent} · bookings</span>, directBlocker ? bookingHelp[directBlocker] : 'Can count new bookings directly for this client.'],
             ['Standard reports', !reports.length ? 'No specialist has the report skill.' :
               <>{names(reports)}<div className="mt-1 text-[12.5px] text-muted">
-                {bookings ? 'GHL booking and follow-up reports allowed.' : 'GHL booking and follow-up reports blocked.'}
-                {leadQuality && ' Lead quality is also available.'}
+                {bookings ? 'GHL booking and follow-up reports allowed.' : coverage ? 'GHL booking and follow-up reports blocked.' : 'GHL coverage unverified.'}
+                {leadQuality ? ' Lead quality is also available.' : ' Lead quality needs complete GHL and Meta mappings.'}
                 {coverage?.metaSpend && ' Meta spend can be checked for the requested dates.'}
               </div></>],
             ['Flexible queries', queries.length ? names(queries) : 'Off for all specialists. Standard reports have separate permissions.'],
@@ -75,11 +75,20 @@ export function AccessSummary({ userId }: { userId: string }) {
             <h4 className="mb-1 break-words font-medium">Synced sources for {client.name}</h4>
             {coverage ? <>
               <p>GHL · {sourceLabel[coverage.ghl]}</p>
-              <p>Meta · {sourceLabel[coverage.meta]}{!coverage.metaSpend && coverage.meta !== 'disabled' && ' · No enabled spend account'}</p>
+              <p>Meta · {sourceLabel[coverage.meta]}{coverage.metaSpend === false && coverage.meta !== 'disabled' && ' · No enabled spend account'}</p>
+              {coverage.metaSpend === null && <p>Spend coverage unavailable.</p>}
+              {coverage.oldestSpendSync !== undefined && <p>{coverage.oldestSpendSync
+                ? `Oldest recorded spend sync · ${coverage.oldestSpendSync.slice(0, 16).replace('T', ' ')} UTC`
+                : 'At least one spend account has no recorded sync.'}</p>}
+              {!!reports.length && <>
+                <p>Ad booking attribution · {attribution ? 'Mappings complete' : 'Needs all ad and GHL mappings and a spend account'}</p>
+                <p>Agent 1 uploads · {uploadSkill ? 'Requires an active client visible to Agent 1' : 'Requires Meta Manager or Creative Head reporting'}</p>
+                <p>Square · Check payment reports for location access and coverage.</p>
+              </>}
             </> : <p>Source coverage unavailable.</p>}
             <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
               {(!coverage || coverage.ghl !== 'complete' || coverage.meta !== 'complete' || !coverage.metaSpend) && `${inspect} for missing accounts or locations. `}
-              Mapping alone cannot confirm freshness. Check coverage for the dates in each report.
+              The copy’s age and GHL freshness are unknown. Check date coverage in each report.
             </p>
           </div> : <Notice tone="lock">Ask the Owner to review specialist assignments and skills. No report or query skill is available to check sources.</Notice>}
         </>}
@@ -106,7 +115,7 @@ export function AccessSummary({ userId }: { userId: string }) {
         <Disclosure label="Limits and what happens if access changes">
           <ul className="list-disc space-y-1.5 pl-4 leading-relaxed text-muted">
             <li>Queries read one permitted dataset at a time, up to 500 rows per page. Messages are masked and require one client and a date range spanning at most 92 days.</li>
-            <li>Details require both skills on the original specialist and a supported report. Agent 1 tasks have a separate rule for Meta Manager or Creative Head reporting access and an active, visible client.</li>
+            <li>Contact and ad details require both skills on the original specialist and a supported report. Agent 1 tasks use separate permissions.</li>
             <li>Losing a client or specialist can hide a whole chat, cancel work and block pending changes. Removing a skill can block new reads while earlier written answers remain.</li>
             <li>Losing the client or Account Analyst report skill pauses affected briefs. Resume them manually after restoring access.</li>
           </ul>

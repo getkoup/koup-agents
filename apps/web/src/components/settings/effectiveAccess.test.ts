@@ -9,8 +9,8 @@ const access: EffectiveAccess = {
   active: true, manageClients: false, assignGroups: false, approvalPower: 'none', directBookingSkill: true,
   specialists: [{ ...analyst, skills: [...analyst.skills] }],
   clients: [
-    { ordinal: 1, name: 'GHL only', coverage: { ghl: 'complete', meta: 'incomplete', metaSpend: false } },
-    { ordinal: 2, name: 'Meta only', coverage: { ghl: 'disabled', meta: 'complete', metaSpend: true } },
+    { ordinal: 1, name: 'GHL only', coverage: { ghl: 'complete', meta: 'incomplete', attribution: false, metaSpend: false } },
+    { ordinal: 2, name: 'Meta only', coverage: { ghl: 'disabled', meta: 'complete', attribution: false, metaSpend: true } },
     { ordinal: 3, name: 'Unknown', coverage: null },
   ],
 };
@@ -50,6 +50,24 @@ test('record details require both skills on one specialist and the corresponding
   deepStrictEqual(clientAccess(current, 3).adRecords, []);
   strictEqual(clientAccess(current, 1).leadQuality, false);
   strictEqual(clientAccess({ ...current, clients: [{ ordinal: 1, name: 'All', coverage: {
-    ghl: 'complete', meta: 'complete', metaSpend: false,
+    ghl: 'complete', meta: 'complete', attribution: false, metaSpend: false,
   } }] }, 1).leadQuality, true);
+});
+
+test('attribution needs supported spend and full coverage, and upload reports have their own specialist rule', () => {
+  const coverage = { ghl: 'complete', meta: 'complete', attribution: true, metaSpend: true } as const;
+  const client = { ordinal: 1, name: 'Assigned', coverage };
+  const current = { ...access, clients: [client] };
+  strictEqual(clientAccess(current, 1).attribution, true);
+  strictEqual(clientAccess(current, 1).uploadSkill, false);
+  for (const gap of [{ attribution: false }, { metaSpend: null }, { metaSpend: false }]) {
+    const partial = clientAccess({ ...current, clients: [{ ...client, coverage: { ...coverage, ...gap } }] }, 1);
+    strictEqual(partial.attribution, false);
+    strictEqual(partial.directBlocker, null);
+  }
+  for (const id of ['creative_head', 'meta_manager']) {
+    const specialist = { ...analyst, id, skills: [skill('report')] };
+    strictEqual(clientAccess({ ...current, specialists: [specialist] }, 1).uploadSkill, true);
+    strictEqual(clientAccess({ ...current, specialists: [{ ...specialist, skills: [skill('query_data')] }] }, 1).uploadSkill, false);
+  }
 });

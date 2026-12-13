@@ -127,7 +127,10 @@ export interface AccessMatrixRow { user: User; agentLevels: Record<AccessGroup, 
 export interface ClientCoverage {
   ghl: 'complete' | 'incomplete' | 'disabled';
   meta: 'complete' | 'incomplete' | 'disabled';
-  metaSpend: boolean;
+  metaSpend: boolean | null;
+  attribution: boolean;
+  /** Self only. Null if any enabled spend account lacks a sync time. */
+  oldestSpendSync?: Iso | null;
 }
 export interface EffectiveAccess {
   active: boolean;

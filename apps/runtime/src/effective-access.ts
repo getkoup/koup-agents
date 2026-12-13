@@ -4,21 +4,34 @@ import { specialistGrants } from './studio.ts';
 import { readSource } from './connections.ts';
 import { isUuid, notFound } from './util.ts';
 
-type Coverage = ClientCoverage & { ordinal: number };
+type Mapping = Pick<ClientCoverage, 'meta' | 'ghl' | 'attribution'> & { ordinal: number };
+type Spend = { ordinal: number; oldest: Date | null };
 
-// Read only connection flags from the person's scoped views. A grant can outlive
-// a source client, and a lead-form mapping alone does not provide Meta spend.
-async function sourceCoverage(q: Tx): Promise<Coverage[]> {
-  return await readSource('Client coverage', q.savepoint(tx => tx<Coverage[]>`
-      select c.ordinal,
-        case when c.ghl_complete then 'complete'
-             when exists(select from app.source_connection where platform='ghl' and not enabled) then 'disabled'
-             else 'incomplete' end as ghl,
-        case when c.meta_complete then 'complete'
-             when exists(select from app.source_connection where platform='meta' and not enabled) then 'disabled'
-             else 'incomplete' end as meta,
-        c.client_id in (select client_id from koup_data.meta_spend_accounts) as "metaSpend"
-      from koup_data.clients c`)) ?? [];
+// A spend connector failure must not hide otherwise eligible booking reports.
+// Only the person reading their own grants can see the aggregate spend clock.
+async function sourceCoverage(q: Tx, self: boolean) {
+  const result = new Map<number, ClientCoverage>();
+  const mappings = await readSource('Client coverage', q.savepoint(tx => tx<Mapping[]>`
+    select c.ordinal, c.attribution_available as attribution,
+      case when c.ghl_complete then 'complete'
+           when exists(select from app.source_connection where platform='ghl' and not enabled) then 'disabled'
+           else 'incomplete' end as ghl,
+      case when c.meta_complete then 'complete'
+           when exists(select from app.source_connection where platform='meta' and not enabled) then 'disabled'
+           else 'incomplete' end as meta
+    from koup_data.clients c`));
+  if (!mappings?.length) return result;
+  const spend = await readSource('Spend coverage', q.savepoint(tx => tx<Spend[]>`
+    select r.ordinal, case when ${self} and count(m.last_synced_at)=count(*) then min(m.last_synced_at) end as oldest
+    from koup_data.meta_spend_accounts m join app.client_roster r on r.client_id=m.client_id group by r.ordinal`));
+  const clocks = new Map(spend?.map(r => [r.ordinal, r.oldest]));
+  for (const { ordinal, ...flags } of mappings) {
+    result.set(ordinal, {
+      ...flags, metaSpend: spend ? clocks.has(ordinal) : null,
+      ...(self && clocks.has(ordinal) ? { oldestSpendSync: clocks.get(ordinal)?.toISOString() ?? null } : {}),
+    });
+  }
+  return result;
 }
 
 export async function effectiveAccess(viewer: User, userId: string): Promise<EffectiveAccess> {
@@ -39,9 +52,8 @@ export async function effectiveAccess(viewer: User, userId: string): Promise<Eff
       select r.ordinal, r.name from app.client_roster r
       where r.client_id = any(app_private.acting_client_ids()) order by r.ordinal`;
     const canRead = specialists.some(a => a.skills.some(s => s.tool === 'report' || s.tool === 'query_data'));
-    const rows = grants.length && canRead ? await sourceCoverage(q) : [];
-    const byClient = new Map(rows.map(({ ordinal, ...flags }) => [ordinal, flags]));
+    const byClient = grants.length && canRead ? await sourceCoverage(q, self) : null;
     return { ...person, directBookingSkill, specialists,
-      clients: grants.map(r => ({ ...r, coverage: byClient.get(r.ordinal) ?? null })) };
+      clients: grants.map(r => ({ ...r, coverage: byClient?.get(r.ordinal) ?? null })) };
   });
 }

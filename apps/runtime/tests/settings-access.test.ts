@@ -99,7 +99,7 @@ test('only self and authorized managers see effective grants, with no setup, for
   await access(owner, system, 404);
   await call(user, '/user-agents/' + user, 403);
   const self = await access(user);
-  expect(self.clients).toEqual([{ ordinal: 1, name: 'Assigned', coverage: { ghl: 'complete', meta: 'complete', metaSpend: false } }]);
+  expect(self.clients).toEqual([{ ordinal: 1, name: 'Assigned', coverage: { ghl: 'complete', meta: 'complete', attribution: true, metaSpend: false } }]);
   expect(self.specialists).toEqual([{ id: 'account_analyst', name: 'Analyst', kind: 'ai', level: 1,
     skills: [{ tool: 'report', label: 'Run standard reports' }] }]);
   expect(JSON.stringify(self)).not.toMatch(/PRIVATE|legacy_tool|query_data|handoff/);
@@ -273,5 +273,51 @@ test('optional read failures leave other source mappings and current grants inta
       grant select on koup_data.source_accounts to koup_agents_api;
       grant execute on function app_private.square_accessible() to koup_agents_api;
       set session authorization koup_agents_api`);
+  }
+});
+
+test('a missing spend view leaves direct bookings eligible and managers do not inherit others’ sync clocks', async () => {
+  const self = (await access(owner)).clients[0]?.coverage;
+  expect(self?.oldestSpendSync).toContain('2025-03-11');
+  await sql`insert into app.user_client_access values (${user},${second})`;
+  await sql`insert into app.agent_tool values ('mother','booking_counts')`;
+  try {
+    expect((await access(user)).clients[1]?.coverage?.oldestSpendSync).toEqual(self?.oldestSpendSync);
+    for (const manager of [admin, owner]) {
+      const coverage = (await access(manager, user)).clients[1]?.coverage;
+      expect(coverage?.metaSpend).toBe(true);
+      expect(coverage).not.toHaveProperty('oldestSpendSync');
+    }
+    await pg.exec('set session authorization postgres; revoke select on koup_data.meta_spend_accounts from koup_agents_api; set session authorization koup_agents_api');
+    const result = await access(user);
+    expect(result.directBookingSkill).toBe(true);
+    expect(result.clients[0]?.coverage).toMatchObject({ ghl: 'complete', metaSpend: null });
+  } finally {
+    await pg.exec('set session authorization postgres; grant select on koup_data.meta_spend_accounts to koup_agents_api; set session authorization koup_agents_api');
+    await sql`delete from app.user_client_access where user_id=${user} and client_id=${second}`;
+    await sql`delete from app.agent_tool where agent_id='mother' and tool='booking_counts'`;
+  }
+});
+
+test('custom agents need explicit grants and disabling the specialist removes it without changing client access', async () => {
+  const path = '/user-agents/' + user;
+  const override = { agentId: 'custom_test', level: 1, disabledTools: ['query_data'] };
+  await sql`insert into app.agent(id,name,kind,access_group,description,sort,template_agent_id,hermes_profile)
+    values ('custom_test','Custom','ai','analyst','PRIVATE',10,'account_analyst','custom_test')`;
+  await sql`insert into app.agent_tool values ('custom_test','report'), ('custom_test','query_data')`;
+  try {
+    expect((await access(user)).specialists.map(s => s.id)).not.toContain('custom_test');
+    await call(admin, path, 403, 'PUT', override);
+    await call(owner, path, 200, 'PUT', override);
+    const allowed = (await access(user)).specialists.find(s => s.id === 'custom_test');
+    expect(allowed?.skills.map(s => s.tool)).toEqual(['report']);
+    await sql`update app.agent set enabled=false where id='custom_test'`;
+    const restricted = await access(user);
+    expect(restricted.specialists.map(s => s.id)).not.toContain('custom_test');
+    expect(restricted.clients.map(c => c.ordinal)).toEqual([1]);
+  } finally {
+    await sql`delete from app.specialist_access where agent_id='custom_test'`;
+    await sql`delete from app.agent_tool where agent_id='custom_test'`;
+    await sql`delete from app.agent where id='custom_test'`;
   }
 });
