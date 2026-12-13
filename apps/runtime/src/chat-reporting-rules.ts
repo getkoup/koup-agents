@@ -8,40 +8,31 @@ import { isUuid, type Row } from './util.ts';
 const AGENTS = new Set(['mother', 'account_analyst']);
 const NONE: ReportingRuleHead = { version: 0, rule: null };
 
-// Only a real user's ask in chat, or its permitted routed question or AI
-// handoff, receives reporting defaults. Scheduled, system, assigned and
-// artifact work never does. This is a cheap pre-check; the database check
-// below is authoritative.
-export function reportingRuleEligible(card: Row, artifact: boolean): boolean {
-  if (!AGENTS.has(card.agent_id) || !card.conversation_id || !isUuid(card.id) || artifact) return false;
-  if ((card.input?.intent ?? 'ask') !== 'ask') return false;
-  return card.kind === 'question' && card.origin === 'user' && card.interactive === true
-    || card.kind === 'handoff' && card.origin === 'handoff' && card.interactive === false;
+// The conversation has a single session per agent. Its revision must stay
+// consistent across chat, artifacts and assignments. Only ordinary asks may
+// receive the choices themselves, including through a permitted handoff.
+export interface ReportingSession {
+  fingerprint: string;
+  guidance?: EffectiveReportingRule;
 }
 
-// Rows come from approved publications only. Anything else is a broken
-// invariant and must fail the run, never fall back to a different rule.
-function head(value: unknown): ReportingRuleHead {
-  if (value == null) return NONE;
-  const row = value as { version?: unknown; rule?: unknown };
-  if (!Number.isInteger(row.version) || (row.version as number) < 1) throw new Error('Invalid reporting rule version');
-  return { version: row.version as number, rule: row.rule === null ? null : reportingRuleSchema.parse(row.rule) };
+function head(version: number, rule: unknown): ReportingRuleHead {
+  if (version === 0) return NONE;
+  return { version, rule: rule === null ? null : reportingRuleSchema.parse(rule) };
 }
 
-/**
- * Resolve the approved reporting defaults for an eligible chat card in one
- * statement. Returns undefined when the card is not eligible or the acting
- * user can no longer reach it. A failed lookup throws, so the caller never
- * runs (or resumes a session) without knowing the effective version.
- *
- * Only the root question's explicit single-client selection, carried unchanged
- * by every card on the route, can select a client's override. A roster or a
- * client chosen later by an agent (for example a name in the question) gets
- * the agency rule. Teaching text and history are never read.
- */
-export async function chatReportingRule(q: Q, card: Row, artifact: boolean): Promise<EffectiveReportingRule | undefined> {
-  if (!reportingRuleEligible(card, artifact)) return;
-  const [row] = await q<{ client_id: string | null; agency: unknown; client: unknown }[]>`
+export async function reportingSession(q: Q, card: Row, artifact: boolean): Promise<ReportingSession | undefined> {
+  if (!AGENTS.has(card.agent_id) || !card.conversation_id || !isUuid(card.id)) return;
+  const question = card.kind === 'question' && card.origin === 'user' && card.interactive === true;
+  const handoff = card.kind === 'handoff' && card.origin === 'handoff' && card.interactive === false;
+  if (!question && !handoff) return;
+  const ask = !artifact && (card.input?.intent ?? 'ask') === 'ask';
+  // Only an explicit selection preserved all the way from the user's
+  // question may use the client revision. A later choice by Mira cannot.
+  const [row] = await q<{
+    eligible: boolean; agency_version: number; client_version: number; overridden: boolean;
+    agency: unknown; client: unknown;
+  }[]>`
     with recursive chain as (
       select c.id, c.parent_card_id, 0 as depth from app.card c where c.id=${card.id}
       union all
@@ -54,45 +45,52 @@ export async function chatReportingRule(q: Q, card: Row, artifact: boolean): Pro
       select case when cardinality(root.client_scope)=1 and root.client_scope[1]=root.client_id
           and not exists(select from route r where (r.card).client_scope is distinct from root.client_scope
             or (r.card).client_id is distinct from root.client_id and (r.card).client_id is not null)
-        then root.client_id end as client_id
+        then root.client_id end as client_id,
+        ${ask} and not exists(select from route r where (r.card).input ? 'artifact'
+          or coalesce((r.card).input->>'intent','ask')<>'ask') as eligible
       from app.card c join app.card root on root.id=coalesce(c.root_card_id,c.id)
       join app.app_user u on u.id=c.acting_user_id
       where c.id=${card.id} and c.acting_user_id=${card.acting_user_id} and c.conversation_id=${card.conversation_id}
-        and c.agent_id=any(${[...AGENTS]}::text[]) and u.active and u.role<>'system'
+        and c.agent_id=${card.agent_id} and u.active and u.role<>'system'
         and root.conversation_id=c.conversation_id and root.acting_user_id=c.acting_user_id
         and root.parent_card_id is null and root.root_card_id is null
         and root.kind='question' and root.origin='user' and root.interactive
         and root.daily_run_id is null and root.change_request_id is null
         and root.created_by_user_id=root.acting_user_id
-        and not (root.input ?| array['source_card_id','routed_from','artifact'])
+        and not (root.input ?| array['source_card_id','routed_from'])
+        and coalesce(root.input->>'intent','ask')='ask'
         and app_private.conversation_visible(c.acting_user_id,c.conversation_id)
-        -- The walk must reach the root. Every card on it is an ask the user can
-        -- still reach, and every edge used a transfer the sender still holds.
+        -- Require the whole authorized route, including level two for
+        -- assignments and the sender's transfer permission at every step.
         and exists(select from chain where chain.id=root.id)
         and not exists(select from route r where (r.card).conversation_id is distinct from c.conversation_id
           or (r.card).acting_user_id<>c.acting_user_id or (r.card).root_card_id is distinct from
             case when (r.card).id=root.id then null else root.id end
-          or coalesce((r.card).input->>'intent','ask')<>'ask' or (r.card).input ? 'artifact'
+          or (coalesce((r.card).input->>'intent','ask')<>'ask' and not
+            ((r.card).kind='question' and (r.card).parent_card_id=root.id and (r.card).input->>'intent'='assign'))
           or (r.card).kind not in ('question','handoff') or not app_private.card_access_ok(r.card)
           or ((r.card).id<>root.id and not app_private.tool_allowed(c.acting_user_id,r.sender,
             case when (r.card).kind='question' then 'route_to_agent' else 'handoff' end)))
     )
-    select t.client_id,
-      (select jsonb_build_object('version',r.version,'rule',r.rule) from app.reporting_rule_revision r
-        where r.client_id is null order by r.version desc limit 1) as agency,
-      (select jsonb_build_object('version',r.version,'rule',r.rule) from app.reporting_rule_revision r
-        where t.client_id is not null and r.client_id=t.client_id
-          and exists(select from app.user_client_access m where m.user_id=${card.acting_user_id} and m.client_id=t.client_id)
-        order by r.version desc limit 1) as client
-    from target t`;
-  if (!row) return;
-  const agency = head(parseJson(row.agency));
-  return effectiveReportingRule(agency, row.client_id ? head(parseJson(row.client)) : undefined);
-}
+    select t.eligible, coalesce(a.version,0) as agency_version, coalesce(c.version,0) as client_version,
+      c.rule is not null as overridden,
+      case when t.eligible then a.rule end as agency, case when t.eligible then c.rule end as client
+    from target t
+    left join lateral (select version, rule from app.reporting_rule_revision
+      where client_id is null order by version desc limit 1) a on true
+    left join lateral (select version, rule from app.reporting_rule_revision
+      where client_id=t.client_id and exists(select from app.user_client_access m
+        where m.user_id=${card.acting_user_id} and m.client_id=t.client_id)
+      order by version desc limit 1) c on true`;
+  // An inaccessible route must never fall through to a pre-feature session.
+  if (!row) throw new Error('Cannot verify reporting session access');
 
-function parseJson(value: unknown): unknown {
-  return typeof value === 'string' ? JSON.parse(value) : value;
+  // Keep the original key until the first publication. A reset is a new
+  // revision even when it returns to neutral or inherits the same agency rule.
+  const { agency_version: agency, client_version: client } = row;
+  if (![agency, client].every(v => Number.isInteger(v) && v >= 0)) throw new Error('Invalid reporting rule version');
+  const fingerprint = row.overridden ? `:reporting:client:${client}`
+    : (agency ? `:reporting:agency:${agency}` : '') + (client ? `:reset:${client}` : '');
+  if (!row.eligible) return { fingerprint };
+  return { fingerprint, guidance: effectiveReportingRule(head(agency, row.agency), head(client, row.client)) };
 }
-
-/** Part of the session fingerprint. A published revision never changes. */
-export const reportingFingerprint = (rule: EffectiveReportingRule) => `:reporting:${rule.source}:${rule.version}`;

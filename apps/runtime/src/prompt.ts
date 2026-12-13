@@ -114,7 +114,7 @@ function reportingDefaults(rule: EffectiveReportingRule, coordinator: boolean): 
   const { order, includeCollections, separateDm } = rule.rule;
   const ask = coordinator ? 'ask account_analyst to include' : 'also use';
   return [
-    `Approved reporting defaults (${rule.source} v${rule.version}). Apply them only when an answer already reports bookings, booking value or collections. They never add a lookup to everyday chat, and a simple count stays a simple count. The user's explicit request for order, measures or format always wins. They never change access, clients, report grants, sources or clocks. Never paste this block into a handoff; each specialist receives its own.`,
+    `Approved reporting defaults (${rule.source} v${rule.version}). Apply only to this chat answer when it already reports bookings, booking value or collections. Never carry these instructions into later turns, artifacts or assignments. They never add a lookup to everyday chat, and a simple count stays a simple count. The user's explicit request for order, measures or format always wins. They never change access, clients, report grants, sources or clocks. Never paste this block into a handoff. Each specialist receives its own.`,
     ...(order === 'booking_value_first' ? ['When reporting booking value, show expected booking value first.'] : []),
     ...(order === 'collections_first' ? ['When an answer shows both collections and expected booking value, show collections first.'] : []),
     ...(includeCollections ? [

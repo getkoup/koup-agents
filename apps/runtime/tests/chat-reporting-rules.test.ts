@@ -3,7 +3,7 @@ import type { Transaction } from '@electric-sql/pglite';
 import type { ReportingRule, ReportingRuleDraft, ReportingRuleHistory, ReportingRulePreview } from '@koup-agents/contracts';
 import { createApp } from '../src/app';
 import { COOKIE, signSession } from '../src/api/http';
-import { chatReportingRule } from '../src/chat-reporting-rules';
+import { reportingSession } from '../src/chat-reporting-rules';
 import { sessionForRun } from '../src/chat-session';
 import type { Config } from '../src/config';
 import * as database from '../src/db';
@@ -19,7 +19,7 @@ const owner = crypto.randomUUID();
 
 // Cards whose prompt carries a marker spawn a child as the MCP route or
 // handoff tool would, while the coordinator run is still live.
-type Spawn = { kind: 'question' | 'handoff'; client: string | null; scope: string[] };
+type Spawn = { kind: 'question' | 'handoff'; client: string | null; scope: string[]; intent?: 'assign' };
 const spawns = new Map<string, Spawn>();
 const children: string[] = [];
 const runner = new FakeRunner((input: RunnerInput) => ({
@@ -32,7 +32,7 @@ const runner = new FakeRunner((input: RunnerInput) => ({
     const parent = /card_id: ([0-9a-f-]{36})/.exec(input.prompt)![1]!;
     const [p] = await q`select conversation_id, input from app.card where id=${parent}`;
     const childInput = spec.kind === 'question'
-      ? { text: 'Routed question', intent: 'ask', routed_from: 'mother', source_card_id: parent, messageId: p!.input.messageId }
+      ? { text: 'Routed question', intent: spec.intent ?? 'ask', routed_from: 'mother', source_card_id: parent, messageId: p!.input.messageId }
       : { brief: 'Explain bookings' };
     await pg.exec('reset role');
     try {
@@ -136,16 +136,63 @@ const runFor = (card: string) => runner.calls.find(c => c.prompt.includes('card_
 const saved = async (chat: string, agent: string) => String((await q`select access_fingerprint from app.agent_session
   where conversation_id=${chat} and agent_id=${agent}`)[0]?.access_fingerprint);
 const block = (prompt: string) => /Approved reporting defaults \((\w+) v(\d+)\)/.exec(prompt)?.slice(1).join(' v') ?? null;
+const chatReportingRule = async (...args: Parameters<typeof reportingSession>) => (await reportingSession(...args))?.guidance;
 
 const agencyRule: ReportingRule = { order: 'booking_value_first', includeCollections: true, separateDm: false };
 const clientRule: ReportingRule = { order: 'as_asked', includeCollections: false, separateDm: true };
+
+// One conversation + agent has one session row. Both transitions must resume
+// the original ID even though the middle prompt carries no layout instructions.
+async function acrossModes(clientId: string, expected: string | null, mode: 'artifact' | 'assign') {
+  const chat = await newChat();
+  const agentId = mode === 'artifact' ? 'mother' : 'account_analyst';
+  const first = await ask(chat, 'Remember the title Orchard.', { agentId, clientId });
+  await done(first);
+  expect(block(runFor(first).prompt)).toBe(expected);
+  const [row] = await q`select hermes_session_id from app.agent_session where conversation_id=${chat} and agent_id=${agentId}`;
+  expect(row!.hermes_session_id).toBeTruthy();
+  let middle: string;
+  if (mode === 'artifact') {
+    middle = await ask(chat, '/artifact Use my title for a short plan.', { clientId });
+    await done(middle);
+    expect(runFor(middle).prompt).toContain('explicitly requested an artifact');
+    expect(await q`select from app.artifact_view where conversation_id=${chat}`).toHaveLength(1);
+  } else {
+    spawns.set('ASSIGN-PLAN', { kind: 'question', intent: 'assign', client: clientId, scope: [clientId] });
+    const root = await ask(chat, 'ASSIGN-PLAN Prepare a short plan.', { clientId });
+    await done(root);
+    middle = children.at(-1)!;
+    await done(middle);
+    expect((await q`select input from app.card where id=${middle}`)[0]?.input.intent).toBe('assign');
+  }
+  expect(block(runFor(middle).prompt)).toBeNull();
+  const next = await ask(chat, 'What title did I choose?', { agentId, clientId });
+  await done(next);
+  expect(block(runFor(next).prompt)).toBe(expected);
+  expect([runFor(middle).resumeSessionId, runFor(next).resumeSessionId])
+    .toEqual([row!.hermes_session_id, row!.hermes_session_id]);
+  return middle;
+}
+
+test('chat → artifact → chat keeps the same authorized session before any publication', async () => {
+  await acrossModes(client, null, 'artifact');
+});
+
+test('chat → assigned Analyst → chat keeps the same authorized session before any publication', async () => {
+  await q`update app.user_agent_access set level=2 where user_id=${user} and access_group='analyst'`;
+  let assigned: string;
+  try { assigned = await acrossModes(client, null, 'assign'); }
+  finally { await q`update app.user_agent_access set level=1 where user_id=${user} and access_group='analyst'`; }
+  const [card] = await q`select * from app.card where id=${assigned}`;
+  await expect(reportingSession(q, card!, false)).rejects.toThrow('Cannot verify reporting session access');
+});
 
 test('neutral defaults add nothing; first agency publication flows into prompt and session', async () => {
   const chat = await newChat();
   const first = await ask(chat, 'How did bookings do yesterday?', { agentId: 'account_analyst', clientId: client });
   await done(first);
   expect(block(runFor(first).prompt)).toBeNull();
-  expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:default:0');
+  expect(await saved(chat, 'account_analyst')).toMatch(/^[0-9a-f]{32}$/); // original pre-feature key
 
   // Unchanged defaults resume the same session.
   const again = await ask(chat, 'And the day before?', { agentId: 'account_analyst', clientId: client });
@@ -228,6 +275,16 @@ test('routed questions and chat handoffs keep only the preserved single selectio
   expect(block(runFor(children.at(-1)!).prompt)).toBe('agency v1');
 });
 
+test('agency and selected client versions stay continuous across artifacts and assignments', async () => {
+  await q`update app.user_agent_access set level=2 where user_id=${user} and access_group='analyst'`;
+  try {
+    for (const mode of ['artifact', 'assign'] as const) {
+      await acrossModes(second, 'agency v1', mode);
+      await acrossModes(client, 'client v1', mode);
+    }
+  } finally { await q`update app.user_agent_access set level=1 where user_id=${user} and access_group='analyst'`; }
+});
+
 test('restoring v0 resumes inheritance; agency changes and agency restore reach the client chat', async () => {
   const chat = await newChat();
   const askClient = async () => {
@@ -241,7 +298,7 @@ test('restoring v0 resumes inheritance; agency changes and agency restore reach 
   const inherited = await askClient();
   expect(block(inherited.prompt)).toBe('agency v1');
   expect(inherited.resumeSessionId).toBeNull();
-  expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:agency:1');
+  expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:agency:1:reset:2');
 
   await publish(null, { order: 'collections_first', includeCollections: true, separateDm: false });
   const changed = await askClient();
@@ -260,7 +317,8 @@ test('restoring v0 resumes inheritance; agency changes and agency restore reach 
   await revert(null, 0);
   const neutral = await askClient();
   expect(block(neutral.prompt)).toBeNull();
-  expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:default:0');
+  expect(neutral.resumeSessionId).toBeNull();
+  expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:agency:4:reset:2');
 
   // Publish the client again so later tests have both scopes.
   await publish(null, agencyRule);
@@ -304,7 +362,7 @@ test('lookup failure requeues without running or resuming; retry keys carry the 
     if (hidden?.t) await asSuperuser(() => pg.exec('alter table app.reporting_rule_revision_hidden rename to reporting_rule_revision'));
   }
   const [card] = await q`select * from app.card where conversation_id=${chat} order by created_at desc limit 1`;
-  const rule = await chatReportingRule(q, card!, false);
+  const rule = await reportingSession(q, card!, false);
   const session = await sessionForRun(q, { ...card!, attempts: 2 }, 1, { reporting: rule });
   expect(session.pendingKey).toEndWith(':reporting:client:3');
 });
@@ -319,7 +377,9 @@ test('revoked access, excluded cards and the prompt gate', async () => {
   // Revoked client access: the client's rule is never read.
   await asSuperuser(() => q`delete from app.user_client_access where user_id=${user} and client_id=${client}`);
   try {
-    expect(await chatReportingRule(q, row!, false)).toBeUndefined();
+    for (const artifact of [false, true]) {
+      await expect(reportingSession(q, row!, artifact)).rejects.toThrow('Cannot verify reporting session access');
+    }
   } finally {
     await asSuperuser(() => q`insert into app.user_client_access values (${user},${client})`);
   }
@@ -396,4 +456,27 @@ test('Owner review, publish and undo change the next scoped Mira and routed Anal
     expect(block(run.prompt)).toBe(block(prior[i]!.prompt));
     expect(run.prompt).not.toContain('show collections first');
   }
+});
+
+test('a publish and reset between attempts cannot revive an older session or its retry checkpoint', async () => {
+  const chat = await newChat();
+  const card = await ask(chat, '/artifact Draft a plan', { clientId: second });
+  await done(card);
+  const [row] = await q`select c.*, a.config_version from app.card c join app.agent a on a.id=c.agent_id where c.id=${card}`;
+  const retry = async () => sessionForRun(q, { ...row!, attempts: 2 }, row!.config_version,
+    { reporting: await reportingSession(q, row!, true) });
+  const original = await retry();
+  expect(original.resume).toBeNull(); // retry cannot use a completed key
+  const [checkpoint] = await q`update app.agent_session set access_fingerprint=${original.pendingKey}
+    where conversation_id=${chat} and agent_id='mother' returning hermes_session_id`;
+  expect((await retry()).resume).toBe(checkpoint!.hermes_session_id);
+  await publish(second, clientRule);
+  expect((await retry()).resume).toBeNull();
+  await revert(second, 0);
+  expect((await retry()).resume).toBeNull(); // same effective agency rule, newer client reset
+  await q`update app.agent_session set access_fingerprint=${original.fingerprint}
+    where conversation_id=${chat} and agent_id='mother'`;
+  const next = await ask(chat, 'Continue my plan', { clientId: second });
+  await done(next);
+  expect(runFor(next).resumeSessionId).toBeNull();
 });
