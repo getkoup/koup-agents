@@ -458,6 +458,53 @@ test('an ordinary question after bookings needs no source inventory checks', asy
   expect(businessQueries).toBeGreaterThan(0);
 });
 
+test('short evidence and confidence follow-ups carry only authorized report references', async () => {
+  const chat = await conversation();
+  const first = await ask(chat,'Mango bookings Dec 9–11?','mother',[client]);
+  const source = await child(first,'account_analyst');
+  await answer(first,'Checking with Analyst');
+  const run = await answer(source,'Mango had 1739 confirmed bookings worth $48,213.');
+  const input = {name:'booking_counts',client_id:client,...period,timezone:'UTC'};
+  const expected = [{...input,reportNumber:await tool(run,input,{reportPeriod:{...period,timezone:'UTC'}})}];
+  const latest = await ask(chat,'Source?','mother',[client]);
+  let inventoryReads = 0;
+  const spy = new Proxy(q, {apply(target, receiver, args) {
+    const query = Array.isArray(args[0]) ? args[0].join(' ') : '';
+    if (/connection_complete|connection_inventory|koup_data|source_connection|app\.run_event e join app\.run r/.test(query)) inventoryReads++;
+    return Reflect.apply(target, receiver, args);
+  }});
+  const as = (text:string) => ({...latest,input:{...latest.input,text}});
+  for (const text of ['What is a primary source?', 'How sure are you about the weather?', 'Who created Python?',
+    'What is 2 + 2?', 'Sources of vitamin D?', 'How was Python created?', 'Where did you get your shoes?',
+    'How was pi calculated?', 'Are you sure about Paris being the capital?']) {
+    expect(await followupContext(spy,as(text))).toEqual({});
+  }
+  expect(inventoryReads).toBe(0);
+  const followups = ['Source?', 'Sources?', 'What is your source?', 'Evidence?', 'How sure are you?', 'Are you sure?',
+    'How confident are you?', 'Where did you get the figure?', 'Where did those numbers come from?',
+    'How was it calculated?', 'How was the total calculated?', 'How did you calculate the figure?', 'How did you count?'];
+  for (const text of followups) {
+    const carried = (await followupContext(spy,as(text))).recentReports;
+    expect(carried).toEqual(expected);
+    // Parameters only: never the previous answer's prose, numbers or result payload.
+    for (const leaked of ['1739','48,213','48213','Mango had','Checking with Analyst']) expect(JSON.stringify(carried)).not.toContain(leaked);
+  }
+  expect(inventoryReads).toBeGreaterThan(0);
+  const analyst = await child(latest,'account_analyst');
+  expect(await refs(analyst)).toEqual(expected);
+  try {
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
+    for (const card of [latest,analyst]) expect(await refs(card)).toEqual([]);
+    await q`delete from app.specialist_access where user_id=${user}`;
+    await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
+    for (const card of [latest,analyst]) expect(await refs(card)).toEqual([]);
+  } finally {
+    await q`insert into app.user_client_access values (${user},${client}) on conflict do nothing`;
+    await q`delete from app.specialist_access where user_id=${user}`;
+  }
+  expect(await refs(latest)).toEqual(expected);
+});
+
 test('an interrupted direct booking attempt must fetch new evidence on retry', async () => {
   const chat = await conversation();
   const first = await ask(chat,'Booking count?');
