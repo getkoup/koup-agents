@@ -165,6 +165,19 @@ export function ChatWorkflowAction({ text, disabled, onOpen }: { text: string; d
   );
 }
 
+/** Named calculations. The Owner manages, other team members propose. Gets a copy; never sends the note. */
+export function CalculationAction({ text, disabled, onOpen }: { text: string; disabled: boolean; onOpen: (text: string) => void }) {
+  const note = text.trim();
+  return (
+    <button type="button" disabled={disabled || note.startsWith('/')}
+      title="Define or propose a named calculation. Your note stays in the local chat draft." aria-label="Make a named calculation from this note"
+      onClick={() => onOpen(note)}
+      className="flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40">
+      <Icon name="chart" size={15} /><span className="hidden xl:inline">Calculation</span>
+    </button>
+  );
+}
+
 export interface ComposerHandle { focus: () => void; setText: (t: string) => void }
 
 export const Composer = forwardRef<ComposerHandle, {
@@ -176,7 +189,9 @@ export const Composer = forwardRef<ComposerHandle, {
   onReportingRules?: (text: string) => void;
   /** Owner only. Opens the chat workflow editor with the unsent text; never sends it. */
   onChatWorkflow?: (text: string) => void;
-}>(function Composer({ draftKey, pinned, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder, onReportingRules, onChatWorkflow }, ref) {
+  /** Owner or active team member. Opens the calculation editor with a copy of the unsent text; never sends it. */
+  onCalculation?: (text: string) => void;
+}>(function Composer({ draftKey, pinned, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder, onReportingRules, onChatWorkflow, onCalculation }, ref) {
   const [text, setText] = useState('');
   const posting = useRef<{ original: string; next: string } | null>(null);
   const [terminal, setTerminal] = useState(false);
@@ -290,6 +305,7 @@ export const Composer = forwardRef<ComposerHandle, {
           {text.length > 7000 && <span className="tabular absolute bottom-full right-3 bg-surface px-1 text-xs text-warn">{8000 - text.length} left</span>}
           {onReportingRules && !terminal && <ReportingRulesAction text={text} disabled={!!disabledReason || busy} onOpen={onReportingRules} />}
           {onChatWorkflow && !terminal && <ChatWorkflowAction text={text} disabled={!!disabledReason || busy} onOpen={onChatWorkflow} />}
+          {onCalculation && !terminal && <CalculationAction text={text} disabled={!!disabledReason || busy} onOpen={onCalculation} />}
           <button type="button" title="Slash commands" aria-label="Slash commands" aria-expanded={!!showMenu} disabled={!!disabledReason || busy || !!text.trim() && text !== '/'}
             onClick={() => { if (showMenu) setMenu(false); else update('/', true); ta.current?.focus(); }}
             className="grid size-7 place-items-center rounded-lg font-mono text-sm text-muted hover:bg-hover disabled:opacity-40">/</button>
