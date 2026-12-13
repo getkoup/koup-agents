@@ -201,6 +201,16 @@ test('Square collections are grouped by currency, local day and production only,
   const after = await adBreakdown('campaign');
   expect(after.totals).toEqual(before.totals);
   expect(after.unmatched).toEqual(before.unmatched);
-  expect(JSON.stringify(after)).not.toMatch(/netCollected|square/i);
+  expect(after.rows).toEqual(before.rows);
+  expect(after.totals.bookingValue + after.unmatched.bookingValue).toBe(dollars(...priced(agencyDay)));
+  // Definitions can warn about Square in prose. Check actual metric keys and measures.
+  const collectionMetrics = new Set(['netCollected','gross','refunded','payments','refunds','squareCollected']);
+  function collectionKeys(value: unknown): string[] {
+    if (!value || typeof value !== 'object') return [];
+    return Object.entries(value).flatMap(([key, child]) => collectionMetrics.has(key) ? [key] : collectionKeys(child));
+  }
+  const { definitions, ...values } = after;
+  expect(collectionKeys(values)).toEqual([]);
+  expect(Object.keys(definitions.measures).sort()).toEqual(['bookingRoas','bookingValue','spend','unmatchedBookingValue']);
   await expect(report({name:'square_payments', client_id:other})).rejects.toThrow(/NOT_FOUND/);
 });
