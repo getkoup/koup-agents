@@ -2,6 +2,13 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Answer evidence
+
+**13 December 2026 · [v0.3.4](../RELEASES.md#version-record).** Private GitHub `main` and the annotated tag were verified at `70cb1ec38e20646d489fac85ab7d07aadca4c4b5`. Independent Opus review passed and recovery was verified. Both frozen trees matched all 357 tracked files and modes.
+
+- **Follow-ups.** The [history and prompt fixture](../../apps/runtime/tests/followups.test.ts) covered 14 evidence questions including “How sure are you? Where did you get the figure?” Ten unrelated questions triggered no inventory reads. Revoking report or client access removed the references and guidance for both Mira and the Analyst.
+- **Checks.** All 482 isolated tests passed (208 runtime, 184 web, 86 MCP, 4 release and installer), along with five typechecks, the offline Next.js production build, the in-memory MCP build and 427 local links. No deployment or live model or source verification accompanied the release.
+
 ## Analyst evidence
 
 **13 December 2026 · [v0.3.3](../RELEASES.md#version-record).** Private GitHub `main` and the annotated tag were verified at `305217e7241a56b13f08c4beb37a4a78d30dfb41`. Independent Opus review passed and the Git bundle was archived. Both frozen trees matched all 356 tracked files and modes.

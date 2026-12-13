@@ -27,7 +27,7 @@ For [#3](https://github.com/getkoup/koup-agents/issues/3), use synthetic Mango d
 - [ ] **Reports only.** Disable `query_data`. Keep eligible `booking_counts` available. Deny view schemas, flexible queries and record lists.
 - [ ] **Meta and GHL off.** With report access and a saved daily goal of 5, offer `client_summary` for the goal alone. Actuals stay unknown. Remove the goal and the summary must disappear.
 - [ ] **Coverage.** List only permitted sources. Check sync freshness and requested dates separately. If a connected source cannot confirm yesterday, say so. Never substitute an older day or turn missing coverage into zero.
-- [ ] **Daily DM.** Run `booking_breakdown` one UTC day at a time. Two DM-labelled bookings on Tuesday and one on Wednesday give daily counts of 2 and 1. A label or “new” status cannot prove a first-ever booking without reliable identity and complete prior history.
+- [ ] **Daily DM.** Request one `booking_breakdown` grouped by UTC day over the whole inclusive range. Follow `nextOffset` as needed. Two DM-labelled bookings on Tuesday and one on Wednesday give daily counts of 2 and 1. Missing days are unobserved. A label or “new” status cannot prove a first-ever booking without reliable identity and complete prior history.
 - [ ] **“Which campaigns?”** Recheck grants and carry Mango, 9–11 December 2026, daily `America/Denver` grouping and the DM and non-cancelled filters. Flag unsupported filters or clocks before answering. Meta leads use account days. Exact campaign bookings use agency days and require a verified match. A DM label alone gives no campaign credit.
 
 ## Issue keys
