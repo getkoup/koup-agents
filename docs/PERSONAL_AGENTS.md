@@ -12,11 +12,15 @@ Open [Koup Agents](http://localhost:4400) on this machine. Sign in as Maya to ex
 4. Use `/teach Show response times first` to review and save a private preference. Use `/suggest Compare like-for-like weekdays` to propose a shared instruction. The Owner reviews shared changes in Agents → Proposals. A shared revision can be restored from the agent’s history.
 5. Ask “Schedule a daily brief for this client at 9 am IST” or use `/schedule #1 --time 09:00 --tz Asia/Kolkata --repeat daily` with an accessible client number. Check the preview before saving. Open [Briefs](http://localhost:4400/briefs), choose **Run now**, then open a report and inspect its tables. Use `/brief` for the side panel.
 
-The chat composer and the in-app command terminal support `/agents`, `/status`, `/board`, `/brief`, `/schedule`, `/teach`, `/suggest` and `/settings`. Terminal mode runs Koup commands only. A personal agent keeps saved preferences between chats. Hermes session history is separate for each conversation and specialist. Teaching requires a deliberate save.
+The chat composer and the in-app command terminal support `/agents`, `/status`, `/board`, `/brief`, `/schedule`, `/artifact`, `/dashboard`, `/teach`, `/suggest` and `/settings`. Terminal mode runs Koup commands only. A personal agent keeps saved preferences between chats. Hermes session history is separate for each conversation and specialist. Teaching requires a deliberate save.
 
 ## Explore a report
 
-Ask “For this client, show every creative’s spend, leads, bookings, expected booking value and booking ROAS over the last three days.” Choose **Explore creatives** below the response. Check the dates and booking statuses, then apply the filters. The numbers come from the current connected data. The original answer remains below for comparison. Older ad breakdowns can open the same view. Use the plus button to open more answers from the current conversation. The tab list lasts until you leave that conversation.
+For a quick answer, ask “Compare bookings by day.” The table stays in chat. Choose **Save as artifact** to keep the answer on this conversation’s [artifact board](ARTIFACTS.md). To open a new report directly in the side panel, select a client and ask `/artifact Compare ad spend, leads, bookings and expected booking value for each creative over the last three days`.
+
+Check the dates and booking statuses in the connected report. If delivery is incomplete, cost ratios may be unavailable. The original text stays fixed, while linked details load current data. Pin a view to find it again. **Refresh** and **Add to artifact** can create new views on a connected report’s timeline.
+
+For a layout that follows the latest data, type `/dashboard` and confirm the client, focus and period. The Owner can [share a dashboard](DASHBOARDS.md) with eligible teammates. Each reader’s own permissions apply.
 
 [Reporting rules](http://localhost:4400/settings/metrics) explains Windsor leads, GHL bookings and the distinction between expected value and collections. The Owner controls behavior in Agents → Rules and can assign the report, schema discovery and query tools separately. Only the scoped data views are queryable. A saved instruction cannot grant access or redefine the shared calculation. Ordered queries and creative reports support paging with `nextOffset`.
 

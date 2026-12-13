@@ -39,6 +39,20 @@ Use this board to see what changed, what comes next and how each change was chec
 - Data reporting through `6063215` and agent setup through `b737e31` had separate reviews. `aee7d45` connects the source checks to daily summaries. `5809924` covers source gaps in lead quality and dashboard regressions.
 - The local Agents database runs the new migrations and repeatable views. The protected source remains read-only. Source verification reports the expected Square access warnings. The project has no configured Git remote. Keep commits local.
 
+## Local verification record
+
+| Area | Observed result |
+| --- | --- |
+| Application code | `f744c3f` includes the three worktrees, the integrated dashboard, server-side checks for unresolved report dates, the Agent 1 upload warning and the final tab and client-selection fixes. |
+| Automated checks | All five packages passed typechecking. 127 web tests, 112 runtime tests and 28 reporting and database tests passed. The Next build generated all 12 static pages. The MCP entry point bundled successfully and all 21 tool schemas serialized. |
+| HTTP access | 160 checks passed, including four local sign-ins, isolation, sharing, revocation, queued chat and report refresh. The transaction rolled back. A deterministic runner supplied the answers. |
+| Local services | Health and creative report requests succeeded. Eight board subscriptions and a conversation socket stayed connected through the replay check. |
+| Visual checks | T3 Code showed the new partial-spend notice on desktop and phone. The temporary private test layout was removed. Closing the final report tab returned to the board. Closing the board returned focus to Artifacts. |
+| User check | The user confirmed that a saved pin survived reopening and ordinary tables stayed in chat. |
+| Independent review | [Recheck final saved report and panel safeguards](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3Ada316fc7-4296-4043-a1c3-d8e9c00b8963) passed for `5c88895..f744c3f` with no remaining findings. The follow-up guide and board update changes documentation only. |
+
+The standalone app has its own local runtime and web process. Platform-only Swarm, lint, root check and migration-review scripts are unavailable here. The checks below cover the Agents workspaces. The repository has updated Hermes guidance. Existing local profiles were left intact.
+
 ## Reproduce the checks
 
 Run these commands from the Agents repository. The upload check needs the configured local database. The reporting and artifact fixtures run in memory.

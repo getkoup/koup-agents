@@ -6,7 +6,7 @@ Start with the [personal agents and Owner guide](docs/PERSONAL_AGENTS.md). The [
 
 See the [project board](docs/PROJECT_BOARD.md) for current changes, checks and release decisions. The [dashboard and connector guide](docs/DASHBOARDS.md) explains how a saved view queries data for each reader.
 
-Read the [artifact guide](docs/ARTIFACTS.md), [agent setup guide](docs/AGENT_SETTINGS.md) and [reporting rules](docs/DATA_ACCURACY.md) for the main user flows and data limitations.
+Read the [artifact guide](docs/ARTIFACTS.md), [agent setup guide](docs/AGENT_SETTINGS.md) and [reporting rules](docs/DATA_ACCURACY.md) for the main user flows and data limitations. The [connected reports diagram](docs/CONNECTED_REPORTS.md#how-it-works) traces a question through the specialist, permissions and UI components.
 
 ## Start
 

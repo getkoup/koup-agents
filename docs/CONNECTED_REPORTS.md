@@ -14,7 +14,7 @@ A numeric Markdown table can draw a chart from its own cells without a new tool 
 | --- | --- |
 | Select **View** on a campaign, ad set or ad | That entity, its settings, parent references and period performance. Related metrics appear only when the row has them. |
 | Select a **Bookings** count | Matching GHL appointments. Expand one for its service, date, status, expected value and allowed contact attributes. |
-| Select a **Leads** count on an ad | Form submissions linked to that ad. Meta can include conversations in its total, so the number of individual forms can differ. |
+| Select a **Leads** count on an ad | Form submissions linked to that ad. Depending on the campaign, Meta may count conversations or website leads. The number of forms can differ. |
 | Select **Leads** on a GHL source report or **View** on a contact | GHL contacts, source, tags, approximate location, first touch and available booking information. |
 | Select **Pending upload → View** | Current Agent 1 tasks. Expand one for its variation, offer, upload state, verification and linked assignments. |
 | Select **View** on a saved brief with additional details | The fields and breakdowns available for the selected row. |
@@ -51,10 +51,11 @@ flowchart LR
 | --- | --- | --- |
 | `creative_uploads` | Agent 1 creative tasks, current upload handoffs, offers and linked assignments | Stage, variation, offer |
 | `booking_breakdown` | GHL appointments created during the inclusive UTC period, excluding deleted and cancelled records | Source, service, status, day |
-| `record_list` | Individual Meta forms, GHL contacts, campaigns, ad sets or ads | Entity and date range. An advertising entity can exist without activity in the period. |
+| `record_list` | Meta forms and GHL contacts appear as day counts in chat. Authorized linked details load separately. Campaigns, ad sets and ads can appear by name. | Entity and date range. An advertising entity can exist without activity in the period. |
 | `ad_breakdown` | Meta metrics and exact matches at the requested level | Campaign, ad set or ad |
 | `lead_sources` | GHL contacts and appointments grouped by contact source | Source as recorded in GHL |
 | `creative_performance` | Advanced Analytics Meta spend and exact ad matches | Ad, date range and selected appointment statuses |
+| `square_payments` | Completed payments and refunds from permitted production locations, subject to [source access](DATA_ACCURACY.md) | Client, period and currency. The aggregate has no link to an ad, appointment or individual buyer. |
 
 Upload statuses are mutually exclusive. Pending means a completed creative with an active in-queue job and no invalidated current handoff. Only active jobs can need attention. When verification clears a flagged job, Agent 1 leaves its earlier stage in the history and deactivates the job. The report counts these verified jobs as uploaded. Production covers unfinished tasks. No active upload job covers completed work outside the tracker. Only the current queue is available.
 
