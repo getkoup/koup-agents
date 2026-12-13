@@ -44,6 +44,12 @@ export function useApp(): AppState {
   return v;
 }
 
+// Tabs share the session cookie. Send only a change notification, never identity or chat data.
+const SESSION_CHANGE = 'ka_session_change';
+export function notifySessionChange() {
+  try { localStorage.setItem(SESSION_CHANGE, String(Date.now())); } catch { /* Storage may be disabled. */ }
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -72,6 +78,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadAll = useCallback(async (s: SessionInfo) => {
+    if (s.viewingAs) {
+      setConversationsState([]); setPendingApprovals(0); setUsers(null);
+      setAgents([]); setClients([]); setSettingsState(null); setHealth(null); setKillSwitch(null);
+      setSession(s); setNeedsIdentity(false);
+      return;
+    }
     const [a, c, st] = await Promise.all([api.agents(), api.clients(), api.settings()]);
     setAgents(a.agents); setClients(c.clients); setSettings(st); setHealth(null);
     setSession(s); setNeedsIdentity(false);
@@ -90,9 +102,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [loadAll]);
   useEffect(() => { void boot(); }, [boot]);
 
+  useEffect(() => {
+    const reset = () => { setSession(null); window.location.reload(); };
+    const changed = (e: StorageEvent) => { if (e.key === SESSION_CHANGE) reset(); };
+    const restored = (e: PageTransitionEvent) => { if (e.persisted) reset(); };
+    window.addEventListener('storage', changed);
+    window.addEventListener('pageshow', restored);
+    return () => {
+      window.removeEventListener('storage', changed);
+      window.removeEventListener('pageshow', restored);
+    };
+  }, []);
+
   // A cold Hermes version probe can take seconds. Chat never needs to wait for it.
   useEffect(() => {
-    if (!session) return;
+    if (!session || session.viewingAs) return;
     let current = true;
     void api.health().then(h => { if (current) setHealth(h); }).catch(() => {});
     return () => { current = false; };
@@ -100,7 +124,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // One shared board stream: cards, approvals, kill switch.
   useEffect(() => {
-    if (!session) return;
+    if (!session || session.viewingAs) return;
     let t: ReturnType<typeof setTimeout> | undefined;
     const close = openStream(session, '/board/stream', {}, (ev) => {
       if (ev.type === 'kill_switch') setKillSwitch(ev.killSwitch);
@@ -118,10 +142,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const switchUser = useCallback(async (id: string) => {
     await request('POST', '/view-as', { body: { userId: id } });
+    notifySessionChange();
     window.location.replace('/');
   }, []);
   const signOut = useCallback(async () => {
-    try { await api.signOut(); } catch { /* ignore */ }
+    try { await api.signOut(); notifySessionChange(); } catch { /* ignore */ }
     setUsers(null); setSession(null); setConversationsState([]); setConversationsLoaded(false); setNeedsIdentity(true);
     router.replace('/');
   }, [router]);
@@ -143,7 +168,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     switchUser, signInUsers, signOut,
   }), [session, agents, clients, settings, health, conversations, conversationsLoaded, pendingApprovals, killSwitch, live, refreshConversations, refreshAgents, refreshSettings, setSettings, refreshApprovals, switchUser, signInUsers, signOut]);
 
-  if (needsIdentity) return <IdentityChooser onChosen={boot} />;
+  if (needsIdentity) return <IdentityChooser onChosen={() => { notifySessionChange(); return boot(); }} />;
   if (bootError) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center bg-bg">

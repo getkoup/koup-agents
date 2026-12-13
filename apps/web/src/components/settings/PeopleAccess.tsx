@@ -54,7 +54,7 @@ export function PeopleAccess({ admin }: { admin: boolean }) {
 }
 
 function PeopleDirectory() {
-  const { session } = useApp();
+  const { session, switchUser } = useApp();
   const owner = session.user.canKillSwitch && !session.viewingAs;
   const { data, error, loading, reload } = useAsync(() => api.access(), 'access');
   const [search, setSearch] = useState('');
@@ -73,8 +73,7 @@ function PeopleDirectory() {
     if (!owner || switching || !discardDraft()) return;
     setSwitching(userId);
     try {
-      await request('POST', '/view-as', { body: { userId } });
-      window.location.replace('/');
+      await switchUser(userId);
     } catch (e) {
       toast('danger', errorMessage(e));
       setSwitching('');
