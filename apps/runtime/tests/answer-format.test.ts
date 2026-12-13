@@ -23,11 +23,21 @@ describe('chat answer format', () => {
       expect(prompt).toContain('short, friendly text answer');
       expect(prompt).toContain('conversational takeaway');
       expect(prompt).toContain('without opening anything');
-      expect(prompt).toContain('rich report only when');
-      expect(prompt).toContain('written answer alongside');
-      expect(prompt).toContain('do not repeat a table');
+      expect(prompt).toContain('This answer stays in chat');
+      expect(prompt).toContain('Put requested figures');
+      expect(prompt).not.toContain('explicitly requested an artifact');
       expect(prompt).not.toContain('By default, compare numbers');
     }
+  });
+
+  test('an explicit request carries through to the specialist without treating the last chat report as its source', () => {
+    const handoff = { ...question, kind:'handoff', origin:'handoff', agent_id:'account_analyst' };
+    const plain = buildPrompt(handoff, {...ctx, replyMode:'chat'});
+    const view = buildPrompt(handoff, {...ctx, replyMode:'artifact'});
+    expect(plain).toContain('This answer stays in chat');
+    expect(view).toContain('written answer alongside');
+    expect(view).toContain('selected report inputs over recent');
+    expect(view).not.toContain('This answer stays in chat');
   });
 
   test('record lists, performance comparisons and booking KPIs use distinct tools', () => {

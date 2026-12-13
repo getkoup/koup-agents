@@ -213,8 +213,10 @@ export class Dispatcher {
       resuming:retry && !!resume,agentId:agent.id,agentName:agent.name,model:agent.model },ctxIds);
 
     // Prompt context.
+    const artifact = !!(card.input?.artifact || root?.artifact);
     const [cl] = card.client_id ? await q`select name, ordinal from app.client_roster where client_id = ${card.client_id}` : [null];
     const prompt = buildPrompt(card, { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
+      replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
       recovery: retry ? { resumed: !!resume, tools: prior.reverse().map(r => String(r.name).slice(0,64)) } : undefined,
       instructions: agent.instructions, specialist: agent.name, clarification: await clarification(q, card), recentReports: await recentReports(q,card),
       persona: { name: u!.persona_name, style: u!.persona_style, instructions: u!.persona_instructions },
@@ -337,7 +339,7 @@ export class Dispatcher {
       }
     }
 
-    await this.finish(card, agent, runId, ctxIds.conversationId, result, act, !!(card.input?.artifact || root?.artifact));
+    await this.finish(card, agent, runId, ctxIds.conversationId, result, act, artifact);
   }
 
   private async finish(card: Row, agent: Row, runId: string, conversationId: string | null, result: RunnerResult, act: Active, artifact: boolean): Promise<void> {

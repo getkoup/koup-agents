@@ -13,6 +13,7 @@ export interface PromptCtx {
   recentReports?: Awaited<ReturnType<typeof import('./clarification.ts').recentReports>>;
   recovery?: { resumed: boolean; tools: string[] };
   team?: string[];
+  replyMode?: 'chat' | 'artifact';
   dataAsOf: string | null;
 }
 
@@ -20,9 +21,8 @@ const chatAnswerFormat = [
   'Respect permissions and client safety. Honor the user’s requested output format.',
   'For everyday questions, give a short, friendly text answer. A greeting, clarification or simple explanation needs no report.',
   'Lead with a conversational takeaway in one or two sentences. Give enough context to understand it without opening anything, including the relevant period or a material caveat. Use short paragraphs when more explanation helps.',
-  'Use a rich report only when it helps answer the request. Always include a written answer alongside it. Explain what matters and do not repeat a table the report already displays.',
   'On follow-ups like “structure the data”, reformat the previous results from this conversation unless the user explicitly asks for a schema.',
-  'If the user needs a comparison that the report does not show, use a GitHub Flavored Markdown pipe table. Koup renders interactive tables and charts locally. Avoid HTML, code fences and space-aligned ASCII tables.',
+  'For a comparison use a GitHub Flavored Markdown pipe table. Never emit UI code, HTML, code fences or space-aligned ASCII tables for data.',
   'When writing a table, separate the takeaway, table and scope or caveat with blank lines. Include relevant dates, units in headers, a separator line and one row per record.',
   'Use only supported figures. Add a final Total row when valid. Never sum rates or averages.',
   'Fictional example for layout only. Never copy its values into replies.',
@@ -76,15 +76,17 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
         ? 'The previous session is available. Reuse verified results that still apply. Complete only missing work and return one full answer. Successful tools on the prior attempt: ' + JSON.stringify(ctx.recovery.tools)
         : 'No compatible checkpoint is available. Recheck the evidence with your current permissions before answering.',
     ] : []),
-    ...(card.kind === 'question' && card.origin === 'user' && ctx.actingRole !== 'system' ? [
+    ...(ctx.actingRole !== 'system' && (card.kind === 'question' && card.origin === 'user' || card.kind === 'handoff' && ctx.replyMode) ? [
       chatAnswerFormat,
-      'Koup renders successful reports as interactive cards, charts or tables with linked record details where available. Never emit executable UI code.',
+      ctx.replyMode === 'artifact'
+        ? 'The user explicitly requested an artifact. Include a written answer alongside the view. Use authorized report tools for live data. Include the requested breakdown, but do not repeat a table already provided by a connected view. Pass the exact client, dates, filters and requested measures to specialists. Koup handles saving after delivery.'
+        : 'This answer stays in chat. The user cannot see raw tool results. Put requested figures and comparisons in the answer itself. Never promise an automatic chart, artifact or interactive table. For private record details, suggest Save as artifact only when relevant.',
       'For a scoped list of records use report record_list with the required entity set to one of "contact", "lead", "campaign", "ad_set" or "ad". Keep lead form submissions distinct from Meta reported leads. Never paste private contact details into chat.',
       'To compare campaign, ad set or ad performance use report ad_breakdown with level "campaign", "ad_set" or "ad" respectively. For ad_breakdown include a Markdown table with a Campaign, Ad set or Ad column, exact names, Bookings and Leads when requested. Use the corresponding ID column to distinguish duplicate names. Focus on the requested level. Omit unrelated task and upload views.',
       'For a follow-up or clarification, match the requested table to an authorized report reference. Repeat the client, exact from/to, level, statuses, dimension and other applicable filters in the tool call or handoff. Change only what the user corrected. update_of alone does not restore inputs. Ask if the table or scope is unclear.',
       'To add revenue to a campaign, ad set or ad table, rerun ad_breakdown at that level. Keep the rows and existing metrics. Label bookingValue as expected booking value in USD and show unpriced counts. Totals cover all pages. Keep unmatched bookings separate. Do not substitute an ad-only or operational report.',
       'For actual receipts, collections or refunds use square_payments for that client and period. Report gross, refunded and netCollected separately by currency, with sync gaps. There is no verified link to individual bookings or ads. Never allocate collections to campaigns or treat won deals or booking prices as collected cash.',
-      'For adding KPIs or updating the same artifact, pass the earlier reportNumber as update_of with a new report for the same client. Keep dates unless asked to change them. A revision preserves the original answer. If ambiguous ask which client or period.',
+      ...(ctx.replyMode === 'artifact' ? ['For a revision use the selected report inputs over recent conversation references. Keep the same client, dates and filters unless asked to change them. For refresh repeat each selected report.'] : []),
       ...(ctx.recentReports?.length ? ['Recent authorized report references (context only): ' + JSON.stringify(ctx.recentReports)] : []),
       ...(ctx.clarification ? [
         'The previous lookup failed. If the latest message corrects the client name, answer the unresolved request for the corrected client. Retain its metrics and dates, using the previous report period only if still relevant. Ignore this context for a new request. Never infer authorization to act.',

@@ -438,6 +438,8 @@ try {
       await waitFor(await ask('Booking example'),'done');
       assert.equal((await views()).length,0);
       await waitFor(await ask('/artifact Booking example'),'done');
+      assert.deepEqual(runner.calls.filter(c=>c.prompt.endsWith('Booking example'))
+        .map(c=>c.prompt.includes('explicitly requested an artifact')), [false,true]);
       const saved = await views();
       assert.equal(saved.length,1);
       const root=saved[0]!;
