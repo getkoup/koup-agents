@@ -77,6 +77,34 @@ test('discovery separates the client calendar, agency attribution and ad cutoff 
   expect((await discover()).coverage).toMatchObject({ghlComplete:true,clientTimezone:null,clientYesterday:null});
 });
 
+test('discovery separates unseen winner evidence from duplicate IDs, DM credit and missing booking fields', async () => {
+  const catalog = await discover();
+  expect(catalog.coverage.attributionAvailable).toBe(true);
+  const attribution = String(catalog.sources.attribution);
+  expect(attribution).toContain('Conflicting duplicate stored IDs cannot receive credit at that level.');
+  expect(attribution).toContain("Exact means Platform's stored winning match. A winner can still have a conflicting signal from another channel.");
+  expect(attribution).toContain('cannot check that conflict, first touch or full evidence, and never infers DM credit');
+  expect(attribution).not.toMatch(/conflict (was|occurred|found)|confiden/i);
+  for (const name of ['ad_breakdown','creative_performance']) expect(catalog.reports[name]).toBeTruthy();
+  expect(catalog.reports.ad_breakdown).toContain("Exact is Platform's stored winning match. Other-channel conflict, first touch and full evidence cannot be checked.");
+  expect(catalog.reports.creative_performance).toContain('attribution limits as ad_breakdown');
+  expect(catalog.relationships.attribution).toContain('Other-channel conflict, first touch and evidence text are not exposed.');
+  const ghl = String(catalog.sources.ghl);
+  expect(ghl).toContain('Structured service and prices are available');
+  expect(ghl).toContain('Vehicle or model, deposit notes and parse-failure details are not, so unpriced bookings are only counted.');
+  const appointments = (await discover({client_id:client,view:'appointments'})).views[0];
+  expect(appointments.description).toContain('Structured service and price only. No vehicle or model, deposit note or parse-failure detail.');
+  expect(appointments.columns.map((c: {name:string}) => c.name)).not.toContain('vehicle');
+  expect(appointments.columns.find((c: {name:string}) => c.name === 'booking_value_cents').description).toContain('no parse-failure reason');
+  expect((await discover({client_id:client,view:'attribution'})).views[0].description).toContain('first touch and evidence text are not included');
+  // Without attribution coverage the attribution source note is withheld, as before.
+  await f.setup("update app.source_connection set enabled=false where platform='ghl'");
+  const partial = await discover();
+  expect(partial.coverage.attributionAvailable).toBe(false);
+  expect(partial.sources.attribution).toBeUndefined();
+  expect(partial.relationships.attribution).toBeUndefined();
+});
+
 test('message schema describes the enforced client and date filters without reading messages', async () => {
   const detail = await discover({client_id:client,view:'messages'});
   expect(detail.views[0].requires).toEqual(['client_id','date_range']);
@@ -96,7 +124,10 @@ test('report-only discovery offers aggregates without access to the underlying a
       koup_data.campaigns,koup_data.ads,koup_data.ad_sets,koup_data.ad_creatives from koup_ai_runtime`);
   const catalog = await discover();
   expect(catalog).toMatchObject({access:{query:false,report:true},views:[],reports:{booking_counts:expect.any(String)}});
-  expect(JSON.stringify(catalog)).not.toMatch(/record_list|queryGuide|relationships|contact_id|body_masked/);
+  expect(JSON.stringify(catalog)).not.toMatch(/record_list|queryGuide|relationships|contact_id|body_masked|booking_value_cents|appointment_id|analytics_/);
+  // Evidence limits stay in prose only, with no schema.
+  expect(catalog.sources.attribution).toContain('cannot check that conflict, first touch or full evidence');
+  expect(catalog.sources.ghl).toContain('Vehicle or model, deposit notes and parse-failure details are not');
   await expect(discover({client_id:client,view:'appointments'})).rejects.toThrow('Query access');
   await expect(runTool(f.tx,'query_data',{view:'clients'})).rejects.toThrow('ACCESS_DENIED');
 });
