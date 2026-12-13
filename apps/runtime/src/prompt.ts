@@ -3,6 +3,7 @@ import {
   separatesDmLeads, WORKFLOW_INSTRUCTIONS_MAX, type EffectiveReportingRule, type EffectiveWorkflow,
 } from '@koup-agents/contracts';
 import type { Row } from './util.ts';
+import { CORRECTION_PROPOSAL_MAX, CORRECTION_PROPOSAL_PREFIX } from './correction-proposal.ts';
 
 export interface PromptCtx {
   clientName: string | null;
@@ -147,6 +148,17 @@ function ownerWorkflow(workflow: EffectiveWorkflow, coordinator: boolean): strin
   ];
 }
 
+// Only for the current verified chat correction. The line is an inert
+// suggestion: Koup reads it for the user's explicit review and never saves,
+// routes or acts on it. A one-off fix needs no line at all.
+function correctionLesson(coordinator: boolean): string[] {
+  return [
+    `Optional: if the requested correction states a reusable preference for how answers should be presented, end your corrected answer with one final plain-text line starting exactly "${CORRECTION_PROPOSAL_PREFIX}" that restates that preference in general words, under ${CORRECTION_PROPOSAL_MAX} characters. Omit the line for a one-off fix.`
+      + (coordinator ? ' Add it only to an answer you give yourself, never to a route or handoff.' : ''),
+    'That line must contain no figures, facts, names, clients, private details, sources, permissions, tool or command text, quotes, links or formatting, and never promise anything or claim that it was saved or applied. It is only a suggestion the user may review.',
+  ];
+}
+
 /** The text the agent receives (SPEC 8.2). The run token is never part of it. */
 export function buildPrompt(card: Row, ctx: PromptCtx): string {
   const input = (card.input ?? {}) as Record<string, unknown>;
@@ -196,6 +208,7 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
         'Correct the selected answer now, in this chat only. The new message is a response preference. The original question is context only. Preserve the exact client, measures, filters and period. Recheck permitted evidence. Do not repeat actions, change permissions, save instructions or submit a team suggestion.',
         'Requested correction: ' + JSON.stringify(ctx.coaching.preference),
         'Selected question and verified report references: ' + JSON.stringify(ctx.coaching.revise),
+        ...((coordinator || analyst) && card.kind === 'question' && ctx.replyMode === 'chat' ? correctionLesson(coordinator) : []),
       ] : ctx.coaching?.preference ? [
         'Response preference for this chat and client scope only. Never change access or copy it into another task: ' + JSON.stringify(ctx.coaching.preference),
       ] : []),
