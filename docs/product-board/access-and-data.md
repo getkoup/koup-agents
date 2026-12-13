@@ -35,9 +35,9 @@ flowchart TD
 | Dashboards | May share own layouts with selected eligible users or all eligible people | Private layouts and eligible shared ones | Same |
 | Schedules | Manages team schedules. Only the recipient opens a saved report. | Own eligible briefs | Own eligible briefs |
 
-The API checks `can_kill_switch` for Owner authority and `can_admin` for administration. A job title is descriptive. A broad seeded persona can mask this distinction. View as has an actual Owner and an effective teammate. It can expose that person's visible conversations and eligible artifacts. Entry and exit are audited. Mutations, dashboards, private settings, suggestion history and saved brief results are restricted. Activity redacts other people’s private work.
+The API checks `can_kill_switch` for Owner authority and `can_admin` for administration. A job title is descriptive. Since `v0.2.0`, [View as](../../apps/runtime/src/api/routes-support.ts) starts with permissions, layout and activity counts. Entry and exit are audited. One eligible chat requires a separate logged read. The read-only snapshot expires after five minutes and excludes linked reports and live updates.
 
-**Confirmed change for implementation.** Preview should start with permissions and layout. Opening one chat requires its own audited action. Flexible record queries stay blocked when disabled, even if an enabled standard report can give a count. Admins retain client management, with a separate Owner delegation for group assignment.
+**Access boundaries.** Flexible record queries stay blocked when disabled, even if an enabled standard report can give a count. Admins retain client management, with separate Owner delegation for group assignment. See the [candidate checks](progress.md#batch-b-in-integration) for the B3 permission and connection summaries.
 
 **Dashboard changes for implementation.** Any creator can share their own dashboard with selected teammates. Only the Owner can choose everyone eligible. Viewing and editing a shared page are distinct grants. Neither grant expands access to clients, tools or private chats. The existing implementation in the table above still limits sharing to the Owner.
 

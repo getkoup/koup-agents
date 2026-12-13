@@ -1,10 +1,12 @@
 # Koup Agents (prototype)
 
+**[START HERE · Resume work on Koup Agents](docs/START_HERE.md)** for current priorities, ownership, checks and release boundaries. The setup commands below change local state.
+
 An agency agent team that runs on local Hermes profiles. It reads a masked, read-only view of the Koup production copy. Workspace changes persist locally. External changes to Meta, GHL and WhatsApp are simulated.
 
 Start with the [personal agents and Owner guide](docs/PERSONAL_AGENTS.md). The [original specification](docs/SPEC.md) covers the underlying agency workflows.
 
-See the [project board](docs/PROJECT_BOARD.md) for current changes, checks and release decisions. The [dashboard and connector guide](docs/DASHBOARDS.md) explains how a saved view queries data for each reader.
+The [dashboard and connector guide](docs/DASHBOARDS.md) explains how a saved view queries data for each reader.
 
 Read the [artifact guide](docs/ARTIFACTS.md), [agent setup guide](docs/AGENT_SETTINGS.md) and [reporting rules](docs/DATA_ACCURACY.md) for the main user flows and data limitations. The [connected reports diagram](docs/CONNECTED_REPORTS.md#how-it-works) traces a question through the specialist, permissions and UI components.
 

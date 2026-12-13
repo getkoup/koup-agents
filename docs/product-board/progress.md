@@ -1,6 +1,39 @@
-# Koup Agents · Progress
+# Koup Agents · Progress evidence
 
-[Project board](../PROJECT_BOARD.md) · [Releases and recovery](../RELEASES.md) · [Release process](release-process.md) · [Batch B](#batch-b-in-integration) · [Baseline](#baseline-at-63fc9a0)
+[Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
+
+## Batch B in integration
+
+**#1 · `a590032..cf5d01d` · 13 December 2026.** The project item was Building. **Release acceptance was blocked.** Independent review found that linked refreshes and reformats could reuse misleading historical upload titles and that some legitimate titles were suppressed.
+
+The B4 owner started a correction. Check both outcomes on the replacement commit. An unsupported historical claim must stay out of the title across linked revisions. A supported title must remain visible. The integrator reruns affected checks, Fable repeats the Library workflows and Astra reviews the exact changes afresh.
+
+| Stage | Evidence at this revision |
+| --- | --- |
+| Compile and build | Passed. Frozen install, five workspace typechecks, offline Next production build and MCP build. |
+| Isolated tests | 436/436 passed. 190 runtime, 180 web including cards and 66 selected MCP, release and installer tests combined. |
+| Local operator and HTTP | Operator checks were underway. No final HTTP result recorded for this revision. |
+| Fable visual | Pending on desktop and phone. Recheck pickers, correction drafts, Settings and the Library. |
+| Fable functional | Pending. Complete the four workflows below, especially phone Library navigation. |
+| Independent Astra review | Title findings on `cf5d01d`. No PASS. |
+| Merged | No. The four feature tips below are integrated only on the candidate. |
+| Tagged | No `v0.3.0` tag. |
+| Running | Unverified for `cf5d01d`. See the [earlier test build](#earlier-batch-b-evidence). |
+
+| Feature and tip | What to check | Boundary to preserve |
+| --- | --- | --- |
+| [B1 · Chat](../../apps/web/src/components/chat/ClientConfirmation.tsx) · `eefdd4f` | Cancel keeps the draft and selection. Confirm a queued repeat once with the same dates and filters. Check retry, streaming and the picker on a phone. | Offer eligible choices for ambiguous names. Carry no previous client results. Switching a pinned specialist offers a new chat. |
+| [B2 · Coaching](../AGENT_SETTINGS.md) · `e7ae6ba` | Correct a specialist answer, cancel without losing the draft, then preview, save and restore a private instruction. | Check account and client scope. A named team suggestion needs Owner review and grants no access. |
+| [B3 · Access](../../apps/web/src/components/settings/AccessSummary.tsx) · `8733938` | Compare report, detail and query access with actual permissions. Check mapping states and removal warnings. | Enabled reports work with queries off. Admin group assignment needs delegation. A stale edit cannot restore revoked access or resume a paused brief. |
+| [B4 · Library](../ARTIFACTS.md) · `4328c72` | Save without rerunning, reopen the pinned revision from another chat and retain it on refresh failure. Dismiss a link and immediately open another. | The newer view stays open. Old upload estimates never become Library titles. Revocation hides the title and blocks the link. |
+
+**Dependencies and limits.** Local setup previously reached `0015` with [private history](../../packages/db/migrations/0014_private_preferences.sql), [revision pins](../../packages/db/migrations/0015_artifact_pins.sql) and [repeatable 36](../../packages/db/repeatable/36_artifact_access.sql). History shows ten earlier instructions at most. Library checks up to 120 recent pinned views in active chats. Unfiltered historical queries cannot identify every contributing account.
+
+### Earlier Batch B evidence
+
+- `6f4d047` had 405 isolated tests, five typechecks, both builds and 170 rolled-back HTTP checks with FakeRunner. The test runner simulated agent responses.
+- `b9edb28` was the last observed local test build, with 428 isolated tests and 170 rolled-back HTTP checks. Before interruption Fable checked client confirmation at both widths and phone chat. The phone Library flow was unfinished. A test artifact may remain.
+- `9b62380` had 429 tests and an independent runtime review pass. Later changes addressed historical upload titles (`d017044`) and delayed link cleanup (`4328c72`). The earlier results cannot certify `cf5d01d`.
 
 ## Batch A at a590032
 
@@ -15,13 +48,9 @@
 | Independent review | PASS | The independent Astra reviewer approved the exact candidate. See the [version record](../RELEASES.md#version-record). |
 | Merged | Yes | The reviewer merged `a590032` into local `main`. |
 | Tagged | Yes | The reviewer created annotated tag `v0.2.0` at the same commit. The source bundle was verified. |
-| Running | Unverified | The integrator still needs to identify the active local revision. |
+| Running | Unverified at release | See the [last observed build](#earlier-batch-b-evidence) for the later local test app. |
 
 Local migrations reached `0013`, with updated repeatable SQL and an earlier approved profile refresh. GHL freshness is unverified. Square remains unavailable. See [recovery limits](../RELEASES.md#batch-a-release-notes).
-
-## Batch B in integration
-
-The [four features](#batch-b-at-handoff) are being combined. The B1 owner is running diagnostics and the B4 owner is checking pin access after revocation. The integrator will report the combined candidate’s results for independent review.
 
 ## Earlier Batch A handoff
 
@@ -40,7 +69,7 @@ The [four features](#batch-b-at-handoff) are being combined. The B1 owner is run
 
 ## Batch B at handoff
 
-The coordinator reported these individual checks. The combined candidate will need its own checks and independent verdict.
+These earlier branch results predate the [combined candidate](#batch-b-in-integration). The next actions below were recorded at that handoff.
 
 | Feature | Status | Next action |
 | --- | --- | --- |
@@ -51,7 +80,7 @@ The coordinator reported these individual checks. The combined candidate will ne
 
 ## Baseline at 63fc9a0
 
-The checklist and earlier assessments below retain their status at those revisions.
+**Historical record.** All checkboxes, open questions and candidate assessments below describe the revisions named in each section. See the [current board](../PROJECT_BOARD.md#current-work) before starting work. The [founder choices](README.md#direction-confirmed-by-the-founder) now settle the deletion rule.
 
 **13 December 2026 · `63fc9a0` · All 20 items have open acceptance work.** Only docs changed between the [guide](README.md) revision `e5e8514`, local tag `v0.1.0` at `b31c5a4` and this baseline. The [manifest](../../package.json) says `0.0.0`. A1–E4 are [program identifiers](program.md). See the [delivery record](../PROJECT_BOARD.md) for releases.
 
