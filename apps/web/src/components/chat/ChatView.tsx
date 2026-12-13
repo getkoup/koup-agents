@@ -85,9 +85,26 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   }, [navigation]);
   const [tabs, setTabs] = useState(noTabs);
   const artifactParam = useSearchParams().get('artifact');
-  useLayoutEffect(() => () => navigation.cancel(), [navigation,artifactParam]);
-  const openedParam = useRef<{param:string; group?:string; dismissed?:boolean} | null>(null);
+  const openedParam = useRef<{param:string; group?:string} | null>(null);
   const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    window.addEventListener('popstate',navigation.historyChanged,true);
+    return () => {
+      window.removeEventListener('popstate',navigation.historyChanged,true);
+      navigation.cancel();
+    };
+  },[navigation]);
+  useLayoutEffect(() => {
+    // Closing already cancelled older requests. Its delayed URL change must
+    // leave a replacement tab or a newer, pending open alone.
+    const ownClear = navigation.linkChanged(artifactParam,window.location.href);
+    if (artifactParam) return;
+    if (openedParam.current && !ownClear) {
+      selectPanel(active => active === 'artifacts' || active === 'board' ? null : active);
+      setExpanded(false);
+    }
+    openedParam.current = null;
+  },[navigation,artifactParam]);
   const narrow = useNarrow(1080);
   const opener = useRef<HTMLButtonElement | null>(null);
   const artifactButton = useRef<HTMLButtonElement>(null);
@@ -362,12 +379,11 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const dismissLink = useCallback((closingGroup?: string) => {
     if (!conversationId || !artifactParam) return;
     const opened = openedParam.current?.param === artifactParam ? openedParam.current : {param:artifactParam};
-    if (opened.dismissed) return;
     const href = closedArtifactHref(window.location.href,conversationId,opened,closingGroup);
-    if (!href) return;
-    openedParam.current = {...opened,dismissed:true};
+    if (!href || !navigation.beginClear(new URL(href,window.location.href).href)) return;
+    openedParam.current = opened;
     router.replace(href,{scroll:false});
-  },[conversationId,router,artifactParam]);
+  },[conversationId,router,artifactParam,navigation]);
 
   const close = useCallback(() => {
     if (panel === 'artifacts' || panel === 'board') dismissLink();
@@ -437,17 +453,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     setPanel('artifacts');
   },[pendingArtifact,views,runByMessage,answers,setPanel]);
   useEffect(() => {
-    if (!artifactParam) {
-      // Back to the bare chat dismisses the panel. Removing our own link
-      // after a tab close must leave its authorized replacement in place.
-      if (openedParam.current && !openedParam.current.dismissed) {
-        setPanel(active => active === 'artifacts' || active === 'board' ? null : active);
-        setExpanded(false);
-      }
-      openedParam.current = null;
-      return;
-    }
-    if (loading || replaying || !ready || checkingTabs || artifactParam === openedParam.current?.param) return;
+    if (!artifactParam || loading || replaying || !ready || checkingTabs || artifactParam === openedParam.current?.param) return;
     if (artifactParam === 'board' || (artifactParam === 'latest' && !latest)) {
       openedParam.current = {param:artifactParam};
       opener.current = artifactButton.current;

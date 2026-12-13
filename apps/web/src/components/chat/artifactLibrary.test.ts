@@ -250,6 +250,58 @@ test('an access check cannot navigate after dismissal or replace a newer selecti
   equal(await Promise.all([first,second]),[undefined,'answer']);
 });
 
+test('a delayed URL replacement after close preserves only the newer authorized open', async () => {
+  const navigation = artifactNavigation();
+  const bare = 'https://example.test/c/chat?card=1#reply';
+  const stale = navigation.check(Promise.resolve(view('4')));
+  navigation.beginClear(bare);
+  navigation.cancel();
+  const fresh = Promise.withResolvers<ArtifactView>();
+  const pending = navigation.check(fresh.promise);
+  equal(navigation.linkChanged(null,bare),true);
+  fresh.resolve(view('5'));
+  equal(await pending,view('5'));
+  equal(await stale,undefined);
+  // The replacement is consumed once. A later Back to the same URL is external.
+  const next = navigation.check(Promise.resolve(view('6')));
+  equal(navigation.linkChanged(null,bare),false);
+  equal(await next,undefined);
+});
+
+test('Back, Forward and a different destination supersede pending opens even during URL replacement', async () => {
+  const bare = 'https://example.test/c/chat';
+  for (const target of [bare,bare+'?artifact=5',bare+'?card=other']) {
+    const navigation = artifactNavigation();
+    navigation.beginClear(bare);
+    const pending = navigation.check(Promise.resolve(view('4')));
+    if (target === bare) navigation.historyChanged();
+    equal(navigation.linkChanged(new URL(target).searchParams.get('artifact'),target),false);
+    equal(await pending,undefined);
+    const forward = navigation.check(Promise.resolve(view('5')));
+    navigation.historyChanged();
+    equal(navigation.linkChanged('4',bare+'?artifact=4'),false);
+    equal(await forward,undefined);
+  }
+});
+
+test('a self-issued URL clear cannot undo another close or restore a revoked view', async () => {
+  const bare = 'https://example.test/c/chat';
+  const navigation = artifactNavigation();
+  navigation.beginClear(bare);
+  const pending = navigation.check(Promise.resolve(view('4')));
+  navigation.cancel();
+  navigation.linkChanged(null,bare);
+  equal(await pending,undefined);
+
+  navigation.beginClear(bare);
+  const response = Promise.withResolvers<ArtifactView[]>();
+  const checking = navigation.check(response.promise);
+  navigation.linkChanged(null,bare);
+  response.resolve(afterArtifactFailure({views:[view('4')],checkingTabs:true},accessLost(403)).views);
+  const refreshed = artifactLibrary(messages,'chat',runs,(await checking)!,null);
+  equal(availableTabs(openTab(noTabs,'4'),refreshed.answers),noTabs);
+});
+
 test('two rapid closes are applied before a replacement is authorized', () => {
   const tabs = {ids:['4','5','6'],active:'6'};
   const fresh = artifactLibrary(messages,'chat',runs,[view('4'),view('5'),view('6')],null);
