@@ -36,6 +36,14 @@ grant execute on function app_private.upload_state(text,boolean,text) to koup_ag
 
 -- A local specialist needs reporting access AND the person needs the Meta or Creative
 -- reporting skill. No editor roster, personal assignments, raw notes or media links.
+create or replace function app_private.upload_allowed(who uuid,actor text,cid uuid) returns boolean
+language sql stable set search_path=pg_catalog as $$
+  select who is not null and app_private.tool_allowed(who,actor,'report')
+    and (app_private.tool_allowed(who,'creative_head','report') or app_private.tool_allowed(who,'meta_manager','report'))
+    and (cid is null or exists(select from src.client c left join src.agent_client_settings s on s.client_id=c.id
+                            where c.id=cid and c.status='active' and not coalesce(s.hidden,false)))
+$$;
+
 create or replace function app_private.upload_rows(p_client uuid, p_agent text, p_task uuid default null, p_offset int default 0)
 returns table (
   id uuid, title text, stage text, variation text, offer text, category text, planned int, files int, created timestamptz,
@@ -53,10 +61,7 @@ begin
     actor := p_agent;
   end if;
   perform app_private.require_client(p_client);
-  if who is null or not app_private.tool_allowed(who,actor,'report')
-     or not (app_private.tool_allowed(who,'creative_head','report') or app_private.tool_allowed(who,'meta_manager','report'))
-     or not exists(select from src.client c left join src.agent_client_settings s on s.client_id=c.id
-                   where c.id=p_client and c.status='active' and not coalesce(s.hidden,false)) then
+  if not app_private.upload_allowed(who,actor,p_client) then
     raise exception using errcode='P0001', message='ACCESS_DENIED: Agent 1 reporting unavailable';
   end if;
   return query

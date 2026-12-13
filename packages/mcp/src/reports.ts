@@ -19,6 +19,10 @@ interface Ctx { tx: Tx; cid: string; from: string; to: string; dataAsOf: string;
 
 export async function runReport(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
+  if (a.update_of && (a.name==='ad_breakdown' || a.name==='square_payments') &&
+      (!a.from || !a.to || (a.name==='ad_breakdown' && !a.level))) {
+    throw new ToolError('INVALID','Repeat from and to, and the original ad_breakdown level, when revising a report.');
+  }
   if (a.level && a.name !== 'ad_breakdown' && !(a.name === 'creative_performance' && a.level === 'ad')) {
     throw new ToolError('INVALID', 'Use ad_breakdown with the requested level for campaign, ad set or ad metrics.');
   }

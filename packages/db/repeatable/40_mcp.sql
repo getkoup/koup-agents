@@ -69,6 +69,21 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- Discovery is contextual. Neither the static server tool list nor prior runs
+-- establish the current specialist's report, query or Agent 1 permissions.
+create or replace function app_mcp.report_access(args jsonb) returns jsonb
+language plpgsql stable security definer set search_path=pg_catalog as $$
+declare t app.run_token; cid uuid;
+begin
+  t := app_private.require_tool('describe_data');
+  cid := app_private.arg_uuid(args,'client_id',false);
+  if cid is not null then perform app_private.require_client(cid); end if;
+  return jsonb_build_object(
+    'report', app_private.tool_allowed(t.user_id,t.agent_id,'report'),
+    'query', app_private.tool_allowed(t.user_id,t.agent_id,'query_data'),
+    'uploads', app_private.upload_allowed(t.user_id,t.agent_id,cid));
+end $$;
+
 create or replace function app_mcp.koup_context(args jsonb) returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog as $$
 declare t app.run_token; c app.card; u app.app_user;

@@ -157,3 +157,52 @@ test('Square flags stale, blocked, disabled and unreadable sources without inven
     update src.agency_square_location set last_synced_at='2025-03-11',backfill_through='2025-02-01'`);
 
 });
+
+test('scoped discovery, a campaign value follow-up and a clarification about collections keep the requested period', async () => {
+  const discover = TOOL_SPECS.describe_data.schema.parse({client_id:client});
+  const catalog = JSON.parse(serialize(await runTool(f.tx,'describe_data',discover)));
+  expect(catalog.truncated).toBeUndefined();
+  expect(catalog.coverage).toMatchObject({timezone:'America/New_York',metaComplete:true,ghlComplete:true,
+    attributionAvailable:true,square:{status:'assigned',coverage:{locations:2}}});
+  expect(catalog.coverage.square.rows).toBeUndefined();
+  expect(catalog.reports.ad_breakdown).toBeTruthy();
+  expect(catalog.reports.square_payments).toBeTruthy();
+  expect(catalog.reports.creative_uploads).toBeUndefined();
+  expect(catalog.views.some((v:{name:string}) => v.name.includes('square'))).toBe(false);
+  await expect(runTool(f.tx,'describe_data',{client_id:other})).rejects.toThrow(/NOT_FOUND/);
+  const table = await report({level:'campaign',statuses:['confirmed']});
+  const revision = {update_of:3,level:table.level,from:table.from,to:table.to,statuses:table.statuses};
+  const updated = await report(revision);
+  expect(updated.rows).toEqual(table.rows);
+  expect(updated.totals.bookingValue).toBe(251);
+  await expect(report({update_of:3})).rejects.toThrow(/Repeat/);
+  const collected = await report({name:'square_payments',from:updated.from,to:updated.to});
+  expect(collected).toMatchObject({...period,status:'covered'});
+  expect(collected.rows[2]).toMatchObject({currency:'USD',netCollected:'128.05'});
+  expect(collected.rows[2]).not.toHaveProperty('campaign_id');
+});
+
+test('discovery and direct calls recheck tool and client access on every request', async () => {
+  const discover = async () => JSON.parse(serialize(await runTool(f.tx,'describe_data',{client_id:client})));
+  await f.setup(`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (md5('user')::uuid,'analyst','{query_data}')
+    on conflict(user_id,agent_id) do update set disabled_tools=excluded.disabled_tools`);
+  try {
+    const reportOnly = await discover();
+    expect(reportOnly.views).toEqual([]);
+    expect(reportOnly.reports.record_list).toBeUndefined();
+    expect(reportOnly.reports.ad_breakdown).toBeTruthy();
+    await expect(runTool(f.tx,'describe_data',{view:'appointments'})).rejects.toThrow(/Query access/);
+    await f.setup("update app.specialist_access set disabled_tools='{report}'");
+    const queryOnly = await discover();
+    expect(queryOnly.views.length).toBeGreaterThan(0);
+    expect(queryOnly.reports).toEqual({});
+    expect(queryOnly.coverage.square).toBeUndefined();
+    await expect(report({name:'square_payments'})).rejects.toThrow(/ACCESS_DENIED/);
+    await expect(f.db.query('select app_mcp.square_payments($1::jsonb)',[JSON.stringify({client_id:client,...period})])).rejects.toThrow(/ACCESS_DENIED/);
+    await f.setup("update app.specialist_access set disabled_tools='{}'; update app.run_token set revoked_at=now()");
+    await expect(discover()).rejects.toThrow(/TOKEN_INVALID/);
+    await expect(report({level:'campaign'})).rejects.toThrow(/TOKEN_INVALID/);
+  } finally {
+    await f.setup("update app.specialist_access set disabled_tools='{}'; update app.run_token set revoked_at=null");
+  }
+});
