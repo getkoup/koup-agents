@@ -217,6 +217,11 @@ const EVIDENCE = [
   new RegExp(`^(?:where did you (?:get|find|pull) ${FIGURE}|where (?:did|does|do) ${FIGURE} come from)$`,'i'),
   new RegExp(`^how (?:(?:was|were|is|are) ${FIGURE} |did you )(?:calculated?|computed?|derived?|counted|count|worked out|work (?:it|that|this|them) out)(?: ${FIGURE})?$`,'i'),
 ];
+// A short question about booking details the reports lack. Anchor the whole
+// message so "What car models does Toyota make?" or "How do bank deposits
+// work?" stay ordinary conversation.
+const GAP = '(?:deposits?(?: notes?)?|conflicting attribution|attribution conflicts?)';
+const REPORT_GAP = new RegExp(`^(?:(?:what|which|any)(?: car| vehicle)? (?:models?|vehicles?)|any ${GAP}|(?:was|were) there (?:any )?${GAP}|(?:what was )?(?:the )?first[- ]touch(?: source)?)$`,'i');
 
 // Only pull authorized business evidence for continuations. A standalone
 // question still uses the local conversation, without consulting source views.
@@ -235,6 +240,7 @@ function mayReferToReport(card: Row) {
     .replace(/\s+(?:only|please|instead)$/i,'');
   // A paired “How sure are you? Where did you get the figure?” must match in full.
   if (modifier.split(/\?+\s*/).every(part => EVIDENCE.some(pattern => pattern.test(part)))) return true;
+  if (REPORT_GAP.test(modifier)) return true;
   if (/^(?:utc|gmt|[ecmp][sd]?t|ist|time ?zone|cancel(?:led|ed|lations?)|remaining|deleted|created|appointments?)$/i.test(modifier)) return true;
   // Validate the whole zone with the same calendar implementation as the
   // reports. IANA locations can contain punctuation, digits and subregions.

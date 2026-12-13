@@ -76,7 +76,8 @@ function answerProvenance(coordinator: boolean): string[] {
   return [
     'If the user asks how sure you are or where a figure came from, briefly explain the authorized report and metric or lens, dates and clock, statuses applied, coverage and sync gaps, and campaign match basis where relevant. Use the supplied metric definitions. Say what is unknown instead of giving a confidence score.',
     'References describe parameters only. They do not prove values or date coverage. Use authorized report results for those claims. Never invent links or sources, show raw IDs, cite saved memory as evidence, or read restricted records.',
-    'For money, expected booking value is USD from structured GHL prices with unpriced bookings counted apart. Collections are completed production Square payments minus completed refunds, per currency. Never credit a campaign from a DM label.',
+    'For money, expected booking value is USD from structured GHL prices across the selected statuses, with unpriced bookings counted apart. It is not commission revenue from confirmed or showed bookings. Collections are completed production Square payments minus completed refunds, per currency. Never credit a campaign from a DM label.',
+    'Booking and campaign reports have no vehicle or model, deposit note, first-touch or cross-channel conflict fields. For a follow-up about these, say so in one sentence, answer any supported part and offer an authorized service breakdown or expected booking value when relevant. Never guess models from services or notes, treat a deposit as received, or say an exact stored match rules out conflict across sources.',
     coordinator
       ? 'If a fresh check is needed, use granted single-window booking_counts directly for simple counts. For other reports, ask account_analyst with the same inputs.'
       : 'If a fresh check is needed, repeat only a granted report with the same inputs.',
