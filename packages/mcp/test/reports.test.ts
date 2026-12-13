@@ -206,6 +206,10 @@ test('scoped discovery, a campaign value follow-up and a clarification about col
   expect(updated.rows).toEqual(table.rows);
   expect(updated.totals.bookingValue).toBe(251);
   await expect(report({update_of:3})).rejects.toThrow(/Repeat/);
+  await expect(report({update_of:3,level:'campaign'})).rejects.toThrow(/statuses/);
+  await expect(report({update_of:3,name:'creative_performance'})).rejects.toThrow(/statuses/);
+  const all = await report({level:'campaign'});
+  expect((await report({update_of:3,level:'campaign',statuses:all.statuses})).rows).toEqual(all.rows);
   const collected = await report({name:'square_payments',from:updated.from,to:updated.to});
   expect(collected).toMatchObject({...period,status:'covered'});
   expect(collected.rows[2]).toMatchObject({currency:'USD',netCollected:'128.05'});
