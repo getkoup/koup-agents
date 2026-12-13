@@ -1,62 +1,128 @@
 import { z } from 'zod/v4';
 import { metaReportScope } from '@koup-agents/db';
-import { GHL_REPORTS } from '@koup-agents/contracts';
-import { VIEWS } from './catalog';
+import { GHL_REPORTS, isTimeZone } from '@koup-agents/contracts';
+import { VIEW_BY_NAME, VIEWS } from './catalog';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
 import { squarePayments } from './square';
 import type { TOOL_SPECS } from './schemas';
 
 const grants = z.object({ report:z.boolean(), query:z.boolean(), uploads:z.boolean() });
-type Scope = NonNullable<Awaited<ReturnType<typeof metaReportScope>>>['sources'];
+type Access = z.infer<typeof grants>;
+type Coverage = Awaited<ReturnType<typeof sourceCoverage>>;
 
 const reports = {
-  ad_breakdown: 'Meta campaign, ad_set or ad. Spend, reported leads, exact bookings, expected bookingValue USD, unpriced, unmatched, bookingRoas. All statuses by default.',
-  creative_performance: 'Meta ad-level creative metrics and expected booking ROAS.',
-  square_payments: 'Completed production Square payments, refunds and net collections by currency. Client only, location-local dates.',
-  booking_counts: 'GHL creations, current cancellations within that group and remaining by day. Deleted shown separately. Optional IANA timezone, otherwise client zone or labeled fallback. Defaults to yesterday. Sync and copy freshness unverified.',
-  booking_breakdown: 'GHL created UTC excluding cancellations. Group by day, source, status or service. Requires complete GHL.',
-  client_summary: 'Daily operations, goals and previous period. GHL created UTC excluding cancellations.',
-  record_list: 'UTC daily counts for contacts (complete GHL) or form submissions (complete Meta). Named ad entities require complete Meta.',
-  creative_uploads: 'Agent 1 task and upload snapshot. Omit dates.',
-  speed_to_lead: 'GHL first human response and automated replies.',
-  appointment_outcomes: 'GHL statuses by scheduled start, including cancellations.',
-  stuck_opportunities: 'Open GHL deals by stale_days at data_as_of. Deal amounts do not prove collection.',
-  lead_quality: 'Lead-form area answers and city coverage. Requires complete Meta and GHL connections.',
-  lead_sources: 'GHL contacts and non-cancelled bookings by contact source.',
+  booking_counts: 'Distinct non-deleted GHL creations by local day, all statuses. Remaining equals created minus those now cancelled. Deletions separate. Only client_id, optional IANA timezone and dates. One date selects one day. Omit both for yesterday. State the returned zone and any fallback.',
+  client_summary: 'Daily goals and previous equal period. Where available, Meta spend and leads on account days, GHL creations excluding cancellations and deletions on UTC days.',
+  booking_breakdown: 'UTC creations excluding cancellations and deletions. One dimension (source, day, status or service). dm is a period total for DM, DM lead or direct message labels. Use equal from/to per day for daily DM totals.',
+  ad_breakdown: 'Meta spend and reported leads by level (campaign, ad_set or ad, default ad). Optional booking statuses, default all six. Check attributionAvailable for exact bookings, unmatched, unpriced and expected booking ROAS.',
+  creative_performance: 'Meta ad-level performance. Same days, statuses and attribution limits as ad_breakdown.',
+  square_payments: 'Client and dates only. Completed payments less completed refunds by currency on location-local creation days. No ad or booking link.',
+  record_list: 'Requires one entity from',
+  creative_uploads: 'Agent 1 task and upload snapshot. Omit dates. Group by stage, variation or offer.',
+  speed_to_lead: 'Contacts created in range. First outbound response including automation and separate human timing.',
+  appointment_outcomes: 'GHL statuses by scheduled start, including cancellations and excluding deletions.',
+  stuck_opportunities: 'Open GHL deals by stale_days (default 7) at data_as_of. Deal value cannot prove collection.',
+  lead_quality: 'Form area answers, city coverage and masked inbound sample. Requires complete Meta and GHL connections.',
+  lead_sources: 'Contact creations and non-cancelled bookings by contact source, distinct from the booking label.',
 } satisfies Record<typeof TOOL_SPECS.report.schema.shape.name.options[number],string>;
+
+async function sourceCoverage(tx: Tx, client_id: string, report: boolean) {
+  const scope = await metaReportScope(tx,client_id);
+  if (!scope) throw new ToolError('NOT_FOUND','Client unavailable.');
+  const info = await callFn(tx,'client_info',{client_id});
+  // Only a uniform, recognized location clock identifies a client day. Leave
+  // requested zones and fallbacks to the booking report itself.
+  const [clock] = scope.sources.ghlComplete ? await tx<{zone:string; yesterday:string}[]>`
+    select z.name as zone, to_char((statement_timestamp() at time zone z.name)::date-1,'YYYY-MM-DD') as yesterday
+    from koup_data.booking_clocks b join pg_catalog.pg_timezone_names z on lower(z.name)=lower(b.timezone)
+    where b.client_id=${client_id} and (z.name='UTC' or
+      (z.name like '%/%' and z.name not like 'posix/%' and z.name not like 'right/%')) limit 1` : [];
+  return {
+    client_id, timezone:scope.timezone.length <= 64 && isTimeZone(scope.timezone) ? scope.timezone : null,
+    clientTimezone:clock?.zone ?? null, clientYesterday:clock?.yesterday ?? null,
+    data_as_of:z.iso.date().nullable().catch(null).parse(info.data_as_of),
+    periodChecked:false, ghlSync:'unverified', copyAsOf:null,
+    ...scope.sources, warning:scope.warning,
+    square:report ? await squarePayments(tx,client_id) : undefined,
+  };
+}
+
+function permittedReports(access: Access, coverage?: Coverage) {
+  if (!access.report) return {};
+  const ghl = !coverage || coverage.ghlComplete;
+  const meta = !coverage || coverage.metaConnectionsComplete;
+  const spend = !coverage || coverage.visibleMetaAccounts > 0;
+  const entities = [
+    ...(ghl ? ['contact (UTC daily creations)'] : []),
+    ...(meta ? ['lead (UTC daily form submissions)','campaign','ad_set','ad'] : []),
+  ];
+  const permitted = Object.entries(reports).filter(([name]) => {
+    if (name === 'creative_uploads') return access.uploads;
+    if (name === 'record_list') return access.query && entities.length > 0;
+    if (name === 'square_payments') return !coverage || coverage.square?.status === 'assigned' || coverage.square?.status === 'partial';
+    if (name === 'ad_breakdown' || name === 'creative_performance') return spend;
+    if (name === 'client_summary') return spend || ghl;
+    if (name === 'lead_quality' && !meta) return false;
+    return !GHL_REPORTS.includes(name) || ghl;
+  });
+  const offered = Object.fromEntries(permitted);
+  if (offered.record_list) offered.record_list += ' ' + entities.join(', ') + '.';
+  return offered;
+}
+
+// Only inspect scoped connection metadata. Raw ad views include connectors
+// beyond Windsor. A partial GHL mapping cannot be distinguished from no
+// visible locations here, so offer only confirmed scopes, without sampling.
+async function describeViews(tx: Tx, client_id?: string, view?: string) {
+  if (view !== undefined && !VIEW_BY_NAME.has(view)) throw new ToolError('INVALID','Unknown view.');
+  const [available] = client_id ? await tx<{roster:boolean; ads:boolean; ghl:boolean; attribution:boolean}[]>`
+    select true as roster, ghl_complete as ghl, attribution_available as attribution,
+      exists(select from koup_data.source_accounts where client_id=${client_id}) as ads
+    from koup_data.clients where client_id=${client_id}` : [];
+  if (client_id && !available) throw new ToolError('NOT_FOUND','Client unavailable.');
+  const views = VIEWS.filter(v => (!available || available[v.source]) && (!view || v.name === view));
+  if (view && !views.length) throw new ToolError('NOT_FOUND','View source unavailable or incomplete for this client.');
+  return {
+    queryGuide:'Repeat describe_data with client_id and view for typed columns. Query one view at a time, no joins. Filter client_id with eq. date_range requires date_added between [from,to] spanning at most 92 days. Prefer bounded aggregates. count(column) counts distinct values. Limit 500 rows.',
+    relationships:{
+      scope:'Use internal IDs within one client. Never infer links from names, labels or masked text.',
+      ...(!available || available.ads ? {ads:'campaigns.source_account_id → source_accounts.id, ad_sets.campaign_id → campaigns.id, ads.ad_set_id → ad_sets.id. Keep account and parent IDs consistent.'} : {}),
+      ...(!available || available.ghl ? {ghl:'appointments.contact_id and opportunities.contact_id refer to contacts.id. messages.contact_key corresponds to contacts.contact_key, a hashed external key with no cross-location identity guarantee.'} : {}),
+      ...(!available || available.attribution ? {attribution:'attribution.appointment_id refers to appointments.id within the same client and contact_id. Raw matches alone cannot establish exact Meta credit.'} : {}),
+    },
+    views:views.map(v => ({name:v.name, description:v.description, requires:v.requires,
+      ...(view ? {columns:v.columns.map(({name,type,description}) => ({name,type,description}))} : {})})),
+  };
+}
 
 export async function describeData(tx: Tx, args: {client_id?: string; view?: string}) {
   const access = grants.parse(await callFn(tx,'report_access',{client_id:args.client_id}));
-  if (args.view && !access.query) throw new ToolError('ACCESS_DENIED','Query access required for view schemas.');
-  const views = access.query ? VIEWS.filter(v => !args.view || v.name === args.view) : [];
-  if (args.view && !views.length) throw new ToolError('INVALID','Unknown view.');
-  let coverage: (Scope & {timezone:string; warning?:string; square?: Awaited<ReturnType<typeof squarePayments>>}) | undefined;
-  if (args.client_id && (access.query || access.report)) {
-    const scope = await metaReportScope(tx,args.client_id);
-    if (!scope) throw new ToolError('NOT_FOUND','Client unavailable.');
-    coverage = {
-      timezone:scope.timezone, ...scope.sources, warning:scope.warning,
-      ...(access.report && !args.view ? {square:await squarePayments(tx,args.client_id)} : {}),
-    };
-  }
-  const permitted = access.report ? Object.entries(reports).filter(([name]) => {
-    if (name === 'creative_uploads') return access.uploads;
-    if (name === 'record_list') return access.query && (!coverage || coverage.metaConnectionsComplete || coverage.ghlComplete);
-    if (name === 'lead_quality' && coverage && !coverage.metaConnectionsComplete) return false;
-    if (GHL_REPORTS.includes(name)) return !coverage || coverage.ghlComplete;
-    return true;
-  }) : [];
+  if (args.view !== undefined && !access.query) throw new ToolError('ACCESS_DENIED','Query access required for view schemas.');
+  if (!access.query && !access.report) return {access, reports:{}, views:[], sources:{}};
+
+  const query = access.query ? await describeViews(tx,args.client_id,args.view) : {views:[]};
+  if (args.view) return {access, client_id:args.client_id, ...query};
+
+  const coverage = args.client_id ? await sourceCoverage(tx,args.client_id,access.report) : undefined;
   return {
-    sources: access.query || access.report ? {
-      windsor:'Meta spend and reported_leads on ad-account days. metaSync reflects spend accounts only. Use a dated report to check end-day coverage.',
-      ghl:'GHL appointments and structured prices. Won deals and expected prices are separate from payments.',
-      koup:'Agency-local booking creation dates and exact Meta attribution. Missing coverage is unknown.',
-      ...(access.uploads ? {agent1:'Agent 1 tasks, variations, files and upload status.'} : {}),
-      ...(access.report ? {square:'Use square_payments to verify period coverage. No booking or campaign link.'} : {}),
-    } : {},
-    coverage, reports:Object.fromEntries(permitted),
-    views: views.map(v => ({name:v.name, description:v.description, requires:v.requires,
-      columns:v.columns.map(({name,type,description}) => ({name,type,description}))})),
+    access,
+    scope:coverage ? 'Use only this client. Recheck access for every follow-up.'
+      : 'Potential options only. Resolve an authorized client_id from context or resolve_client if granted. Clarify ambiguous names and repeat describe_data with client_id.',
+    reports:permittedReports(access,coverage),
+    ...(access.report ? {reportGuide:'Prefer an enabled report. Supply name and client_id. For a requested period pass both from and to (inclusive YYYY-MM-DD, 1–92 days). Most dated reports default to 7 days ending data_as_of or UTC yesterday if absent. Never silently substitute that cutoff for yesterday. Compare like dates, clocks and statuses. Changes alone cannot establish cause.'} : {}),
+    coverage,
+    sources:{
+      windsor:coverage?.visibleMetaAccounts === 0 ? 'No enabled Windsor Meta spend account. Other connectors cannot verify spend or reported leads.'
+        : 'Meta spend and reported_leads use account days. One counter per row (DM conversations, website leads or instant forms). Form sync cannot certify spend. metaSync and metaComplete here check connections and timestamps only. Verify end-day coverage on a dated result.',
+      ghl:!coverage || coverage.ghlComplete
+        ? 'GHL appointments. Connections cannot prove sync, copy age or full history. DM labels and new status cannot establish first-time bookings. Clarify the definition and require stable identity and verified history. Offer observed DM counts separately. Structured prices are expected USD only. Keep unpriced bookings and collections separate.'
+        : 'GHL locations missing or incomplete. Full booking totals and first-time history unavailable.',
+      koup:'timezone is the agency clock for attributed booking creation. clientTimezone and clientYesterday need one verified GHL clock. data_as_of is the global ad cutoff. Missing coverage or an unobserved local cohort is unknown. A measured subset can be zero.',
+      ...(access.report && (!coverage || coverage.attributionAvailable) ? {attribution:'Exact Meta matches require the same client, appointment, contact and owned hierarchy at the requested level. Conflicting IDs cannot receive credit at that level. Booking ROAS divides expected bookingValue by covered positive USD spend.'} : {}),
+      ...(access.report && access.uploads ? {agent1:'Agent 1 tasks, variations, files and upload status.'} : {}),
+      ...(access.report ? {square:'Assignment alone cannot verify collections. Check dated coverage and keep currencies separate.'} : {}),
+    },
+    ...query,
   };
 }

@@ -43,9 +43,9 @@ export const TOOL_SPECS = {
     description: 'Count bookings created for one client by local day, cancellations from that group and remaining bookings. Requires Analyst report access. Use inclusive YYYY-MM-DD dates and an optional IANA timezone. One date means that day. Omit both for yesterday. Quote the returned zone, coverage and warnings.',
     schema: bookingCountsSchema,
   },
-  describe_data: { description: 'Discover current report and query permissions. Pass client_id for scoped source coverage and Square status. Pass view for one query schema.', schema: z.object({ client_id: uuid.optional(), view: z.string().max(64).optional() }).strict() },
+  describe_data: { description: 'Start with the resolved client_id for enabled reports, source coverage, clocks and permitted views. Omit view for the overview. If no standard report answers the question and query access is enabled, repeat with client_id and view for typed fields. Discovery cannot verify a period or first-ever history.', schema: z.object({ client_id: uuid.optional(), view: z.string().max(64).optional() }).strict() },
   query_data: {
-    description: 'Query a data view with filters, grouping and aggregates. count with a column counts distinct values. Omit column for row count. Most views need an eq filter on client_id; messages also need a between filter on date_added of at most 92 days. Use a stable order_by ending in a unique key to page, then pass nextOffset as offset.',
+    description: 'Use a single permitted view for bounded aggregates when standard reports cannot answer. No joins or inferred links. count with a column counts distinct values. Omit column for row count. Most views need an eq filter on client_id. Messages also need a between filter on date_added of at most 92 days. Use a stable order_by ending in a unique key to page, then pass nextOffset as offset.',
     schema: z.object({
       view: z.string().max(64), columns: z.array(z.string().max(64)).max(40).optional(), filters: z.array(filter).max(20).optional(),
       group_by: z.array(z.string().max(64)).max(6).optional(),
