@@ -18,4 +18,6 @@ An outstanding result is **pending**. A known obstacle is **blocked**. A fix can
 
 ## Approval boundary
 
-The initial private push and project setup were approved. Any further GitHub mutation, including issue or project updates, requires exact approval for the action and target. Local approval does not authorize a push, publication or deployment. Keep future automation and external execution behind disabled flags pending human review.
+The founder authorized the coordinator to handle routine non-force pushes of reviewed `main` and new version tags to private [getkoup/koup-agents](https://github.com/getkoup/koup-agents) without repeated confirmation. This includes updating related issue and [project](https://github.com/orgs/getkoup/projects/3) status, recording evidence and closing completed issues. Only the independent reviewer may merge locally after the checks pass.
+
+This approval excludes other repositories, deployments, real provider actions, access or visibility changes, force pushes, deletions and destructive operations. Keep future automation and external execution behind disabled flags pending human review.

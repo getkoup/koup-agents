@@ -6,19 +6,19 @@
 
 Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
 
-**13 December 2026 · #3 permitted discovery started locally after release.** The first task is permission-aware `describe_data` for the Analyst. Check allowed and denied discovery against the [first acceptance scenario](product-board/program.md#first-acceptance-scenario). Period comparisons and other features have not started. C1’s earlier work covered Batch B queue ordering only.
+**13 December 2026 · #3 Building.** At [handoff](START_HERE.md), #1 and #2 were closed as Released. Work on #3 began with permission-aware `describe_data` for the Analyst. Check allowed and denied discovery against the [first acceptance scenario](product-board/program.md#first-acceptance-scenario). Period comparisons had not started. C1’s earlier work covered Batch B queue ordering only.
 
-**#4 · Definitions and parity.** Compare those answers with Platform using the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf) from `94c094b`. The [last verified project snapshot](START_HERE.md) still showed #1 and #2 as Building and #3 and #4 as Backlog.
+**#4 · Backlog at handoff.** Compare those answers with Platform using the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf) from `94c094b`.
 
 ## Released source
 
 ### Batch B · 13 December 2026
 
-**Local `v0.3.0` · `5984e27`.** The independent Astra reviewer passed the exact build, fast-forwarded local `main` and created the annotated tag. Batch B covers client switch confirmation and chat continuity, corrections and private preferences, effective access and source status, and private Library pins. It includes the original restart guide from `d6945fa`. This updated checkpoint is outside the tag.
+**`v0.3.0` · `5984e27`.** The independent Astra reviewer passed the exact build, fast-forwarded local `main` and created the annotated tag. Batch B covers client switch confirmation and chat continuity, corrections and private preferences, effective access and source status, and private Library pins. It includes the original restart guide from `d6945fa`. This updated checkpoint is outside the tag.
 
 [445/445 isolated tests and 170/170 rollback checks passed](product-board/progress.md#batch-b-at-5984e27). Fable found no blockers on desktop or phone. See [coverage and minor follow-ups](product-board/progress.md#fable-qa-and-follow-ups) and [release backup and recovery](RELEASES.md#batch-b-release-notes).
 
-**Private remote.** The [repository](https://github.com/getkoup/koup-agents) remained at `a590032` with approved tags through `v0.2.0`. Batch B was neither pushed nor deployed. Future GitHub changes and publication require exact approval. No deployment is authorized.
+**Private GitHub handoff.** The [repository](https://github.com/getkoup/koup-agents) had `main` at `dac3bca` and annotated `v0.3.0` at `5984e27`. The coordinator handles [routine pushes and related project updates](product-board/release-process.md#approval-boundary) without repeated confirmation. No deployment accompanied the push.
 
 ### Batch A · 13 December 2026
 

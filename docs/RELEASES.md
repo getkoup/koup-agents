@@ -10,7 +10,7 @@
 - **Checks.** Five typechecks, frozen Next.js and MCP builds, 445/445 isolated tests and 170/170 rollback-only HTTP checks passed. Fable found no blockers during [desktop and phone checks](product-board/progress.md#fable-qa-and-follow-ups). GHL freshness remains unknown and Square collections unavailable.
 - **Backup.** The reviewer verified complete Git history in `.run/releases/v0.3.0-2zSEjQ/v0.3.0.bundle` in the release checkout. An independent inspection copy matched all 352 tracked files and their Git modes.
 - **Recovery.** Local development had migrations `0014` and `0015` and repeatable SQL `36`. Returning to `v0.2.0` restores source only. It leaves the database, SQL functions, installed profiles and running services unchanged. See [recovery limits](#recovery-and-limits).
-- **Publication.** The test app ran `5984e27` locally. At tagging, `origin/main` was at `a590032` and no push or deployment had occurred. The [issue snapshot](START_HERE.md) records GitHub status at this checkpoint. Check the [repository refs](https://github.com/getkoup/koup-agents) and [live board](https://github.com/orgs/getkoup/projects/3) for updates. Further GitHub changes require exact approval.
+- **Private push.** The test app ran `5984e27` locally. By the [13 December handoff](START_HERE.md), private GitHub `main` included later documentation at `dac3bca` and annotated `v0.3.0` still pointed to `5984e27`. No deployment accompanied the push. Check the [repository refs](https://github.com/getkoup/koup-agents) and [live board](https://github.com/orgs/getkoup/projects/3) for current status.
 
 ## Batch A release notes
 
@@ -61,6 +61,7 @@ Check the tagged commit against the table. Tags and bundles do not restore clien
 1. Follow the [release process](product-board/release-process.md). Record the integrated commit, automated results, Fable checks and independent verdict. Include schema and profile dependencies and any external limitations.
 2. Only the independent release reviewer may fast-forward local `main` to the exact reviewed commit after all checks pass. Give each release a new annotated `vMAJOR.MINOR.PATCH` tag. Never move an existing tag. Keep unreleased work on integration branches.
 3. Back up the tag. Confirm the listed SHA and open a fresh copy. Record the version in this guide. For defects, preserve the original tag and make a new corrective release.
+4. The coordinator handles [routine non-force pushes](product-board/release-process.md#approval-boundary) of reviewed `main` and new version tags to private `getkoup/koup-agents`, plus related status, evidence and closure updates, without repeated confirmation.
 
 ## Installed Hermes instructions
 

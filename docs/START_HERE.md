@@ -1,14 +1,14 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · [v0.3.0 released locally](RELEASES.md#batch-b-release-notes).** At tagging, local `main` and the annotated tag both pointed to `5984e27`. The private remote was at `a590032` (`v0.2.0`). No push or deployment accompanied this release. This checkpoint was written after tagging.
+**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` was at `dac3bca`, including documentation added after the [annotated v0.3.0 tag](RELEASES.md#batch-b-release-notes) at `5984e27`. No deployment accompanied the push.
 
-**#3 · Permitted discovery.** After release, local work began on permission-aware `describe_data` for the Analyst. At this checkpoint, period comparisons and #4 definitions and parity had not started. The table records the issue states at that time. Check the [live project](https://github.com/orgs/getkoup/projects/3) for updates and the [repository board](PROJECT_BOARD.md#current-work) for the local handoff.
+**#3 · Permitted discovery.** Work began on permission-aware `describe_data` for the Analyst. Period comparisons and #4 definitions and parity had not started at handoff. Use the [live project](https://github.com/orgs/getkoup/projects/3) for current status and the [repository board](PROJECT_BOARD.md#current-work) for evidence.
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
-| [#1 · Verify v0.3.0](https://github.com/getkoup/koup-agents/issues/1) | Building | [Release evidence and polish](product-board/progress.md#batch-b-at-5984e27) |
-| [#2 · Decisions and restart guide](https://github.com/getkoup/koup-agents/issues/2) | Building | [Ten product decisions](product-board/README.md#ten-product-decisions) and [earlier founder choices](product-board/README.md#direction-confirmed-by-the-founder) |
-| [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) | Backlog | [First acceptance scenario](product-board/program.md#first-acceptance-scenario) |
+| [#1 · Verify v0.3.0](https://github.com/getkoup/koup-agents/issues/1) | Closed · Released | [Release evidence and polish](product-board/progress.md#batch-b-at-5984e27) |
+| [#2 · Decisions and restart guide](https://github.com/getkoup/koup-agents/issues/2) | Closed · Released | [Ten product decisions](product-board/README.md#ten-product-decisions) and [earlier founder choices](product-board/README.md#direction-confirmed-by-the-founder) |
+| [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) | Building | [First acceptance scenario](product-board/program.md#first-acceptance-scenario) |
 | [#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) | Backlog | [Reporting roadmap](product-board/roadmap.md) and [data definitions](product-board/access-and-data.md) |
 
 ## Resume a session
@@ -32,4 +32,4 @@ Use the [first acceptance scenario](product-board/program.md#first-acceptance-sc
 
 See the [proposed milestones](product-board/program.md#proposed-milestones), [architecture](product-board/architecture.md) and [operations](product-board/operations.md).
 
-Work in the assigned worktree. Approval covered the initial private push and project setup. Every further GitHub change, push or publication requires exact approval. No deployment is authorized.
+Work in the assigned worktree. The coordinator handles [routine reviewed pushes and related issue updates](product-board/release-process.md#approval-boundary) for this private repository without repeated confirmation. Deployment is outside that approval.
