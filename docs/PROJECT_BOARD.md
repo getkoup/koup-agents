@@ -1,34 +1,31 @@
 # Koup Agents project board
 
-[Start here](START_HERE.md) · [Release process](product-board/release-process.md) · [Evidence log](product-board/progress.md) · [Plan](product-board/program.md)
+[Start here](START_HERE.md) · [Capability order and checks](product-board/capabilities.md) · [Release process](product-board/release-process.md) · [Evidence log](product-board/progress.md) · [Acceptance catalogue](product-board/program.md)
 
 ## Current work
 
-Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
+**13 December 2026 · Start of #8.** This is a snapshot. Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live status and the linked issues for assignments and updates.
 
-**[#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) · Testing.** Live validation is pending. The isolated tests cover [pricing follow-ups](../apps/runtime/tests/pricing-followups.test.ts) with current permissions and the original report parameters.
-
-**[#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) · Testing.** Check [pricing coverage and unfinished periods](product-board/progress.md#pricing-coverage). Live parity remains open. See the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf).
+- **Building** · [#8 Daily performance review](https://github.com/getkoup/koup-agents/issues/8). Start with the [signed-in Mango investigation](product-board/capabilities.md#daily-performance-review).
+- **Ready** · [#9 Calculation rules](https://github.com/getkoup/koup-agents/issues/9). **Backlog** · [#10–17 in delivery order](product-board/capabilities.md#specialist-investigations).
+- **Testing** · [#3 Permitted discovery](https://github.com/getkoup/koup-agents/issues/3) needs a real model to complete the [daily inquiry and follow-up](product-board/program.md#first-acceptance-scenario). [#4 Reporting parity](https://github.com/getkoup/koup-agents/issues/4) needs live GHL freshness, Square access and comparison with the [deployed Platform calculations](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money). [Scripted journeys](product-board/progress.md#sales-and-booking-evidence), [pricing tests](product-board/progress.md#pricing-coverage) and the [audit](../output/pdf/advanced-analytics-reporting-audit.pdf) leave these checks open.
+- **Released** · [#1 Batch B](https://github.com/getkoup/koup-agents/issues/1), [#2 Restart guide](https://github.com/getkoup/koup-agents/issues/2), [#5 Display defaults](https://github.com/getkoup/koup-agents/issues/5), [#6 Chat workflows](https://github.com/getkoup/koup-agents/issues/6) and [#7 Correction review](https://github.com/getkoup/koup-agents/issues/7).
 
 ## Released source
 
-**13 December 2026 · [v0.3.13](product-board/progress.md#correction-review) · `eb40290`.** [#7 · Review a corrected answer](https://github.com/getkoup/koup-agents/issues/7) is closed as Released. [Review the revised reply](AGENT_SETTINGS.md#correct-an-answer-in-chat), edit the wording and choose a private preference, a named proposal to the Owner or neither. The same tab remembers your selected client for that chat. No activation or deployment.
+**13 December 2026.** The last private source release at this checkpoint was [v0.3.13](RELEASES.md#version-record). No activation or deployment accompanied that release. Verify each complete workflow separately.
 
-**13 December 2026 · [v0.3.12](product-board/progress.md#shared-chat-workflows) · `d0fa9da`.** [#6 · Shared chat workflows](https://github.com/getkoup/koup-agents/issues/6) is closed as Released. Owners can [teach, test and restore a phrase and steps](product-board/program.md#shared-chat-workflows) for the agency or one client. No activation or deployment.
-
-**13 December 2026 · [v0.3.11](product-board/progress.md#owner-teaching) · `b73e791`.** [#5 · Owner teaching](https://github.com/getkoup/koup-agents/issues/5) is closed as Released. Owners can preview, publish and restore shared reporting defaults from chat or Settings. Minor mobile layout and focus polish remains tracked on #5. No activation or deployment.
-
-**13 December 2026 · [v0.3.10](product-board/progress.md#pricing-coverage) · `dfceaf7`.** Pricing coverage, scoped chat follow-ups and unfinished-window checks passed independent review. Private refs and recovery were verified. No activation or deployment.
-
-**13 December 2026 · [v0.3.9](product-board/progress.md#sales-and-booking-evidence) · `76f9ce7`.** Sales timing, the signed-in Mango investigation and selected-status fixtures passed independent review. Private push and recovery passed. No activation or deployment accompanied the release.
-
-**13 December 2026 · [v0.3.8](product-board/progress.md#platform-fixture-evidence) · `b076e40`.** Independent review regenerated both Platform fixtures. Private push and recovery passed. No activation or deployment accompanied the release.
-
-**13 December 2026 · [v0.3.7](product-board/progress.md#chat-stop) · `21a5a96`.** Stop prevents late answers from an interrupted chat investigation. Independent review, private push and recovery passed. No activation or deployment accompanied the release.
-
-**13 December 2026 · [v0.3.6](product-board/progress.md#daily-analysis) · `2743caa`.** Private GitHub `main` and the annotated tag were verified. Daily analysis guidance and booking coverage passed independent review and isolated checks. No deployment or live validation accompanied the release. See the [version record](RELEASES.md#version-record) for the intervening releases.
-
-**13 December 2026 · [v0.3.1](product-board/progress.md#analyst-discovery) · `6147dcb`.** Analyst discovery now respects report and query permissions. The guidance favors eligible standard reports before flexible queries. Independent review passed for this backend patch.
+| Source | Evidence and limits |
+| --- | --- |
+| [v0.3.13](product-board/progress.md#correction-review) · `eb40290` | [Review a revised answer](AGENT_SETTINGS.md#correct-an-answer-in-chat) and choose a private preference, named proposal or neither. Same-tab reload keeps the selected client. |
+| [v0.3.12](product-board/progress.md#shared-chat-workflows) · `d0fa9da` | [Teach, test and restore a phrase and steps](product-board/program.md#shared-chat-workflows) for the agency or one client. |
+| [v0.3.11](product-board/progress.md#owner-teaching) · `b73e791` | [Preview and restore display defaults](product-board/program.md#product-intent). Minor mobile layout and focus polish recorded on #5. |
+| [v0.3.10](product-board/progress.md#pricing-coverage) · `dfceaf7` | Pricing completeness, [scoped follow-ups](../apps/runtime/tests/pricing-followups.test.ts) and unfinished periods. |
+| [v0.3.9](product-board/progress.md#sales-and-booking-evidence) · `76f9ce7` | Sales timing, scripted signed-in investigation and selected-status fixtures. |
+| [v0.3.8](product-board/progress.md#platform-fixture-evidence) · `b076e40` | Independent review regenerated the two synthetic Platform fixtures. |
+| [v0.3.7](product-board/progress.md#chat-stop) · `21a5a96` | Stop prevents late answers from an interrupted investigation. |
+| [v0.3.6](product-board/progress.md#daily-analysis) · `2743caa` | Daily guidance and booking coverage passed isolated checks. |
+| [v0.3.1](product-board/progress.md#analyst-discovery) · `6147dcb` | Discovery respects report and query permissions. Eligible standard reports come first. |
 
 ### Batch B · 13 December 2026
 
