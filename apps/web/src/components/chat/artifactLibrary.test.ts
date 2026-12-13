@@ -229,7 +229,8 @@ test('a refresh follows the saved booking report, not the historical root or the
     thread.push({...answer('q'+id,prompt),role:'user',runId:null,cardId:null},answer(id,reply));
     views.push({...view(id,'1'),action,reportSeqs:[Number(id)],pinned:true,pinnedMessageId:'4'});
   }
-  const {answers,timeline} = artifactLibrary(thread,'chat',sources,views,null);
+  const verified = views.map(v=>v.messageId==='4' ? {...v,verifiedBookingSource:true as const} : v);
+  const {answers,timeline} = artifactLibrary(thread,'chat',sources,verified,null);
   equal(answers.get('4')?.title,'12 bookings today');
   equal(timeline.map(t=>t.title),['12 bookings today']);
   equal(pinnedTimeline(timeline,answers).map(t=>t.title),['12 bookings today']);
@@ -239,6 +240,41 @@ test('a refresh follows the saved booking report, not the historical root or the
   equal(pinnedTimeline(missing.timeline,missing.answers).map(t=>t.title),['Booking report']);
   sources.get('2')!.tools[0].input = {name:'booking_breakdown',client_id:'other'};
   equal(artifactLibrary(thread,'chat',sources,views,null).answers.get('4')?.title,'Booking report');
+});
+
+test('a matching booking sibling cannot validate a refreshed upload conclusion in tabs, board or search', () => {
+  const thread:Message[] = [];
+  const sources = new Map<string,RunView>();
+  const views:ArtifactView[] = [];
+  const stale = 'Everything is clear for Mango.';
+  for (const [id,action,prompt,reply] of [
+    ['1','create','Show pending uploads for Mango','Nothing outstanding.'],
+    ['2','add','Add bookings to this artifact','11 bookings today'],
+    ['3','add','Add pending uploads to this artifact',stale],
+    ['4','refresh','Refresh this artifact',stale],
+    ['5','refresh','Refresh this artifact',stale],
+    ['6','refresh','Refresh this artifact','12 bookings today'],
+  ] as const) {
+    const source = run(id);
+    source.userMessageId = 'q'+id;
+    source.tools[0].input = {name:id==='1'?'client_summary':'booking_breakdown',client_id:'mango'};
+    sources.set(id,source);
+    thread.push({...answer('q'+id,prompt),role:'user',runId:null,cardId:null},answer(id,reply));
+    views.push({...view(id,'1'),action,reportSeqs:[Number(id)]});
+    if (action !== 'refresh') continue;
+    const check = (snapshot:ArtifactView[],title:string) => {
+      const {answers,timeline} = artifactLibrary(thread,'chat',sources,snapshot.map(v=>({...v,pinned:true,pinnedMessageId:id})),null);
+      equal(answers.get(id)?.title,title);
+      equal(timeline.map(t=>t.title),[title]);
+      const pins = pinnedTimeline(timeline,answers);
+      equal(pins.map(t=>t.title),[title]);
+      equal(pinnedLinks(pins.map(p=>({messageId:id,conversationId:'chat',conversationTitle:'Mango',
+        agentId:'account_analyst',createdAt:p.message.createdAt,title:p.title})),'everything is clear',()=> 'Analyst').shown,[]);
+    };
+    check(views,'Booking report');
+    check(views.filter(v=>v.messageId!=='3'),'Booking report');
+    if (id==='6') check(views.map(v=>v.messageId===id ? {...v,verifiedBookingSource:true} : v),reply);
+  }
 });
 
 test('a neutral daily reformat cannot title a promoted answer with an unsupported upload claim', () => {

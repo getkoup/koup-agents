@@ -7,16 +7,8 @@ import { isoReq } from './util.ts';
 // cannot affect which openable pins match a search. Expose no skipped IDs,
 // counts or pagination hints. Resolve titles only after checking both views.
 export async function pinnedArtifacts(q: Q, user: string) {
-  const candidates = await q<{conversation_id:string; message_id:string; source_id:string|null}[]>`
-    select v.conversation_id,v.message_id,
-      case when v.action='refresh' then (
-        select src.message_id from app.message m join app.card k on k.id=m.card_id
-        join app.card request on request.id=coalesce(k.root_card_id,k.id)
-        join app.artifact_view src on src.message_id::text=request.input->'artifact'->>'sourceId'
-          and src.conversation_id=c.id and src.artifact_id=v.artifact_id and src.message_id<>v.message_id
-        where m.id=v.message_id and m.conversation_id=c.id and k.conversation_id=c.id and request.conversation_id=c.id
-          and request.acting_user_id=c.user_id and request.input->'artifact'->>'action'='refresh'
-      ) end as source_id
+  const candidates = await q<{conversation_id:string; message_id:string}[]>`
+    select v.conversation_id,v.message_id
     from app.conversation c
     join app.artifact_view root on root.conversation_id=c.id and root.pinned
     join app.artifact_view v on v.message_id=root.pinned_message_id
@@ -24,9 +16,7 @@ export async function pinnedArtifacts(q: Q, user: string) {
     where c.user_id=${user} and c.archived_at is null and app_private.conversation_visible(${user},c.id)
     order by v.created_at desc,v.message_id desc limit ${ARTIFACT_PIN_LIMIT}`;
   const byChat = new Map<string,string[]>();
-  const sources = new Map<string,string>();
-  for (const {conversation_id, message_id, source_id} of candidates) {
-    if (source_id) sources.set(message_id,source_id);
+  for (const {conversation_id, message_id} of candidates) {
     const ids = byChat.get(conversation_id) ?? [];
     ids.push(message_id);
     byChat.set(conversation_id,ids);
@@ -34,15 +24,11 @@ export async function pinnedArtifacts(q: Q, user: string) {
   const allowed: string[] = [];
   const confirmed = new Set<string>();
   for (const [chat, ids] of byChat) {
-    // At most one source per pin, checked under the same current grants.
-    const views = await artifactViews(q,user,chat,ids.concat(ids.flatMap(id=>sources.get(id) ?? [])));
+    const views = await artifactViews(q,user,chat,ids);
     for (const view of views) {
       if (view.messageId !== view.pinnedMessageId || !ids.includes(view.messageId)) continue;
       allowed.push(view.messageId);
-      const source = sources.get(view.messageId);
-      if (source && views.some(v=>v.messageId===source && v.artifactId===view.artifactId && v.action!=='create')) {
-        confirmed.add(view.messageId);
-      }
+      if (view.verifiedBookingSource) confirmed.add(view.messageId);
     }
   }
   const pins: ArtifactPin[] = [];
@@ -81,7 +67,7 @@ export async function pinnedArtifacts(q: Q, user: string) {
     for (const row of rows) {
       const lead = artifactTitleLead(row.lead);
       const fallback = artifactTitleFallback({lead,question:row.question,reports:row.reports,
-        fromRevision:confirmed.has(row.message_id)},row.action,
+        verifiedBookingSource:confirmed.has(row.message_id) || undefined},row.action,
         row.original_lead == null ? undefined : {lead:artifactTitleLead(row.original_lead),
           question:row.original_question,reports:row.original_reports});
       pins.push({conversationId:row.id, conversationTitle:row.title, messageId:row.message_id,

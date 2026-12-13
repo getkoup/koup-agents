@@ -7,6 +7,7 @@ export interface ArtifactView {
   action: ArtifactAction;
   pinned: boolean;
   pinnedMessageId?: string; // The authorized revision the library opens
+  verifiedBookingSource?: true; // Current access and exact refresh chain back to an independent booking addition
   createdAt: string;
   reportSeqs: number[];
 }
@@ -26,7 +27,7 @@ export function artifactTitleLead(content: string) {
   return content.slice(0,240).trim().split('\n',1)[0]!.replace(/^#{1,6}\s+|[*`]/g,'').trim();
 }
 
-type TitleEvidence = { lead: string; question: string; reports: string[]; historical?: boolean; fromRevision?: boolean };
+type TitleEvidence = { lead: string; question: string; reports: string[]; historical?: boolean; verifiedBookingSource?: true };
 
 // Identify the subject, not the wording, punctuation or numerical value of
 // a claimed status. Excluding uploads from a comparison is not a status.
@@ -44,18 +45,17 @@ function unsupportedUpload(view: TitleEvidence) {
   return view.historical || uploadSubject(lead) || (!comparison.test(question) && uploadSubject(question));
 }
 
-// Saving a refresh requires the exact report inputs of the selected view.
-// A booking-only refresh of an ad/summary group therefore comes from an
-// addition. Never pick the latest sibling or trust an unverified query.
+export function bookingReportsOnly(reports: string[]) {
+  return reports.length > 0 && reports.every(name=>name==='booking_breakdown' || name==='booking_counts');
+}
+
+// A sibling with identical reports says nothing about which question the
+// user refreshed. Only the server can verify the selected source chain.
 export function artifactTitleFallback(view: TitleEvidence, action: ArtifactAction, root?: TitleEvidence) {
   if (view.reports.includes('creative_uploads')) return;
   if (unsupportedUpload(view)) return 'Creative uploads';
   if (action !== 'refresh' || !root || !unsupportedUpload(root)) return;
-  const booking = (name:string) => name === 'booking_breakdown' || name === 'booking_counts';
-  if (view.reports.length && view.reports.every(booking)) {
-    if (view.fromRevision && root.reports.length && !root.reports.some(booking)) return;
-    return 'Booking report';
-  }
+  if (bookingReportsOnly(view.reports)) return view.verifiedBookingSource ? undefined : 'Booking report';
   return 'Creative uploads';
 }
 

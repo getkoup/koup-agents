@@ -256,6 +256,58 @@ test('a booking refresh uses the selected addition even when a later ad request 
   expect((await pinnedArtifacts(q,user)).pins.map(p=>p.title)).toEqual(['Booking report']);
 });
 
+test('only the selected authorized booking addition can substantiate a chain of refresh titles',async () => {
+  const root = await answer('Show pending uploads for Mango',{report:'ok',reportName:'client_summary',reply:'Nothing outstanding.'});
+  expect(await saveArtifact(q,user,chat,root,true)).toBe(true);
+  const stale = 'Everything is clear for Mango.';
+  async function save(source:string,content:string,reply:string,handoff=false) {
+    const id = await answer(content,{source,report:'ok',reply,handoff});
+    expect(await saveArtifact(q,user,chat,id)).toBe(true);
+    return id;
+  }
+  const bookings = await save(root,'Add bookings to this artifact','11 bookings today',true);
+  const uploads = await save(root,'Add pending uploads to this artifact',stale);
+  const refresh = (id:string,reply:string) => save(id,'Refresh this artifact',reply);
+  const unsupported = await refresh(uploads,stale);
+  let previous:string|undefined;
+  async function check(id:string,title:string) {
+    if (id!==previous) await pinArtifact(q,user,chat,root,true,id,previous);
+    previous=id;
+    const {pins} = await pinnedArtifacts(q,user);
+    expect(pins.map(p=>[p.messageId,p.title])).toEqual([[id,title]]);
+    expect(JSON.stringify(pins)).not.toContain(stale);
+    const board = await artifactBoard(q,user,chat,id);
+    const current = board.views.find(v=>v.messageId===id);
+    expect(current).toBeDefined();
+    expect(current?.verifiedBookingSource).toBe(title==='Booking report' ? undefined : true);
+    expect(JSON.stringify(board)).not.toContain(stale);
+  }
+  await check(unsupported,'Booking report');
+  await check(await refresh(unsupported,stale),'Booking report');
+  const first = await refresh(bookings,'12 bookings today');
+  const second = await refresh(first,'13 bookings today');
+  await check(second,'13 bookings today');
+  const claim = await refresh(bookings,'Upload queue: empty');
+  await check(await refresh(claim,stale),'Booking report');
+  // Identical report inputs on a safe sibling cannot replace missing evidence.
+  await q`update app.card set input=input #- '{artifact,sourceId}' where id=(select card_id from app.message where id=${unsupported})`;
+  await check(unsupported,'Booking report');
+  for (const source of [bookings,first]) {
+    await q`update app.card set status='cancelled' where id=(select card_id from app.message where id=${source})`;
+    await check(second,'Booking report');
+    await q`update app.card set status='done' where id=(select card_id from app.message where id=${source})`;
+  }
+  await check(second,'13 bookings today');
+  await q`update app.handoff_rule set to_agent='meta_manager' where from_agent='mother' and to_agent='account_analyst'`;
+  try { await check(second,'Booking report'); }
+  finally { await q`update app.handoff_rule set to_agent='account_analyst' where from_agent='mother' and to_agent='meta_manager'`; }
+  await check(second,'13 bookings today');
+  // A changed period no longer matches even if the original call is still authorized.
+  await q`update app.run_event set data=jsonb_set(data,'{reportPeriod,from}','"2026-01-02"')
+    where run_id=(select run_id from app.message where id=${bookings}) and type='tool.completed'`;
+  await check(second,'Booking report');
+});
+
 test('a same-period daily reformat cannot validate uploads or relabel a normal booking answer',async () => {
   await answer('Client summary',{report:'ok',reportName:'client_summary'});
   const input = {view:'daily_bookings',filters:[{column:'metric_date',op:'between',value:[period.from,period.to]}]};

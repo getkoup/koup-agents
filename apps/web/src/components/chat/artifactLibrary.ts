@@ -105,32 +105,22 @@ export function artifactLibrary(messages: Message[], chat: string | undefined, r
       if (!input || typeof input !== 'object' || !('client_id' in input) || typeof input.client_id!=='string') return [];
       const name = tool.name==='booking_counts' ? tool.name : tool.name==='report' && 'name' in input ? input.name : null;
       if (typeof name!=='string') return [];
-      const key = JSON.stringify([answer.view!.artifactId,name,input.client_id,tool.reportPeriod?.from,tool.reportPeriod?.to]);
-      return [{name,key,seq:tool.seq}];
+      return [name];
     }) ?? [];
     const approved = calls.length === answer.view!.reportSeqs.length ? calls : [];
     return {
       lead:artifactTitleLead(answer.message.content),
       question:questions.get(source?.userMessageId ?? '') ?? '',
-      reports:approved.map(call=>call.name), calls:approved,
+      reports:approved, verifiedBookingSource:answer.view!.verifiedBookingSource,
       historical:oldUploads.has(answer.message.id) || isHistoricalUpload(answer.selection),
     };
   }
-  // Saved views carry the group's ID, not the selected predecessor. Match
-  // the approved report family within the group, never the adjacent tab.
   const titles = new Map(Array.from(answers,([id,answer])=>[id,evidence(answer)]));
-  const additions = new Map<string,number>();
-  for (const [id,answer] of answers) {
-    if (answer.view!.action === 'add') {
-      for (const {key,seq} of titles.get(id)!.calls) additions.set(key,Math.min(additions.get(key) ?? Infinity,seq));
-    }
-  }
   const protectedTitles = new Set<string>();
   for (const [id,answer] of answers) {
     const view = answer.view!;
     const current = titles.get(id)!;
-    const fromRevision = current.calls.every(({key,seq})=>(additions.get(key) ?? Infinity) < seq);
-    const fallback = artifactTitleFallback({...current,fromRevision},view.action,titles.get(view.artifactId));
+    const fallback = artifactTitleFallback(current,view.action,titles.get(view.artifactId));
     if (fallback) {
       protectedTitles.add(id);
       answer.title = fallback;

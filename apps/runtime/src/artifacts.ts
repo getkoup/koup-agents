@@ -1,4 +1,5 @@
-import { artifactIntent, artifactPromotion, isArtifactAnswer, type ArtifactView } from '@koup-agents/contracts';
+import { artifactIntent, artifactPromotion, artifactTitleFallback, artifactTitleLead, bookingReportsOnly,
+  isArtifactAnswer, type ArtifactView } from '@koup-agents/contracts';
 import { z } from 'zod';
 import type { Q } from './db.ts';
 import { permittedReports, REPORT_RUN_LIMIT, reportHistory } from './report-events.ts';
@@ -6,9 +7,45 @@ import { bad, conflict, isUuid, isoReq, matchesClientScope, notFound, type Row }
 
 const missing = () => notFound('This artifact is unavailable in this chat.');
 
+type BookingRevision = { artifactId:string; inputs:string; first:number; last:number; sourceId?:string };
+const MAX_REFRESH_DEPTH = 16;
+
+// Keep predecessor IDs, prompts and answers private. A refresh can borrow
+// a booking title only along its exact selected path to a safe addition.
+export async function artifactViews(q: Q, user: string, chat: string, message?: string | string[]): Promise<ArtifactView[]> {
+  const revisions = new Map<string,BookingRevision>();
+  const views = await authorizedViews(q,user,chat,message,revisions);
+  // A targeted pin or an older link can omit predecessors from the board.
+  // Batch those checks under the same grants, without returning extra views.
+  const seen = new Set(views.map(v=>v.messageId));
+  let remaining = 400;
+  for (let depth=0; depth<MAX_REFRESH_DEPTH && remaining; depth++) {
+    const ids = new Set<string>();
+    for (const {sourceId} of revisions.values()) {
+      if (sourceId && !seen.has(sourceId)) ids.add(sourceId);
+    }
+    if (!ids.size || ids.size>remaining) break;
+    remaining -= ids.size;
+    for (const id of ids) seen.add(id);
+    await authorizedViews(q,user,chat,[...ids],revisions);
+  }
+  for (const view of views) {
+    if (view.action!=='refresh') continue;
+    let current = revisions.get(view.messageId);
+    // Strict report order also excludes cycles and later siblings.
+    for (let depth=0; depth<MAX_REFRESH_DEPTH && current?.sourceId; depth++) {
+      const prior = revisions.get(current.sourceId);
+      if (!prior || prior.artifactId!==view.artifactId || prior.last>=current.first || prior.inputs!==current.inputs) break;
+      if (!prior.sourceId) view.verifiedBookingSource = true;
+      current = prior;
+    }
+  }
+  return views;
+}
+
 // A message is the durable identity of a view. The server resolves the parent,
 // dates and report inputs. Callers cannot post a report number or a layout.
-export async function artifactViews(q: Q, user: string, chat: string, message?: string | string[]): Promise<ArtifactView[]> {
+async function authorizedViews(q: Q, user: string, chat: string, message?: string | string[], revisions?: Map<string,BookingRevision>): Promise<ArtifactView[]> {
   const ids = typeof message === 'string' ? [message] : message ?? null;
   const rows = await q`
     with recent as (
@@ -18,7 +55,9 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
     ), originals as (
       select a.* from app.artifact_view a join recent r on a.message_id=r.artifact_id
     )
-    select v.*, r.id as run_id, root.pinned_message_id as pin from (
+    select v.*, r.id as run_id, root.pinned_message_id as pin,
+      request.input->'artifact' as intent, left(question.content,8000) as question,
+      case when question.id is not null then left(m.content,240) end as lead from (
       select * from recent union
       select * from originals union
       select p.* from app.artifact_view p join originals a on p.message_id=a.pinned_message_id
@@ -27,6 +66,12 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
     join app.message m on m.id=v.message_id and m.conversation_id=v.conversation_id and m.role='assistant'
     join app.run r on r.id=m.run_id and r.status='succeeded' and r.card_id=m.card_id and r.agent_id=m.agent_id
     join app.card c on c.id=r.card_id and c.agent_id=r.agent_id and c.conversation_id=v.conversation_id and c.acting_user_id=${user}
+    left join app.card request on ${!!revisions}::boolean and v.action in ('add','refresh')
+      and request.id=coalesce(c.root_card_id,c.id) and request.conversation_id=v.conversation_id
+      and request.acting_user_id=c.acting_user_id and request.kind='question' and request.origin='user'
+      and request.status not in ('failed','cancelled') and app_private.card_access_ok(request)
+    left join app.message question on question.id::text=request.input->>'messageId'
+      and question.conversation_id=v.conversation_id and question.role='user' and question.author_user_id=c.acting_user_id
     where (select app_private.conversation_visible(${user},${chat}))
       and c.status not in ('failed','cancelled') and app_private.card_access_ok(c)
       and app_private.artifact_tools_allowed(c,r.id)
@@ -37,10 +82,10 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
   // Older views may predate the period requirement. Resolve the original
   // events exactly as on save, without guessing dates from today's cutoff.
   const runs = [...new Set(allowed.values())];
-  const verified = new Set<number>();
+  const verified = new Map<number,Reports[number]>();
   for (let i=0; i<runs.length; i+=REPORT_RUN_LIMIT) {
     const reports = await reportHistory(q,user,chat,{runs:runs.slice(i,i+REPORT_RUN_LIMIT)});
-    for (const report of reports) if (resolved(report)) verified.add(report.seq);
+    for (const report of reports) if (resolved(report)) verified.set(report.seq,report);
   }
   const visible = rows.filter(row => row.report_seqs.every((seq:string) =>
     allowed.get(Number(seq)) === row.run_id && verified.has(Number(seq))));
@@ -48,9 +93,21 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
   const pins = new Map(visible.filter(r => r.message_id === r.pin).map(r => [r.artifact_id,r.message_id]));
   return visible.filter(r => roots.has(r.artifact_id)).map(r => {
     const pinnedMessageId = pins.get(r.artifact_id);
+    const reportSeqs:number[] = r.report_seqs.map(Number);
+    if (revisions && r.question && r.intent?.action===r.action && isUuid(r.intent.sourceId) &&
+        artifactIntent(r.question)===r.action) {
+      const reports = reportSeqs.map(seq=>verified.get(seq)!);
+      const title = {lead:artifactTitleLead(r.lead),question:r.question,reports:reports.map(p=>p.input.name!)};
+      if (bookingReportsOnly(title.reports) && !artifactTitleFallback(title,r.action) &&
+          (r.action==='refresh' || /\b(?:bookings?|appointments?)\b/i.test(title.question+' '+title.lead))) {
+        revisions.set(r.message_id,{artifactId:r.artifact_id,inputs:reportKey(reports),
+          first:Math.min(...reportSeqs),last:Math.max(...reportSeqs),
+          sourceId:r.action==='refresh' ? r.intent.sourceId : undefined});
+      }
+    }
     return {
       messageId:r.message_id, artifactId:r.artifact_id, action:r.action, pinned:!!pinnedMessageId, pinnedMessageId,
-      reportSeqs:r.report_seqs.map(Number), createdAt:isoReq(r.created_at),
+      reportSeqs, createdAt:isoReq(r.created_at),
     };
   });
 }
@@ -115,8 +172,12 @@ function reportInputs(reports: Reports) {
   });
 }
 
+function reportKey(reports: Reports) {
+  return JSON.stringify(reportInputs(reports).map(input=>JSON.stringify(input)).sort());
+}
+
 async function sourceView(q: Q, user: string, chat: string, id: string) {
-  const source = (await artifactViews(q,user,chat,id)).find(v => v.messageId === id);
+  const source = (await authorizedViews(q,user,chat,id)).find(v => v.messageId === id);
   if (!source) throw missing();
   const seq = source.reportSeqs[0];
   const reports = seq ? (await reportHistory(q,user,chat,{seq,forArtifact:true})).filter(r => source.reportSeqs.includes(r.seq)) : [];
@@ -228,10 +289,7 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
     root = prior.source.artifactId;
     const required = prior.reports;
     if (!reports.length || reports.some(r => !required.some(p => p.input.client_id === r.input.client_id))) return false;
-    if (target.action === 'refresh') {
-      const keys = (list: Reports) => reportInputs(list).map(input => JSON.stringify(input)).sort();
-      if (JSON.stringify(keys(required)) !== JSON.stringify(keys(reports))) return false;
-    }
+    if (target.action === 'refresh' && reportKey(required)!==reportKey(reports)) return false;
   }
   const action = root !== message && target.action === 'create' ? 'add' : target.action;
   const requestId = !promote && action === 'create' ? row.request_id : null;
@@ -243,7 +301,7 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
 
 export async function pinArtifact(q: Q, user: string, chat: string, id: string, pinned: boolean,
   messageId = id, previousMessageId?: string) {
-  const views = await artifactViews(q,user,chat,messageId);
+  const views = await authorizedViews(q,user,chat,messageId);
   const view = views.find(v => v.messageId === messageId && v.artifactId === id);
   if (!view || (previousMessageId && previousMessageId !== view.pinnedMessageId)) throw missing();
   // Only replace a pin the caller saw and can still open. A stale tab cannot
