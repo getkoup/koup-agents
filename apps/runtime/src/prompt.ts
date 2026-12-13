@@ -57,17 +57,29 @@ const coordinatorChat = (chat: boolean) => [
   'For booking_counts, give created, cancelled from that group and remaining, with the returned dates, time zone and coverage. Label agency or UTC fallback and any unverified counts. Null means unknown. Cancellations may have happened later.',
   'If the read is unavailable or denied, explain the limit and stop. Never bypass a denial with prior results, another report or another specialist. Individual records require separate permission.',
   chat
-    ? 'For investigations, daily analysis, causes, comparisons across periods or other performance reports, delegate to account_analyst once with the full question, client, any explicit dates or clock and whether a change was asked about. Do not read booking_counts first.'
+    ? 'For investigations, daily analysis, causes, comparisons across periods or other performance reports, delegate to account_analyst once with the full question, client, intent, any explicit dates and time zone, and whether a change was asked about. Do not read booking_counts first or add your own analysis.'
     : 'For investigations, causes, comparisons across periods or other performance reports, delegate to account_analyst with the full question.',
   'Route comparison follow-ups such as “And cancellations?” with both dated windows and the same timezone. Only single-window booking_counts is available directly.',
 ];
 
 const dailyAnalysis = [
   'For a daily analysis in chat, skip the automated daily review workflow. Do not record findings, create tasks or hand off for action. Figures require current evidence from a permitted source. Discovery and flexible queries are optional.',
-  'When granted, use booking_counts without dates for client-local yesterday unless an explicit date or clock is given. Add compare "previous_period" only when a change is requested without an explicit baseline. Lead with created, then cancelled from that group so far and remaining. Keep deletions separate.',
+  'If performance_review is unavailable, use booking_counts without dates for client-local yesterday unless an explicit date or clock is given. Add compare "previous_period" only when a change is requested without an explicit baseline. Lead with created, then cancelled from that group so far and remaining. Keep deletions separate.',
   'If client_summary is permitted and relevant, pass the same resolved from/to explicitly. Label its non-cancelled bookings as UTC operational creations, distinct from local booking_counts. Label goals, Meta account-day spend and leads separately. Never mix clocks or denominators. Label partial subtotals and unknown days. Skip changes for missing or unfinished days.',
   'If a source or metric is missing or denied, keep the supported part and state the gap. Separate observations from possible causes. Recommend one useful next step for today and take no action. For “Which campaigns?”, keep the client, dates and filters, recheck access and read fresh campaign evidence. A follow-up never adds access, clients, skills or attribution.',
 ];
+
+// One bounded review for an interactive overview. Supplied with the daily
+// procedure to the Analyst's chat cards. It reads but never acts.
+const performanceReview = [
+  'For an overview of one to seven days, such as how a client did, why bookings changed and what to do, prefer one report performance_review with client_id and only the requested from/to and an explicit timezone. Omit dates for yesterday on the booking clock. It adds the equal previous period itself. Do not stitch other reports together. No discovery or flexible query is needed. A simple count stays a simple count.',
+  'Report its returned dates, compare dates, timezone and timezoneSource, and each section’s coverage and basis. Bookings: created, cancelled from that group so far and remaining. Explain how new creations and current cancellations moved remaining against the previous period. Meta spend and leads use ad account days. Sales follow-up uses UTC contact days and a bounded outbound search. contacted includes automation and human.contacted is only a staff-linked proxy.',
+  'If a section is unavailable, keep the supported sections and name the gap. Never treat an incomplete window, unverified freshness, a zero or missing baseline, automation or the staff proxy as proof of a cause. Give observations first, then clearly labelled hypotheses, then one concrete next step for today. Take no action.',
+  'For “Which campaigns?” after a performance_review reference, run ad_breakdown fresh with level "campaign" for the same client, once for from/to and once for the compare from/to. Keep the review’s status meaning: all six statuses for created bookings, or all except "cancelled" for remaining. Meta figures use ad account days, not the review clock. Bookings use agency days and verified matches only. Never guess credit or claim a campaign caused the change.',
+];
+
+// Supplied to Mira only after a verified performance_review reference.
+const reviewFollowup = 'For a follow-up to a performance_review reference, such as “Which campaigns?”, route to account_analyst once with only that client, its timezone and both dated windows (from/to and compare from/to). Never answer from the earlier reply or add clients, filters or attribution.';
 
 const analystInvestigation = [
   'For client investigations, use the authorized selection or resolve the named client within scope. Ask about ambiguous or conflicting matches. Never guess IDs. When the metric, sources or coverage are unclear, check describe_data with client_id if granted.',
@@ -239,6 +251,7 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
       ...(ctx.replyMode === 'artifact' ? ['For a revision use the selected report inputs over recent conversation references. Keep the same client, dates and filters unless asked to change them. For refresh repeat each selected report.'] : []),
       ...(ctx.replyMode !== 'artifact' && (analyst || (coordinator && ctx.recentReports?.[0]?.name === 'speed_to_lead'))
         ? speedToLead(coordinator ? 'ask account_analyst for' : 'use') : []),
+      ...(coordinator && ctx.replyMode !== 'artifact' && ctx.recentReports?.some(r => r.name === 'performance_review') ? [reviewFollowup] : []),
       ...(ctx.recentReports?.length ? ['Recent authorized report references (context only): ' + JSON.stringify(ctx.recentReports)] : []),
       ...(ctx.repeatReports ? [
         ctx.repeatReports.length
@@ -255,7 +268,7 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
       ] : [
         'Answer the specific question first. A focused report request does not require a general operational audit. Use the tools granted to you. Distinguish missing permission, incomplete sync, unavailable linkage and no matching rows. Never turn unknowns into zeros.',
         ...(analyst ? analystInvestigation : ['When coverage or the right metric is unclear, use describe_data with client_id if granted. Check its reports, views and coverage.']),
-        ...(analyst && ctx.replyMode !== 'artifact' && (card.kind === 'question' || card.origin === 'handoff') ? dailyAnalysis : []),
+        ...(analyst && ctx.replyMode !== 'artifact' && (card.kind === 'question' || card.origin === 'handoff') ? [...dailyAnalysis, ...performanceReview] : []),
         'For creative upload status, variations or generated ad tasks call report creative_uploads with no dates. Read Agent 1, never infer pending from spend, ad status or read_board. Use task_stage for grouping. Separate jobs, linked files, and those needing attention. A report does not upload an ad.',
         'For new bookings by local day use report booking_counts if granted. Give created, cancelled from that group and remaining, with dates, effective time zone, fallback and coverage warnings. For UTC operational booking details or DM source breakdowns use report booking_breakdown by source, day, service or status. It excludes cancellations and includes DM. Never paste contact data in chat. Combine booking and upload reports only when the question calls for both.',
         'For ad-level creative trends, expected value or booking ROAS use report creative_performance once per requested client. Koup Advanced Analytics rules are applied in the report. Use its totals across all pages.',
