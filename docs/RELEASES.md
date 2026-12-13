@@ -48,6 +48,7 @@ Open prints a new temporary folder. Use that path for inspection. Each invocatio
 | `v0.3.4` | `70cb1ec` | 13 December 2026 · [Answer sources and confidence](product-board/progress.md#answer-evidence). Independent Opus review passed. Private push and recovery verified. |
 | `v0.3.5` | `1b1d0d4` | 13 December 2026 · [Daily DM bookings by UTC day](product-board/progress.md#daily-dm-bookings). Independent review passed. Private push and local Git bundle verified. |
 | `v0.3.6` | `2743caa` | 13 December 2026 · [Daily analysis and booking coverage](product-board/progress.md#daily-analysis). Independent Opus review passed. Private push, full Git bundle and recovery verified. |
+| `v0.3.7` | `21a5a96` | 13 December 2026 · [Stop a chat investigation](product-board/progress.md#chat-stop). Independent review passed. Private push and recovery from the full Git bundle verified. |
 
 ## Recovery and limits
 

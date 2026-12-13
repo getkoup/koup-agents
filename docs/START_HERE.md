@@ -1,8 +1,8 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` and the annotated [v0.3.6 tag](RELEASES.md#version-record) were verified at `2743caa`. The release covers [daily analysis in chat and booking coverage](product-board/progress.md#daily-analysis). No activation or deployment accompanied it.
+**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` and the annotated [v0.3.7 tag](RELEASES.md#version-record) were verified at `21a5a96`. The release covers [stopping a chat investigation](product-board/progress.md#chat-stop). No activation or deployment accompanied it.
 
-**Resume #3 and #4 · Building.** Check that stopping a [Mango investigation](product-board/program.md#first-acceptance-scenario) preserves unrelated questions and earlier answers. Track [unfinished-day costs](product-board/progress.md#daily-analysis) and Platform parity separately. See the [live project](https://github.com/orgs/getkoup/projects/3).
+**Resume #3 and #4 · Building.** Use the [pinned Platform fixtures](product-board/progress.md#platform-fixture-evidence) to check what booking and campaign answers can substantiate. Keep [unfinished-day costs](product-board/progress.md#daily-analysis) and live parity open. See the [live project](https://github.com/orgs/getkoup/projects/3).
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ These commands read local Git state without contacting GitHub.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD main 'v0.3.6^{}' origin/main
+git rev-parse HEAD main 'v0.3.7^{}' origin/main
 git rev-list --left-right --count main...HEAD
 git tag --list 'v*' --sort=-version:refname
 ```

@@ -6,11 +6,13 @@
 
 Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
 
-**13 December 2026 · [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) · Building.** The [Mango scenario](product-board/program.md#first-acceptance-scenario) covers booking comparisons and fresh campaign reads. Check that Stop cancels the current investigation while later questions and earlier answers remain usable.
+**13 December 2026 · [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) · Building.** [Stop](product-board/progress.md#chat-stop) protects queued questions in the [Mango scenario](product-board/program.md#first-acceptance-scenario). Keep follow-ups about sources and unavailable details within current permissions.
 
-**[#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) · Building.** Check [partial-day cost per booking](product-board/progress.md#daily-analysis) and reconcile with Platform using the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf) from `94c094b`.
+**[#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) · Building.** The local candidate checks [synthetic Platform parser and attribution outputs](product-board/progress.md#platform-fixture-evidence). Live parity and [partial-day cost per booking](product-board/progress.md#daily-analysis) remain open. See the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf).
 
 ## Released source
+
+**13 December 2026 · [v0.3.7](product-board/progress.md#chat-stop) · `21a5a96`.** Stop prevents late answers from an interrupted chat investigation. Independent review, private push and recovery passed. No activation or deployment accompanied the release.
 
 **13 December 2026 · [v0.3.6](product-board/progress.md#daily-analysis) · `2743caa`.** Private GitHub `main` and the annotated tag were verified. Daily analysis guidance and booking coverage passed independent review and isolated checks. No deployment or live validation accompanied the release. See the [version record](RELEASES.md#version-record) for the intervening releases.
 

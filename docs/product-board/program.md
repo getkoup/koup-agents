@@ -4,7 +4,7 @@
 
 ## Product intent
 
-**13 December 2026 · [v0.3.6 released](progress.md#daily-analysis).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) includes permission-aware `describe_data`, [opt-in booking comparisons](progress.md#booking-comparisons), daily DM counts and daily analysis guidance. [#4 definitions and parity](https://github.com/getkoup/koup-agents/issues/4) has [synthetic reconciliation evidence](progress.md#analyst-evidence). Verification against Platform remains open. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [v0.3.7 released](progress.md#chat-stop).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) includes permission-aware `describe_data`, [opt-in booking comparisons](progress.md#booking-comparisons), daily DM counts, daily analysis guidance and Stop in chat. The [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) candidate checks [pinned Platform fixtures](progress.md#platform-fixture-evidence). Both issues remain open. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
 ## First acceptance scenario
 

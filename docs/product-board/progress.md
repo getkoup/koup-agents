@@ -2,6 +2,24 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Platform fixture evidence
+
+**13 December 2026 · [#4](https://github.com/getkoup/koup-agents/issues/4) · Local candidate.** The builders ran pure exports from read-only Platform revision `22600e6233ee17575c73b83b0a3eeebb3ee7cc4e` on synthetic inputs and compared the outputs with the fixtures. They inspected how the sync worker stores those fields without running the worker.
+
+- The [booking fixture](../../packages/mcp/test/platform-booking-parity.fixture.ts) records `ghlBookingDescription`, `parseSalesCommissionV2Description` and `parseSalesCommissionV2Price`. The [scoped report](../../packages/mcp/test/platform-booking-parity.test.ts) counted 11 bookings, four priced for USD 2,650 including a zero price, and seven unpriced. An invalid parse kept its service but contributed no value despite stored price cents.
+- The [attribution fixture](../../packages/mcp/test/platform-attribution-parity.fixture.json) records `resolveAnalyticsAttribution`. The [campaign test](../../packages/mcp/test/platform-attribution-parity.test.ts) credited three of nine in-scope bookings. One winner had no ad or ad set. Another had a competing Google signal that Agents cannot see. The other client’s booking stayed out.
+- The [follow-up checks](../../apps/runtime/tests/followups.test.ts) cover “Agent, how sure are you about where the data came from?” with and without the greeting, unavailable booking details, unrelated questions and revoked access. References carry authorized report parameters only.
+
+The [roadmap](roadmap.md#5-one-definition-for-booking-value-and-collected-money) distinguishes Advanced Analytics booking value from commission and collections. Category matching, commission calculations, live parity, worker execution and model answers remain unverified.
+
+## Chat Stop
+
+**13 December 2026 · [v0.3.7](../RELEASES.md#version-record).** Independent review passed. Private GitHub `main` and annotated tag `v0.3.7` (tag object `0b53ea88cee4f485fedcb4d8040dbb0c3f68145c`) were verified at `21a5a96684edb3c024c243b54def8cf679636eaa`. Recovery from `.run/releases/v0.3.7-kjtbKH/v0.3.7.bundle` passed clone integrity checks and matched all 362 tracked files.
+
+All 520 isolated tests passed (228 runtime, 184 web, 104 MCP, 4 release and installer), plus five typechecks, offline Next.js and in-memory MCP builds and 455 local links. [Turn selection](../../apps/runtime/tests/stop-turn.test.ts) and [controlled delivery](../../apps/runtime/tests/stop-delivery.test.ts) covered queued questions, routed work and late success.
+
+**Limits.** An earlier timeout may still trigger an eligible retry. Resuming the same Hermes session ID can retain provider state. Stop leaves already streamed text in the event history. An answer committed before Stop remains visible even if Stop skips the separate optional artifact save. No live model check, activation or deployment accompanied the release.
+
 ## Daily analysis
 
 **13 December 2026 · [v0.3.6](../RELEASES.md#version-record).** Independent Opus review passed. Private GitHub `main` and annotated tag `v0.3.6` (tag object `350b124447177465fae029aede1d4717c1c9a01a`) were verified at `2743caab3ab5f5ffd1ef7461c3acea06dd6fa42c`. The full local bundle at `.run/releases/v0.3.6-VBH3vo/v0.3.6.bundle` was verified and recovery matched all 360 tracked files.
