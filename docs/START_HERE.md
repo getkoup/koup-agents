@@ -1,8 +1,8 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · GitHub handoff.** At release, private [getkoup/koup-agents](https://github.com/getkoup/koup-agents) `main` and the annotated [v0.3.12 tag](RELEASES.md#version-record) were verified at `d0fa9da`. See [shared chat workflows, checks and recovery](product-board/progress.md#shared-chat-workflows). No activation or deployment accompanied the release.
+**13 December 2026 · [v0.3.13 released](RELEASES.md#version-record).** At release, private [getkoup/koup-agents](https://github.com/getkoup/koup-agents) `main` and the annotated tag were verified at `eb40290`. See [how to review a corrected answer](AGENT_SETTINGS.md#correct-an-answer-in-chat) and [checks and recovery](product-board/progress.md#correction-review). No activation or deployment accompanied the release.
 
-**Before starting the v0.3.12 runtime or MCP**, apply migrations through 0017 and [replay all repeatables in order](RELEASES.md#version-record), including 30 then 90.
+**Before starting runtime or MCP for v0.3.12 or v0.3.13**, apply migrations through 0017 and [replay all repeatables in order](RELEASES.md#version-record), including 30 then 90.
 
 **#3 and #4 · Testing.** Both await live verification. Check the [live project](https://github.com/orgs/getkoup/projects/3).
 
@@ -14,7 +14,7 @@
 | [#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) | Testing | [Reporting roadmap](product-board/roadmap.md) and [data definitions](product-board/access-and-data.md) |
 | [#5 · Teach Mira a shared reporting rule, preview it and undo it](https://github.com/getkoup/koup-agents/issues/5) | Closed · Released | [Owner walkthrough](product-board/program.md#product-intent) |
 | [#6 · Shared chat workflows](https://github.com/getkoup/koup-agents/issues/6) | Closed · Released | [Teach, test and restore a workflow](product-board/program.md#shared-chat-workflows) |
-| [#7 · Review a corrected answer](https://github.com/getkoup/koup-agents/issues/7) | Building | [Signed-in checks](product-board/program.md#review-a-corrected-answer) and [candidate handoff](product-board/progress.md#correction-review) |
+| [#7 · Review a corrected answer](https://github.com/getkoup/koup-agents/issues/7) | Closed · Released | [Signed-in checks](product-board/program.md#review-a-corrected-answer) and [evidence](product-board/progress.md#correction-review) |
 
 ## Resume a session
 
@@ -26,7 +26,7 @@ These commands read local Git state without contacting GitHub.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD main 'v0.3.12^{}' origin/main
+git rev-parse HEAD main 'v0.3.13^{}' origin/main
 git rev-list --left-right --count main...HEAD
 git tag --list 'v*' --sort=-version:refname
 ```

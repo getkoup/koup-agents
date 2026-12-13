@@ -4,24 +4,24 @@
 
 ## Product intent
 
-**13 December 2026 · [v0.3.12 released](progress.md#shared-chat-workflows).** [#6 · Shared chat workflows](#shared-chat-workflows) and [#5 · Owner reporting defaults](progress.md#owner-teaching) are closed as Released. [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) are in Testing pending live verification. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [v0.3.13 released](progress.md#correction-review).** [#7 · Correction review](#review-a-corrected-answer), [#6 · Shared chat workflows](#shared-chat-workflows) and [#5 · Owner reporting defaults](progress.md#owner-teaching) are closed as Released. [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) are in Testing pending live verification. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
 1. As Owner, type “Show booking value first, then Square collections separately. Break out DM bookings.” in chat and choose **Report defaults**. The note stays in the local draft. You can also start in **Settings → Reporting rules**.
 2. Select the agency or one permitted client. In chat, choose **Use these choices** to apply the suggestion to the draft. Edit the display order, whether to include permitted Square collections separately, and whether to break out DM bookings. Review the synthetic before and after, then confirm publication. Only the selected settings are shared. `/teach` stays private.
-3. Select the client explicitly in chat to use its override. Naming it in the question is insufficient. In history, review and confirm a restore to publish a new version. Resetting a client to v0 restores agency inheritance.
+3. Select the client explicitly in chat to use its override. With **All my clients** selected, naming a client in an ordinary question leaves the picker unchanged. In history, review and confirm a restore to publish a new version. Resetting a client to v0 restores agency inheritance.
 
 ## Shared chat workflows
 
 1. As Owner, type “When I say ‘do daily analysis’, compare yesterday’s bookings with the previous day, check cancellations, and suggest one action.” Choose **Workflow** in the composer. The original note stays in your local chat draft. You can also start in **Settings → Agents & skills → Chat workflows**.
 2. Select the agency or one permitted client. Choose **Use this phrase and steps** or enter them yourself. Edit them and try “Do daily analysis!” and “Do daily analysis for Tuesday” as local examples. Only the first matches. The whole question must match after ignoring case, extra spaces and final periods, question marks or exclamation marks. Examples show guidance without calling a model or reading reports.
 3. Choose **Review change**, check the scope and before and after, then confirm publication. Mira and the Account Analyst receive the steps on matching new chat questions, including authorized questions Mira routes to the Analyst. The current request, existing access and evidence rules take priority. Steps cannot authorize actions, change calculations or schedule work. Private `/teach`, team `/suggest` and report defaults stay separate.
-4. Select one client explicitly in chat to use its version instead of the agency workflow. A name in the message cannot select an override. Remove that version to inherit from the agency, or restore a version from history. Both require review and confirmation and create a new revision. Try the phrase again in chat.
+4. Select one client explicitly in chat to use its version instead of the agency workflow. If chat prompts you to switch clients, confirm the switch before sending. Remove that version to inherit from the agency, or restore a version from history. Both require review and confirmation and create a new revision. Try the phrase again in chat.
 
 Each scope allows 20 active phrases. History shows the latest 20 revisions for a phrase. **Cancel** during review discards editor edits. The original chat draft stays local. See [release checks and limits](progress.md#shared-chat-workflows).
 
 ## Review a corrected answer
 
-Check [#7](progress.md#correction-review) on desktop and phone with a signed-in member, synthetic clients and a scripted runner.
+Follow the [chat walkthrough](../AGENT_SETTINGS.md#correct-an-answer-in-chat) on desktop and phone with a signed-in member, synthetic clients and a scripted runner. See [#7 evidence](progress.md#correction-review).
 
 1. Ask “Do daily analysis”. Choose **Correct answer**, enter “Start with the largest change and finish with one action.” and choose **Apply in this chat**. Wait for the revised reply, reload and open **Review for next time** on that reply.
 2. End the scripted revision with “For next time: Lead with the largest change. End with one action.” Check that choosing either wording is deliberate and that you can edit it. Close without saving and verify nothing changed for future chats. Repeat with a one-off reply without the line. Only your own correction should be offered.
@@ -29,6 +29,8 @@ Check [#7](progress.md#correction-review) on desktop and phone with a signed-in 
 4. Try **Prepare team proposal** separately. Check the specialist and text before **Submit for review**. The Owner sees your name and proposal. Test decline, then preview, acceptance and rollback on a second submission.
 
 Repeat with a routed Analyst reply. Check that the routing acknowledgement, revoked access and View as never expose a lesson.
+
+For the reload check, select Client A and the Analyst. Ask “How many bookings yesterday?”, apply a correction and ask again before and after reloading the same tab. Verify that Client A stays selected and the correction still guides the follow-up. Switch to Client B and check that its answer uses the default. Select **All my clients**, reload and verify the choice persists. Check that a new chat starts clean and an unsent draft stays separate. If access to a remembered client is lost, require a fresh choice before sending.
 
 ## First acceptance scenario
 

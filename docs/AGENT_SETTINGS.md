@@ -1,15 +1,23 @@
 # Agent settings
 
-Choose **Correct answer** below a delivered reply to revise it in chat. Use **Settings → My agent** to manage preferences and suggestions. Use **Settings → My specialists** to see what your agents can do. Owners and Admins see the directory under **Agents & skills**.
+Use **Settings → My agent** to manage preferences and suggestions. Use **Settings → My specialists** to see what your agents can do. Owners and Admins see the directory under **Agents & skills**.
 
 ## Correct an answer in chat
 
-Type “Always show DM leads separately.” after an answer, or choose **Correct answer** on a specific reply. Edit the wording and choose **Apply in this chat**. This queues a new response, leaving the original and the composer draft intact. The latest successful correction applies to follow-ups in this chat with the same client scope. If the lead source breakdown cannot be verified, ask about coverage before comparing totals.
+1. Under the reply, choose **Correct answer**. In **What should change?**, enter “Start with the largest change and finish with one action.” Choose **Apply in this chat**. The original reply and any unsent draft stay in place. The correction can guide follow-ups in this chat with the same client scope.
+2. On the revised reply, choose **Review for next time**. You can come back after a reload. If **Suggested wording** appears, choose it or **Your correction**. Otherwise the editor starts with your own words. Edit **Wording for next time** or close the dialog. Nothing is learned automatically.
+3. Choose a private preference or a team proposal. The editors keep separate drafts.
 
-After the DM correction, choose **Remember privately or suggest to team** below the new answer. These are separate decisions.
+- **Review private preference** opens **Private scope**. A single-client answer starts with that client only. Choose **All my chats** to apply the preference across your own chats in this workspace. Check the instructions before **Save privately**. Client instructions take priority when that client is selected.
+- **Prepare team proposal** opens **Team review**. Check **Specialist** and **Proposed change**. Generated wording can still contain sensitive details. Remove personal and client information before **Submit for review**. The Owner sees your name and the proposal. Shared instructions change only after Owner approval.
 
-- **Private** opens an editable copy of your instructions. Check the scope before saving. A single-client answer defaults to that client. All my chats applies to your questions across the workspace. The client preference takes priority for a selected client.
-- **Team review** shows the specialist, your name and the proposed text. Leave out client and personal details. Only the proposal goes to the Owner for review. A correction cannot change an official metric, grant access or approve work.
+Review depends on current access to the answer and its sources. A correction cannot grant permissions, approve work or change official metrics. You can still use **Correct this answer again (optional)** for a new revision in this chat.
+
+**Client picker.** New chats start at **All my clients**. With that choice, naming a client in an ordinary question leaves the picker unchanged. If you already selected one client and the chat recognizes another permitted client in your question, choose **Keep current**, **Switch client** or **Cancel**. Cancelling keeps your draft and selection.
+
+After the first message, the tab remembers only the selected client ID for your account and that chat. Reloading in the same tab restores it if you still have access. **All my clients** clears the choice. Check the picker in another tab or if the browser could not save the choice. With no saved choice, the picker defaults to **All my clients**. If the choice is unreadable or the client is unavailable, use **Choose scope** before sending. **View as** leaves your selection alone.
+
+**DM shortcut.** Sending “Always show DM leads separately.” after an answer can also request a revision. Use **Review for next time** on the revised reply. As an opening message, the shortcut has no earlier answer to revise and may show **Remember privately or suggest to team** instead. If the lead source breakdown cannot be verified, ask about coverage before comparing totals.
 
 ## Choose who the change helps
 
@@ -19,7 +27,7 @@ After the DM correction, choose **Remember privately or suggest to team** below 
 | Remove or restore private instructions | My preferences → Private scope | Edit a line or clear the text and save. Under Private instruction history, preview one of up to 10 earlier versions and save it as a new version. A removal keeps the earlier wording in your history. |
 | Improve a shared specialist | Team suggestions, **Suggest a change** in the directory or `/suggest` in chat | Choose a specialist you can use. The Owner receives your name and proposal. Leave out client and personal information. |
 | Check a decision | Team suggestions → My suggestions | Refresh to see up to 30 of your submissions, pending first. Reviewed proposals show the decision, any note and the accepted version when available. |
-| Review a proposal as Owner | Agents → Proposals | Edit the shared wording, preview the change and confirm. Declining leaves the agent unchanged. The author can see your review note. |
+| Review a proposal as Owner | Agents → Proposals | Edit the shared wording, choose **Review change**, then **Accept and save**. Declining leaves the agent unchanged. The author can see your review note. |
 | Undo a shared change as Owner | Agents & skills → agent → Version history | Review the changes and warnings, then confirm the restore to create another version. Only direct edits that add skills have a separate skill approval step. |
 
 Chat commands stage a draft in the current tab for up to one minute. Only an opaque reference goes in the link. The forms keep separate drafts while you switch between them. Shared proposals can change instructions only. Access, approvals and safety checks remain separate.
