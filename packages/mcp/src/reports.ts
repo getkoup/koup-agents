@@ -1,6 +1,7 @@
 import { entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview } from '@koup-agents/db';
 import { type EntityKind, reportPeriod, type BookingStatus, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
 import { callFn, type Tx } from './db';
+import { squarePayments } from './square';
 import { adBreakdown } from './ad-breakdown';
 import { ToolError } from './errors';
 
@@ -70,6 +71,9 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     throw new ToolError('INVALID', 'Use ad_breakdown or creative_performance for status filters and paging.');
   }
   switch (a.name) {
+    case 'square_payments':
+      if (a.limit !== undefined || a.stale_days !== undefined) throw new ToolError('INVALID','Square totals accept client and dates only.');
+      return squarePayments(tx, a.client_id, period);
     case 'creative_performance': {
       const result = await creativeReport(tx, {
         clientId: a.client_id, from, to, statuses: a.statuses, offset: a.offset ?? 0, limit: Math.min(a.limit ?? 10, 25),
@@ -77,7 +81,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
       if (!result) throw new ToolError('NOT_FOUND', 'Client unavailable.');
       return {
         ...result, offset: a.offset ?? 0,
-        basis: 'Advanced Analytics Meta ads with spend, leads or attributed bookings. Windsor DM conversations or non-DM form leads. Exact GHL ad matches by booking creation day. bookingValue sums structured prices in USD, not collections. Unpriced bookings add no value. Totals cover every page.',
+        basis: 'Advanced Analytics Meta ads with spend, leads or attributed bookings. Windsor DM conversations, website leads or instant forms. Exact GHL ad matches by booking creation day. bookingValue sums structured prices in USD, not collections. Unpriced bookings add no value. Totals cover every page.',
         ...(result.sources.attributionAvailable ? {} : { warning: 'Attribution unavailable. Check ad accounts and GHL locations. Missing metrics are unknown.' }),
       };
     }

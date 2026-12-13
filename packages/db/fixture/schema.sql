@@ -39,7 +39,6 @@ create table agency_campaign (
 create index on agency_campaign (source_account_id);
 
 create table agency_ad_group (
-  destination_type text,
   id uuid primary key, campaign_id uuid not null references agency_campaign(id) on delete cascade,
   external_id varchar(255) not null, name varchar(500) not null, status varchar(100), daily_budget numeric(14,2),
   created_at timestamptz not null default now(), updated_at timestamptz not null default now());

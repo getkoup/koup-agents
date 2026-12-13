@@ -1,5 +1,5 @@
 // bun run db:verify-source: checks the foreign tables against the source and the scoped views.
-//  1. select <declared columns> from src.<t> limit 0 for every foreign table (owner role).
+//  1. probe the declared columns server-side for every foreign table (owner role).
 //  2. one scoped count per koup_data view (as koup_agents_api, acting as the Owner user).
 //  3. a count-only probe for the contact location keys (assumption [A]); no personal values are read out.
 // Must pass before seeding. Exit code 1 on any failure.
@@ -23,22 +23,38 @@ try {
     join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('src', 'src_pii') order by 1, 2`;
   const colsOf = async (schema: string, name: string) =>
     (await db<{ attname: string }[]>`select attname from pg_attribute where attrelid = ${`${schema}.${name}`}::regclass and attnum > 0 and not attisdropped order by attnum`).map((r) => r.attname);
+  // An optional Square permission gap must not take down all reporting. Missing
+  // relations/columns and failures on required sources still fail verification.
+  const square = new Set(['agency_square_connection','agency_square_location','agency_square_payment','agency_square_refund']);
+  const ident = (s:string) => `"${s.replaceAll('"','""')}"`;
   for (const t of tables) {
+    const optional = t.schema === 'src' && square.has(t.name);
     const cols = await colsOf(t.schema, t.name);
-    const q = `select ${cols.map((c) => `"${c}"`).join(', ')} from ${t.schema}.${t.name} limit 0`;
+    // A zero-row plan never opens a remote cursor. Check each declared column
+    // while returning only a boolean to this CLI, even on masking tables.
+    const probe = (columns: string[]) => `select row(${columns.map(ident).join(', ')}) is null
+      from ${ident(t.schema)}.${ident(t.name)} limit 1`;
+    const q = probe(cols);
     try {
       await db.begin(async (tx) => { await tx.unsafe('set local role koup_agents_owner'); await tx.unsafe(q); });
       console.log(`ok   ${t.schema}.${t.name} (${cols.length} columns)`);
     } catch (err) {
+      if (optional && err instanceof postgres.PostgresError && err.code === '42501') {
+        console.warn(`WARN ${t.name}: Square source access required. Collections unavailable.`);
+        continue;
+      }
       const missing: string[] = [];
       for (const c of cols) {
-        try { await db.begin(async (tx) => { await tx.unsafe('set local role koup_agents_owner'); await tx.unsafe(`select "${c}" from ${t.schema}.${t.name} limit 0`); }); }
+        try { await db.begin(async (tx) => { await tx.unsafe('set local role koup_agents_owner'); await tx.unsafe(probe([c])); }); }
         catch { missing.push(c); }
       }
-      fail(`${t.schema}.${t.name}: ${missing.length ? `unavailable columns: ${missing.join(', ')}` : (err as Error).message}`);
+      fail(`${t.schema}.${t.name}: ${missing.length ? `unavailable columns: ${missing.join(', ')}` : 'source probe failed'}`);
     }
   }
-  if (tables.length !== 29) fail(`expected 29 foreign tables (18 agency, 9 Agent 1 and 2 masking tables), found ${tables.length}`);
+  for (const name of square) {
+    if (!tables.some(t => t.schema === 'src' && t.name === name)) fail(`missing foreign table src.${name}`);
+  }
+  if (tables.length !== 33) fail(`expected 33 foreign tables (18 agency, 9 Agent 1, 4 Square, 2 masking), found ${tables.length}`);
 
   // 2. Scoped views, as the API role acting as the Owner.
   const api = postgres({ host: '127.0.0.1', port: appDbPort(), database: appDbName(), username: 'koup_agents_api', password: env('KOUP_API_DB_PASSWORD'), max: 1, onnotice: () => {} });

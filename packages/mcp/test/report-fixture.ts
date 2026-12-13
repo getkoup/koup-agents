@@ -11,7 +11,8 @@ export const other = '10000000-0000-4000-8000-000000000002';
 
 export async function reportFixture() {
   const db = new PGlite();
-  await db.exec('create role koup_agents_api; create role koup_ai_runtime;');
+  await db.exec(`create role koup_agents_api; create role koup_ai_runtime; create role koup_agents_owner;
+    grant create on database postgres to koup_agents_owner; set role koup_agents_owner;`);
   for (const folder of ['migrations', 'repeatable']) {
     const dir = resolve(import.meta.dir, '../../db', folder);
     for (const file of readdirSync(dir).filter(name => name.endsWith('.sql')).sort()) {
@@ -41,7 +42,7 @@ export async function reportFixture() {
     insert into src.agency_source_account(id,client_id,platform,status)
       values (md5('meta')::uuid,'${client}','facebook','active'),(md5('other')::uuid,'${other}','facebook','active');
     insert into src.agency_integration_mapping(id,client_id,provider) values (md5('ghl')::uuid,'${client}','ghl');
-    set session authorization koup_ai_runtime;
+    reset role; set session authorization koup_ai_runtime;
   `);
   const unsafe = async (sql: string, params: unknown[]) => (await db.query(sql,params)).rows;
   const tag = (parts: TemplateStringsArray, ...args: unknown[]) =>

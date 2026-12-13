@@ -30,6 +30,31 @@ beforeAll(async () => {
       from (values (1,'DM sale'),(1,'DM sale'),(2,'DM sale'),(3,'DM sale'),(4,'Form'),(5,'Form'),(6,'foreign'),
         (7,'Form'),(8,'Form'),(9,'Form'),(10,'DM sale'),(10,'Form')) v(i,c)
   `);
+  await f.setup(`
+    insert into src.agency_square_connection values
+      (md5('seller')::uuid,'production','active'),(md5('test')::uuid,'sandbox','active');
+    insert into src.agency_square_location
+      select loc,cid::uuid,md5(seller)::uuid,1,zone,'2025-02-01','2025-02-01','2025-03-11'
+      from (values ('west','${client}','seller','America/Los_Angeles'),('east','${client}','seller','America/New_York'),
+        ('other','${other}','seller','UTC'),('test','${client}','test','UTC')) v(loc,cid,seller,zone);
+    insert into src.agency_square_payment values
+      ('west','2025-03-08 07:59Z','COMPLETED','USD',9999),
+      ('east','2025-03-08 07:59Z','COMPLETED','usd',12550),
+      ('east','2025-03-10 04:00Z','COMPLETED','USD',9999),
+      ('west','2025-03-10 04:00Z','COMPLETED','USD',505),
+      ('west','2025-03-10 07:00Z','COMPLETED','USD',9999),
+      ('west','2025-03-08 10:00Z','APPROVED','USD',9999),
+      ('east','2025-03-09 13:00Z','COMPLETED','JPY',17),
+      ('test','2025-03-09 13:00Z','COMPLETED','USD',9999),
+      ('other','2025-03-09 13:00Z','COMPLETED','USD',9999);
+    insert into src.agency_square_refund values
+      ('west','2025-03-10 06:59Z','COMPLETED','USD',125),
+      ('west','2025-03-10 06:59Z','COMPLETED','USD',125),
+      ('east','2025-03-10 04:00Z','COMPLETED','USD',9999),
+      ('west','2025-03-09 12:00Z','PENDING','USD',9999),
+      ('east','2025-03-09 12:00Z','COMPLETED','KWD',1234),
+      ('other','2025-03-09 12:00Z','COMPLETED','USD',9999)
+  `);
 }, 20_000);
 afterAll(async () => { await f?.db.close(); });
 
@@ -85,4 +110,50 @@ test('Meta leads choose conversations, website leads or instant forms once per p
       from (values ('WEBSITE',1),('ON_AD',2),('UNDEFINED',0),('UNDEFINED',3)) v(kind,forms)
   `);
   expect((await report({level:'campaign'})).totals.leads).toBe(8+7+2+7+3);
+  await f.setup("update src.agency_ad_performance_daily set date='2024-01-01' where campaign_id=md5('Form')::uuid");
+});
+
+test('Square totals use assigned production locations, local event days and independent refund records', async () => {
+  const args = {name:'square_payments'};
+  const result = await report(args);
+  expect(result).toMatchObject({...period,status:'covered',coverage:{locations:2,behind:0,unsynced:0}});
+  expect(result.rows).toEqual([
+    {currency:'JPY',payments:1,refunds:0,gross:'17',refunded:'0',netCollected:'17'},
+    {currency:'KWD',payments:0,refunds:1,gross:'0.000',refunded:'1.234',netCollected:'-1.234'},
+    {currency:'USD',payments:2,refunds:2,gross:'130.55',refunded:'2.50',netCollected:'128.05'},
+  ]);
+  await expect(report({...args,client_id:other})).rejects.toThrow(/NOT_FOUND/);
+  await expect(report({...args,level:'campaign'})).rejects.toThrow(/ad_breakdown/);
+  await expect(report({...args,statuses:['confirmed']})).rejects.toThrow(/status filters/);
+  await expect(f.db.query('select * from src.agency_square_payment')).rejects.toThrow(/permission denied/);
+});
+
+test('Square flags stale, blocked, disabled and unreadable sources without inventing zero', async () => {
+  const args={name:'square_payments'};
+  await f.setup(`
+    update src.agency_square_connection set status='needs_reauth';
+    update src.agency_square_location set last_synced_at=null,backfill_through=null where id='east';
+    update src.agency_square_location set last_synced_at='2025-03-09' where id='west'
+  `);
+  const partial = await report(args);
+  expect(partial).toMatchObject({status:'partial',coverage:{locations:2,reconnect:2,unsynced:1,backfilling:1,behind:1}});
+  expect(partial.warning).toBeTruthy();
+  await f.setup("update src.agency_square_location set client_id=null where id in ('west','east')");
+  expect(await report(args)).toMatchObject({status:'unassigned',rows:null});
+  await f.setup(`update src.agency_square_location set client_id='${client}' where id in ('west','east')`);
+  await f.setup("insert into app.source_account_access(account_id,enabled,updated_by) values(md5('seller')::uuid,false,md5('user')::uuid)");
+  expect(await report(args)).toMatchObject({status:'disabled_connections',rows:null});
+  await f.setup("update app.optional_source_connection set enabled=false");
+  expect(await report(args)).toMatchObject({status:'disabled',rows:null});
+  await f.setup(`update app.optional_source_connection set enabled=true;
+    update app.source_account_access set enabled=true;
+    alter table src.agency_square_refund owner to postgres`);
+  expect(await report(args)).toMatchObject({status:'source_access_required',rows:null});
+  await f.setup(`set session authorization koup_agents_api;
+    do $$begin if app_private.square_accessible() then raise exception 'unexpected Square access'; end if; end$$;
+    set session authorization postgres;
+    grant select on src.agency_square_refund to koup_agents_owner;
+    update src.agency_square_connection set status='active';
+    update src.agency_square_location set last_synced_at='2025-03-11',backfill_through='2025-02-01'`);
+
 });

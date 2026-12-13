@@ -23,6 +23,7 @@ try {
     console.log('fixture: data already present');
   }
   await db.unsafe(readFileSync(resolve(dir, 'uploads.sql'), 'utf8'));
+  await db.unsafe(readFileSync(resolve(dir, 'reporting.sql'), 'utf8'));
   // The reader mirrors the SELECT-only login the real copy will provide (spec 4.3).
   const password = env('KOUP_SOURCE_DB_PASSWORD');
   const user = env('KOUP_SOURCE_DB_USER', 'fixture_reader');
