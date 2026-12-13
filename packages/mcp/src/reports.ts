@@ -200,12 +200,14 @@ export async function runReport(tx: Tx, a: ReportArgs) {
 
 // Read each fact table once for both windows. Aggregating before joining prevents
 // one day's ad rows from multiplying its bookings. Daily operations use UTC.
+// A UTC day without any non-deleted GHL creation is unknown, not zero: a connected
+// GHL source certifies neither its sync nor the age of the protected copy.
 async function clientSummary(c: Ctx) {
   const scope = await metaReportScope(c.tx,c.cid,c.to);
   if (!scope) throw new ToolError('NOT_FOUND','Client unavailable.');
   const days = (Date.parse(c.to) - Date.parse(c.from)) / DAY + 1;
   const start = iso(Date.parse(c.from) - days * DAY);
-  type Day = { date:string; spend:string; leads:string; bookings:string; goal:string|null; currencies:string[]|null };
+  type Day = { date:string; spend:string; leads:string; created:string; bookings:string; goal:string|null; currencies:string[]|null };
   const rows = await q<Day>(c.tx, `
     with ads as (
       select p.date, sum(p.spend) as spend, sum(p.reported_leads) as leads,
@@ -214,15 +216,16 @@ async function clientSummary(c: Ctx) {
         on s.id=p.source_account_id and s.client_id=p.client_id
       where p.client_id=$1 and p.date between $2::date and $3::date group by 1
     ), appointments as (
-      select (created_at at time zone 'UTC')::date as date,count(*) as n
-      from koup_data.appointments where client_id=$1 and not coalesce(deleted,false) and status<>'cancelled'
+      select (created_at at time zone 'UTC')::date as date,count(*) as created,
+        count(*) filter(where status<>'cancelled') as n
+      from koup_data.appointments where client_id=$1 and not coalesce(deleted,false)
         and created_at>=($2::date::timestamp at time zone 'UTC')
         and created_at<(($3::date+1)::timestamp at time zone 'UTC') group by 1
     ), goals as (
       select metric_date as date,max(daily_goal) as goal from koup_data.daily_bookings
       where client_id=$1 and metric_date between $2::date and $3::date group by 1
     )
-    select to_char(d,'YYYY-MM-DD') as date, a.spend, a.leads, a.currencies, b.n as bookings,
+    select to_char(d,'YYYY-MM-DD') as date, a.spend, a.leads, a.currencies, b.created, b.n as bookings,
       coalesce(g.goal,(select daily_booking_goal from koup_data.clients where client_id=$1)) as goal
     from generate_series($2::date::timestamp,$3::date::timestamp,interval '1 day') d
       left join ads a on a.date=d left join appointments b on b.date=d left join goals g on g.date=d
@@ -230,23 +233,49 @@ async function clientSummary(c: Ctx) {
   const currency = metaSpendCurrency([...new Set(rows.flatMap(r => r.currencies ?? []))],scope.currency);
   const {metaComplete,ghlComplete} = scope.sources;
   const observed = (n:number) => metaComplete || n ? n : null;
+  // All-cancelled creations are an observed zero. No creation or deleted-only is unknown.
   const byDay = rows.map(r => ({
     date:r.date, spend:observed(num(r.spend)), leads:observed(num(r.leads)),
-    bookings:ghlComplete ? num(r.bookings) : null, goal:r.goal == null ? null : num(r.goal),
+    bookings:ghlComplete && num(r.created) > 0 ? num(r.bookings) : null, goal:r.goal == null ? null : num(r.goal),
   }));
-  function totals(period: typeof byDay) {
+  type Period = typeof byDay;
+  function coverage(period: Period) {
+    const missing = ghlComplete ? period.filter(r=>r.bookings===null).map(r=>r.date) : [];
+    const observedDays = ghlComplete ? period.length - missing.length : 0;
+    const status = !ghlComplete ? 'unavailable' : !observedDays ? 'unknown' : missing.length ? 'partial' : 'complete';
+    const figure = status==='complete' ? 'observed_total' : status==='partial' ? 'observed_subtotal' : 'unknown';
+    return { from:period[0]!.date, to:period.at(-1)!.date, days:period.length, status, figure,
+      bookings:observedDays ? period.reduce((s,r)=>s+num(r.bookings),0) : null,
+      observedDays, missingDays:period.length - observedDays, missingDates:ghlComplete ? missing : null };
+  }
+  function totals(period: Period, booked: ReturnType<typeof coverage>) {
     const spend = Math.round(period.reduce((s,r)=>s+num(r.spend),0)*100)/100;
     const leads = period.reduce((s,r)=>s+num(r.leads),0);
-    const bookings = period.reduce((s,r)=>s+num(r.bookings),0);
-    return { spend:observed(spend), leads:observed(leads), bookings:ghlComplete ? bookings : null,
-      cpl:metaComplete ? div(spend,leads) : null, cac:metaComplete && ghlComplete ? div(spend,bookings) : null };
+    return { spend:observed(spend), leads:observed(leads), bookings:booked.bookings,
+      cpl:metaComplete ? div(spend,leads) : null,
+      cac:metaComplete && booked.status==='complete' ? div(spend,booked.bookings!) : null };
   }
-  const current = byDay.slice(days);
-  const {bookings,...delivery} = totals(current);
+  const current = byDay.slice(days), previous = byDay.slice(0,days);
+  const now = coverage(current), before = coverage(previous);
+  const {bookings,...delivery} = totals(current,now);
   const goal = current.some(r=>r.goal===null) ? null : current.reduce((s,r)=>s+num(r.goal),0);
+  const comparable = now.status==='complete' && before.status==='complete';
   return {
-    client:c.client, from:c.from, to:c.to, currency, bookings:{actual:bookings,goal}, ...delivery,
-    sources:scope.sources, warning:scope.warning, by_day:current, prev:totals(byDay.slice(0,days)),
+    client:c.client, from:c.from, to:c.to, currency,
+    bookings:{actual:bookings, goal, figure:now.figure, coverage:now.status, observedDays:now.observedDays, missingDays:now.missingDays},
+    ...delivery,
+    sources:scope.sources, warning:scope.warning,
+    ghl:ghlComplete
+      ? {status:'unverified', lastSyncAt:null, copyAsOf:null, note:'GHL connected. Sync and copy age are unknown.'}
+      : {status:'unavailable', lastSyncAt:null, copyAsOf:null, note:'GHL disabled or incomplete. Bookings are unavailable.'},
+    bookingCoverage:{
+      current:now, previous:before,
+      change:comparable ? now.bookings! - before.bookings! : null,
+      basis:'GHL creations by UTC day, excluding deleted and cancelled. A day without any non-deleted creation is unknown, never zero. ' +
+        'All-cancelled days are an observed zero. A partial figure is the subtotal of observed days only. ' +
+        'Change and CAC require every day observed in both windows. Name missing days instead of a delta.',
+    },
+    by_day:current, prev:totals(previous,before),
   };
 }
 
