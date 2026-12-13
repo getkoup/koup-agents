@@ -826,8 +826,7 @@ export type StreamEvent =
 
 - `ClientRef = {client_id, ordinal, name}`.
 - Dates are `YYYY-MM-DD`.
-- `from`/`to` default to `data_as_of - 6` .. `data_as_of`.
-- The maximum span is 92 days.
+- Unless a report specifies its own dates, `from`/`to` default to `data_as_of - 6` .. `data_as_of`, with a maximum span of 92 days.
 - Every `client_id` must be in scope; anything out of scope is `NOT_FOUND`, never `ACCESS_DENIED`. This keeps hidden clients from leaking.
 
 ### 6.1 Tools
@@ -839,7 +838,7 @@ export type StreamEvent =
 | `resolve_client` | `{query:string}` | `{matches: ClientRef[] /*≤5, ILIKE on name/slug, in scope*/, reply_if_empty:"No client by that name in your accounts."}` |
 | `describe_data` | `{view?:string}` | `{views:[{name, description, columns:[{name,type,description}], requires:["client_id"]|["client_id","date_range"]|[]}]}` |
 | `query_data` | `{view, columns?:string[], filters?:[{column, op:"eq"\|"neq"\|"lt"\|"lte"\|"gt"\|"gte"\|"in"\|"between"\|"is_null", value?}], group_by?:string[], aggregates?:[{fn:"count"\|"sum"\|"avg"\|"min"\|"max", column?, as}], order_by?:[{column, dir:"asc"\|"desc"}], limit?:number /*≤500, default 100*/}` | `{columns:string[], rows:unknown[][], row_count, truncated}` |
-| `report` | `{name, client_id, from?, to?, level?, limit?, stale_days?}` (section 6.2) | report object |
+| `report` | `{name, client_id, from?, to?, timezone?, level?, limit?, stale_days?}` (options depend on the report, section 6.2) | report object |
 | `read_board` | `{client_id?, lanes?:Lane[], kinds?:CardKind[], limit?:number /*≤50*/}` | `{cards:[{id, kind, lane, status, agent_id, client:ClientRef, title, progress, origin, acting_as, created_at, updated_at}]}` (scoped clients only) |
 | `get_card` | `{card_id}` | `{card:{…as above, input, output, parent_card_id, root_card_id, change_request_id}, events:[{type, actor_id, data, created_at}] /*last 20*/}` |
 | `update_my_card` | `{progress?:string /*≤500*/, output?:object /*≤8KB*/}` | `{ok:true}`. Only the token's own card. |
@@ -865,8 +864,11 @@ export type StreamEvent =
 
 ### 6.2 Reports (`report.name`)
 
+For a [performance investigation in chat](product-board/capabilities.md#daily-performance-review), the Analyst can call `report` once with `name: "performance_review"`, `client_id` and optional `from`, `to` and IANA `timezone`. It requires the existing report grant and client access. Omit both dates for yesterday on the resolved booking clock. One date selects that day. The range covers 1–7 inclusive calendar days and always compares the immediately preceding period of equal length.
+
 | name | Returns |
 |---|---|
+| `performance_review` | `{from, to, timezone, compare:{from,to}, timezoneSource, bookings, meta, sales, basis, coverage, warning}`. Local GHL creations, current cancellations and remaining bookings, Meta spend and reported leads on account days, and outbound activity for UTC contact cohorts. Each section indicates availability. |
 | `client_summary` | `{client, from, to, currency, bookings:{actual, goal}, spend, leads, cpl, cac, by_day:[{date, spend, leads, bookings, goal}], prev:{spend, leads, bookings, cpl, cac}}` |
 | `ad_breakdown` | `level:"ad"\|"ad_set"\|"campaign"`, `limit≤50` → `{rows:[{id, external_id, name, status, parent_id, daily_budget, spend, impressions, clicks, leads, cpl, bookings, cac}]}`. Bookings come from `attribution`. |
 | `speed_to_lead` | `{leads, contacted, within_5m, within_1h, median_minutes, never_contacted}`. First outbound message after the contact's `created_at`. |
@@ -874,6 +876,8 @@ export type StreamEvent =
 | `stuck_opportunities` | `stale_days` (default 7) → `{count, by_stage:[{pipeline_id, pipeline_stage_id, count, oldest_days}]}` |
 | `lead_quality` | `{leads, service_area_cities, out_of_area:number\|null, by_city:[{city, count}] /*top 10*/, sample_inbound:[{date_added, body_masked}] /*≤10*/, data_gap?:string}` |
 | `lead_sources` | `{rows:[{source, leads, bookings}]}` |
+
+Keep each source on its own clock. A missing booking day cannot establish zero creations. An unfinished booking period cannot establish a change. Staff-linked outbound activity is a proxy and cannot prove delivery. For “Which campaigns?”, recheck access and request fresh `ad_breakdown` evidence at campaign level for both date ranges. Its attributed bookings use agency days. Never infer cause from a coincident change.
 
 Rules for every report:
 

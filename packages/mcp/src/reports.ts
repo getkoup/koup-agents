@@ -94,7 +94,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     if (!bookingCountsSchema.safeParse(args).success) throw new ToolError('INVALID', 'performance_review accepts client_id, optional from, to and an IANA timezone only.');
     return performanceReview(tx, a.client_id, args);
   }
-  if (a.timezone !== undefined || a.compare !== undefined) throw new ToolError('INVALID', 'Only booking_counts accepts timezone or compare.');
+  if (a.timezone !== undefined || a.compare !== undefined) throw new ToolError('INVALID', 'Only booking_counts and performance_review accept timezone. Only booking_counts accepts compare.');
   if (a.update_of && (a.name==='ad_breakdown' || a.name==='creative_performance')) {
     if (!a.from || !a.to || !a.statuses || (a.name==='ad_breakdown' && !a.level)) {
       throw new ToolError('INVALID','Repeat from, to, statuses and the ad_breakdown level on revisions. For an unfiltered report specify all six statuses.');

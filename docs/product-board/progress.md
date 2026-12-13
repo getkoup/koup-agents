@@ -2,6 +2,14 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Daily performance review
+
+**13 December 2026 · [#8](https://github.com/getkoup/koup-agents/issues/8) · Building from `931da27` on `integration/performance-review`.** In the [signed-in Mango journey](../../apps/runtime/tests/performance-review-journey.test.ts), a member with flexible queries disabled asks Mira how yesterday went. Mira routes once. The Analyst reads one [performance review](../../packages/mcp/src/performance-review.ts) and suggests one action without taking it.
+
+Synthetic bookings rose from four creations to five. Cancellations rose from zero to two, leaving three bookings instead of four. Meta leads doubled on account days. All three UTC contacts had outbound activity, but only one had a staff-linked signal. The records cannot establish delivery or the reason for the cancellations.
+
+“Which campaigns?” uses [fresh access checks and both date ranges](../../apps/runtime/tests/performance-review.test.ts). The [report tests](../../packages/mcp/test/performance-review.test.ts) cover seven-day comparisons, missing sources, unfinished periods and zero baselines. The runner scripts the tool choices and wording. [#3](https://github.com/getkoup/koup-agents/issues/3) and [#4](https://github.com/getkoup/koup-agents/issues/4) remain in Testing for live checks. No new grants, migration, release or activation.
+
 ## Correction review
 
 **13 December 2026 · [v0.3.13](../RELEASES.md#version-record) · [#7 closed as completed](https://github.com/getkoup/koup-agents/issues/7).** The project board shows Released. At release, local and private GitHub `main` and the annotated tag (object `0526f62552ae2c577c1f5856f964c287adcb7a67`) resolved to `eb40290f940ca686be3a0267c2f5721ccbff6e5f`. Independent Opus review and the focused recheck passed.

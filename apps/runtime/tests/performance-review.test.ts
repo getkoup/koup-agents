@@ -303,8 +303,10 @@ describe('performance review prompt guidance', () => {
       expect(block).toContain('Take no action');
       expect(block).toMatch(/ad_breakdown fresh with level "campaign" for the same client, once for from\/to and once for the compare from\/to/);
       expect(block).toContain('Never guess credit or claim a campaign caused the change');
-      // Existing daily guidance stays available as a fallback.
-      expect(p).toContain('If performance_review is unavailable, use booking_counts without dates');
+      expect(block).toContain('Pass timezone only when requested');
+      expect(block).toContain('Do not stitch other reports together or retry a denied read through another report');
+      expect(block).toContain('no percentage on a zero baseline');
+      expect(p).toContain('For a separate booking comparison outside the review, use permitted booking_counts without dates');
     }
   });
 

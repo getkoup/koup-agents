@@ -7,11 +7,12 @@ Work in the standalone private [getkoup/koup-agents](https://github.com/getkoup/
 ## Resume a session
 
 1. Open the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live status. Read the existing issue, owner and latest evidence. Check closed issues before creating another. The [dated checkpoint](PROJECT_BOARD.md#current-work) explains where work began.
-2. Check your assigned worktree and exact revision. The #8 integration branch was `integration/performance-review` from `931da27` on `main`. Compare your local refs with the starting point.
+2. Check your assigned worktree and exact revision. The #8 integration branch started at `931da27` on `main`. The branch list shows only branches present locally. A fresh clone may omit `integration/performance-review`.
 
    ```sh
    git status --short --branch
-   git rev-parse HEAD main 'v0.3.13^{}' integration/performance-review
+   git rev-parse HEAD 'v0.3.13^{}'
+   git branch --list --format='%(refname:short) %(objectname)' main integration/performance-review
    git rev-list --left-right --count 931da27...HEAD
    git log -1 --oneline
    ```
