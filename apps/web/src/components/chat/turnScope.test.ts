@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { deepStrictEqual as equal, fail, ok } from 'node:assert/strict';
 import type { Client } from '@koup-agents/contracts';
 import { resolveTurn, type ClientQuestion } from './turnScope';
-import { pendingDraft } from './convMeta';
+import { pendingDraft, submitDraft } from './convMeta';
 import { searchClients } from './clientMatches';
 
 const client = (id: string, ordinal: number, name: string): Client => ({ id, name, ordinal, currency: null, serviceAreaCities: [] });
@@ -32,6 +32,33 @@ test('keyboard search only selects a single nonempty client match', () => {
   equal(searchClients(list, 'Mango').unique, mango);
   equal(searchClients([wash], ' ').unique, undefined);
   equal(searchClients(list, 'missing').unique, undefined);
+});
+
+test('Mango to The Wash waits before posting and Cancel keeps the new chat draft and selection', async () => {
+  const original = 'Do the same for The Wash';
+  let text = original, clientId = mango.id, resolved = false;
+  const edits: string[] = [];
+  const draft = { draftKey: 'example:new:mother', text, posting: { current: null },
+    setText(value: string) { text = value; edits.push(value); } };
+  const decision = Promise.withResolvers<string | null>();
+  const prompts: ClientQuestion[] = [];
+  const sending = submitDraft(draft, text, async onPost => {
+    const turn = await resolveTurn(text, { ...scope, agentId: 'mother', clientId }, false, question => {
+      prompts.push(question);
+      return decision.promise;
+    });
+    resolved = true;
+    if (!turn) return false;
+    onPost();
+    clientId = turn.clientId;
+    fail('Cancelled turn reached the conversation request');
+  });
+  await Promise.resolve();
+  equal(prompts, [{ current: mango, alternatives: [wash], command: false }]);
+  equal([resolved, text, clientId, edits], [false, original, mango.id, []]);
+  decision.resolve(null);
+  await sending;
+  equal([resolved, text, clientId, edits], [true, original, mango.id, []]);
 });
 
 test('a named client pauses an ordinary or queued turn until an explicit choice', async () => {

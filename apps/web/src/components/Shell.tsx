@@ -182,7 +182,7 @@ function Sidebar({ onToggle, onNewChat, mobile }: { onToggle: () => void; onNewC
         </IconButton>
       </div>
       <div className="px-2.5 pb-1 pt-1">
-        <button type="button" onClick={() => { onNewChat(); close?.(); }}
+        <button type="button" aria-label="New chat" onClick={() => { onNewChat(); close?.(); }}
           className="group flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-[13.5px] font-medium text-fg hover:bg-hover">
           <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-accent-fg"><Icon name="plus" size={14} strokeWidth={2.2} /></span>
           New chat
