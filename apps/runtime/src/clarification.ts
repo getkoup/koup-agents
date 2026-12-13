@@ -180,10 +180,16 @@ function mayReferToReport(card: Row) {
   if (/\d/.test(math) && /^[\d\s.,'’+*/^%!?=×÷()−-]+$/.test(math)) return false;
   // Only a standalone modifier is implicit context. A new question about
   // a time zone or the origin of something is ordinary conversation.
-  const modifier = text.replace(/^(?:in|using|use|for|only|just|include|with|how many)\s+/i,'')
-    .replace(/[.!?,\s]+$/, '');
-  if (/^(?:utc|gmt|[ecmp][sd]?t|ist|time ?zone|cancel(?:led|ed|lations?)|remaining|deleted|created|appointments?)$/i.test(modifier)
-    || /^(?:africa|america|asia|atlantic|australia|europe|indian|pacific)\/[a-z_/]+$/i.test(modifier)) return true;
+  const modifier = text.replace(/[.!?,\s]+$/, '')
+    .replace(/^(?:in|using|use|for|only|just|include|with|how many(?: (?:are|were|have been|got))?)\s+/i,'')
+    .replace(/\s+(?:only|please|instead)$/i,'');
+  if (/^(?:utc|gmt|[ecmp][sd]?t|ist|time ?zone|cancel(?:led|ed|lations?)|remaining|deleted|created|appointments?)$/i.test(modifier)) return true;
+  // Validate the whole zone with the same calendar implementation as the
+  // reports. IANA locations can contain punctuation, digits and subregions.
+  if (modifier.includes('/') && modifier.length <= 100 && !/\s/.test(modifier)) {
+    try { new Intl.DateTimeFormat('en', { timeZone: modifier }); return true; }
+    catch (error) { if (!(error instanceof RangeError)) throw error; }
+  }
   return /\b(it|this|that|these|those|they|them|earlier|before|above|again|same|previous|repeat|continue|compare|instead|show|explain|why|also|add|remove|more|less|table|chart|breakdown|detail[s]?|campaigns?|ads?|leads?|contacts?|bookings?|revenue|spend|roas|cost|yesterday|today|week|month|period|report|client|[0-9]+ days?)\b/i.test(text)
     || /^(and|but|what about|how about|now|aur|phir)\b/i.test(text);
 }

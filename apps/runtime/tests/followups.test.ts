@@ -347,11 +347,13 @@ test('an ordinary question after bookings needs no source inventory checks', asy
     return Reflect.apply(target, receiver, args);
   }});
   for (const text of ['What is 2 + 2?', 'Now what is 2 + 2?', 'Add 2 and 2', 'Please divide 4 by 2.',
-    'Who created Python?', 'What does UTC mean?', 'Convert 9 AM UTC to IST']) {
+    'Who created Python?', 'What does UTC mean?', 'Convert 9 AM UTC to IST', 'In invalid/calendar?', 'Who created America/Port-au-Prince?']) {
     expect(await followupContext(spy, {...ordinary,input:{...ordinary.input,text}})).toEqual({});
   }
   expect(businessQueries).toBe(0);
-  for (const text of ['In UTC?', 'Cancellations?', 'In Asia/Kolkata?', 'Add 2 to that']) {
+  for (const text of ['In UTC?', 'Cancellations?', 'In Asia/Kolkata?', 'Add 2 to that',
+    'How many were cancelled?', 'How many were created?', 'Cancelled only?', 'In America/Port-au-Prince?',
+    'How many have been deleted?', 'In America/Argentina/Buenos_Aires?']) {
     const refs = await followupContext(spy,{...ordinary,input:{...ordinary.input,text}});
     expect(refs.recentReports).toMatchObject([{name:'booking_counts',client_id:client,...period,timezone:'UTC'}]);
   }
