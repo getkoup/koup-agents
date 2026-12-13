@@ -25,6 +25,7 @@ export interface BookingsData {
 }
 export interface AdNumbers { spend: Pair; leads: Pair }
 export interface AdsData extends AdNumbers {
+  partial?: boolean;
   currency: string | null; bookings: Pair | null;
   campaigns: (AdNumbers & { label: string; ads: (AdNumbers & { label: string })[] })[];
 }

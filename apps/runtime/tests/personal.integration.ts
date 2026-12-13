@@ -190,6 +190,9 @@ try {
     await call(manager,boardPath);
     const overview = await call(boss,'/dashboards','POST',{...recipe,focus:'overview'});
     const fullPath = '/dashboards/'+overview.data.id;
+    const ownerOverview = (await call(boss,fullPath)).data.content as {ads:{state:string;reason?:string;partial?:boolean}};
+    if (ownerOverview.ads.state === 'ready') assert.equal(typeof ownerOverview.ads.partial,'boolean');
+    else assert.equal(ownerOverview.ads.reason,'source');
     await call(boss,fullPath,'PATCH',teamShare);
     for (const agentId of ['meta_manager','sales_manager']) {
       await call(boss,'/user-agents/'+me,'PUT',{agentId,level:1,disabledTools:['report']});

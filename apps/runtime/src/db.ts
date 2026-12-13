@@ -2,7 +2,7 @@
 import { apiDb, withActingUser, issueRunToken, revokeRunToken } from '@koup-agents/db';
 import type { Sql as DbSql, TransactionSql, Db } from '@koup-agents/db';
 
-export { entityRecords, creativeReport, MetaSpendError, uploadOverview, uploadRecords, bookingOverview, bookingRecords } from '@koup-agents/db';
+export { entityRecords, creativeReport, metaReportScope, metaSpendCurrency, MetaSpendError, uploadOverview, uploadRecords, bookingOverview, bookingRecords } from '@koup-agents/db';
 export { withActingUser, issueRunToken, revokeRunToken };
 export type Sql = DbSql;
 export type Tx = TransactionSql;

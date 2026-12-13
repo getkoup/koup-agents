@@ -8,7 +8,7 @@ import type { Ctx } from './api/http.ts';
 import type { Route } from './api/router.ts';
 import { audit } from './audit.ts';
 import { availableSources } from './connections.ts';
-import { db, withActingUser, type Q, type Tx } from './db.ts';
+import { db, withActingUser, metaReportScope, metaSpendCurrency, MetaSpendError, type Q, type Tx } from './db.ts';
 import { isKillSwitchOn, getDataAsOf } from './settings.ts';
 import { conflict, DENY_CLIENT, forbidden, HttpError, iso, isoReq, isUuid, log, notFound, type Row } from './util.ts';
 
@@ -80,6 +80,7 @@ export interface BookingsData {
 }
 export interface AdNumbers { spend: Pair; leads: Pair }
 export interface AdsData extends AdNumbers {
+  partial?: boolean;
   currency: string | null;
   /** All bookings of the client in each period, the denominator of spend per booking. Null when bookings are not complete. */
   bookings: Pair | null;
@@ -274,23 +275,33 @@ async function readBookings(tx: Tx, clientId: string, p: Period): Promise<Bookin
 }
 
 async function readAds(tx: Tx, clientId: string, p: Period, bookings: Pair | null): Promise<Section<AdsData>> {
+  const scope = await metaReportScope(tx,clientId,p.to);
+  if (!scope?.sources.visibleMetaAccounts) return {state:'unavailable',reason:'source',message:'No Meta spend connection is available.'};
   const rows = whole(await tx`
     with camp as materialized (
-      select c.id, c.name from koup_data.campaigns c join koup_data.source_accounts s on s.id = c.source_account_id
-      where c.client_id = ${clientId} and s.client_id = ${clientId} and lower(s.platform) in ('facebook', 'meta')),
+      select c.id, c.name, c.source_account_id from koup_data.campaigns c join koup_data.meta_spend_accounts s on s.id = c.source_account_id
+      where c.client_id = ${clientId} and s.client_id = ${clientId}),
     perf as materialized (
-      select campaign_id, ad_id, currency, date >= ${p.from}::date as current, sum(coalesce(spend, 0)) as spend,
-             sum(reported_leads) as leads
-      from koup_data.ad_daily where client_id = ${clientId} and date between ${p.previousFrom}::date and ${p.to}::date group by 1, 2, 3, 4),
+      select campaign_id, ad_id, upper(btrim(currency)) as currency, date >= ${p.from}::date as current, source_account_id,
+             sum(coalesce(spend, 0)) as spend, sum(reported_leads) as leads, bool_or(spend<>0) as paid
+      from koup_data.ad_daily where client_id = ${clientId} and date between ${p.previousFrom}::date and ${p.to}::date group by 1, 2, 3, 4, 5),
     ad as materialized (select id, name from koup_data.ads where client_id = ${clientId})
-    select perf.campaign_id, camp.name as campaign, perf.ad_id, ad.name as ad, perf.currency, perf.current, perf.spend, perf.leads
-    from perf join camp on camp.id = perf.campaign_id left join ad on ad.id = perf.ad_id
-    where perf.spend <> 0 or perf.leads <> 0 limit ${MAX_ROWS + 1}`);
-  const currencies = [...new Set(rows.map((r) => r.currency as string | null).filter(Boolean))];
-  if (currencies.length > 1) return { state: 'unavailable', reason: 'source', message: 'The ad accounts use different currencies, so spend cannot be added up.' };
-  return { state: 'ready', ...buildAds(rows.map((r) => ({
+    select perf.*, camp.name as campaign, ad.name as ad
+    from perf join camp on camp.id = perf.campaign_id and camp.source_account_id = perf.source_account_id
+    left join ad on ad.id = perf.ad_id
+    where perf.paid or perf.leads <> 0 limit ${MAX_ROWS + 1}`);
+  const partial = !scope.sources.metaComplete;
+  if (partial && !rows.length) return {state:'unavailable',reason:'source',message:'Meta has not synced the full period. No activity is available yet.'};
+  const currencies = [...new Set(rows.filter(r=>r.paid).map(r=>r.currency as string | null))];
+  let currency: string;
+  try { currency = metaSpendCurrency(currencies,scope.currency); }
+  catch (error) {
+    if (error instanceof MetaSpendError) return {state:'unavailable',reason:'source',message:error.message};
+    throw error;
+  }
+  return { state: 'ready', partial, ...buildAds(rows.map((r) => ({
     campaignId: r.campaign_id, campaign: r.campaign, adId: r.ad_id, ad: r.ad, current: r.current === true, spend: n(r.spend), leads: n(r.leads),
-  })), currencies[0] ?? null, bookings) };
+  })), currency, bookings) };
 }
 
 async function readResponse(tx: Tx, clientId: string, p: Period): Promise<ResponseData> {

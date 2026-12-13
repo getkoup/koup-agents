@@ -59,7 +59,7 @@ function Tile({ label, now, before, show, better = 'neither' }: { label: string;
     <div className="min-w-0 rounded-xl border border-line bg-surface px-3.5 py-3">
       <p className="text-[12.5px] text-muted">{label}</p>
       <p className="mt-0.5 text-[22px] font-semibold leading-tight">{show(now)}</p>
-      <div className="mt-1"><Change now={now} before={before} better={better} text={`from ${show(before)}`} /></div>
+      {before !== null && <div className="mt-1"><Change now={now} before={before} better={better} text={`from ${show(before)}`} /></div>}
     </div>
   );
 }
@@ -194,28 +194,31 @@ function Rows<T extends { label: string }, Group extends T>({ label, drill, empt
 /* ------------------------------------------------------------------ Ads */
 function Ads({ d }: { d: AdsData }) {
   const c = d.currency;
-  const unit = (of: Pair | null, key: keyof Pair) => (of ? ratio(d.spend[key], of[key]) : null);
+  const observed = (value: number) => d.partial && !value ? null : value;
+  const unit = (of: Pair | null, key: keyof Pair) => (of && !d.partial ? ratio(d.spend[key], of[key]) : null);
+  const perLead = (r: AdNumbers, key: keyof Pair) => d.partial ? null : ratio(r.spend[key],r.leads[key]);
   return (
     <>
+      {d.partial && <Notice tone="warn">Meta has not synced this entire period. These are the figures received so far. Cost comparisons will appear once the data is complete.</Notice>}
       <Tiles>
-        <Tile label="Meta spend" now={d.spend.current} before={d.spend.previous} show={(v) => cash(v, c)} />
-        <Tile label="Ad leads" now={d.leads.current} before={d.leads.previous} show={whole} better="up" />
-        <Tile label="Cost per lead" now={unit(d.leads, 'current')} before={unit(d.leads, 'previous')} show={(v) => cash(v, c)} better="down" />
-        <Tile label="Spend per booking" now={unit(d.bookings, 'current')} before={unit(d.bookings, 'previous')} show={(v) => cash(v, c)} better="down" />
+        <Tile label="Meta spend" now={observed(d.spend.current)} before={d.partial ? null : d.spend.previous} show={(v) => cash(v, c)} />
+        <Tile label="Ad leads" now={observed(d.leads.current)} before={d.partial ? null : d.leads.previous} show={whole} better="up" />
+        {!d.partial && <Tile label="Cost per lead" now={unit(d.leads, 'current')} before={unit(d.leads, 'previous')} show={(v) => cash(v, c)} better="down" />}
+        {!d.partial && <Tile label="Spend per booking" now={unit(d.bookings, 'current')} before={unit(d.bookings, 'previous')} show={(v) => cash(v, c)} better="down" />}
       </Tiles>
       <p className="mt-2 text-[12px] leading-relaxed text-muted">Each campaign uses its applicable lead count from messages, website leads or forms. Spend per booking uses all non-cancelled bookings, including those without ad attribution.</p>
       <h5 className="mt-5 text-[13.5px] font-medium">Campaigns</h5>
       <Rows label="Campaign" drill="Ad" empty="No spend or leads in either period."
         rows={d.campaigns} size={(r: AdNumbers & { label: string }) => r.spend} items={r => r.ads}
         columns={[
-          { name: 'Spend', numeric: true, value: r => r.spend.current, show: r => cash(r.spend.current, c) },
-          { name: 'Leads', numeric: true, value: r => r.leads.current, show: r => count(r.leads.current) },
-          { name: 'Per lead', numeric: true, value: r => ratio(r.spend.current, r.leads.current), show: r => cash(ratio(r.spend.current, r.leads.current), c) },
+          { name: 'Spend', numeric: true, value: r => observed(r.spend.current), show: r => cash(observed(r.spend.current), c) },
+          { name: 'Leads', numeric: true, value: r => observed(r.leads.current), show: r => whole(observed(r.leads.current)) },
+          { name: 'Per lead', numeric: true, value: r => perLead(r,'current'), show: r => cash(perLead(r,'current'), c) },
         ]}
         extra={r => [
-          { name: 'Previous spend', value: cash(r.spend.previous, c) },
-          { name: 'Previous leads', value: count(r.leads.previous) },
-          { name: 'Previous cost per lead', value: cash(ratio(r.spend.previous, r.leads.previous), c) },
+          { name: 'Previous spend', value: cash(observed(r.spend.previous), c) },
+          { name: 'Previous leads', value: whole(observed(r.leads.previous)) },
+          { name: 'Previous cost per lead', value: cash(perLead(r,'previous'), c) },
         ]} />
     </>
   );
