@@ -27,8 +27,8 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number,
     + (context.reporting?.fingerprint ?? '')
     // A workflow turn is bound to its trigger and effective revision.
     + (context.workflow?.fingerprint ?? '');
-  // Owner workflow turns run in a fresh session that is never resumed or
-  // saved. The conversation keeps its ordinary session for later turns.
+  // Workflow turns never resume or save a session. Registration retires
+  // earlier pointers. Authorized report references still come from the chat.
   const isolated = !!context.workflow;
   const pendingKey = 'retry:' + card.id + ':' + fingerprint;
   // AI handoffs run in the background pool but still answer in this chat.

@@ -221,7 +221,7 @@ export class Dispatcher {
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
     const saveSession = async (id: string, key: string, sql: Q = q) => {
-      // A workflow turn never replaces or checkpoints the conversation session.
+      // Never save an isolated workflow as a checkpoint or a reusable session.
       if (isolated) return;
       await sql`insert into app.agent_session (conversation_id,agent_id,hermes_session_id,access_fingerprint)
         select ${card.conversation_id},${card.agent_id},${id},${key} from app.card
@@ -231,10 +231,20 @@ export class Dispatcher {
     };
     const timeoutMs = Number(agent.timeout_ms) || this.cfg.runTimeoutMs;
     // Stop can cancel the claimed card before launch registers a local handle.
-    const [run] = await q`insert into app.run (card_id, agent_id, hermes_profile, model, reasoning_effort, resumed, status, started_at)
-      select ${card.id}, ${agent.id}, ${agent.hermes_profile}, ${agent.model}, ${agent.reasoning_effort}, ${resume !== null}, 'starting',clock_timestamp()
-      where not ${chatSession} or exists (select from app.card where id=${card.id} and status='running'
-        and lease_owner=${OWNER} and attempts=${card.attempts}) returning id`;
+    // Either Mira or the Analyst can take the next question, even after a
+    // direct ask. Neither prior session saw this isolated turn. Retire just
+    // their pointers in this chat atomically with a successful registration,
+    // before a Stop or failed attempt can leave a stale session resumable.
+    const [run] = await q`with registered as (
+      insert into app.run (card_id, agent_id, hermes_profile, model, reasoning_effort, resumed, status, started_at)
+        select ${card.id}, ${agent.id}, ${agent.hermes_profile}, ${agent.model}, ${agent.reasoning_effort}, ${resume !== null}, 'starting',clock_timestamp()
+        where not ${chatSession} or exists (select from app.card where id=${card.id} and status='running'
+          and lease_owner=${OWNER} and attempts=${card.attempts}) returning id
+    ), retired as (
+      delete from app.agent_session using registered
+      where ${isolated} and conversation_id=${card.conversation_id}
+        and agent_id in ('mother','account_analyst')
+    ) select id from registered`;
     if (!run) return;
     const runId: string = run!.id;
     const ctxIds = { runId, cardId: card.id as string, conversationId: (card.conversation_id ?? null) as string | null };

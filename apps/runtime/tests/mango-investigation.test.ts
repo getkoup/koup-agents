@@ -182,8 +182,8 @@ const referencesIn = (prompt: string) => {
 };
 
 /** Mira routes to the Analyst, who runs a booking comparison and delivers in chat. */
-async function investigate(question = QUESTION) {
-  const c = await chat();
+async function investigate(question = QUESTION, existing?: Awaited<ReturnType<typeof chat>>) {
+  const c = existing ?? await chat();
   const parentId = await c.ask(question);
   const mira = await next();
   expect(mira.input.profile).toBe('fixture-mother');
@@ -216,7 +216,8 @@ async function investigate(question = QUESTION) {
   expect(completed!.data).toMatchObject({ isError: false, reportPeriod: { ...PERIOD, compare: BASELINE } });
   const route = await q`select data from app.run_event where card_id=${parentId} and type='route'`;
   expect(route.map(r => r.data)).toMatchObject([{ fromAgentId: 'mother', toAgentId: 'account_analyst', cardId: childId }]);
-  const answers = await q`select agent_id, content from app.message where conversation_id=${c.id} and role='assistant' order by created_at`;
+  const answers = await q`select agent_id, content from app.message where conversation_id=${c.id}
+    and role='assistant' and card_id in (${parentId},${childId}) order by created_at`;
   expect(answers).toEqual([{ agent_id: 'mother', content: 'Asking the Analyst.' }, { agent_id: 'account_analyst', content: PRIOR_ANSWER }]);
   return { ...c, mira, analyst, reportNumber: Number(started!.seq) };
 }
@@ -224,32 +225,61 @@ async function investigate(question = QUESTION) {
 const expectedReference = (reportNumber: number) =>
   [{ reportNumber, client_id: mango, name: 'booking_counts', ...PERIOD, compare: BASELINE }];
 
-test('a published workflow reaches the routed Analyst and leaves only permitted report references on the next question', async () => {
+async function publishWorkflow(phrase: string) {
   const owner = crypto.randomUUID();
   await asPostgres(`insert into app.app_user(id,handle,display_name,role,can_kill_switch)
-    values ('${owner}','workflow_owner','Owner','owner',true);
+    values ('${owner}','owner_${owner.slice(0,8)}','Owner','owner',true);
     insert into app.user_client_access values ('${owner}','${mango}')`);
   const { target } = await call<WorkflowHistory>('/chat-workflows/history',
-    { expectedUserId: owner, clientId: mango, phrase: 'do daily analysis' }, 200, owner);
+    { expectedUserId: owner, clientId: mango, phrase }, 200, owner);
   const instructions = '1. Compare bookings with the previous period.\n2. Check cancellations.\n3. Suggest one action.';
   const { draft, confirmation } = await call<WorkflowPreview>('/chat-workflows/preview',
     { target, change: { kind: 'publish', instructions } }, 200, owner);
   await call('/chat-workflows/publish', { draft, confirmation, confirm: true }, 200, owner);
+  return instructions;
+}
 
+test('a published workflow reaches the routed Analyst and leaves only permitted report references on the next question', async () => {
+  const instructions = await publishWorkflow('do daily analysis');
+  // Both agents already have compatible sessions and a different report in this chat.
+  const prior = await investigate();
+  const saved = await q`select hermes_session_id as id from app.agent_session where conversation_id=${prior.id}`;
+  expect(saved.map(s => s.id).sort()).toEqual([prior.mira.sessionId, prior.analyst.sessionId].sort());
   // Real route_to_agent call. The brief in investigate() does not contain the trigger.
-  const c = await investigate('Do daily analysis!');
+  const c = await investigate('Do daily analysis!', prior);
+  expect(c.reportNumber).not.toBe(prior.reportNumber);
   for (const turn of [c.mira, c.analyst]) {
     expect(turn.input.prompt).toContain(JSON.stringify(instructions));
     expect(turn.input.resumeSessionId).toBeNull();
   }
-  const id = await c.ask('Which campaigns?');
-  const nextMira = await next();
-  expect(referencesIn(nextMira.input.prompt)).toEqual(expectedReference(c.reportNumber));
-  expect(nextMira.input.prompt).not.toContain('<owner_workflow_steps>');
-  expect(nextMira.input.prompt).not.toContain(PRIOR_ANSWER);
-  expect(nextMira.input.resumeSessionId).toBeNull();
-  nextMira.succeed('Checking the authorized dates.');
-  await done(id);
+  const follow = await campaignFollowup(c);
+  expect(follow.map(t => t.input.resumeSessionId)).toEqual([null, null]);
+  for (const turn of follow) {
+    expect(turn.input.prompt).not.toContain('<owner_workflow_steps>');
+    expect(turn.input.prompt).not.toContain(JSON.stringify(instructions));
+    expect(turn.input.prompt).not.toContain(PRIOR_ANSWER);
+  }
+}, 30_000);
+
+test('Stop during a workflow cannot revive the older report session or promote the late answer', async () => {
+  const instructions = await publishWorkflow('prepare my update');
+  const c = await investigate();
+  const stopped = await c.ask('Prepare my update');
+  const workflow = await next();
+  expect(workflow.input.prompt).toContain(JSON.stringify(instructions));
+  const queued = await c.ask('Which campaigns?');
+  await call('/conversations/' + c.id + '/cancel', {}, 200);
+  const waiting = next();
+  workflow.succeed('Late workflow answer');
+  const follow = await waiting;
+  follow.succeed('Which period do you mean?');
+  await done(queued);
+  expect((await card(stopped)).status).toBe('cancelled');
+  expect(follow.input.resumeSessionId).toBeNull();
+  expect(referencesIn(follow.input.prompt)).toEqual([]);
+  expect(follow.input.prompt).not.toContain('Late workflow answer');
+  expect(follow.input.prompt).not.toContain('<owner_workflow_steps>');
+  expect(follow.input.prompt).toContain('ask for clarification');
 }, 30_000);
 
 test('evidence follow-up: Mira receives the routed Analyst report parameters, not the prior answer, and rereads with the same clock', async () => {
@@ -275,8 +305,7 @@ test('evidence follow-up: Mira receives the routed Analyst report parameters, no
   expect(mira.input.resumeSessionId).toBe(c.mira.sessionId);
 }, 30_000);
 
-test('“Which campaigns?” carries the report through a second routing to the Analyst, who reads campaigns fresh', async () => {
-  const c = await investigate();
+async function campaignFollowup(c: Awaited<ReturnType<typeof investigate>>) {
   const id = await c.ask('Which campaigns?');
   const mira = await next();
   expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
@@ -299,6 +328,13 @@ test('“Which campaigns?” carries the report through a second routing to the 
   analyst.succeed('No verified campaign matches in this synthetic data.');
   await done(childId);
   await done(id);
+  return [mira, analyst];
+}
+
+test('“Which campaigns?” carries the report through a second routing to the Analyst, who reads campaigns fresh', async () => {
+  const c = await investigate();
+  const follow = await campaignFollowup(c);
+  expect(follow.map(t => t.input.resumeSessionId)).toEqual([c.mira.sessionId, c.analyst.sessionId]);
 }, 30_000);
 
 test('revoking the Analyst report grant removes the reference, the provenance guidance and the session', async () => {

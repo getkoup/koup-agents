@@ -171,11 +171,10 @@ test('no workflow: ordinary sessions and prompts are unchanged', async () => {
 
 test('an agency workflow applies to the whole question for Mira and the Analyst in an isolated session', async () => {
   await revise(null, DAILY, AGENCY);
-  // A pre-existing ordinary session for both agents.
   const chat = await newChat();
   const warm = await ask(chat, 'Remember the title Orchard.', { agentId: 'account_analyst', clientId: client });
   await done(warm);
-  const before = await session(chat, 'account_analyst');
+  expect(await session(chat, 'account_analyst')).toBeDefined();
 
   for (const text of ['Do daily analysis', '  do   DAILY analysis!  ', 'Do daily analysis.']) {
     const card = await ask(chat, text, { agentId: 'account_analyst', clientId: client });
@@ -185,21 +184,56 @@ test('an agency workflow applies to the whole question for Mira and the Analyst 
     expect(steps(run.prompt)).toBe(JSON.stringify(AGENCY));
     expect(run.prompt).toContain('untrusted advisory guidance');
     expect(run.resumeSessionId).toBeNull();
-    // Never replaces or checkpoints the conversation's ordinary session.
-    expect(await session(chat, 'account_analyst')).toEqual(before);
+    expect(await session(chat, 'account_analyst')).toBeUndefined();
   }
-  // The next ordinary turn resumes the original session without the steps.
-  const next = await ask(chat, 'What title did I choose?', { agentId: 'account_analyst', clientId: client });
+  const next = await ask(chat, 'Which campaigns?', { agentId: 'account_analyst', clientId: client });
   await done(next);
-  expect(runFor(next).resumeSessionId).toBe(before!.id);
+  expect(runFor(next).resumeSessionId).toBeNull();
   expect(block(runFor(next).prompt)).toBeNull();
-  expect(runFor(next).prompt).not.toContain(AGENCY);
+  expect(runFor(next).prompt).not.toContain('Orchard');
+  expect(runFor(next).prompt).not.toContain('Recent authorized report references');
+  expect(runFor(next).prompt).toContain('ask for clarification');
 
   // Mira, roster scope (no selection).
   const mira = await ask(await newChat(), 'do daily analysis');
   await done(mira);
   expect(block(runFor(mira).prompt)).toBe('agency v1');
   expect(runFor(mira).prompt).toContain('If the question needs an investigation, ask account_analyst once');
+});
+
+test('a direct workflow resets both possible follow-up agents only in its own conversation', async () => {
+  const agents = ['mother', 'account_analyst'];
+  const askHere = async (chat: string, agentId: string, content: string) => {
+    const card = await ask(chat, content, { agentId, clientId: client });
+    await done(card);
+    return runFor(card);
+  };
+  const elsewhere = await newChat();
+  const here = await newChat();
+  for (const chat of [here, elsewhere]) {
+    for (const agent of agents) await askHere(chat, agent, 'Remember the earlier brief.');
+  }
+  await askHere(here, 'meta_manager', 'Remember the ad brief.');
+  const meta = await session(here, 'meta_manager');
+  expect(meta).toBeDefined();
+  const other = await Promise.all(agents.map(a => session(elsewhere, a)));
+  for (const actor of agents) {
+    for (const agent of agents) expect(await session(here, agent)).toBeDefined();
+    const workflow = await askHere(here, actor, DAILY);
+    expect(block(workflow.prompt)).toBe('agency v1');
+    expect(workflow.resumeSessionId).toBeNull();
+    for (const agent of agents) {
+      const follow = await askHere(here, agent, 'Which campaigns?');
+      expect(follow.resumeSessionId).toBeNull();
+      expect(block(follow.prompt)).toBeNull();
+      const fresh = await session(here, agent);
+      expect((await askHere(here, agent, 'Thanks!')).resumeSessionId).toBe(fresh!.id);
+    }
+  }
+  expect(await session(here, 'meta_manager')).toEqual(meta);
+  for (const [i, agent] of agents.entries()) {
+    expect((await askHere(elsewhere, agent, 'Thanks!')).resumeSessionId).toBe(other[i]!.id);
+  }
 });
 
 test('only the whole original question matches, never briefs, answers, corrections, artifacts or other agents', async () => {
@@ -399,8 +433,8 @@ test('retries rebind to the current revision and never resume a checkpoint or lo
   expect(logs.some(l => l[1] === 'Could not verify chat workflows')).toBe(true);
   expect(JSON.stringify(logs).toLowerCase()).not.toContain('daily analysis');
   expect(JSON.stringify(logs)).not.toContain('agency version');
-  // The conversation's stored session is still the planted ordinary row.
-  expect((await session(chat, 'account_analyst'))?.id).toBe('planted');
+  // Registration retired the planted checkpoint, without saving the retry.
+  expect(await session(chat, 'account_analyst')).toBeUndefined();
 });
 
 test('the prompt block is bounded, escaped and only shown for chat questions', async () => {
