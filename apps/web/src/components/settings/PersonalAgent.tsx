@@ -54,8 +54,10 @@ function Coaching() {
   );
 }
 
+type CoachingEditor = { onSubmission?: (state: 'saving' | 'saved' | 'failed') => void };
+
 // Each visited scope keeps its own edit, including unsaved /teach wording.
-export function Preferences({ teaching, answerClient }: { teaching: string; answerClient?: string | null }) {
+export function Preferences({ teaching, answerClient, onSubmission }: CoachingEditor & { teaching: string; answerClient?: string | null }) {
   const { session, clients } = useApp();
   const [scope, setScope] = useState(answerClient ?? '');
   const [visited, setVisited] = useState([scope]);
@@ -75,22 +77,22 @@ export function Preferences({ teaching, answerClient }: { teaching: string; answ
     </Field>
     {visited.map(id => <div key={id} hidden={scope !== id} className="mt-4">
       {id && !choices.some(c => c.id === id) ? <Notice>Choose an available scope.</Notice> :
-        <PreferenceScope clientId={id || null} teaching={teaching} profile={!id && answerClient === undefined} />}
+        <PreferenceScope clientId={id || null} teaching={teaching} profile={!id && answerClient === undefined} onSubmission={onSubmission} />}
     </div>)}
   </>;
 }
 
-function PreferenceScope({ clientId, teaching, profile }: { clientId: string | null; teaching: string; profile: boolean }) {
+function PreferenceScope({ clientId, ...editor }: CoachingEditor & { clientId: string | null; teaching: string; profile: boolean }) {
   const { session } = useApp();
   const { data, error, reload, set } = useAsync(() =>
     request<PreferenceHistory>('GET', '/persona/history', {query:{clientId}}), clientId ?? 'default');
   if (error) return <ErrorState compact error={error} onRetry={() => void reload()} />;
   if (!data) return <LoadingBlock />;
   if (data.userId !== session.user.id || data.clientId !== clientId) return <InlineError>Account changed. Reopen preferences.</InlineError>;
-  return <PreferenceForm history={data} teaching={teaching} profile={profile} onSave={saved => set(() => saved)} />;
+  return <PreferenceForm {...editor} history={data} onSave={saved => set(() => saved)} />;
 }
 
-function PreferenceForm({ history, teaching, profile, onSave }: {
+function PreferenceForm({ history, teaching, profile, onSave, onSubmission }: CoachingEditor & {
   history: PreferenceHistory; teaching: string; profile: boolean; onSave: (saved: PreferenceHistory) => void;
 }) {
   const { setPersona, isAdmin, clientById } = useApp();
@@ -112,6 +114,7 @@ function PreferenceForm({ history, teaching, profile, onSave }: {
   const save = async () => {
     if (busy || !valid || !dirty) return;
     setBusy(true);
+    onSubmission?.('saving');
     setFailure('');
     setFeedback('');
     try {
@@ -120,6 +123,7 @@ function PreferenceForm({ history, teaching, profile, onSave }: {
         ...(profile && {name:draft.name.trim(), style:draft.style}),
       } });
       onSave(saved);
+      onSubmission?.('saved');
       // Updating the app session restarts chat replay. Inline saves only
       // change instructions, fetched afresh on opening either editor.
       if (profile) setPersona(saved.persona);
@@ -139,6 +143,7 @@ function PreferenceForm({ history, teaching, profile, onSave }: {
           setFailure('Another tab saved changes. Your draft is intact. Compare with the latest version before saving.');
         } catch (error) { setFailure(errorMessage(error)); }
       } else setFailure(errorMessage(e));
+      onSubmission?.('failed');
     } finally {
       setBusy(false);
     }
@@ -204,7 +209,9 @@ function PreferenceForm({ history, teaching, profile, onSave }: {
   );
 }
 
-export function Suggestion({ initial, initialAgent, active }: { initial: string; initialAgent: string | null; active: boolean }) {
+export function Suggestion({ initial, initialAgent, active, onSubmission }: CoachingEditor & {
+  initial: string; initialAgent: string | null; active: boolean;
+}) {
   const { agents, session, refreshAgents } = useApp();
   useEffect(() => { if (active) void refreshAgents(); }, [active, refreshAgents]);
   const [submitted, setSubmitted] = useState(0);
@@ -219,14 +226,17 @@ export function Suggestion({ initial, initialAgent, active }: { initial: string;
   const submit = async () => {
     if (!proposal || busy) return;
     setBusy(true);
+    onSubmission?.('saving');
     setFailure('');
     try {
       await request('POST', '/agent-suggestions', { body: {...proposal, expectedUserId:session.user.id} });
       setText('');
       setSubmitted((n) => n + 1);
+      onSubmission?.('saved');
       toast('ok', 'Submitted for Owner review');
     } catch (e) {
       setFailure(errorMessage(e));
+      onSubmission?.('failed');
     } finally {
       setBusy(false);
     }
