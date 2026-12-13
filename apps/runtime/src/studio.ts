@@ -551,10 +551,12 @@ async function directory(c: Ctx, setup: boolean) {
     const recipients: string[] = fixed?.to ?? r.recipients;
     const targets = rows.filter((b) => recipients.includes(b.id));
     // The coordinator routes questions dynamically. A human handoff creates an assignment.
-    const canTransfer = allowed.has(fixed?.skill ?? 'handoff');
-    const myHandoffs = r.id === 'mother' && allowed.has('route_to_agent')
+    const transfer = r.id === 'mother' ? 'route_to_agent' : fixed?.skill ?? 'handoff';
+    const myHandoffs = !allowed.has(transfer) ? [] : r.id === 'mother'
       ? rows.filter((b) => b.id !== 'mother' && assigned(b))
-      : targets.filter((b) => canTransfer && b.enabled && N(b.level) >= (b.kind === 'human' ? 2 : 1));
+      : targets.filter((b) => b.enabled && N(b.level) >= (b.kind === 'human' ? 2 : 1));
+    // A transfer grant alone cannot complete a call without an eligible recipient.
+    if (!myHandoffs.length) allowed.delete(transfer);
     return {
       id: r.id as string, name: r.name as string, description: r.description as string, kind: r.kind as AgentKind,
       accessGroup: r.access_group as AccessGroup | null, enabled: r.enabled as boolean, custom: isCustom(r.id),

@@ -1,13 +1,13 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GROUP_LABEL, LEVEL_LABEL, dateTime } from '@/lib/format';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
-import { cx, EmptyState, ErrorState, Facts, Input, Notice, Skeleton, Tag } from '../ui';
+import { Button, cx, EmptyState, ErrorState, Facts, Input, Notice, Skeleton, Tag } from '../ui';
 import { studioApi, type DirectoryAgent } from './api';
-import { agentTotals, matchesAgent, studioName } from './directory';
+import { agentTotals, matchesAgent, sameAssignments, studioName } from './directory';
 import { AgentMark, roleLabel, Stats, useLiveReload, useOwner } from './parts';
 
 export function AgentDirectory() {
@@ -16,14 +16,19 @@ export function AgentDirectory() {
 }
 
 function Directory() {
-  const { isAdmin, session } = useApp();
+  const { agents, isAdmin, session, refreshAgents } = useApp();
   const owner = useOwner();
   const { data, error, loading, reload } = useAsync(() => studioApi.directory(isAdmin), String(isAdmin));
   useLiveReload(reload);
+  const stale = data && !sameAssignments(data.agents, agents);
+  useEffect(() => {
+    if (stale) void refreshAgents();
+  }, [stale, data, refreshAgents]);
   const [open, setOpen] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   if (loading) return <div className="flex flex-col gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div>;
   if (!data || error) return <ErrorState error={error} onRetry={() => void reload()} compact />;
+  if (stale) return <Notice icon="lock">Updating specialist access… <Button size="sm" onClick={() => void reload()}>Retry</Button></Notice>;
   const totals = agentTotals(data.agents);
   const name = (a: DirectoryAgent) => a.id === 'mother' && !isAdmin ? session.persona?.name || studioName(a) : studioName(a);
   const list = data.agents.filter((a) => matchesAgent(a, search) || name(a).toLowerCase().includes(search.trim().toLowerCase()));

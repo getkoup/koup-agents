@@ -29,6 +29,19 @@ export function matchesAgent(agent: Identity & { tools?: { label: string }[] }, 
   return terms.every((term) => text.includes(term));
 }
 
+type Assignment = Pick<DirectoryAgent, 'id' | 'name' | 'kind' | 'enabled' | 'accessGroup' | 'myLevel'>;
+
+// The directory can observe a grant or revocation before the shared chat and suggestions roster does.
+export function sameAssignments(directory: Assignment[], roster: Assignment[]) {
+  const usable = (a: Assignment) => a.kind === 'ai' && a.enabled && a.accessGroup && a.myLevel > 0;
+  const current = new Map(roster.filter(usable).map((a) => [a.id, a]));
+  const available = directory.filter(usable);
+  return available.length === current.size && available.every((a) => {
+    const other = current.get(a.id);
+    return other?.myLevel === a.myLevel && other.name === a.name && other.accessGroup === a.accessGroup;
+  });
+}
+
 // Human and code roles report running cards in the same field as live AI instances.
 export function agentTotals(agents: (Pick<Identity, 'kind' | 'custom'> & { counts: { running: number } })[]) {
   const ai = agents.filter((a) => a.kind === 'ai');

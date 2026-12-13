@@ -255,12 +255,24 @@ describe('settings directory', () => {
     const qc = { ...agent, id: 'qc_agent', name: 'QC', level: 2, tools: ['submit_qc'], allowed: ['submit_qc'] };
     const reviewer = { ...agent, id: 'qc_reviewer', name: 'Reviewer', level: 2, kind: 'human' };
     expect(await read('/agent-capabilities', [image, qc, reviewer])).toMatchObject({
-      agents: [{ myHandoffs: ['QC'] }, { myHandoffs: ['Images', 'Reviewer'] }],
+      agents: [{ tools: [{ tool: 'submit_creative', allowed: true }], myHandoffs: ['QC'] }, { myHandoffs: ['Images', 'Reviewer'] }],
     });
     expect(await read('/agent-capabilities', [{ ...image, allowed: [] }, qc, { ...reviewer, level: 1 }])).toMatchObject({
       agents: [{ myHandoffs: [] }, { myHandoffs: ['Images'] }],
     });
-    expect(await read('/agent-capabilities', [image, { ...qc, level: 0 }, reviewer])).toMatchObject({ agents: [{ myHandoffs: [] }] });
+    const denied = [image, { ...qc, level: 0 }, reviewer];
+    expect(await read('/agent-capabilities', denied)).toMatchObject({ agents: [{ tools: [], myHandoffs: [] }] });
+    expect(await read('/studio/directory', denied, { ...member, canAdmin: true })).toMatchObject({
+      agents: [{ tools: [{ tool: 'submit_creative', allowed: false }], handsTo: ['QC'] }, {}, {}],
+    });
+    expect(await read('/agent-capabilities', [qc, { ...reviewer, level: 1 }])).toMatchObject({ agents: [{ tools: [], myHandoffs: [] }] });
+  });
+  test('a transfer needs at least one recipient, while independent skills remain usable', async () => {
+    const coordinator = { ...agent, id: 'mother', tools: ['route_to_agent'], allowed: ['route_to_agent'] };
+    expect(await read('/agent-capabilities', [coordinator])).toMatchObject({ agents: [{ tools: [], myHandoffs: [] }] });
+    expect(await read('/agent-capabilities', [{ ...agent, allowed: ['handoff', 'query_data'] }])).toMatchObject({
+      agents: [{ tools: [{ tool: 'query_data', allowed: true }], myHandoffs: [] }],
+    });
   });
   test('liaison handoffs are for incoming client messages only, even with both grants', async () => {
     const liaison = { ...agent, id: 'client_liaison', tools: ['handoff'] };

@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentTotals, matchesAgent, matchesType, studioName, successRate } from './directory';
+import { agentTotals, matchesAgent, matchesType, sameAssignments, studioName, successRate } from './directory';
 
 const analyst = {
   kind: 'ai', custom: false, id: 'account_analyst', name: 'Account Analyst',
@@ -54,4 +54,19 @@ test('a skill search matches the labels in this account’s directory, including
   strictEqual(matchesAgent(agent, 'reports analyst'), true);
   strictEqual(matchesAgent(agent, 'query data'), false);
   strictEqual(matchesAgent({ ...agent, tools: [] }, 'reports'), false);
+});
+
+test('a live directory detects assignments, revocations and renames without a card event', () => {
+  const current = { ...analyst, enabled: true, myLevel: 1 } as const;
+  const custom = { ...current, id: 'custom_metrics', name: 'Metrics' };
+  const unassigned = { ...custom, myLevel: 0 } as const;
+  const roster = [current, unassigned];
+  strictEqual(sameAssignments([current], roster), true);
+  strictEqual(sameAssignments([current, custom], roster), false);
+  const refreshed = [current, custom];
+  strictEqual(sameAssignments([custom, current], refreshed), true);
+  strictEqual(sameAssignments([current], refreshed), false);
+  strictEqual(sameAssignments([current, { ...custom, name: 'Reports' }], refreshed), false);
+  strictEqual(sameAssignments([current, { ...custom, myLevel: 2 }], refreshed), false);
+  strictEqual(sameAssignments([current, { ...custom, enabled: false }], refreshed), false);
 });

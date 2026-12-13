@@ -125,7 +125,8 @@ function Preferences({ initial, teaching }: { initial: Persona; teaching: string
 }
 
 function Suggestion({ initial, initialAgent, active }: { initial: string; initialAgent: string | null; active: boolean }) {
-  const { agents, session } = useApp();
+  const { agents, session, refreshAgents } = useApp();
+  useEffect(() => { if (active) void refreshAgents(); }, [active, refreshAgents]);
   const [submitted, setSubmitted] = useState(0);
   const toast = useToast();
   const choices = agents.filter(canSuggest);
