@@ -258,6 +258,7 @@ async function conversations(req: NextRequest, user: SeedUser, path: string[]): 
   const rec = s.convs.get(id);
   if (!rec || rec.userId !== user.id) fail('not_found', 'No such conversation.');
   const r = rec as ConvRecord;
+  if (sub === 'artifacts' && m === 'GET') return json({ views: [], readOnly: true });
   if (sub === 'tasks' && m === 'GET') return json({ tasks: [] });
   if (!sub) {
     if (m === 'GET') return json({ conversation: r.conv, tasks: [], messages: r.messages.slice(-200), lastSeq: s.seq, activeRunId: r.active?.runId ?? null });

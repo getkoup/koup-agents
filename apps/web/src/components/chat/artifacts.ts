@@ -1,10 +1,12 @@
 import type { Link, Selection } from './workspaceModel';
 import type { RunView } from './runs';
-import type { Message, Uuid } from '@koup-agents/contracts';
+import type { ArtifactView, Message, Uuid } from '@koup-agents/contracts';
 import { normalizeAlignedTables } from './alignedTables';
 
 export interface Artifact {
   message: Message;
+  view?: ArtifactView;
+  history?: string[];
   selection?: Selection;
   revision?: Selection;
   creativeUpdates?: (Link & {rootSeq:number})[];
@@ -62,7 +64,11 @@ export function artifactTimeline(answers: ReadonlyMap<string, Artifact>) {
 export interface ArtifactTabs { ids: Uuid[]; active: Uuid | null }
 export const noTabs: ArtifactTabs = { ids: [], active: null };
 
-export function openTab(tabs: ArtifactTabs, id: Uuid): ArtifactTabs {
+export function openTab(tabs: ArtifactTabs, id: Uuid, answers?: ReadonlyMap<string,Artifact>): ArtifactTabs {
+  const root = answers?.get(id)?.view?.artifactId;
+  if (root && tabs.ids.some(other => answers?.get(other)?.view?.artifactId === root)) {
+    return {ids:tabs.ids.map(other => answers?.get(other)?.view?.artifactId === root ? id : other), active:id};
+  }
   return { ids: tabs.ids.includes(id) ? tabs.ids : [...tabs.ids, id], active: id };
 }
 

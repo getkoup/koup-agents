@@ -16,12 +16,14 @@ export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
   label: (id: string | null) => string;
 }) {
   const [query, setQuery] = useState('');
+  const [onlyPinned,setOnlyPinned] = useState(false);
   const search = query.trim().toLocaleLowerCase();
   const groups = new Map<string, Artifact[]>();
   for (const item of timeline) {
     const { title, kind, message } = item;
+    if (onlyPinned && !item.view?.pinned) continue;
     if (search && ![title, kind, label(message.agentId)].some(s => s.toLocaleLowerCase().includes(search))) continue;
-    const day = new Date(message.createdAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+    const day = new Date(item.view?.createdAt ?? message.createdAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
     const group = groups.get(day);
     if (group) group.push(item);
     else groups.set(day, [item]);
@@ -31,6 +33,8 @@ export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
       <div className={styles.timeline}>
         <div className="mb-4 flex items-center justify-between gap-3">
           <h3 className="font-display text-[23px]">This conversation</h3>
+          <button type="button" aria-pressed={onlyPinned} className={cx('ml-auto rounded-lg px-2 py-1.5 text-xs',
+            onlyPinned ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-hover')} onClick={() => setOnlyPinned(!onlyPinned)}>Pinned</button>
           <span className="text-xs text-muted">{timeline.length} {timeline.length === 1 ? 'item' : 'items'}</span>
         </div>
         <div className="relative mb-5">
@@ -44,16 +48,20 @@ export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
           <ol>
             {items.map(item => {
               const { message, title, kind } = item;
+              const time = item.view?.createdAt ?? message.createdAt;
               const latest = item === timeline[0];
               return <li key={message.id}>
                 <button type="button" className={styles.entry} data-latest={latest} onClick={() => onOpen(message.id)}>
                   <span className={styles.marker}><Icon name={artifactIcons[kind]} size={17} /></span>
                   <span className="min-w-0">
                     <span className={styles.meta}>
-                      <time dateTime={message.createdAt}>{clock(message.createdAt)}</time>
+                      <time dateTime={time}>{clock(time)}</time>
                       <span>·</span><span>{label(message.agentId)}</span>
                       {latest && <span className={styles.latest}>Latest</span>}
-                      {tabs.ids.includes(message.id) && <span>· Open</span>}
+                      {item.view?.pinned && <span>· Pinned</span>}
+                      {!item.view && <span>· Preview</span>}
+                      {item.history && item.history.length > 1 && <span>· {item.history.length} views</span>}
+                      {(item.history ?? [message.id]).some(id => tabs.ids.includes(id)) && <span>· Open</span>}
                     </span>
                     <span className={styles.title}>{title}</span>
                   </span>
