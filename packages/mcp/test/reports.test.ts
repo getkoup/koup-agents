@@ -206,3 +206,21 @@ test('discovery and direct calls recheck tool and client access on every request
     await f.setup("update app.specialist_access set disabled_tools='{}'; update app.run_token set revoked_at=null");
   }
 });
+
+test('private lists give chat full-period counts and UTC daily pages without individual records', async () => {
+  await f.setup(`
+    insert into src.agency_ghl_contact(id,integration_mapping_id,external_id,provider_created_at)
+      select md5(i::text)::uuid,md5('ghl')::uuid,'private','2025-03-08 23:59Z'::timestamptz + i*interval '1 minute'
+      from generate_series(0,2) i;
+    insert into src.agency_lead(id,source_account_id,occurred_at)
+      select gen_random_uuid(),md5(account)::uuid,stamp::timestamptz
+      from (values ('meta','2025-03-08'),('other','2025-03-08'),('meta','2025-03-10')) v(account,stamp)
+  `);
+  const args = {name:'record_list',entity:'contact',limit:1};
+  const first = await report(args);
+  expect(first).toMatchObject({total:3,offset:0,nextOffset:1});
+  expect(first.rows).toEqual([{day:'2025-03-08',count:1}]);
+  const second = await report({...args,offset:first.nextOffset});
+  expect(second).toMatchObject({total:3,nextOffset:null,rows:[{day:'2025-03-09',count:2}]});
+  expect(await report({...args,entity:'lead'})).toMatchObject({total:1,rows:[{day:'2025-03-08',count:1}]});
+});

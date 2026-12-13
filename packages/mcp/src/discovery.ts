@@ -16,7 +16,7 @@ const reports = {
   square_payments: 'Completed production Square payments, refunds and net collections by currency. Client only, location-local dates.',
   booking_breakdown: 'GHL created UTC excluding cancellations. Group by day, source, status or service. Requires complete GHL.',
   client_summary: 'Daily operations, goals and previous period. GHL created UTC excluding cancellations.',
-  record_list: 'Individual contacts (complete GHL), form submissions and ad entities (complete Meta).',
+  record_list: 'UTC daily counts for contacts (complete GHL) or form submissions (complete Meta). Named ad entities require complete Meta.',
   creative_uploads: 'Agent 1 task and upload snapshot. Omit dates.',
   speed_to_lead: 'GHL first human response and automated replies.',
   appointment_outcomes: 'GHL statuses by scheduled start, including cancellations.',
