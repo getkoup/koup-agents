@@ -125,12 +125,11 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
         when r.agent_id='mother' then app_private.connection_complete(u.client_id,'ghl')
         -- These calculations allow partial coverage. A missing sync is not a
         -- revocation, but an explicit source or account switch is.
-        when ${recipient ?? null}::text is not null and e.data->'input'->>'name' in ('ad_breakdown','creative_performance','client_summary') then
+        when e.data->'input'->>'name' in ('ad_breakdown','creative_performance','client_summary') then
           not exists(select from app.source_connection where platform in ('meta','ghl') and not enabled)
           and not exists(select from app_private.connection_inventory i where i.client_id=u.client_id
             and i.platform in ('meta','ghl') and not i.linked)
-        when e.data->'input'->>'name'='square_payments' and ${recipient ?? null}::text is not null then
-          exists(select from app.optional_source_connection where platform='square' and enabled)
+        when e.data->'input'->>'name'='square_payments' then app_private.square_report_allowed(u.client_id)
         when e.data->'input'->>'name'='record_list' then app_private.tool_allowed(${user},r.agent_id,'query_data')
           and app_private.connection_complete(u.client_id,
             case when e.data->'input'->>'entity'='contact' then 'ghl' else 'meta' end)

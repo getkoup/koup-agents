@@ -346,8 +346,15 @@ test('an ordinary question after bookings needs no source inventory checks', asy
     if (/connection_complete|connection_inventory|koup_data|source_connection|app\.run_event e join app\.run r/.test(query)) businessQueries++;
     return Reflect.apply(target, receiver, args);
   }});
-  expect(await followupContext(spy, ordinary)).toEqual({});
+  for (const text of ['What is 2 + 2?', 'Now what is 2 + 2?', 'Add 2 and 2', 'Please divide 4 by 2.']) {
+    expect(await followupContext(spy, {...ordinary,input:{...ordinary.input,text}})).toEqual({});
+  }
   expect(businessQueries).toBe(0);
+  for (const text of ['In UTC?', 'Cancellations?', 'In Asia/Kolkata?', 'Add 2 to that']) {
+    const refs = await followupContext(spy,{...ordinary,input:{...ordinary.input,text}});
+    expect(refs.recentReports).toMatchObject([{name:'booking_counts',client_id:client,...period,timezone:'UTC'}]);
+  }
+  expect(businessQueries).toBeGreaterThan(0);
 });
 
 test('an interrupted direct booking attempt must fetch new evidence on retry', async () => {

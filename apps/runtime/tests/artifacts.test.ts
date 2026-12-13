@@ -340,3 +340,42 @@ test('long booking comparisons keep their clock only from a valid top-level resu
     expect(resolvedPeriod(JSON.stringify(value),true)).toBeUndefined();
   }
 });
+
+test('a disabled source or account invalidates a queued artifact at root and handoff dispatch', async () => {
+  for (const reportName of ['ad_breakdown','creative_performance','client_summary','square_payments']) {
+    const source = await answer('/artifact client report',{report:'ok',reportName});
+    expect(await saveArtifact(q,user,chat,source)).toBe(true);
+    const content = 'Refresh this artifact';
+    const request = await artifactRequest(q,user,chat,{content,artifactSourceId:source});
+    const messageId=crypto.randomUUID();
+    await q`insert into app.message(id,conversation_id,role,author_user_id,content) values
+      (${messageId},${chat},'user',${user},${content})`;
+    const queued = {acting_user_id:user, conversation_id:chat, client_id:client, client_scope:[client],
+      input:{artifact:request!.artifact,messageId}};
+    const child = {...queued,agent_id:'account_analyst',input:{brief:'Recheck the report'}};
+    const assertBlocked = async () => {
+      expect(await artifactViews(q,user,chat,source)).toEqual([]);
+      await expect(artifactAtDispatch(q,queued,undefined)).rejects.toThrow();
+      await expect(artifactAtDispatch(q,child,queued)).rejects.toThrow();
+    };
+    const square = reportName === 'square_payments';
+    expect(await artifactAtDispatch(q,queued,undefined)).toEqual(request!.text);
+    try {
+      if (square) await q`update app.optional_source_connection set enabled=false where platform='square'`;
+      else await q`update app.source_connection set enabled=false where platform='meta'`;
+      await assertBlocked();
+    } finally {
+      if (square) await q`update app.optional_source_connection set enabled=true where platform='square'`;
+      else await q`update app.source_connection set enabled=true where platform='meta'`;
+    }
+    const [account] = await q`select case when ${square} then md5('seller')::uuid else
+      (select id from app_private.connection_inventory where client_id=${client} and platform='meta' limit 1) end as id`;
+    try {
+      await q`insert into app.source_account_access(account_id,enabled,updated_by) values (${account!.id},false,${user})`;
+      await assertBlocked();
+    } finally {
+      await q`delete from app.source_account_access where account_id=${account!.id}`;
+    }
+    expect(await artifactAtDispatch(q,queued,undefined)).toEqual(request!.text);
+  }
+});

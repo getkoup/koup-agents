@@ -79,7 +79,8 @@ async function permissions(c: Ctx): Promise<SupportPreview> {
   const q = db();
   const clients = await q`select r.name from app.client_roster r join app.user_client_access a on a.client_id=r.client_id
     where a.user_id=${p.user} order by r.ordinal`;
-  const specialists = await q`select name, enabled, app_private.agent_level(${p.user}, id) as level,
+  const specialists = await q`select case when id='mother' then (select persona_name from app.app_user where id=${p.user})
+      else name end as name, enabled, app_private.agent_level(${p.user}, id) as level,
     app_private.tool_allowed(${p.user}, id, 'report') as reports,
     app_private.tool_allowed(${p.user}, id, 'booking_counts') as bookings, app_private.tool_allowed(${p.user}, id, 'query_data') as queries
     from app.agent where access_group is not null order by sort, name limit 100`;

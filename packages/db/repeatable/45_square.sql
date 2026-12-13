@@ -27,6 +27,26 @@ exception when insufficient_privilege or undefined_table or undefined_column the
   return false;
 end $$;
 
+-- Saved aggregates have no location filter. Only reuse them while the source
+-- and every assigned production connection are still available. An API caller
+-- must independently validate the person's report grant and client assignment.
+create or replace function app_private.square_report_allowed(cid uuid) returns boolean
+language plpgsql stable security definer set search_path=pg_catalog as $$
+begin
+  if not exists (select from app.optional_source_connection where platform='square' and enabled)
+    then return false; end if;
+  if not app_private.square_accessible() then return false; end if;
+  return coalesce((
+    select bool_and(coalesce(u.enabled,true))
+    from src.agency_square_location l
+    join src.agency_square_connection c on c.id=l.connection_id and c.environment='production'
+    join src.client cl on cl.id=l.client_id and cl.status='active'
+    left join src.agency_client_settings s on s.client_id=cl.id
+    left join app.source_account_access u on u.account_id=c.id
+    where l.client_id=cid and not coalesce(s.hidden,false)
+  ),false);
+end $$;
+
 -- Without dates this returns assignment and sync coverage for scoped discovery only.
 create or replace function app_mcp.square_payments(args jsonb) returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog set timezone='UTC' as $$

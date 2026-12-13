@@ -40,7 +40,7 @@ beforeAll(async () => {
     (${member},'member','Member','account_manager',false,false,'PRIVATE preferences')`;
   await sql`insert into app.client_roster(ordinal,client_id,name) values (1,${client},'Assigned'),(2,gen_random_uuid(),'PRIVATE client')`;
   await sql`insert into app.user_client_access values (${member},${client})`;
-  await sql`insert into app.agent(id,name,kind,access_group,description,sort) values ('account_analyst','Analyst','ai','analyst','',1), ('mother','Mira','ai','front','',2)`;
+  await sql`insert into app.agent(id,name,kind,access_group,description,sort) values ('account_analyst','Analyst','ai','analyst','',1), ('mother','Mother','ai','front','',2)`;
   await sql`insert into app.user_agent_access values (${member},'analyst',1)`;
   await sql`insert into app.agent_tool values ('account_analyst','report'), ('account_analyst','query_data'), ('mother','booking_counts')`;
   await sql`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${member},'account_analyst','{query_data}')`;
