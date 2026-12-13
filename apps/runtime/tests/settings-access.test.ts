@@ -190,3 +190,88 @@ test('client removal hides the whole chat, cancels invalid work and leaves brief
   await call(admin, path, 200, 'PUT', { clientOrdinals: [1] });
   expect(await state()).toEqual([{ visible: true, job: 'cancelled', schedule: 'paused' }]);
 });
+
+type Inventory = {
+  connections: { id: string; enabled: boolean; accountCount: number | null; accessible?: boolean }[];
+  accounts: { clientId: string; id: string; platform: string; enabled: boolean; lastSyncedAt?: string; metaSpend?: boolean }[];
+};
+const inventory = (actor: string) => call<Inventory>(actor, '/connections');
+
+test('management inventory reveals sync evidence only with current client and query access', async () => {
+  await call(user, '/connections', 403);
+  const adminRows = await inventory(admin);
+  expect(adminRows.accounts).toHaveLength(4);
+  expect(JSON.stringify(adminRows)).not.toMatch(/lastSyncedAt|metaSpend|PRIVATE location/);
+  const owned = await inventory(owner);
+  expect(owned.accounts.filter(a => a.lastSyncedAt)).toEqual([
+    expect.objectContaining({ clientId: second, metaSpend: true, lastSyncedAt: expect.stringContaining('2025-03-11') }),
+  ]);
+  expect(owned.connections.find(c => c.id === 'ghl')).toMatchObject({ enabled: true, accountCount: 2 });
+  expect(owned.connections.find(c => c.id === 'square')).toMatchObject({ accountCount: null, accessible: true });
+  await sql`insert into app.user_client_access values (${admin},${client})`;
+  await sql`insert into app.user_agent_access values (${admin},'analyst',1)`;
+  await sql`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${admin},'account_analyst','{query_data}')`;
+  try {
+    expect(JSON.stringify(await inventory(admin))).not.toContain('lastSyncedAt');
+    await sql`update app.specialist_access set disabled_tools='{report}' where user_id=${admin}`;
+    expect((await inventory(admin)).accounts.filter(a => a.lastSyncedAt)).toEqual([
+      expect.objectContaining({ clientId: client, metaSpend: false, lastSyncedAt: expect.stringContaining('2025-03-12') }),
+    ]);
+    await sql`update app.source_connection set enabled=false where platform='meta'`;
+    const disabled = await inventory(admin);
+    expect(disabled.connections.find(c => c.id === 'meta')).toMatchObject({ enabled: false, accountCount: 2 });
+    expect(JSON.stringify(disabled)).not.toContain('lastSyncedAt');
+  } finally {
+    await sql`update app.source_connection set enabled=true where platform='meta'`;
+    await sql`delete from app.specialist_access where user_id=${admin}`;
+    await sql`delete from app.user_agent_access where user_id=${admin}`;
+    await sql`delete from app.user_client_access where user_id=${admin}`;
+  }
+});
+
+test('only the Owner can disable an individual mapping and it changes current coverage', async () => {
+  const path = '/connected-accounts/' + location;
+  await call(admin, path, 403, 'PATCH', { enabled: false });
+  await call(admin, '/connections/ghl', 403, 'PATCH', { enabled: false });
+  await call(owner, path, 200, 'PATCH', { enabled: false });
+  try {
+    const data = await inventory(owner);
+    expect(data.accounts.find(a => a.id === location)?.enabled).toBe(false);
+    expect(data.connections.find(c => c.id === 'ghl')).toMatchObject({ enabled: true, accountCount: 2 });
+    expect((await access(user)).clients[0]?.coverage?.ghl).toBe('incomplete');
+  } finally {
+    await call(owner, path, 200, 'PATCH', { enabled: true });
+  }
+  expect((await access(user)).clients[0]?.coverage?.ghl).toBe('complete');
+});
+
+test('unreadable mappings do not appear empty or erase switch state', async () => {
+  await pg.exec('set session authorization postgres; revoke select on app_private.connection_inventory from koup_agents_api; set session authorization koup_agents_api');
+  try {
+    const data = await inventory(owner);
+    expect(data.accounts).toEqual([]);
+    expect(data.connections.find(c => c.id === 'ghl')).toMatchObject({ enabled: true, accountCount: null });
+    expect(data.connections.find(c => c.id === 'square')?.accessible).toBe(true);
+  } finally {
+    await pg.exec('set session authorization postgres; grant select on app_private.connection_inventory to koup_agents_api; set session authorization koup_agents_api');
+  }
+});
+
+test('optional read failures leave other source mappings and current grants intact', async () => {
+  await pg.exec(`set session authorization postgres;
+    revoke select on koup_data.source_accounts from koup_agents_api;
+    revoke execute on function app_private.square_accessible() from koup_agents_api;
+    set session authorization koup_agents_api`);
+  try {
+    const data = await inventory(owner);
+    expect(data.accounts).toHaveLength(4);
+    expect(JSON.stringify(data.accounts)).not.toContain('lastSyncedAt');
+    expect(data.connections.find(c => c.id === 'square')).toMatchObject({ accessible: false, enabled: true });
+    expect((await access(user)).clients[0]?.coverage?.ghl).toBe('complete');
+  } finally {
+    await pg.exec(`set session authorization postgres;
+      grant select on koup_data.source_accounts to koup_agents_api;
+      grant execute on function app_private.square_accessible() to koup_agents_api;
+      set session authorization koup_agents_api`);
+  }
+});

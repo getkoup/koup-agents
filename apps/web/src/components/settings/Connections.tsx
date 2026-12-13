@@ -4,38 +4,42 @@ import { errorMessage, request } from '@/lib/api';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
-import { Button, Dot, EmptyState, ErrorState, InlineError, Input, LoadingBlock, Modal, Notice, Section, Select, Switch, Tag, useToast } from '../ui';
+import { Button, EmptyState, ErrorState, InlineError, Input, LoadingBlock, Modal, Notice, Section, Select, Switch, Tag, useToast } from '../ui';
+import { mappingStatus, syncEvidence, type Account, type Connection } from './connectionStatus';
 
-interface Connection {
-  id: string;
-  name: string;
-  description: string;
-  enabled: boolean;
-  mode: string;
-  accountCount: number | null;
-  accessible?: boolean;
+const labels = {
+  disabled: 'Source disabled', unavailable: 'Unavailable', unknown: 'Access unknown', readable: 'Readable',
+  unmapped: 'No mapping', off: 'All mappings disabled', partial: 'Some disabled', enabled: 'Mappings enabled',
+};
+
+function guidance(source: Connection, status: keyof typeof labels) {
+  switch (status) {
+    case 'disabled': return 'The Owner can enable this source. Individual choices are kept.';
+    case 'unavailable': return 'Ask the Platform team to check read access to the synced copy, then check again.';
+    case 'unknown': return 'Check again or ask the Platform team to verify source access.';
+    case 'readable': return 'Square locations are assigned separately. Check location and date coverage in a payments report.';
+    case 'unmapped': return 'Ask the Platform team to verify the client mapping and sync it to the copy.';
+    case 'off': case 'partial': return 'Review disabled mappings below. The Owner can enable them in Koup.';
+    case 'enabled': return source.id === 'ghl' ? 'GHL freshness is unknown. Check location and date coverage with the Platform team.'
+      : 'Check account sync times below and confirm date coverage in the report.';
+  }
 }
-interface Account {
-  id: string;
-  clientId: string;
-  clientName: string;
-  platform: string;
-  name: string;
-  enabled: boolean;
-}
+
 interface Sources { connections: Connection[]; accounts: Account[] }
-type Change = { id: string; name: string; enabled: boolean; kind: 'connection' | 'account' };
+type Change = { id: string; name: string; enabled: boolean; platform: string; kind: 'connection' | 'account' };
 const PAGE_SIZE = 20;
 
 export function Connections() {
-  const { session } = useApp();
+  const { session, clients } = useApp();
   const editable = session.user.canKillSwitch && !session.viewingAs;
   const toast = useToast();
-  const { data, error, loading, reload } = useAsync(() => request<Sources>('GET', '/connections'), 'connections');
+  const { data, error, loading, reload } = useAsync(() => request<Sources>('GET', '/connections'), session.user.id);
   const [pending, setPending] = useState<Change | null>(null);
+  const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   const [filter, setFilter] = useState('');
+  const [client, setClient] = useState('');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   if (loading && !data) return <LoadingBlock rows={6} />;
@@ -44,9 +48,15 @@ export function Connections() {
   const { connections, accounts } = data;
   const names = new Map(connections.map((c) => [c.id, c]));
   const query = search.trim().toLowerCase();
-  const filtered = accounts.filter((a) => (!filter || a.platform === filter)
+  const filtered = accounts.filter((a) => (!client || a.clientId === client) && (!filter || a.platform === filter)
     && `${a.clientName} ${a.name} ${names.get(a.platform)?.name ?? a.platform}`.toLowerCase().includes(query));
-  const active = accounts.filter((a) => a.enabled && names.get(a.platform)?.enabled).length;
+  const sources = connections.filter(c => c.id !== 'square');
+  const unreadable = sources.some(c => c.accountCount === null);
+  const check = async () => {
+    setChecking(true);
+    await reload();
+    setChecking(false);
+  };
   const change = async () => {
     if (!editable || !pending || busy) return;
     const base = pending.kind === 'account' ? '/connected-accounts' : '/connections';
@@ -65,68 +75,89 @@ export function Connections() {
   };
   const prompt = (row: Connection | Account, kind: Change['kind']) => {
     setFailure('');
-    setPending({ id: row.id, kind, name: row.name, enabled: !row.enabled });
+    setPending({ id: row.id, kind, enabled: !row.enabled, platform: 'platform' in row ? row.platform : row.id,
+      name: 'clientName' in row ? `${row.name} for ${row.clientName}` : row.name });
   };
 
   return (
     <div className="space-y-4">
       <Notice icon={editable ? 'info' : 'lock'}>
-        {editable ? 'Link or unlink synced data in Koup. Your provider accounts and credentials stay unchanged.' : 'Only the Owner can change connections. Client permissions are managed in People & access.'}
+        {editable ? 'These switches control what Koup can read from the synced copy.' : 'Only the Owner can change which synced records Koup can use.'}
+        {' '}Checking again reads the copy. Provider accounts and sync settings stay unchanged. The copy’s age is unknown.
       </Notice>
-      <Section title="Connected apps" className="!py-2" actions={<Button variant="ghost" size="sm" onClick={() => void reload()}><Icon name="refresh" size={14} />Refresh</Button>}>
+      <Section title="Synced sources" className="!py-2" actions={<Button variant="ghost" size="sm" busy={checking} disabled={busy} onClick={() => void check()}><Icon name="refresh" size={14} />Check again</Button>}>
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface px-4">
-          {connections.map((c) => (
-            <li key={c.id} className="flex items-start justify-between gap-3 py-4">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-sunken text-muted"><Icon name={c.id === 'ghl' ? 'group' : 'chart'} size={19} /></span>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-[14px] font-medium">{c.name}</h3>
-                  <Tag>{c.mode}</Tag>
+          {connections.map(c => {
+            const { status, total, enabled } = mappingStatus(c, accounts);
+            return (
+              <li key={c.id} className="flex items-start gap-3 py-4">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-[14px] font-medium">{c.name}</h3>
+                    <Tag tone={status === 'disabled' ? 'neutral' : status === 'enabled' || status === 'readable' ? 'accent' : 'warn'}>{labels[status]}</Tag>
+                  </div>
+                  <p className="mt-1 text-[13px] leading-relaxed text-muted">{c.description}</p>
+                  <div className="mt-1.5 text-[12.5px] leading-relaxed">
+                    {total > 0 && <a href="#linked-accounts" className="mr-2 underline decoration-line-strong underline-offset-4 hover:decoration-fg"
+                      onClick={() => { setFilter(c.id); setClient(''); setSearch(''); setLimit(PAGE_SIZE); }}>
+                      {c.enabled ? `${enabled} of ${total} enabled` : `${total} mapped`}
+                    </a>}
+                    {guidance(c, status)}
+                  </div>
                 </div>
-                <p className="mt-1 text-[13px] leading-relaxed text-muted">{c.description}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
-                  <span className="flex items-center gap-1.5"><Dot tone={!c.enabled ? 'neutral' : c.accessible === false ? 'warn' : 'ok'} />
-                    {!c.enabled ? 'Disabled' : c.accessible === false ? 'Source access required' : 'Enabled'}
-                  </span>
-                  {c.accountCount === null ? (c.accessible === false
-                    ? 'The reporting connection cannot read these records yet.' : 'Access follows each client’s location mapping.') : c.accountCount > 0 ? (
-                    <a href="#linked-accounts" className="text-fg underline decoration-line-strong underline-offset-4 hover:decoration-fg" onClick={() => { setFilter(c.id); setSearch(''); setLimit(PAGE_SIZE); }}>
-                      {c.accountCount} synced {c.accountCount === 1 ? 'account' : 'accounts'}
-                    </a>
-                  ) : 'No synced accounts'}
-                </div>
-              </div>
-              {editable && <Switch checked={c.enabled} label={`Enable ${c.name}`} onChange={() => prompt(c, 'connection')} disabled={busy} />}
-            </li>
-          ))}
+                {editable && <Switch checked={c.enabled} label={`Enable ${c.name} in Koup`} onChange={() => prompt(c, 'connection')} disabled={busy || checking} />}
+              </li>
+            );
+          })}
         </ul>
       </Section>
       <div id="linked-accounts" className="scroll-mt-4">
-        <Section title="Client accounts" description={`${active} of ${accounts.length} accounts available to agents with client access.`} className="!py-2">
-          <div className="mb-3 grid gap-2 @md:grid-cols-[1fr_170px]">
-            <Input type="search" aria-label="Search client accounts" placeholder="Search clients or accounts" value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE_SIZE); }} />
-            <Select aria-label="Filter by app" value={filter} onChange={(e) => { setFilter(e.target.value); setLimit(PAGE_SIZE); }}>
-              <option value="">All apps</option>
-              {connections.filter(c=>c.accountCount!==null).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        <Section title="Client mappings" description="Choose a client to check missing accounts and locations. Only mappings Koup can read in the synced copy are shown. Report data for each date needs a separate check. Client and specialist permissions still apply." className="!py-2">
+          <div className="mb-3 grid gap-2 @md:grid-cols-2">
+            <Select aria-label="Filter by client" value={client} onChange={e => { setClient(e.target.value); setLimit(PAGE_SIZE); }}>
+              <option value="">All clients</option>
+              {clients.map(c => <option key={c.id} value={c.id}>#{c.ordinal} · {c.name}</option>)}
             </Select>
+            <Select aria-label="Filter by source" value={filter} onChange={e => { setFilter(e.target.value); setLimit(PAGE_SIZE); }}>
+              <option value="">All sources</option>
+              {sources.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </Select>
+            <Input className="@md:col-span-2" type="search" aria-label="Search client mappings" placeholder="Search clients, accounts or locations" value={search} onChange={e => { setSearch(e.target.value); setLimit(PAGE_SIZE); }} />
           </div>
+          {client && <ul className="mb-3 space-y-1 rounded-xl bg-sunken px-3 py-2 text-[13px]">
+            {sources.filter(c => !filter || c.id === filter).map(c => {
+              const { status, total, enabled } = mappingStatus(c, accounts, client);
+              return <li key={c.id}>{c.name} · {labels[status]}{total > 0 && c.enabled && ` (${enabled}/${total})`}
+                {status !== 'enabled' && <span className="block text-[12.5px] text-muted">{guidance(c, status)}</span>}
+              </li>;
+            })}
+          </ul>}
+          <p className="mb-2 text-[12.5px] leading-relaxed text-muted">Sync times appear only for enabled ad accounts within your client and query permissions. A form sync cannot confirm spend.</p>
           {filtered.length === 0 ? (
-            <EmptyState icon="link" title={accounts.length ? 'No matching accounts' : 'No accounts synced'}>
-              {accounts.length ? 'Try a different app or search term.' : 'Accounts will appear here after the source is synced.'}
+            <EmptyState icon="link" title={unreadable ? 'Mapping inventory unavailable' : 'No matching mappings'}>
+              {unreadable ? 'Check access to the synced copy and try again.' : 'Check the filters or ask the Platform team to verify the mapping.'}
             </EmptyState>
           ) : (
             <ul className="divide-y divide-line border-y border-line">
               {filtered.slice(0, limit).map((a) => {
                 const parent = names.get(a.platform);
-                const status = !parent?.enabled ? 'App off' : a.enabled ? 'Linked' : 'Unlinked';
+                const status = !parent ? 'Unknown' : !parent.enabled ? 'Source off' : !a.enabled ? 'Disabled'
+                  : parent.accessible === false || parent.accountCount === null ? 'Unavailable' : 'Enabled';
+                const evidence = syncEvidence(a, parent);
                 return (
-                  <li key={a.id} className="flex items-center gap-3 py-3">
+                  <li key={`${a.platform}/${a.clientId}/${a.id}`} className="flex items-center gap-2 py-3">
                     <div className="min-w-0 flex-1">
-                      <p className="break-words text-[13.5px] font-medium">{a.clientName}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="min-w-0 break-words text-[13.5px] font-medium">{a.clientName}</p>
+                        <Tag>{status}</Tag>
+                      </div>
                       <p className="text-[12.5px] text-muted [overflow-wrap:anywhere]">{parent?.name ?? a.platform} · {a.name}</p>
+                      {status === 'Enabled' && <p className="text-[12.5px] text-muted">
+                        {a.platform === 'ghl' ? 'Location mapped' : a.lastSyncedAt !== undefined ? 'Account readable' : 'Account read access unverified'}
+                        {' · '}{evidence ? `${evidence.spend ? 'Meta spend' : 'Account'} sync recorded ${evidence.at.slice(0, 16).replace('T', ' ')} UTC` : 'Freshness unknown'}
+                      </p>}
                     </div>
-                    <Tag tone={a.enabled && parent?.enabled ? 'ok' : 'neutral'}>{status}</Tag>
-                    {editable && <Switch label={`Link ${a.name} for ${a.clientName}`} checked={a.enabled} disabled={busy || !parent?.enabled} onChange={() => prompt(a, 'account')} />}
+                    {editable && <Switch label={`Enable ${a.name} for ${a.clientName}`} checked={a.enabled} disabled={busy || checking || !parent?.enabled} onChange={() => prompt(a, 'account')} />}
                   </li>
                 );
               })}
@@ -138,13 +169,17 @@ export function Connections() {
         </Section>
       </div>
       {pending && (
-        <Modal open onClose={() => { if (!busy) setPending(null); }} title={`${pending.enabled ? 'Connect' : 'Disconnect'} ${pending.name}?`}
+        <Modal open onClose={() => { if (!busy) setPending(null); }} title={`${pending.enabled ? 'Enable' : 'Disable'} ${pending.name} in Koup?`}
           description={pending.enabled
-            ? 'This allows Koup to use readable records for people with matching client and agent permissions. It cannot grant missing source access.'
-            : pending.kind === 'connection'
-              ? 'Agents will lose access to all accounts from this app. Individual account choices are kept for reconnection.'
-              : 'Koup will stop using this account for future requests. The provider account stays intact.'}
-          footer={<><Button variant="ghost" disabled={busy} onClick={() => setPending(null)}>Cancel</Button><Button variant={pending.enabled ? 'primary' : 'danger'} busy={busy} onClick={() => void change()}>{pending.enabled ? 'Connect' : 'Disconnect'}</Button></>}>
+            ? 'Koup can use readable records for people with matching permissions. Enabling this does not refresh data or fix a missing mapping.'
+            : 'Future reads will exclude these records. Earlier written answers remain. Source changes alone do not pause brief schedules.'}
+          footer={<><Button variant="ghost" disabled={busy} onClick={() => setPending(null)}>Cancel</Button><Button variant={pending.enabled ? 'primary' : 'danger'} busy={busy} onClick={() => void change()}>{pending.enabled ? 'Enable' : 'Disable'}</Button></>}>
+          {!pending.enabled && <p className="text-[13px] leading-relaxed">
+            {pending.kind === 'connection' && pending.platform !== 'square' && 'This affects all clients. Individual mapping choices are kept. '}
+            {pending.platform === 'ghl' ? 'Even one disabled location blocks that client’s direct booking counts, GHL reports and contact details.'
+              : pending.platform === 'square' ? 'Square payment and refund reports will be unavailable.'
+              : 'Ad reports may show partial results. Booking attribution can become unavailable.'}
+          </p>}
           {failure && <InlineError>{failure}</InlineError>}
         </Modal>
       )}

@@ -1,15 +1,15 @@
 import type { ClientCoverage, EffectiveAccess, User } from '@koup-agents/contracts';
 import { withActingUser, type Tx } from './db.ts';
 import { specialistGrants } from './studio.ts';
-import { isUuid, log, notFound } from './util.ts';
+import { readSource } from './connections.ts';
+import { isUuid, notFound } from './util.ts';
 
 type Coverage = ClientCoverage & { ordinal: number };
 
 // Read only connection flags from the person's scoped views. A grant can outlive
 // a source client, and a lead-form mapping alone does not provide Meta spend.
 async function sourceCoverage(q: Tx): Promise<Coverage[]> {
-  try {
-    return await q.savepoint(tx => tx<Coverage[]>`
+  return await readSource('Client coverage', q.savepoint(tx => tx<Coverage[]>`
       select c.ordinal,
         case when c.ghl_complete then 'complete'
              when exists(select from app.source_connection where platform='ghl' and not enabled) then 'disabled'
@@ -18,14 +18,7 @@ async function sourceCoverage(q: Tx): Promise<Coverage[]> {
              when exists(select from app.source_connection where platform='meta' and not enabled) then 'disabled'
              else 'incomplete' end as meta,
         c.client_id in (select client_id from koup_data.meta_spend_accounts) as "metaSpend"
-      from koup_data.clients c`);
-  } catch (error) {
-    // A missing or unreadable copy must not hide local grants or imply zero activity.
-    const code = error instanceof Error && 'code' in error ? error.code : null;
-    if (typeof code !== 'string' || !/^(42501|42P01|42703|08...|HV...)$/.test(code)) throw error;
-    log('access', 'Source coverage unavailable', { code });
-    return [];
-  }
+      from koup_data.clients c`)) ?? [];
 }
 
 export async function effectiveAccess(viewer: User, userId: string): Promise<EffectiveAccess> {
