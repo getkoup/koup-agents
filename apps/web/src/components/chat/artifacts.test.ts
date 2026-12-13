@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { Message } from '@koup-agents/contracts';
-import { answerArtifacts, artifactTimeline, availableTabs, creativeEvents, closeTab, noTabs, openTab } from './artifacts';
+import { answerArtifacts, artifactTimeline, availableTabs, creativeEvents, closedArtifactHref, closeTab, noTabs, openTab } from './artifacts';
 import { applyEvent, emptyChat } from './runs';
 
 function answer(id: string, content = 'Answer'): Message {
@@ -74,6 +74,25 @@ test('tabs cannot retain answers missing from the current conversation snapshot'
   const answers = answerArtifacts([answer('one'), answer('new')], 'chat');
   equal(availableTabs(tabs, answers), { ids: ['one'], active: 'one' });
   equal(availableTabs(tabs, new Map()), noTabs);
+});
+
+test('dismissing a linked revision preserves other parameters, the hash and neighboring tabs', () => {
+  const link = 'https://example.test/c/chat?card=selected&artifact=revision&tag=a&tag=b#reply';
+  const opened = {param:'revision',group:'root'};
+  const bare = '/c/chat?card=selected&tag=a&tag=b#reply';
+  equal(closedArtifactHref(link,'chat',opened),bare);
+  equal(closedArtifactHref(link,'chat',opened,'root'),bare);
+  equal(closedArtifactHref(link,'chat',opened,'sibling'),undefined);
+  equal(closeTab({ids:['revision','sibling'],active:'revision'},'revision'),{ids:['sibling'],active:'sibling'});
+  equal(closedArtifactHref('https://example.test/c/chat?artifact=latest','chat',{param:'latest',group:'root'},'root'),'/c/chat');
+  equal(closedArtifactHref('https://example.test/c/chat?artifact=board','chat',{param:'board'}),'/c/chat');
+});
+
+test('a stale dismissal cannot alter a newer link or the history entry reached by Back', () => {
+  const opened = {param:'revision',group:'root'};
+  for (const path of ['/c/chat','/c/chat?artifact=newer','/c/another?artifact=revision','/library']) {
+    equal(closedArtifactHref('https://example.test' + path,'chat',opened),undefined);
+  }
 });
 
 test('select only completed creative tools and merge pages without dropping other clients', () => {

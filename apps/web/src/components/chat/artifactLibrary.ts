@@ -7,21 +7,39 @@ import { isHistoricalUpload, uploadSummary } from './artifactProse';
 
 export type ArtifactSnapshot = { views:ArtifactView[]; previewId?:string; checkingTabs:boolean };
 
+// The library only receives the authorized first line. Use the same words
+// in the panel, without requesting a transcript or reading a later table.
+function savedTitle(lead: string) {
+  const title = lead.replace(/^[>|\s]+|[|\s]+$/g,'').replace(/\s*\|\s*/g,' · ').replace(/\s+/g,' ');
+  if (!title) return 'Saved answer';
+  if (title.length <= 80) return title;
+  const sentence = title.match(/^.{12,76}?[.!?](?=\s)/)?.[0];
+  if (sentence) return sentence;
+  const short = title.slice(0,79).replace(/\s+\S*$/,'').replace(/[ ,·]+$/,'');
+  return (short || title.slice(0,79)) + '…';
+}
+
 export function pinnedLinks(pins: ArtifactPin[], search: string, label: (id: string) => string, page = 0) {
   const size = 40;
   const query = search.trim().toLocaleLowerCase();
-  const matches = pins.filter(pin => !query || [pin.title,pin.conversationTitle,label(pin.agentId)]
+  const matches = pins.filter(pin => !query || [savedTitle(pin.title),pin.conversationTitle,label(pin.agentId)]
     .some(text => text.toLocaleLowerCase().includes(query)));
   const current = page * size < matches.length ? page : 0;
   const end = (current + 1) * size;
   const shown = matches.slice(current * size,end).map(pin => ({
-    ...pin, agent:label(pin.agentId), href:`/c/${pin.conversationId}?artifact=${pin.messageId}`,
+    ...pin, title:savedTitle(pin.title), agent:label(pin.agentId), href:`/c/${pin.conversationId}?artifact=${pin.messageId}`,
   }));
   return {shown, current, more:matches.length > end};
 }
 
 export function pinChange(view: ArtifactView, pinned: boolean) {
   return { artifactId:view.artifactId, messageId:view.messageId, previousMessageId:view.pinnedMessageId, pinned };
+}
+
+export function pinConfirmation(view: ArtifactView, pinned: boolean, views?: ArtifactView[]) {
+  const updated = views?.find(v => v.messageId === view.messageId && v.artifactId === view.artifactId);
+  if (!updated || updated.pinned !== pinned || updated.pinnedMessageId !== (pinned ? view.messageId : undefined)) return;
+  return pinned ? 'Pinned in your private library' : 'Removed from your pinned library';
 }
 
 export function accessLost(status: number) {
@@ -77,6 +95,12 @@ export function artifactLibrary(messages: Message[], chat: string | undefined, r
     if (run) sources.set(id,{...run,tools:run.tools.filter(t => t.seq && view.reportSeqs.includes(t.seq))});
   }
   connectAnswers(answers,sources,messages);
+  for (const [id,answer] of answers) {
+    if (answer.kind !== 'Report' && answer.view?.pinnedMessageId !== id) continue;
+    // Match the bounded title returned for this revision by /artifacts/pinned.
+    const lead = answer.message.content.slice(0,240).trim().split('\n',1)[0].replace(/^#{1,6}\s+|[*`]/g,'').trim();
+    answer.title = savedTitle(lead.slice(0,100));
+  }
   // A daily bookings query can explain an old mistake but grants no report
   // access. Keep the correction in the saved view without borrowing a link.
   for (const id of oldUploads) {

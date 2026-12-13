@@ -18,12 +18,12 @@ import { agentChoice } from './agentChoice';
 import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
-import { accessLost, artifactLibrary, canPromote, pinChange, promotionTarget } from './artifactLibrary';
+import { accessLost, artifactLibrary, canPromote, pinChange, pinConfirmation, promotionTarget } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
 import { useArtifactViews } from './useArtifactViews';
 import { ArtifactPanel } from './ArtifactPanel';
 import { uploadSummary } from './artifactProse';
-import { artifactNavigation, artifactPanelState, closeTab, noTabs, openTab, type Artifact } from './artifacts';
+import { artifactNavigation, artifactPanelState, closedArtifactHref, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
 import { stageCoaching } from './coachingDraft';
 import type { Panel } from './commands';
@@ -86,7 +86,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const [tabs, setTabs] = useState(noTabs);
   const artifactParam = useSearchParams().get('artifact');
   useLayoutEffect(() => () => navigation.cancel(), [navigation,artifactParam]);
-  const openedParam = useRef<string | null>(null);
+  const openedParam = useRef<{param:string; group?:string; dismissed?:boolean} | null>(null);
   const [expanded, setExpanded] = useState(false);
   const narrow = useNarrow(1080);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -359,10 +359,21 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     try { await api.cancelConversation(conversationId); setWaitingCard(null); void syncTasks(); toast('neutral', 'Stopped'); } catch (e) { toast('danger', errorMessage(e)); }
   }, [conversationId, toast, readOnly, syncTasks]);
 
+  const dismissLink = useCallback((closingGroup?: string) => {
+    if (!conversationId || !artifactParam) return;
+    const opened = openedParam.current?.param === artifactParam ? openedParam.current : {param:artifactParam};
+    if (opened.dismissed) return;
+    const href = closedArtifactHref(window.location.href,conversationId,opened,closingGroup);
+    if (!href) return;
+    openedParam.current = {...opened,dismissed:true};
+    router.replace(href,{scroll:false});
+  },[conversationId,router,artifactParam]);
+
   const close = useCallback(() => {
+    if (panel === 'artifacts' || panel === 'board') dismissLink();
     setPanel(null);
     setExpanded(false);
-  }, [setPanel]);
+  }, [setPanel,panel,dismissLink]);
 
   // A focused overlay gets first use of Escape.
   useEffect(() => {
@@ -426,21 +437,30 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     setPanel('artifacts');
   },[pendingArtifact,views,runByMessage,answers,setPanel]);
   useEffect(() => {
-    if (!artifactParam) { openedParam.current = null; return; }
-    if (loading || replaying || !ready || artifactParam === openedParam.current) return;
+    if (!artifactParam) {
+      // Back to the bare chat dismisses the panel. Removing our own link
+      // after a tab close must leave its authorized replacement in place.
+      if (openedParam.current && !openedParam.current.dismissed) {
+        setPanel(active => active === 'artifacts' || active === 'board' ? null : active);
+        setExpanded(false);
+      }
+      openedParam.current = null;
+      return;
+    }
+    if (loading || replaying || !ready || checkingTabs || artifactParam === openedParam.current?.param) return;
     if (artifactParam === 'board' || (artifactParam === 'latest' && !latest)) {
-      openedParam.current = artifactParam;
+      openedParam.current = {param:artifactParam};
       opener.current = artifactButton.current;
       setPanel('board');
       return;
     }
     const id = artifactParam === 'latest' ? latest?.message.id : artifactParam;
     if (!id || !answers.has(id)) return;
-    openedParam.current = artifactParam;
+    openedParam.current = {param:artifactParam,group:answers.get(id)?.view?.artifactId ?? id};
     opener.current = artifactButton.current;
     setTabs(previous => openTab(previous, id, answers));
     setPanel('artifacts');
-  }, [artifactParam, answers, latest, loading, replaying, ready, setPanel]);
+  }, [artifactParam, answers, latest, loading, replaying, ready, checkingTabs, setPanel]);
   const {tabs:currentTabs,board,visible,checking} = artifactPanelState(panel,tabs,checkingTabs,answers);
   const split = visible && !narrow && !expanded;
   useLayoutEffect(() => {
@@ -590,7 +610,11 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       <ArtifactPanel board={board} checking={checking} timeline={catalog} onBoard={openBoard}
         actions={disabledReason ? undefined : {
           busy:saving || sending, error:sendError,
-          promote, pin:(view,pinned) => void syncArtifacts(pinChange(view,pinned)),
+          promote, pin:async (view,pinned) => {
+            const result = await syncArtifacts(pinChange(view,pinned));
+            const confirmation = pinConfirmation(view,pinned,result?.views);
+            if (confirmation) toast('ok',confirmation);
+          },
           update:async content => {
             if (!await send(content)) return false;
             if (narrow || expanded) close();
@@ -602,6 +626,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
         onExpand={() => setExpanded(value => !value)} onOpen={openAnswer} onClose={close}
         onRemove={id => {
           navigation.cancel();
+          dismissLink(answers.get(id)?.view?.artifactId ?? id);
           setTabs(previous => closeTab(previous,id));
           recheckTabs();
         }} />
