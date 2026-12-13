@@ -520,6 +520,13 @@ async function activityDays(q: Q, tz: string, agentId: string | null = null) {
   return days.map((r: Row) => ({ day: r.day as string, cards: N(r.cards), runs: N(r.runs) }));
 }
 
+// Built-in transfers in submit_creative, submit_qc and the safety gate are not editable handoff rules.
+const fixedRoutes = new Map([
+  ['image_ads', { skill: 'submit_creative', to: ['qc_agent'] }],
+  ['qc_agent', { skill: 'submit_qc', to: ['image_ads', 'qc_reviewer'] }],
+  ['safety_check', { skill: null, to: ['safety_reviewer', 'account_success'] }],
+]);
+
 // The admin directory includes shared setup. The personal list only exposes usable AI agents and skills.
 // The same database checks used when running a tool include individual limits and ask-only access.
 async function directory(c: Ctx, setup: boolean) {
@@ -538,11 +545,16 @@ async function directory(c: Ctx, setup: boolean) {
   const assigned = (r: Row) => r.enabled && r.kind === 'ai' && N(r.level) > 0;
   return { agents: rows.filter((r) => setup || assigned(r)).map((r) => {
     const allowed = new Set<string>(assigned(r) ? r.allowed : []);
-    const targets = rows.filter((b) => r.recipients.includes(b.id));
+    // Liaison handoffs run as the system on incoming client messages only.
+    if (r.id === 'client_liaison') allowed.delete('handoff');
+    const fixed = fixedRoutes.get(r.id);
+    const recipients: string[] = fixed?.to ?? r.recipients;
+    const targets = rows.filter((b) => recipients.includes(b.id));
     // The coordinator routes questions dynamically. A human handoff creates an assignment.
+    const canTransfer = allowed.has(fixed?.skill ?? 'handoff');
     const myHandoffs = r.id === 'mother' && allowed.has('route_to_agent')
       ? rows.filter((b) => b.id !== 'mother' && assigned(b))
-      : allowed.has('handoff') ? targets.filter((b) => b.enabled && N(b.level) >= (b.kind === 'human' ? 2 : 1)) : [];
+      : targets.filter((b) => canTransfer && b.enabled && N(b.level) >= (b.kind === 'human' ? 2 : 1));
     return {
       id: r.id as string, name: r.name as string, description: r.description as string, kind: r.kind as AgentKind,
       accessGroup: r.access_group as AccessGroup | null, enabled: r.enabled as boolean, custom: isCustom(r.id),
@@ -592,13 +604,16 @@ export const studioRoutes: Route[] = [
     const [agent] = await studioAgents(q, kill.enabled, id);
     const revs = await q`select r.*, u.display_name as created_by from app.agent_revision r left join app.app_user u on u.id = r.created_by_user_id where r.agent_id = ${id} order by r.version desc limit 31`;
     const incoming = await q`select from_agent from app.handoff_rule where to_agent = ${id}`;
+    const sources = new Set(incoming.map((r: Row) => r.from_agent as string));
+    for (const [from, route] of fixedRoutes) if (route.to.includes(id)) sources.add(from);
     const [people] = await q`select count(*) as n from app.app_user u where u.active and u.role <> 'system' and app_private.agent_level(u.id, ${id}) >= 1`;
     return {
       agent, config, policy: { ...policy, toolChoices: undefined }, version: N(a.config_version), updatedAt: iso(a.updated_at), people: N(people?.n), models: STUDIO_MODELS,
       tools: [...config.tools.filter((t) => !policy.toolChoices.includes(t)).map((t) => ({ ...toolInfo(t), on: true, locked: true, reserved: RESERVED_TOOLS.has(t) })),
         ...policy.toolChoices.map((t) => ({ ...toolInfo(t), on: config.tools.includes(t), locked: !policy.tools, reserved: false }))],
       handoffChoices: known.filter((k) => config.handoffs.includes(k.id) || canHandTo(ref, k)),
-      receivesFrom: incoming.map((r: Row) => ({ id: r.from_agent as string, name: nameOf(r.from_agent) })),
+      handsTo: (fixedRoutes.get(id)?.to ?? config.handoffs).map(nameOf),
+      receivesFrom: [...sources].map((id) => ({ id, name: nameOf(id) })),
       revisions: revs.slice(0, 30).map((r: Row, i: number) => mapRevision(r, parseSnapshot((revs[i + 1] as Row | undefined)?.snapshot), nameOf)),
       suggestions: await suggestions(q, { agentId: id, limit: 30 }),
       days: await activityDays(q, c.cfg.timezone, id),

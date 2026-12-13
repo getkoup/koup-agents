@@ -42,7 +42,7 @@ export interface Suggestion {
 }
 export interface AgentDetail {
   agent: StudioAgent; config: AgentConfig; policy: Policy; version: number; updatedAt: string | null; people: number; models: string[]; tools: ToolState[];
-  handoffChoices: AgentOption[]; receivesFrom: { id: string; name: string }[]; revisions: Revision[]; suggestions: Suggestion[]; days: StudioDay[]; active: WorkItem[]; recent: WorkItem[];
+  handoffChoices: AgentOption[]; handsTo: string[]; receivesFrom: { id: string; name: string }[]; revisions: Revision[]; suggestions: Suggestion[]; days: StudioDay[]; active: WorkItem[]; recent: WorkItem[];
 }
 export interface ChangeResult { saved: boolean; version: number | null; changes: FieldChange[]; warnings: string[]; needsToolApproval: boolean; revisionId: string | null }
 export interface DirectoryAgent {

@@ -94,6 +94,7 @@ function Configuration({ a }: { a: DirectoryAgent }) {
         </div>
       )}
       {ai && a.instructions !== undefined && <div><h3 className="mb-1.5 text-[13px] font-medium">Shared rules &amp; instructions</h3><p className={cx('whitespace-pre-wrap break-words rounded-xl bg-sunken/60 px-3.5 py-3 text-[13.5px] leading-relaxed', !a.instructions && 'text-muted')}>{a.instructions || 'None added. It follows its built-in role.'}</p></div>}
+      {a.id === 'client_liaison' && <Notice>Only an incoming client message can trigger a handoff from this agent.</Notice>}
       <Facts rows={[
         ['Type', `${roleLabel(a)}${a.templateName ? ` from ${a.templateName}` : ''}`],
         ...(a.accessGroup ? [['Team', GROUP_LABEL[a.accessGroup]] as [string, string]] : []),

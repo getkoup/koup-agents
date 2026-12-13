@@ -158,7 +158,7 @@ function Overview({ data, now }: { data: AgentDetail; now: number }) {
       {ai && <div className="mt-6"><DayChart days={data.days} /></div>}
       <Block title="Details">
         <Facts rows={[
-          ['Hands work to', agent.id === 'mother' ? 'Specialists the requester can access' : config.handoffs.length ? data.handoffChoices.filter((h) => config.handoffs.includes(h.id)).map((h) => h.name).join(', ') : 'Nobody'],
+          ['Hands work to', agent.id === 'mother' ? 'Specialists the requester can access' : data.handsTo.join(', ') || 'Nobody'],
           ['Receives from', data.receivesFrom.map((r) => r.name).join(', ') || 'Nobody directly'],
           ...(agent.accessGroup ? [['People with access', <span key="p">{data.people} <Link href="/settings/people" className="text-muted underline decoration-line-strong underline-offset-2 hover:text-fg">Manage access</Link></span>] as [string, React.ReactNode], ['Team', GROUP_LABEL[agent.accessGroup]] as [string, React.ReactNode]] : []),
           ...(ai ? [['Model', `${config.model ?? 'Not set'}${config.reasoningEffort ? `, ${(EFFORT_LABEL[config.reasoningEffort] ?? config.reasoningEffort).toLowerCase()} effort` : ''}`] as [string, React.ReactNode], ['Last run', timeAgo(agent.lastRunAt, now)] as [string, React.ReactNode]] : []),
@@ -186,7 +186,7 @@ function Skills({ data, config, set }: EditorProps) {
       {policy.reason && <Notice icon="lock" className="mb-5">{policy.reason}</Notice>}
       {policy.handoffs && (
         <Block className="!mt-0" title="Handoffs" right={<Tag>{config.handoffs.length} selected</Tag>}
-          sub="The person asking must also have access to the receiving agent.">
+          sub={data.agent.id === 'client_liaison' ? 'Only incoming client messages can trigger these handoffs.' : 'The person asking must also have access to the receiving agent.'}>
           <div className="rounded-xl border border-line bg-surface px-4 py-3.5">
             {handoff && <div className="flex items-center justify-between gap-3">
               <span className="text-[13.5px] font-medium">{handoff.label}</span>
