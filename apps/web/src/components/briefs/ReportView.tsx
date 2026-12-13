@@ -88,7 +88,7 @@ function Bookings({ d, days }: { d: BookingsData; days: number }) {
         </div>
         <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
           {count(d.pricing.priced.current)} of {count(d.bookings.current)} bookings have a price.
-          {' '}GHL creation dates in UTC exclude cancellations. Square collections are tracked separately.
+          {' '}Based on GHL creation dates in UTC, excluding cancellations. This estimate does not confirm payment.
         </p>
       </div>}
       <DailyChart rows={d.byDay} days={days} />
@@ -121,11 +121,11 @@ function DailyChart({ rows, days }: { rows: BookingsData['byDay']; days: number 
         <span className="text-[13.5px] font-medium">Bookings per day</span>
         <span className="flex items-center gap-3 text-[12px] text-muted">
           <span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-[2px] bg-accent" />This period</span>
-          <span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-[2px] bg-faint" />{days} days before</span>
+          <span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-[2px] bg-faint" />{days === 1 ? 'Day' : days+' days'} before</span>
         </span>
       </figcaption>
       <p aria-live="polite" className="tabular mt-1 min-h-[18px] text-[12px] text-muted">
-        {active ? <>{weekDay(active.date)}: <b className="font-medium text-fg">{count(active.bookings)}</b>. {weekDay(active.previousDate)}: <b className="font-medium text-fg">{count(active.previousBookings)}</b>.</> : 'Point at a day for its numbers.'}
+        {active ? <>{weekDay(active.date)}: <b className="font-medium text-fg">{count(active.bookings)}</b>. {weekDay(active.previousDate)}: <b className="font-medium text-fg">{count(active.previousBookings)}</b>.</> : 'Tap or focus a day to compare bookings.'}
       </p>
       <div className="mt-2 flex gap-2">
         <div aria-hidden="true" className="tabular relative h-[132px] w-6 shrink-0 text-right text-[11px] text-faint">

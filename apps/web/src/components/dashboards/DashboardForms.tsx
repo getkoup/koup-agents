@@ -58,20 +58,25 @@ export function ShareDashboard({dashboard:d,onClose,onSaved}:{dashboard:Dashboar
   const people = options.data?.recipients.filter(p=>!p.me && p.analyst && p.clients.some(c=>c.id===d.clientId)) ?? [];
   const [audience,setAudience] = useState(d.everyone?'workspace':d.recipients.length?'people':'private');
   const [ids,setIds] = useState(d.recipients);
+  // A background refresh may replace d while this draft is still open.
+  const [revision] = useState(d.revision);
+  const stale = revision !== d.revision;
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
   const recipients = audience==='people' ? ids.filter(id=>people.some(p=>p.id===id)) : [];
   const save = async () => {
+    if (stale || busy) return;
     setBusy(true); setError('');
     try {
-      await request('PATCH','/dashboards/'+d.id,{body:{revision:d.revision,everyone:audience==='workspace',recipients}});
+      await request('PATCH','/dashboards/'+d.id,{body:{revision,everyone:audience==='workspace',recipients}});
       onSaved();
     } catch(e) { setError(errorMessage(e)); setBusy(false); }
   };
   return <Modal open onClose={onClose} title={'Share '+d.clientName}
     description="Only people who already have client and Analyst access can open this view. Their own skills determine the figures they see."
-    footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={audience==='people' && !recipients.length} onClick={save}>Save sharing</Button></>}>
+    footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={stale || (audience==='people' && !recipients.length)} onClick={save}>Save sharing</Button></>}>
     <div className="space-y-4">
+      {stale && <Notice tone="warn">Sharing changed in another tab. Reopen this dialog to review the current audience.</Notice>}
       <Field label="Who can open this dashboard?">{id=><Select id={id} value={audience} onChange={e=>setAudience(e.target.value)}>
         <option value="private">Only me</option><option value="people">Selected teammates</option>
         <option value="workspace">Everyone with access</option>

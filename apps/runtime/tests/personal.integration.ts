@@ -141,6 +141,15 @@ try {
     await call(preview.cookie,'/persona','PATCH',{},403);
     await call(preview.cookie,'/dashboards','GET',undefined,403);
     const recipe = {clientId:client,period:7,focus:'bookings'};
+    // Old layouts remain private after reassignment and cannot exhaust the active quota.
+    const inactive=await tx`insert into app.dashboard(user_id,client_id,focus,period_days)
+      select ${me},r.client_id,f,p from app.client_roster r
+      cross join unnest(array['bookings','ads','sales','overview']) f cross join unnest(array[1,7,14,30]) p
+      where not exists (select from app.user_client_access a where a.client_id=r.client_id and a.user_id=${me})
+      limit 50 on conflict do nothing returning id`;
+    assert.equal(inactive.length,50);
+    await call(me,'/dashboards','POST',recipe);
+    await call(me,'/dashboards/'+inactive[0]!.id,'GET',undefined,404);
     await call(restricted,'/dashboards','POST',recipe,403);
     await call(me,'/dashboards','POST',{...recipe,everyone:true},400);
     await call(me,'/dashboards','POST',{...recipe,period:500},400);
@@ -163,6 +172,18 @@ try {
     await call(boss,boardPath,'PATCH',teamShare,409);
     await call(boss,boardPath,'PATCH',{...teamShare,revision:2});
     await call(manager,boardPath);
+    const overview = await call(boss,'/dashboards','POST',{...recipe,focus:'overview'});
+    const fullPath = '/dashboards/'+overview.data.id;
+    await call(boss,fullPath,'PATCH',teamShare);
+    for (const agentId of ['meta_manager','sales_manager']) {
+      await call(boss,'/user-agents/'+me,'PUT',{agentId,level:1,disabledTools:['report']});
+    }
+    const redacted = (await call(me,fullPath)).data.content as {ads:unknown;response:unknown;bookings:{state:string}};
+    assert.equal(redacted.bookings.state,'ready');
+    for(const section of [redacted.ads,redacted.response]) {
+      assert.deepEqual(Object.keys(section as object).sort(),['message','reason','state']);
+      assert.equal((section as {reason:string}).reason,'access');
+    }
     await call(restricted,boardPath,'GET',undefined,404);
     assert(JSON.stringify((await call(me,'/dashboards')).data).includes(String(board.data.id)));
     await call(me,boardPath,'DELETE',undefined,404);
@@ -247,6 +268,9 @@ try {
     await call(me,boardPath,'GET',undefined,404);
     assert(!JSON.stringify((await call(me,'/dashboards')).data).includes(String(board.data.id)));
     await call(boss,boardPath,'PATCH',{revision:3,everyone:false,recipients:[]});
+    const latest = (await call(boss,boardPath)).data.dashboard as {revision:number};
+    assert.equal(latest.revision,4);
+    await call(boss,boardPath,'PATCH',{...teamShare,revision:3},409);
     await call(manager,boardPath,'GET',undefined,404);
     await call(boss,boardPath,'DELETE');
     await call(boss,boardPath,'GET',undefined,404);

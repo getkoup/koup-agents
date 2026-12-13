@@ -69,7 +69,9 @@ export const dashboardRoutes: Route[] = [
         throw forbidden('Choose a client and reporting skills available to you.');
       const [existing] = await q`select id from app.dashboard where user_id=${user} and client_id=${clientId} and period_days=${period} and focus=${focus}`;
       if (existing) return { id:existing.id };
-      const [count] = await q`select count(*)::int as n from app.dashboard where user_id=${user}`;
+      // A reassignment can leave private layouts the user cannot see or remove.
+      const [count] = await q`select count(*)::int as n from app.dashboard d
+        join app.user_client_access a on a.user_id=d.user_id and a.client_id=d.client_id where d.user_id=${user}`;
       if (Number(count?.n) >= 50) throw conflict('Remove a dashboard before creating another.');
       const [row] = await q`insert into app.dashboard(user_id,client_id,period_days,focus)
         values(${user},${clientId},${period},${focus}) returning id`;

@@ -208,7 +208,7 @@ const plural = (count: number, one: string) => `${count.toLocaleString('en-US')}
 export function headline(b: Section<BookingsData>, days: number): string {
   if (b.state !== 'ready') return 'Bookings are not available for this period.';
   const { current, previous } = b.bookings, diff = current - previous;
-  const first = `${plural(current, 'booking')} in ${days} days, ${diff === 0 ? 'the same as' : `${Math.abs(diff).toLocaleString('en-US')} ${diff > 0 ? 'more' : 'fewer'} than`} the ${days} days before.`;
+  const first = `${plural(current, 'booking')} in ${plural(days, 'day')}, ${diff === 0 ? 'the same as' : `${Math.abs(diff).toLocaleString('en-US')} ${diff > 0 ? 'more' : 'fewer'} than`} the ${days === 1 ? 'day' : days+' days'} before.`;
   const movers = b.byService.filter((s) => !/^\d+ more$/.test(s.label) && s.label !== 'No service recorded')
     .map((s) => ({ label: s.label, diff: s.current - s.previous })).filter((s) => diff !== 0 && Math.sign(s.diff) === Math.sign(diff))
     .sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff));

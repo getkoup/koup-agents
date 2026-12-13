@@ -33,6 +33,8 @@ export function Dashboards() {
 }
 
 function Library() {
+  const { clients, session } = useApp();
+  const example = clients.find(c=>session.clientIds.includes(c.id))?.name;
   const params = useSearchParams();
   const router = useRouter();
   const list = useAsync(() => request<{dashboards:Dashboard[]}>('GET','/dashboards'),'dashboards');
@@ -62,7 +64,7 @@ function Library() {
         </li>)}
       </ul> : <div className="rounded-2xl border border-line bg-surface px-5 py-2">
         <EmptyState icon="chart" title="Start with a client question" action={<Button onClick={create}>Choose a client</Button>}>
-          Try “Create a bookings dashboard for my client for the last 7 days” in chat, or choose a view here.
+          {example ? <>Try “Create a bookings dashboard for {example} for the last 7 days” in chat, or choose a view here.</> : 'Ask the Owner for client and Account Analyst access to get started.'}
         </EmptyState>
       </div>}
     <section className="mt-10">
