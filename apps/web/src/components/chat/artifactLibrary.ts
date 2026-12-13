@@ -1,11 +1,11 @@
-import type { ArtifactView, Message } from '@koup-agents/contracts';
+import { isArtifactAnswer, type ArtifactView, type Message } from '@koup-agents/contracts';
 import { answerArtifacts, artifactTimeline, type Artifact } from './artifacts';
 import type { RunView } from './runs';
 import { connectAnswers } from './workspaceModel';
 
 export function canPromote(message: Message, run?: RunView) {
   return message.role === 'assistant' && !!message.runId && !!message.cardId &&
-    !!message.content.trim() && message.content.trim() !== '(no answer)' &&
+    isArtifactAnswer(message.content) &&
     run?.status === 'done' && !run.routes.length;
 }
 

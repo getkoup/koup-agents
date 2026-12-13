@@ -10,6 +10,13 @@ export interface ArtifactView {
   reportSeqs: number[];
 }
 
+// A successful routing run can end with a standard access refusal.
+export function isArtifactAnswer(content: string) {
+  const text = content.trim();
+  return !!text && text !== '(no answer)' && !/^No client by that name in your accounts\.?$/i.test(text)
+    && !/^You don['’]t have access to the .+\. Ask (?:the .+ or )?an admin\.?$/i.test(text);
+}
+
 export function artifactIntent(text: string): ArtifactAction | undefined {
   const request = text.trim();
   if (/^\/artifact\s+\S/i.test(request)) return 'create';

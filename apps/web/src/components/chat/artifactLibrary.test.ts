@@ -40,6 +40,8 @@ test('only a delivered answer can be promoted and saved text survives without a 
   equal(canPromote(message,run('1')),true);
   for (const status of ['failed','interrupted','running'] as const) equal(canPromote(message,{...run('1'),status}),false);
   equal(canPromote({...message,role:'user'},run('1')),false);
+  equal(canPromote(answer('1','No client by that name in your accounts.'),run('1')),false);
+  equal(canPromote(answer('1',"You don't have access to the Sales Manager. Ask an admin."),run('1')),false);
   equal(canPromote(message,{...run('1'),routes:[{fromAgentId:'mother',toAgentId:'account_analyst',cardId:'card'}]}),false);
   equal(artifactLibrary(messages,'chat',runs,[view('1')],null).answers.get('1')?.message,message);
   equal(artifactLibrary(messages,'other',runs,[view('1')],null).timeline,[]);
