@@ -13,6 +13,7 @@ export interface PromptCtx {
   clarification?: Clarification;
   coaching?: Awaited<ReturnType<typeof import('./coaching.ts').chatCoaching>>;
   recentReports?: Awaited<ReturnType<typeof import('./clarification.ts').recentReports>>;
+  pricingFollowup?: true;
   repeatReports?: Omit<NonNullable<PromptCtx['recentReports']>[number], 'reportNumber'>[];
   recovery?: { resumed: boolean; tools: string[] };
   team?: string[];
@@ -94,6 +95,16 @@ function answerProvenance(coordinator: boolean): string[] {
   ];
 }
 
+// Supplied only after a recognized pricing follow-up with a reauthorized
+// booking, DM, campaign or creative reference. Uses current report fields.
+const pricingFollowup = (coordinator: boolean) => [
+  `For this pricing follow-up, ${coordinator ? 'ask account_analyst to read' : 'read'} the referenced granted report fresh with the same client, dates, clock, statuses, level, dimension and filters. booking_counts has no prices. For its period use booking_breakdown and label its UTC days without cancellations as a different basis.`,
+  'Coverage is priced out of counted bookings: bookings minus unpriced in ad_breakdown or creative_performance, total minus missing and dm minus dmMissing in booking_breakdown. State the unpriced count. Never estimate, average or extrapolate missing prices or describe them as $0.',
+  'A $0 value is a known zero only when priced bookings exist and their stored prices total $0. If every booking is unpriced, say there are no structured prices, not $0. Null means unknown.',
+  'bookingRoas counts priced bookings only. With any unpriced booking call it partial ROAS covering priced bookings, never full. Call it full only when unpriced is 0. Null ROAS is unavailable, not zero.',
+  `Expected booking value is never collected money. For receipts ${coordinator ? 'ask account_analyst for' : 'use'} square_payments for the same client and dates and report netCollected (gross less refunded) per currency separately. Never net, match or attribute it to bookings, campaigns or ads.`,
+];
+
 /** The text the agent receives (SPEC 8.2). The run token is never part of it. */
 export function buildPrompt(card: Row, ctx: PromptCtx): string {
   const input = (card.input ?? {}) as Record<string, unknown>;
@@ -154,7 +165,7 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
         ] : []),
       ...((coordinator || analyst) && ctx.replyMode === 'chat' && ctx.recentReports?.length &&
         (card.kind === 'question' || card.origin === 'handoff')
-        ? answerProvenance(coordinator) : []),
+        ? [...answerProvenance(coordinator), ...(ctx.pricingFollowup ? pricingFollowup(coordinator) : [])] : []),
       chatAnswerFormat,
       ctx.replyMode === 'artifact'
         ? 'The user explicitly requested an artifact. Include a written answer alongside the view. Use authorized report tools for live data. Include the requested breakdown, but do not repeat a table already provided by a connected view. Pass the exact client, dates, filters and requested measures to specialists. Koup handles saving after delivery.'
