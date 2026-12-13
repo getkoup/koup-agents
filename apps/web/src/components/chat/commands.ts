@@ -26,6 +26,8 @@ function ambiguous(choices: Client[]): CommandResult {
 const routine = /\b(?:daily|every\s+(?:day|morning|evening|weekday|monday)|weekdays?|mondays?)\b/i;
 const scheduleIntent = /\b(?:schedule|send|deliver|show|prepare|create|generate|set up)\b/i;
 const clock = /(?:--time\s+|\bat\s+|@)(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\b(?!:)/i;
+const shortClock = /\b(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b/i;
+const zoneName = /\b(?:[A-Za-z_]+\/[A-Za-z_/+-]+|UTC|IST)\b/i;
 const unknownClient = 'Choose a client you can access, or use /schedule to pick one.';
 
 function schedule(input: string, scope: Scope, explicit: boolean): CommandResult {
@@ -37,12 +39,17 @@ function schedule(input: string, scope: Scope, explicit: boolean): CommandResult
         /--(?:repeat|period)\b(?!\s+(?:daily|weekdays?|mondays?)\b)/i.test(input)) {
       return { error: 'Use --time HH:mm, --tz Area/City and --repeat daily, weekdays or monday.' };
     }
-    const title = input.split(/\s*--(?:time|tz|repeat|period)\b/i)[0].trim();
-    const short = title.split(routine)[0].split(/\bat\s+\d|@\d/i)[0].trim();
+    // Consume recognized options wherever they occur. Never discard a name
+    // that follows the time or default an unparsed argument to the selection.
+    const title = input.replace(/--(?:repeat|period|tz)\s+\S+/gi, ' ').replace(clock, ' ').trim();
     choices = exactClients(title, scope.clients);
-    if (!choices.length && short) choices = exactClients(short, scope.clients);
-    if (short && !choices.length) return { error: unknownClient };
-    if (!choices.length && selected) choices = [selected];
+    if (!choices.length) {
+      const name = title.replace(routine, ' ').replace(shortClock, ' ').replace(zoneName, ' ')
+        .trim().replace(/^for\s+/i, '').replace(/\s+/g, ' ');
+      if (name) choices = exactClients(name, scope.clients);
+      if (name && !choices.length) return { error: unknownClient };
+      if (!name && selected) choices = [selected];
+    }
   } else {
     choices = mentionedClients(input, scope.clients);
     if (!choices.length && /#\d+\b/.test(unquoted(input))) return { error: unknownClient };
@@ -51,7 +58,7 @@ function schedule(input: string, scope: Scope, explicit: boolean): CommandResult
   if (choices.length > 1) return ambiguous(choices);
   if (choices.length) query.set('client', choices[0].id);
   query.set('days', /\bmondays?\b/i.test(input) ? 'monday' : /\bweekdays?\b/i.test(input) ? 'weekdays' : 'daily');
-  const at = input.match(clock) ?? input.match(/\b(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b/i);
+  const at = input.match(clock) ?? input.match(shortClock);
   if (at) {
     const [, hour, minute = '00', period] = at;
     let h = Number(hour);
@@ -59,7 +66,7 @@ function schedule(input: string, scope: Scope, explicit: boolean): CommandResult
     if (period) h = h % 12 + (period.toLowerCase() === 'pm' ? 12 : 0);
     query.set('time', String(h).padStart(2, '0') + ':' + minute);
   } else if (/--time\b/i.test(input)) return { error: 'Use --time HH:mm, for example --time 08:30.' };
-  const zone = input.match(/--tz\s+(\S+)/i)?.[1] ?? input.match(/\b(?:[A-Za-z_]+\/[A-Za-z_/+-]+|UTC|IST)\b/i)?.[0];
+  const zone = input.match(/--tz\s+(\S+)/i)?.[1] ?? input.match(zoneName)?.[0];
   if (zone) {
     const timezone = zone.toUpperCase() === 'IST' ? 'Asia/Kolkata' : zone.toUpperCase() === 'UTC' ? 'UTC' : zone;
     if (!isZone(timezone)) return { error: 'Choose an IANA time zone such as America/Denver or Asia/Kolkata.' };

@@ -103,6 +103,17 @@ test('no silent scope changes for stale selections, unknown commands, coaching o
   }
 });
 
+test('schedule names after options still require a choice and conflicting tails fail closed', async () => {
+  for (const text of ['/schedule daily at 8 for The Wash', 'schedule --time 08:00 The Wash']) {
+    equal(await resolveTurn(text, scope, !text.startsWith('/'), async () => wash.id),
+      { clientId: wash.id, action: { href: '/briefs?new=1&client=wash&days=daily&time=08%3A00' } });
+  }
+  for (const text of ['/schedule Mango daily for The Wash', '/schedule --time 08:00 Unknown']) {
+    const result = await resolveTurn(text, scope, false, noPrompt);
+    ok(result?.action && 'error' in result.action);
+  }
+});
+
 test('unaccepted draft retains the original spacing and subsequent typing', () => {
   equal(pendingDraft(' The Wash? ', ''), ' The Wash? ');
   equal(pendingDraft(' The Wash? ', 'next line'), ' The Wash? \nnext line');
