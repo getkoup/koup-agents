@@ -1,29 +1,37 @@
-import { artifactIntent, isArtifactAnswer, type ArtifactView } from '@koup-agents/contracts';
+import { artifactIntent, artifactPromotion, isArtifactAnswer, type ArtifactView } from '@koup-agents/contracts';
 import { z } from 'zod';
 import type { Q } from './db.ts';
 import { permittedReports, REPORT_RUN_LIMIT, reportHistory } from './report-events.ts';
-import { bad, isUuid, isoReq, notFound, type Row } from './util.ts';
+import { bad, conflict, isUuid, isoReq, notFound, type Row } from './util.ts';
 
 const missing = () => notFound('This artifact is unavailable in this chat.');
 
 // A message is the durable identity of a view. The server resolves the parent,
 // dates and report inputs. Callers cannot post a report number or a layout.
-export async function artifactViews(q: Q, user: string, chat: string, message?: string): Promise<ArtifactView[]> {
+export async function artifactViews(q: Q, user: string, chat: string, message?: string | string[]): Promise<ArtifactView[]> {
+  const ids = typeof message === 'string' ? [message] : message ?? null;
   const rows = await q`
     with recent as (
       select v.* from app.artifact_view v where v.conversation_id=${chat}
-        and (${message ?? null}::uuid is null or v.message_id=${message ?? null})
+        and (${ids}::uuid[] is null or v.message_id=any(${ids}::uuid[]))
       order by v.created_at desc, v.message_id desc limit 400
-    )
-    select v.*, r.id as run_id, root.pinned as root_pinned from (
-      select * from recent union
+    ), originals as (
       select a.* from app.artifact_view a join recent r on a.message_id=r.artifact_id
+    )
+    select v.*, r.id as run_id, root.pinned_message_id as pin from (
+      select * from recent union
+      select * from originals union
+      select p.* from app.artifact_view p join originals a on p.message_id=a.pinned_message_id
+        and p.artifact_id=a.message_id and a.pinned
     ) v join app.artifact_view root on root.message_id=v.artifact_id and root.conversation_id=v.conversation_id
-    join app.message m on m.id=v.message_id and m.conversation_id=v.conversation_id
-    join app.run r on r.id=m.run_id and r.status='succeeded' and r.card_id=m.card_id
-    join app.card c on c.id=r.card_id and c.conversation_id=v.conversation_id and c.acting_user_id=${user}
+    join app.message m on m.id=v.message_id and m.conversation_id=v.conversation_id and m.role='assistant'
+    join app.run r on r.id=m.run_id and r.status='succeeded' and r.card_id=m.card_id and r.agent_id=m.agent_id
+    join app.card c on c.id=r.card_id and c.agent_id=r.agent_id and c.conversation_id=v.conversation_id and c.acting_user_id=${user}
     where (select app_private.conversation_visible(${user},${chat}))
-      and app_private.card_access_ok(c)
+      and c.status not in ('failed','cancelled') and app_private.card_access_ok(c)
+      and app_private.artifact_tools_allowed(c,r.id)
+      and not exists(select from app.run_event e where e.run_id=r.id and e.type='tool.started'
+        and e.data->>'name' in ('report','booking_counts') and not (e.seq=any(v.report_seqs)))
     order by v.created_at desc, v.message_id desc`;
   const allowed = await permittedReports(q,user,chat,rows.flatMap(r => r.report_seqs.map(Number)));
   // Older views may predate the period requirement. Resolve the original
@@ -37,10 +45,14 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
   const visible = rows.filter(row => row.report_seqs.every((seq:string) =>
     allowed.get(Number(seq)) === row.run_id && verified.has(Number(seq))));
   const roots = new Set(visible.filter(r => r.action === 'create').map(r => r.message_id));
-  return visible.filter(r => roots.has(r.artifact_id)).map(r => ({
-    messageId:r.message_id, artifactId:r.artifact_id, action:r.action, pinned:r.root_pinned,
-    reportSeqs:r.report_seqs.map(Number), createdAt:isoReq(r.created_at),
-  }));
+  const pins = new Map(visible.filter(r => r.message_id === r.pin).map(r => [r.artifact_id,r.message_id]));
+  return visible.filter(r => roots.has(r.artifact_id)).map(r => {
+    const pinnedMessageId = pins.get(r.artifact_id);
+    return {
+      messageId:r.message_id, artifactId:r.artifact_id, action:r.action, pinned:!!pinnedMessageId, pinnedMessageId,
+      reportSeqs:r.report_seqs.map(Number), createdAt:isoReq(r.created_at),
+    };
+  });
 }
 
 type Reports = Awaited<ReturnType<typeof reportHistory>>;
@@ -86,7 +98,9 @@ export async function artifactBoard(q: Q, user: string, chat: string, link: stri
     select m.id,m.run_id,m.content from app.message m join app.run r on r.id=m.run_id and r.card_id=m.card_id
     join app.card c on c.id=r.card_id and c.conversation_id=m.conversation_id and c.acting_user_id=${user}
     where m.id=${link} and m.conversation_id=${chat} and m.role='assistant' and r.status='succeeded'
+      and c.status not in ('failed','cancelled')
       and app_private.conversation_visible(${user},m.conversation_id) and app_private.card_access_ok(c)
+      and r.agent_id=m.agent_id and r.agent_id=c.agent_id and app_private.artifact_tools_allowed(c,r.id)
       and not exists(select from app.artifact_view where message_id=m.id)
       and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')`;
   if (!preview || !isArtifactAnswer(preview.content) || !await answerReports(q,user,chat,preview.run_id)) return { views };
@@ -113,6 +127,8 @@ async function sourceView(q: Q, user: string, chat: string, id: string) {
 export async function artifactRequest(q: Q, user: string, chat: string, body: {
   content: string; artifactSourceId?: string; clientId?: string;
 }) {
+  // A legacy composer must not accidentally launch a new run for a shortcut.
+  if (artifactPromotion(body.content)) throw bad('Choose Save as artifact on the answer you mean.');
   const action = artifactIntent(body.content);
   if (!action || action === 'create') {
     if (body.artifactSourceId) throw bad('Choose Add or Refresh to update an artifact.');
@@ -183,6 +199,7 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
       and root.kind='question' and root.origin='user' and root.acting_user_id=${user} and c.acting_user_id=${user}
       and question.role='user' and question.author_user_id=${user}
       and app_private.conversation_visible(${user},m.conversation_id) and app_private.card_access_ok(c)
+      and app_private.artifact_tools_allowed(c,r.id)
       and root.status not in ('cancelled','failed')
     for update of question`;
   if (!row) return false;
@@ -219,9 +236,17 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
   return true;
 }
 
-export async function pinArtifact(q: Q, user: string, chat: string, id: string, pinned: boolean) {
-  const views = await artifactViews(q,user,chat,id);
-  if (!views.some(v => v.messageId === id && v.action === 'create')) throw missing();
-  await q`update app.artifact_view set pinned=${pinned} where conversation_id=${chat} and message_id=${id}
-    and app_private.conversation_visible(${user},conversation_id)`;
+export async function pinArtifact(q: Q, user: string, chat: string, id: string, pinned: boolean,
+  messageId = id, previousMessageId?: string) {
+  const views = await artifactViews(q,user,chat,messageId);
+  const view = views.find(v => v.messageId === messageId && v.artifactId === id);
+  if (!view || (previousMessageId && previousMessageId !== view.pinnedMessageId)) throw missing();
+  // Only replace a pin the caller saw and can still open. A stale tab cannot
+  // unpin a different revision, even if both tabs belong to the same person.
+  const [changed] = await q`update app.artifact_view set pinned=${pinned}, pinned_message_id=${pinned ? messageId : null}
+    where conversation_id=${chat} and message_id=${id} and action='create'
+      and (pinned_message_id is null or pinned_message_id=${messageId}
+        or (${pinned}::boolean and pinned_message_id=${previousMessageId ?? null}))
+      and app_private.conversation_visible(${user},conversation_id) returning message_id`;
+  if (!changed) throw conflict('The pin changed. Reopen the artifact before pinning a view.');
 }

@@ -1,21 +1,24 @@
 import { afterAll, beforeAll } from 'bun:test';
-import { PGlite } from '@electric-sql/pglite';
-import type { Q } from '../src/db';
+import { PGlite, type Transaction } from '@electric-sql/pglite';
+import type { Q, Sql } from '../src/db';
 
 export function reportFixture() {
   // In-memory PostgreSQL only. Use the actual schema, grants and visibility functions.
   const pg = new PGlite();
-  const q = (async (strings: TemplateStringsArray, ...args: unknown[]) => {
+  const query = (connection: PGlite | Transaction) => (async (strings: TemplateStringsArray, ...args: unknown[]) => {
     const sql = strings.reduce((text, part, i) => text + '$' + i + part);
-    return (await pg.query(sql, args)).rows;
+    return (await connection.query(sql, args)).rows;
   }) as unknown as Q;
+  const q = Object.assign(query(pg), {
+    begin: (fn:(tx:Q) => Promise<unknown>) => pg.transaction(tx => fn(query(tx))),
+  }) as unknown as Sql;
   const user = crypto.randomUUID(), other = crypto.randomUUID(), client = crypto.randomUUID();
   const chat = crypto.randomUUID(), different = crypto.randomUUID(), second = crypto.randomUUID();
 
   beforeAll(async () => {
     for (const path of ['migrations/0001_init','migrations/0002_personal','migrations/0003_studio',
       'migrations/0004_briefs','migrations/0005_connections','migrations/0008_artifacts','migrations/0010_optional_sources',
-      'migrations/0014_private_preferences','repeatable/15_permissions','repeatable/20_private']) {
+      'migrations/0014_private_preferences','migrations/0015_artifact_pins','repeatable/15_permissions','repeatable/20_private']) {
       await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
     }
     await pg.exec(`create role koup_agents_api; create role koup_ai_runtime;

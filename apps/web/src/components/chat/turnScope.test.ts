@@ -12,6 +12,19 @@ const duplicate = client('another', 3, 'THE WASH');
 const scope = { agentId: 'meta_manager' as const, clientId: mango.id, clients: [mango, wash, client('short', 4, 'Wash')] };
 const noPrompt = async () => fail('Unexpected switch prompt');
 
+test('saving an existing answer keeps the scope and a new artifact still confirms a switch', async () => {
+  const named = {...scope, clients:[...scope.clients,client('report',5,'Report')]};
+  equal(await resolveTurn('Pin the report', named, false, noPrompt),
+    {clientId:mango.id, action:{promote:'pin'}});
+  equal(await resolveTurn('Save this as an artifact', scope, false, noPrompt),
+    {clientId:mango.id, action:{promote:'save'}});
+  const content = '/artifact Same report for The Wash';
+  equal(await resolveTurn(content, scope, false, async q => {
+    equal(q.alternatives,[wash]);
+    return wash.id;
+  }), {clientId:wash.id, action:{artifact:'create',content}});
+});
+
 test('keyboard search only selects a single nonempty client match', () => {
   const list = [mango, wash, duplicate];
   equal(searchClients(list, 'wasH'), { list: [wash, duplicate], unique: undefined });

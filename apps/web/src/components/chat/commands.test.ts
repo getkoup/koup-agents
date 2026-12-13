@@ -51,6 +51,24 @@ test('unrelated messages remain ordinary chat', () => {
   }
 });
 
+test('save and pin refer to a delivered answer without requesting new work', () => {
+  for (const input of ['Save this','save that!','Please save this as an artifact.',
+    'Could you save the last answer?', 'Save this report, please.', 'SAVE   IT']) {
+    equal(parse(input),{promote:'save'},input);
+  }
+  for (const input of ['Pin this','Pin that reply','Save and pin this as an artifact']) {
+    equal(parse(input),{promote:'pin'},input);
+  }
+  for (const input of ['Make that a table','Do not save this','Save this for later and send it',
+    'How do I save this?', 'What does “pin this” mean?', 'Save this if needed','Save this as a preference',
+    'Save this as a PDF', 'Save this or that', 'Pin this client', 'Please explain how to save this']) {
+    equal(parse(input),null,input);
+  }
+  for (const content of ['Save an artifact for bookings','Create this artifact','/artifact Save this','Make this into a dashboard']) {
+    equal(parse(content),{artifact:'create',content});
+  }
+});
+
 test('mistyped clients or scheduling options never silently default to the selected client', () => {
   for (const input of ['/brief #3', '/schedule Nobody --time 08:30', '/schedule Nobody daily at 08:00',
     '/schedule --time 24:00', '/schedule --time 08:99', '/schedule --time 8:7', '/schedule --tz invalid',

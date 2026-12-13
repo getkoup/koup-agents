@@ -8,6 +8,7 @@ type Turn = { clientId: string; action: CommandResult | null };
 
 function targets(action: CommandResult | null, input: string, clients: Client[]) {
   if (!action || 'artifact' in action) return mentionedClients(input, clients);
+  if ('promote' in action) return [];
   if ('error' in action) return action.choices ?? [];
   const id = 'panel' in action ? action.client : new URLSearchParams(action.href.split('?')[1]).get('client');
   return clients.filter(c => c.id === id);

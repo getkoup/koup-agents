@@ -1,10 +1,28 @@
-import { isArtifactAnswer, type ArtifactView, type Message } from '@koup-agents/contracts';
+import { isArtifactAnswer, type ArtifactPin, type ArtifactView, type Message } from '@koup-agents/contracts';
 import { answerArtifacts, artifactTimeline, type Artifact } from './artifacts';
 import type { RunView } from './runs';
+import type { ChatItem } from './timeline';
 import { connectAnswers, historicalUploads } from './workspaceModel';
 import { isHistoricalUpload, uploadSummary } from './artifactProse';
 
 export type ArtifactSnapshot = { views:ArtifactView[]; previewId?:string; checkingTabs:boolean };
+
+export function pinnedLinks(pins: ArtifactPin[], search: string, label: (id: string) => string, page = 0) {
+  const size = 40;
+  const query = search.trim().toLocaleLowerCase();
+  const matches = pins.filter(pin => !query || [pin.title,pin.conversationTitle,label(pin.agentId)]
+    .some(text => text.toLocaleLowerCase().includes(query)));
+  const current = page * size < matches.length ? page : 0;
+  const end = (current + 1) * size;
+  const shown = matches.slice(current * size,end).map(pin => ({
+    ...pin, agent:label(pin.agentId), href:`/c/${pin.conversationId}?artifact=${pin.messageId}`,
+  }));
+  return {shown, current, more:matches.length > end};
+}
+
+export function pinChange(view: ArtifactView, pinned: boolean) {
+  return { artifactId:view.artifactId, messageId:view.messageId, previousMessageId:view.pinnedMessageId, pinned };
+}
 
 export function accessLost(status: number) {
   return status === 401 || status === 403 || status === 404;
@@ -20,6 +38,28 @@ export function canPromote(message: Message, run?: RunView) {
   return message.role === 'assistant' && !!message.runId && !!message.cardId &&
     isArtifactAnswer(message.content) &&
     run?.status === 'done' && !run.routes.length;
+}
+
+// The displayed timeline groups delayed handoffs with their own question.
+// Stop at the most recent question even if it was denied or never answered.
+export function promotionTarget(items: ChatItem[], runs: Record<string,RunView>, open: string | null) {
+  let candidate: Message | undefined;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.kind !== 'message') return;
+    const m = item.message;
+    if (m.role === 'user') {
+      if (!candidate?.runId || (open && candidate.id !== open)) return;
+      const parent = runs[candidate.runId].userMessageId;
+      return !parent || parent === m.id ? candidate.id : undefined;
+    }
+    if (m.role !== 'assistant' || !m.runId) return;
+    const run = runs[m.runId];
+    if (!run || run.status !== 'done' || m.cardId !== run.cardId || run.messageId !== m.id) return;
+    if (run.routes.length) continue;
+    if (candidate || !canPromote(m,run)) return;
+    candidate = m;
+  }
 }
 
 // Only the server's saved IDs enter the board. Each answer retains its own

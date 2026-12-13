@@ -18,7 +18,7 @@ import { agentChoice } from './agentChoice';
 import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
-import { accessLost, artifactLibrary, canPromote } from './artifactLibrary';
+import { accessLost, artifactLibrary, canPromote, pinChange, promotionTarget } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
 import { useArtifactViews } from './useArtifactViews';
 import { ArtifactPanel } from './ArtifactPanel';
@@ -251,6 +251,25 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     return () => clearInterval(timer);
   }, [running, syncTasks]);
 
+  const promote = useCallback(async (id: string, trigger: HTMLButtonElement | null, pin = false) => {
+    if (readOnly || saving || !ready) return false;
+    const saved = views.find(view => view.messageId === id);
+    const change = saved ? (pin ? pinChange(saved,true) : undefined) : {messageId:id, pin:pin ? true as const : undefined};
+    const result = await navigation.check(syncArtifacts(change));
+    if (!result) return false;
+    const current = result.views.find(view => view.messageId === id);
+    if (!current || (pin && current.pinnedMessageId !== id)) {
+      toast('danger','This saved view is no longer available.');
+      return false;
+    }
+    opener.current = trigger;
+    setTabs(previous => openTab(previous,id,result.views));
+    setPanel('artifacts');
+    setSendError(null);
+    if (pin) toast('ok','Pinned in your private library');
+    return true;
+  },[readOnly,saving,ready,views,navigation,syncArtifacts,setPanel,toast]);
+
   const { confirm, dialog } = useClientConfirmation(session.user.id, !!disabledReason || !!loadError || loading);
   const send = useCallback(async (content: string, terminal = false, onPost?: () => void): Promise<boolean> => {
     if (disabledReason || sending) return false;
@@ -262,6 +281,14 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       const turn = await resolveTurn(content, { agentId, clients, clientId }, terminal, confirm);
       if (!turn) return false;
       const { action } = turn;
+      if (action && 'promote' in action) {
+        const id = promotionTarget(items,chat.runs,panel === 'artifacts' ? tabs.active : null);
+        if (!id || !ready || replaying || running || saving || checkingTabs) {
+          setSendError('Choose one completed reply. Use Save as artifact below it, or open the saved view and choose Pin.');
+          return false;
+        }
+        return await promote(id,artifactButton.current,action.promote === 'pin');
+      }
       if (action && 'artifact' in action) {
         content = action.content;
         if (action.artifact !== 'create') {
@@ -325,7 +352,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       setSendError(msg);
       return false;
     } finally { setSending(false); }
-  }, [disabledReason, sending, confirm, panel, tabs.active, views, syncArtifacts, invalidateArtifacts, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
+  }, [items, chat.runs, ready, replaying, running, saving, checkingTabs, promote, disabledReason, sending, confirm, panel, tabs.active, views, syncArtifacts, invalidateArtifacts, setPanel, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
 
   const stop = useCallback(async () => {
     if (!conversationId || readOnly) return;
@@ -398,14 +425,6 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     setTabs(previous => openTab(previous,item.messageId,answers));
     setPanel('artifacts');
   },[pendingArtifact,views,runByMessage,answers,setPanel]);
-  const promote = async (id: string, trigger: HTMLButtonElement) => {
-    if (readOnly || saving) return;
-    const result = await navigation.check(syncArtifacts({messageId:id}));
-    if (!result?.views.some(v => v.messageId === id)) return;
-    opener.current = trigger;
-    setTabs(previous => openTab(previous,id));
-    setPanel('artifacts');
-  };
   useEffect(() => {
     if (!artifactParam) { openedParam.current = null; return; }
     if (loading || replaying || !ready || artifactParam === openedParam.current) return;
@@ -571,7 +590,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       <ArtifactPanel board={board} checking={checking} timeline={catalog} onBoard={openBoard}
         actions={disabledReason ? undefined : {
           busy:saving || sending, error:sendError,
-          promote, pin:(artifactId,pinned) => void syncArtifacts({artifactId,pinned}),
+          promote, pin:(view,pinned) => void syncArtifacts(pinChange(view,pinned)),
           update:async content => {
             if (!await send(content)) return false;
             if (narrow || expanded) close();

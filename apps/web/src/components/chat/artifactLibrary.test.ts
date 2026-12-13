@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { ArtifactView, Message } from '@koup-agents/contracts';
-import { accessLost, afterArtifactFailure, artifactLibrary, canPromote } from './artifactLibrary';
+import { accessLost, afterArtifactFailure, artifactLibrary, canPromote, pinChange, pinnedLinks, promotionTarget } from './artifactLibrary';
+import { timeline } from './timeline';
 import { historicalUploads } from './workspaceModel';
-import { artifactNavigation, artifactPanelState, availableTabs, closeTab, noTabs, openTab } from './artifacts';
+import { artifactNavigation, artifactPanelState, availableTabs, closeTab, noTabs, openTab, pinnedTimeline } from './artifacts';
 import type { RunView } from './runs';
 
 function answer(id:string,content:string):Message {
@@ -21,6 +22,27 @@ function run(id:string):RunView {
       input:{name:'booking_breakdown',client_id:'c',update_of:id==='5'?4:undefined}}]};
 }
 const runs = new Map([['4',run('4')],['5',run('5')]]);
+
+test('private search links keep the original chat and pinned message even when a newer revision exists', () => {
+  const pin = {conversationId:'chat-one',messageId:'5',conversationTitle:'Weekly numbers',title:'Bookings',
+    agentId:'account_analyst',createdAt:messages[4].createdAt};
+  const pins = [pin,{...pin,conversationId:'chat-two',messageId:'6',conversationTitle:'Ideas',title:'Notes',agentId:'mother'}];
+  const label = (id:string) => id==='mother' ? 'Mira' : 'Analyst';
+  equal(pinnedLinks(pins,'',label).shown.map(p=>[p.agent,p.href]),[
+    ['Analyst','/c/chat-one?artifact=5'],['Mira','/c/chat-two?artifact=6'],
+  ]);
+  const crowded = [...Array.from({length:81},(_,i)=>({...pin,messageId:'pin'+i})),pins[1]];
+  equal(pinnedLinks(crowded,'',label).more,true);
+  equal(pinnedLinks(crowded,'',label,2).shown.length,2);
+  for (const term of ['notes',' IDEAS ','Mira']) {
+    const result = pinnedLinks(crowded,term,label,2);
+    equal(result.shown.map(p=>p.href),['/c/chat-two?artifact=6']);
+    equal([result.current,result.more],[0,false]);
+  }
+  equal(pinnedLinks(crowded,'unknown',label).shown,[]);
+  equal(pinChange({...view('6','4'),pinned:true,pinnedMessageId:'5'},true),
+    {artifactId:'4',messageId:'6',previousMessageId:'5',pinned:true});
+});
 function view(id:string, root = id):ArtifactView {
   return {artifactId:root,messageId:id,action:root===id?'create':'add',pinned:false,
     createdAt:'2026-01-01T00:0'+id+':00Z',reportSeqs:runs.has(id)?[Number(id)]:[]};
@@ -48,6 +70,33 @@ test('only a delivered answer can be promoted and saved text survives without a 
   equal(artifactLibrary(messages,'other',runs,[view('1')],null).timeline,[]);
 });
 
+test('save follows the last displayed question, excluding routing notices and late replies to earlier turns', () => {
+  const question = (id:string):Message => ({...answer(id,id),role:'user',cardId:null,runId:null});
+  const q1 = question('q1'), q2 = question('q2');
+  const first = {...run('1'),userMessageId:'q1'};
+  const second = {...run('2'),userMessageId:'q2'};
+  const route = {...run('3'),userMessageId:'q2',
+    routes:[{fromAgentId:'mother',toAgentId:'account_analyst',cardId:second.cardId}] as RunView['routes']};
+  const select = (messages:Message[], extra:RunView[] = [],open:string|null = null) => {
+    const attempts = [first,route,second,...extra];
+    const runs = Object.fromEntries(attempts.map(r=>[r.runId,r]));
+    return promotionTarget(timeline({messages,runs,order:Object.keys(runs)},[],false),runs,open);
+  };
+  const late = answer('1','Slow earlier reply'), reply = answer('2','Completed reply');
+  const thread = [q1,q2,answer('3','Handed off'),reply,late];
+  equal(select(thread),'2');
+  equal(select(thread,[],'2'),'2');
+  equal(select(thread,[],'1'),undefined);
+  equal(select([...thread,answer('4','Another specialist')],[{...run('4'),userMessageId:'q2'}]),undefined);
+  equal(select([q1,late,q2]),undefined);
+  equal(select([q1,late,q2,answer('3','Handed off')]),undefined);
+  equal(select([q1,late,q2,{...reply,cardId:null,runId:null}]),undefined);
+  equal(select([q1,late,q2,answer('2','No client by that name in your accounts.')]),undefined);
+  for (const status of ['failed','running','interrupted'] as const) {
+    equal(select(thread,[{...second,status}]),undefined);
+  }
+});
+
 test('one board entry and one tab per artifact retain newest-first views and original evidence', () => {
   const views = [view('4'),view('6'),view('5','4')];
   const {answers,timeline} = artifactLibrary(messages,'chat',runs,views,null);
@@ -57,9 +106,19 @@ test('one board entry and one tab per artifact retain newest-first views and ori
   equal(answers.get('5')?.selection?.links.map(l => l.seq),[5]);
   const tabs = openTab(openTab(noTabs,'4',answers),'6',answers);
   equal(openTab(tabs,'5',answers),{ids:['5','6'],active:'5'});
+  equal(openTab(tabs,'5',views),{ids:['5','6'],active:'5'});
   const reduced = artifactLibrary(messages,'chat',runs,[{...view('4'),reportSeqs:[]}],null);
   equal(reduced.answers.get('4')?.selection,undefined);
   equal(reduced.sources.get('4')?.tools,[]);
+});
+
+test('the Pinned filter describes and opens the selected older reply', () => {
+  const views = [view('4'),view('5','4')].map(v=>({...v,pinned:true,pinnedMessageId:'4'}));
+  const {answers,timeline} = artifactLibrary(messages,'chat',runs,views,null);
+  equal(timeline[0].message.id,'5');
+  equal(pinnedTimeline(timeline,answers),[{...answers.get('4'),history:['5','4']}]);
+  answers.delete('4');
+  equal(pinnedTimeline(timeline,answers),[]);
 });
 
 test('earlier links preview eligible originals without promoting or changing the saved board', () => {

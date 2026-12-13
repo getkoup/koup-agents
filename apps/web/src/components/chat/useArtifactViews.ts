@@ -2,10 +2,10 @@ import { useCallback, useRef, useState } from 'react';
 import type { ArtifactView } from '@koup-agents/contracts';
 import { ApiRequestError, errorMessage, request } from '@/lib/api';
 import { useToast } from '../ui';
-import { accessLost, afterArtifactFailure, type ArtifactSnapshot } from './artifactLibrary';
+import { accessLost, afterArtifactFailure, type ArtifactSnapshot, type pinChange } from './artifactLibrary';
 
 type Snapshot = {views:ArtifactView[]; readOnly?:boolean; previewId?:string};
-type Change = {messageId:string} | {artifactId:string; pinned:boolean};
+type Change = {messageId:string; pin?:true} | ReturnType<typeof pinChange>;
 
 export function useArtifactViews(chat: string | undefined, link: string | null, onDenied: (error: unknown) => void) {
   const [{views,previewId,checkingTabs}, setSnapshot] = useState<ArtifactSnapshot>({views:[],checkingTabs:false});
@@ -35,6 +35,8 @@ export function useArtifactViews(chat: string | undefined, link: string | null, 
       if (error instanceof ApiRequestError && accessLost(error.status)) {
         invalidate();
         if (!change || error.status===401) { onDenied(error); return; }
+        void sync();
+      } else if (change && error instanceof ApiRequestError && error.status === 409) {
         void sync();
       } else if (version === generation.current) {
         setSnapshot(previous => afterArtifactFailure(previous));

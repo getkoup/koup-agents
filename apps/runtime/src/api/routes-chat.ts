@@ -1,4 +1,5 @@
 import { artifactBoard, artifactRequest, pinArtifact, saveArtifact } from '../artifacts.ts';
+import { pinnedArtifacts } from '../pinned-artifacts.ts';
 import { openWorkspace } from '../workspace.ts';
 import { openCreatives } from '../creative.ts';
 import { z } from 'zod';
@@ -14,7 +15,7 @@ import { subscribe, TOPIC } from '../hub.ts';
 import { mapConversation, mapMessage } from '../mappers.ts';
 import { bad, conflict, isUuid, notFound, type Row } from '../util.ts';
 import { LiveStream } from './live.ts';
-import type { Ctx } from './http.ts';
+import { json, type Ctx } from './http.ts';
 import type { Route } from './router.ts';
 
 async function ownConversation(c: Ctx): Promise<Row> {
@@ -31,32 +32,40 @@ async function assertChatAgent(agentId: string, q: Q = db()): Promise<Row> {
   return a;
 }
 
+const privateResult = (value: unknown) => json(value,200,{'cache-control':'private, no-store'});
+
 export const chatRoutes: Route[] = [
   { method: 'GET', path: '/conversations/:id/coaching/:answer', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
     const { clientId } = await coachingSource(db(), c.user.id, conv.id, c.params.answer!);
-    return Response.json({clientId}, {headers:{'cache-control':'private, no-store'}});
+    return privateResult({clientId});
+  } },
+  { method: 'GET', path: '/artifacts/pinned', auth: 'user', async handler(c) {
+    if (c.url.searchParams.size) throw bad('The pinned library uses your current account.');
+    return privateResult(await pinnedArtifacts(db(),c.user.id));
   } },
   { method: 'GET', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
-    return artifactBoard(db(),c.user.id,conv.id,c.url.searchParams.get('messageId'));
+    return privateResult(await artifactBoard(db(),c.user.id,conv.id,c.url.searchParams.get('messageId')));
   } },
   { method: 'POST', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
-    const { messageId } = await c.body(z.object({messageId:z.string().uuid()}).strict());
+    const { messageId, pin } = await c.body(z.object({messageId:z.string().uuid(),pin:z.literal(true).optional()}).strict());
     return db().begin(async q => {
       await lockConversation(q,conv.id,c.user.id);
       if (!await saveArtifact(q,c.user.id,conv.id,messageId,true)) throw notFound('This answer cannot be saved.');
-      return artifactBoard(q,c.user.id,conv.id,c.url.searchParams.get('messageId'));
+      if (pin) await pinArtifact(q,c.user.id,conv.id,messageId,true);
+      return privateResult(await artifactBoard(q,c.user.id,conv.id,c.url.searchParams.get('messageId') ?? messageId));
     });
   } },
   { method: 'PATCH', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
-    const body = await c.body(z.object({artifactId:z.string().uuid(),pinned:z.boolean()}).strict());
+    const body = await c.body(z.object({artifactId:z.string().uuid(),pinned:z.boolean(),
+      messageId:z.string().uuid().optional(),previousMessageId:z.string().uuid().optional()}).strict());
     return db().begin(async q => {
       await lockConversation(q,conv.id,c.user.id);
-      await pinArtifact(q,c.user.id,conv.id,body.artifactId,body.pinned);
-      return artifactBoard(q,c.user.id,conv.id,c.url.searchParams.get('messageId'));
+      await pinArtifact(q,c.user.id,conv.id,body.artifactId,body.pinned,body.messageId,body.previousMessageId);
+      return privateResult(await artifactBoard(q,c.user.id,conv.id,c.url.searchParams.get('messageId') ?? body.messageId ?? body.artifactId));
     });
   } },
   { method: 'GET', path: '/conversations/:id/reports/:seq', auth: 'user', handler: openWorkspace },

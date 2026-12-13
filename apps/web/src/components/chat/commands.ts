@@ -1,6 +1,6 @@
 import { exactClients, mentionedClients, unquoted } from './clientMatches';
 import { isZone } from '../briefs/format';
-import { artifactIntent, type ArtifactAction, type AgentId, type Client } from '@koup-agents/contracts';
+import { artifactIntent, artifactPromotion, type ArtifactAction, type AgentId, type Client } from '@koup-agents/contracts';
 
 export const COMMANDS = [
   { name: 'artifact', icon: 'layers', help: 'Save the next answer as an artifact in this chat' },
@@ -16,7 +16,7 @@ export const COMMANDS = [
 ] as const;
 
 export type Panel = 'brief' | 'status' | 'agents';
-export type CommandResult = { artifact: ArtifactAction; content: string } | { panel: Panel; client?: string } | { href: string; coaching?: string } | { error: string; choices?: Client[] };
+export type CommandResult = { promote: 'save' | 'pin' } | { artifact: ArtifactAction; content: string } | { panel: Panel; client?: string } | { href: string; coaching?: string } | { error: string; choices?: Client[] };
 type Scope = { clients: Client[]; clientId: string; agentId: AgentId };
 
 function ambiguous(choices: Client[]): CommandResult {
@@ -115,6 +115,8 @@ function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
 export function parseCommand(text: string, scope: Scope, terminal = false): CommandResult | null {
   const input = text.trim();
   if (!input.startsWith('/') && !terminal) {
+    const promote = artifactPromotion(input);
+    if (promote) return { promote };
     const artifact = artifactIntent(input);
     if (artifact) {
       const shortcut = /^(?:(?:can|could|would|will) you )?(?:please[ ,]+)?(?:create|make|build|generate|add)(?: me)? (?:a |a new )?(?:(bookings|ads|sales|overview) )?dashboard(?: for (.+))?[.?!]*$/i.exec(input);
