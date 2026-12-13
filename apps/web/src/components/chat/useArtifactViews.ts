@@ -3,6 +3,7 @@ import type { ArtifactView } from '@koup-agents/contracts';
 import { ApiRequestError, errorMessage, request } from '@/lib/api';
 import { useToast } from '../ui';
 
+type Snapshot = {views:ArtifactView[]; readOnly?:boolean; previewId?:string};
 type Change = {messageId:string} | {artifactId:string; pinned:boolean};
 
 export function useArtifactViews(chat: string | undefined, link: string | null, onDenied: (error: unknown) => void) {
@@ -13,29 +14,35 @@ export function useArtifactViews(chat: string | undefined, link: string | null, 
   const generation = useRef(0);
   const toast = useToast();
 
-  const sync = useCallback(async (change?: Change) => {
+  const invalidate = useCallback(() => {
+    ++generation.current;
+    setViews([]);
+    setPreviewId(undefined);
+  },[]);
+
+  const sync = useCallback(async function sync(change?: Change): Promise<Snapshot | undefined> {
     if (!chat) return;
     const version = ++generation.current;
     if (change) setSaving(true);
     try {
       const method = !change ? 'GET' : 'pinned' in change ? 'PATCH' : 'POST';
-      const result = await request<{views:ArtifactView[]; readOnly?:boolean; previewId?:string}>(
+      const result = await request<Snapshot>(
         method,`/conversations/${chat}/artifacts`,{body:change,query:link?.length === 36 ? {messageId:link} : undefined});
-      if (version === generation.current) {
-        setViews(result.views);
-        setPreviewId(result.previewId);
-        setReady(!result.readOnly);
-      }
-      return result.views;
+      if (version !== generation.current) return;
+      setViews(result.views);
+      setPreviewId(result.previewId);
+      setReady(!result.readOnly);
+      return result;
     } catch (error) {
       if (error instanceof ApiRequestError && [403,404].includes(error.status)) {
-        setPreviewId(undefined);
-        if (!change) { setViews([]); onDenied(error); return; }
+        invalidate();
+        if (!change) { onDenied(error); return; }
+        void sync();
       }
       toast('danger',errorMessage(error));
     } finally {
       if (change) setSaving(false);
     }
-  },[chat,link,onDenied,toast]);
-  return { views, ready, saving, sync, preview:previewId === link ? link : null };
+  },[chat,link,onDenied,toast,invalidate]);
+  return { views, ready, saving, sync, invalidate, preview:previewId === link ? link : null };
 }
