@@ -1,0 +1,58 @@
+# Local Koup Agents releases
+
+[Project board](PROJECT_BOARD.md) · [Release process](product-board/release-process.md) · [Feature sequence](product-board/program.md) · [Operating guide](product-board/operations.md)
+
+## Batch A release notes
+
+**13 December 2026 · `v0.2.0` · `9fc0f02..a590032`.** After a PASS, the independent Astra reviewer merged the exact candidate into local `main` and created the annotated tag. Both identify `a5900325be72bdde500c6c4d096863e5276490a8`. The source bundle was verified. **Runtime activation is unverified.**
+
+- **Changes.** Direct authorized booking counts, local calendar days, follow-ups that retain permitted context and a separate audited chat read for Owner support. See the [project board](PROJECT_BOARD.md).
+- **Checks.** All 334 tests passed across runtime (137), web (131) and selected MCP, installer and release tests (66 combined). All five workspaces passed typechecking. The MCP and production web builds with frozen dependencies passed, as did follow-up and privacy checks. Fable completed the delegated desktop and phone checks. The user did not personally test this release. See [detailed results](product-board/progress.md#batch-a-at-a590032).
+- **Local setup.** The Agents database reached migrations `0011`–`0013` with updated repeatable SQL. Existing Hermes instructions were refreshed earlier using the approved backup process. GHL freshness remains unverified and Square remains unavailable.
+- **Recovery limits.** The bundle restores tagged source and history only. Returning to `v0.1.1` does not undo migrations, restore earlier SQL functions, roll back installed profiles or switch running processes. Database recovery requires a separate compatible backup. Profile recovery requires the matching instruction backups and explicit approval. Verify the running revision separately.
+
+## Inspect a release
+
+Run these commands from a Koup Agents checkout with the release helper (`v0.1.1` or later). Open as many versions as needed. The active branch, work in progress, local sign-in and services stay in place. The helper reads committed source without running old application code.
+
+| Goal | Command |
+| --- | --- |
+| List annotated releases with commit, last migration file and notes | `bun run releases` |
+| Open an independent copy of Batch A | `bun run releases open v0.2.0` |
+| Compare Batch A with the preceding release | `bun run releases diff v0.1.1 v0.2.0` |
+| Make a verified Git bundle of Batch A and its commit history | `bun run releases backup v0.2.0` |
+
+Open prints a new temporary folder. Use that path for inspection. Each invocation gets a separate directory with tracked files, including the dependency lock and migrations. The folder contains no Git history, uncommitted work or local environment settings. It may be cleared by the operating system. Return to the original directory to keep developing. Always run the helper from a checkout that includes it.
+
+## Version record
+
+| Tag | Commit | What it preserves |
+| --- | --- | --- |
+| `v0.1.0` | `b31c5a4` | Pre-program baseline, migrations through 0010, reviewed local chat, specialist workflows, saved artifacts, dashboards, settings and product decisions. No claim of live external execution. |
+| `v0.1.1` | `9fc0f02` | Release listing, isolated source copies, diff and backup. Two tests with 20 assertions, strict TypeScript and [independent review](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3Ab29f44ce-963c-402a-b66b-b783b3a9e59b) passed. |
+| `v0.2.0` | `a590032` | Batch A through migration `0013`. [Review the final A build and merge the verified version locally](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A8ee9c6f0-fadd-4e6e-9ec6-59873c6f4b54) passed. |
+
+## Recovery and limits
+
+Backup writes under the ignored `.run/releases/` directory and verifies the Git bundle locally. Each backup has its own directory. Preserve the bundle on a separate approved backup volume for protection against disk loss. Treat it as private project history. To recover Batch A in an empty directory, initialize a new repository and fetch just the local file's tag. Replace BUNDLE_PATH with the absolute path to the verified `v0.2.0` bundle.
+
+```sh
+git init
+git fetch BUNDLE_PATH refs/tags/v0.2.0:refs/tags/v0.2.0
+git switch -c recovered-v0.2.0 v0.2.0
+git rev-parse HEAD
+```
+
+Check the tagged commit against the table. Tags and bundles do not restore client records, secrets, Hermes sessions, provider accounts or installed profiles. A repeatable SQL function can change even when a migration filename stays the same. For a historical runtime test use the matching lockfile, a separate database with fixtures, isolated ports, a fresh browser profile and a separate Hermes environment. Keep delivery and timers off. Never point an old migration or seed at the current workspace or the protected copy.
+
+## Releasing a batch
+
+1. Follow the [release process](product-board/release-process.md). Record the integrated commit, automated results, Fable checks and independent verdict. Include schema and profile dependencies and any external limitations.
+2. Only the independent release reviewer may fast-forward local `main` to the exact reviewed commit after all checks pass. Give each release a new annotated `vMAJOR.MINOR.PATCH` tag. Never move an existing tag. Keep unreleased work on integration branches.
+3. Back up the tag. Confirm the listed SHA and open a fresh copy. Record the version in this guide. For defects, preserve the original tag and make a new corrective release.
+
+## Installed Hermes instructions
+
+Run `bun run hermes:install --check-instructions` from the checkout that will be used. It only lists differences. After confirming the target and backing up custom work, the explicit `--instructions-only` install mode changes existing Koup profiles. It creates a private `SOUL.md.backup-<id>` in each affected profile before writing anything and prints the suffix when it finishes. Check the list again after installation. The command leaves the scheduler, configuration, environment files and existing provider sessions alone.
+
+A source rollback does not change these profiles. For a matching historical instruction set, compare against the backup files first. Restoring an external profile is a separate operation requiring explicit approval. If a write fails, check the affected profiles against the backup set before retrying. Instruction refresh replaces files per profile and is not a transaction across profiles.
