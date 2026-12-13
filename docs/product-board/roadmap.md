@@ -87,6 +87,27 @@ Build an effective-access summary before expanding the settings tree. For one pe
 | Owner inspecting a connector | Sees whether the underlying account is mapped, enabled and readable, when evidence last arrived and what will be affected by disabling it. |
 | Member seeing a missing number | Gets a useful explanation without restricted identities or credentials. Other authorized data remains usable. |
 
+### 5. One definition for booking value and collected money
+
+**Decision, 13 December 2026. Implementation is planned and has not started.** Platform owns one versioned business definition for booking value, expected revenue, verified collections and booking-to-ad attribution. Every authorized surface, Mira included, reuses the Platform booking note parser and attribution rules. Koup Agents keeps no second copy of them. Booking-derived value and verified collections stay separate measures, each reported with its source and coverage. Never add overlapping measures together. Never show missing data as zero. Never call either measure total revenue. Every answer can show permission-checked evidence for the metric, the record and the match. State confidence with observable labels such as exact, inferred, signal and unmatched. Do not invent a score.
+
+**Today.** The [Advanced Analytics reporting audit](../../output/pdf/advanced-analytics-reporting-audit.pdf) is a static source review of both repositories. It ran no query, test or build. It did not verify live data, completeness or which Platform revision is deployed. Agents already reads Platform's stored price and exact matches through [read-only views](../../packages/db/repeatable/30_views.sql), then applies its own read rules. The [ad breakdown](../../packages/mcp/src/ad-breakdown.ts) counts all six statuses on Agency-timezone days. The [booking breakdown](../../packages/mcp/src/reports.ts) excludes cancellations on UTC days. Platform's first-message DM credit, the car and deposit notes, the parse status and the match evidence text are not available to Agents.
+
+Owner track names the [program](program.md) batch. Platform-side fixes are listed in the audit and need a separate Platform decision.
+
+| Priority | Planned item | Acceptance check | Owner track |
+| --- | --- | --- | --- |
+| P0 | Name the measures the same way everywhere | Booking value, Expected revenue and Square collected are the only money labels in answers and discovery text. Unqualified revenue and total revenue are not used. | C2 · Business rules |
+| P0 | Definition manifest, version 1 | One versioned document records the parser, price, date, status, deleted, currency and attribution rules. Each money report returns the version it applied. | C2 · Business rules |
+| P0 | Parity tests on synthetic fixtures | Parsed fields, booking value, unpriced count, status policy, day boundary, duplicates and exact matches equal Platform's. Each remaining difference is a named reconciling item. | C1 · Report intelligence |
+| P1 | Evidence on every money and booking report | Reports return the measure, basis, counts, coverage per source and permission-checked record and match evidence. A person scoped to one client is denied another client's evidence through reports, discovery, queries, artifacts and follow-ups. | C1 · Report intelligence, C4 · Artifacts and components |
+| P1 | Expose the missing booking evidence fields | Car, deposit note, parse status, review reasons, evidence text, conflict and first touch are readable through masked views after the source read grant is approved. | C1 · Report intelligence, B3 · Effective access and connections |
+| P1 | One booking clock per measure | The UTC series that excludes cancellations is labelled as a different measure, or is aligned with the Agency-timezone measure. | A2 · Booking facts |
+| P1 | First-message DM credit | Agents shows Platform's inferred credit labelled as inferred, or says plainly that it is unavailable. The rule is not re-implemented. | C1 · Report intelligence, Platform decision |
+| P1 | Square read access and scope | The read role can reach the Square tables, or the answer says access is missing. Partial coverage is stated. An empty period is never shown as zero collected. | B3 · Effective access and connections, C2 · Business rules |
+
+Still open for the founder: the default status set for booking value, where the definition lives, whether return on ad spend is withheld when many bookings are unpriced, and how sandbox Square data is treated. The audit lists the options.
+
 ## Second priority · one layout across clients
 
 Start with one private dashboard template. Save the question, named widget type, metric definition, date rule, filters and display order. Bind the selected client and effective viewer at read time. Never store an Owner’s privileged result in a shared layout. Keep existing fixed-client dashboards working.
