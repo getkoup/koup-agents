@@ -111,7 +111,8 @@ test('default preview limits even an Admin to permissions, counts and a masked c
   }
   const { as, previewId } = await start();
   expect((await call<SupportPreview>(as, '/view-as')).data).toEqual({
-    previewId, clients: ['Assigned'], activity: { running: 0, waiting: 1 }, read: null,
+    previewId, user: expect.objectContaining({ id: member, approvalPower: 'none' }), canReadGroups: false,
+    clients: ['Assigned'], activity: { running: 0, waiting: 1 }, read: null,
     specialists: [{ name: 'Analyst', level: 1, enabled: true, reports: true, queries: false }],
   });
   const list = (await call<SupportChats>(as, '/view-as/chats')).data;
@@ -181,14 +182,22 @@ test('client scope, specialist, archived chat and both principals are rechecked 
   expect(await status()).toBeNull();
   await read(chat, 404);
   await sql`update app.conversation set archived_at=null where id=${chat}`;
+  await read();
   await sql`update app.app_user set active=false where id=${member}`;
   await read(chat, 401);
-  await sql`update app.app_user set active=true, can_kill_switch=true where id=${member}`;
+  await sql`update app.app_user set active=true where id=${member}`;
   await read(chat, 401);
+  const promoted = await start();
+  await sql`update app.app_user set can_kill_switch=true where id=${member}`;
   await sql`update app.app_user set can_kill_switch=false where id=${member}`;
+  await promoted.read(chat, 401);
+  const revoked = await start();
+  await revoked.read();
   await sql`update app.app_user set can_kill_switch=false where id=${owner}`;
-  await read(chat, 401);
+  await revoked.read(chat, 401);
   await sql`update app.app_user set can_kill_switch=true where id=${owner}`;
+  await revoked.read(chat, 401);
+  expect(await sql`select id from app.support_preview where owner_id=${owner}`).toHaveLength(0);
 });
 
 test('replacement, exit and sign-out invalidate old previews without changing normal workspace access', async () => {
@@ -201,7 +210,8 @@ test('replacement, exit and sign-out invalidate old previews without changing no
   await next.read();
   const exit = await call(next.as, '/view-as', 'DELETE', { previewId: next.previewId });
   await next.read(chat, 401);
-  await call(next.as, '/session', 'GET', undefined, 401);
+  await call(next.as, '/session', 'POST', { userId: member }, 401);
+  expect((await call(next.as, '/session', 'GET', undefined, 401)).cookie).toBe(COOKIE + '=');
   expect((await call<SessionInfo>(exit.cookie, '/session')).data.user.id).toBe(owner);
   const final = await start();
   await final.read();
