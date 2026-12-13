@@ -6,7 +6,7 @@
 
 **13 December 2026 · Building.** [#3](https://github.com/getkoup/koup-agents/issues/3) was in Backlog at the earlier local release checkpoint. The [later GitHub handoff](../START_HERE.md) recorded Building. See the [live board](https://github.com/orgs/getkoup/projects/3) for current status.
 
-Initial review of unmerged `082447e` found that query-only discovery exposed the report-only booking clock and that disabling Meta and GHL hid `client_summary` even with a configured goal. Both fixes are unverified. Add regression tests for revoked report access and for both goal states, then rerun the [discovery checklist](program.md#analyst-discovery-checklist).
+Initial review of unmerged `082447e` found that query-only discovery exposed the report-only booking clock and that disabling Meta and GHL hid `client_summary` even with a configured goal. On 13 December 2026, the feature owner reported that both regressions added in `b5551ba` failed on `8ab8c75` (Analyst guidance) and passed with the fixes. The 71 isolated MCP and 41 targeted runtime tests passed. These results do not verify actual model answers, end-to-end comparisons, independent review or release approval. See the [discovery checklist](program.md#analyst-discovery-checklist).
 
 ## Batch B at 5984e27
 
