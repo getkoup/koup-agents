@@ -128,8 +128,11 @@ function emptyLookup(preview: string) {
 // success, or a mixed answer must not become a pending client correction.
 async function missingClient(q: Q, chat: string, answer: Answer) {
   if (!answer.lookup_allowed || answer.delegated) return false;
-  const standard = answer.reply.trim()===DENY_CLIENT;
-  if (!standard && !isArtifactAnswer(answer.reply)) return false;
+  const reply = answer.reply.trim();
+  // The artifact filter also excludes variants of the no-match response.
+  // Require resolver evidence for those variants, just as for a paraphrase.
+  const normalized = (text:string) => text.toLowerCase().replace(/\.$/,'');
+  if (normalized(reply)!==normalized(DENY_CLIENT) && !isArtifactAnswer(reply)) return false;
   const events = await q<{type:string; name:string; call_id:string|null; ok:boolean; preview:string}[]>`
     select type,data->>'name' as name,data->>'toolCallId' as call_id,
       (data->'isError'='false'::jsonb and coalesce(data->'ambiguous','false'::jsonb)='false'::jsonb) as ok,
@@ -139,7 +142,7 @@ async function missingClient(q: Q, chat: string, answer: Answer) {
       and (type='route' or (type in ('tool.started','tool.completed')
         and coalesce(data->>'name','') not in ('koup_context','list_clients','update_my_card')))
     order by seq limit 81`;
-  if (!events.length) return standard; // Older replies can predate tool history.
+  if (!events.length) return reply===DENY_CLIENT; // Older replies can predate tool history.
   if (events.length%2) return false;
   for (let i=0;i<events.length;i+=2) {
     const start=events[i]!, end=events[i+1]!;
