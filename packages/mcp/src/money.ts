@@ -77,6 +77,52 @@ export function adMoney(kind: 'ad_breakdown' | 'creative_performance') {
   });
 }
 
+// Pricing completeness of one booking scope, from counts the report already
+// returns. Additive: existing values, counts and ROAS are unchanged.
+// unavailable: attribution or bookings unreadable, counts null.
+// no_bookings: none observed, so a value of 0 is not a priced $0.
+// unpriced: every booking lacks a structured price, so 0 is unknown, not $0.
+// partial: value is the subtotal of priced bookings only.
+// complete: every booking priced. 0 here is a genuine priced $0.
+export type PricingStatus = 'unavailable' | 'no_bookings' | 'unpriced' | 'partial' | 'complete';
+export type PricingScope = { status: PricingStatus; bookings: number | null; priced: number | null; unpriced: number | null };
+
+export function pricingScope(bookings: number | null | undefined, unpriced: number | null | undefined): PricingScope {
+  if (bookings == null || unpriced == null) return { status: 'unavailable', bookings: null, priced: null, unpriced: null };
+  const status = !bookings ? 'no_bookings' : unpriced >= bookings ? 'unpriced' : unpriced ? 'partial' : 'complete';
+  return { status, bookings, priced: Math.max(bookings - unpriced, 0), unpriced };
+}
+
+const scopeRule = 'status: complete, every booking priced, a full total including a genuine $0. partial, value is the priced subtotal only. unpriced, none priced, value 0 is unknown, not $0. no_bookings, none observed. unavailable, unreadable, counts null.';
+const rowRule = (rows: string, value: string, unpriced: string, bookings: string) =>
+  ` ${rows} carry no status: a ${value} is a priced subtotal when ${unpriced} is above 0, and unknown, not $0, when ${unpriced} equals ${bookings}.`;
+
+export function bookingPricing(o: { total: number; missing: number; dm: number; dmMissing: number }, byDay: boolean) {
+  return {
+    ...pricingScope(o.total, o.missing),
+    // A subset of the bookings above, never added to them.
+    dm: pricingScope(o.dm, o.dmMissing),
+    basis: scopeRule + ' Scopes: total with amount and missing, and dm, a subset of the same bookings, with dmValue and dmMissing.' +
+      rowRule('Groups', 'group amount', 'missing', 'count') +
+      (byDay ? ' Day groups apply the same rule to dmValue with dmMissing and dm.' : ''),
+  };
+}
+
+type AdTotals = { bookings: number | null; unpriced: number | null; bookingRoas: number | null } | null;
+export function adPricing(totals: AdTotals, unmatched?: { bookings: number; unpriced: number } | null) {
+  const exact = pricingScope(totals?.bookings, totals?.unpriced);
+  return {
+    ...exact,
+    // The status behind totals.bookingRoas, or null when it is null. partial is a
+    // ROAS from priced bookings only. unpriced means 0 is not a known ROAS.
+    roas: totals?.bookingRoas == null ? null : exact.status,
+    ...(unmatched === undefined ? {} : { unmatched: pricingScope(unmatched?.bookings, unmatched?.unpriced) }),
+    basis: scopeRule + ' Scopes: totals, exact matches' + (unmatched === undefined ? '' : ', and unmatched, separate bookings never added to totals') +
+      '. roas is the status behind totals.bookingRoas. Only complete or no_bookings is a full ROAS.' +
+      rowRule('Rows', 'row bookingValue or bookingRoas', 'unpriced', 'bookings'),
+  };
+}
+
 export const squareMoney = defs({
   squareCollected: {
     version: 1, label: 'Square collected', fields: ['rows[].netCollected', 'rows[].gross', 'rows[].refunded'],

@@ -6,7 +6,7 @@ import { callFn, type Tx } from './db';
 import { squarePayments } from './square';
 import { adBreakdown } from './ad-breakdown';
 import { ToolError } from './errors';
-import { adMoney, bookingBreakdownMoney } from './money';
+import { adMoney, adPricing, bookingBreakdownMoney, bookingPricing } from './money';
 
 export type ReportArgs = z.infer<typeof TOOL_SPECS.report.schema>;
 
@@ -151,6 +151,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     if (!result) throw new ToolError('NOT_FOUND','Complete GHL connection required for booking details.');
     const byDay = dimension === 'day';
     return { ...result,
+      pricing: bookingPricing(result, byDay),
       basis: 'GHL created UTC, non-deleted excluding cancelled. amount is expected USD from structured prices. missing counts unpriced bookings. Empty key means unlabeled. DM is included, based only on DM, DM lead or direct message source labels. dm, dmValue and dmMissing are full-period totals. ' +
         (byDay ? 'Each groups[].key is an observed UTC day with its own dm, dmValue and dmMissing. Absent days are unobserved. ' : '') +
         'dmMissing counts DM bookings without a structured price. Use totals and groups in chat. Users can choose Save as artifact for details.',
@@ -184,6 +185,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
       return {
         ...result, offset: a.offset ?? 0,
         ...(result.sources.metaComplete ? {} : {totals:observed(result.totals),rows:result.rows.map(observed)}),
+        pricing: adPricing(result.totals),
         basis: 'Advanced Analytics Meta ads with spend, leads or attributed bookings. Windsor DM conversations, website leads or instant forms. Exact GHL ad matches by booking creation day. bookingValue sums structured prices in USD, not collections. Unpriced bookings add no value. Totals cover every page.',
         definitions: adMoney('creative_performance'),
       };
