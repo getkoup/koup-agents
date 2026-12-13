@@ -4,9 +4,14 @@
 
 ## Analyst discovery
 
-**13 December 2026 · Building.** [#3](https://github.com/getkoup/koup-agents/issues/3) was in Backlog at the earlier local release checkpoint. The [later GitHub handoff](../START_HERE.md) recorded Building. See the [live board](https://github.com/orgs/getkoup/projects/3) for current status.
+**13 December 2026 · [v0.3.1](../RELEASES.md#version-record) · Permitted Analyst discovery and guidance only.** Private `main` and annotated tag `v0.3.1` were verified at `6147dcb3359bccab46638e7cce9c637de96c1341` (tag object `a7e105879934b5ea802087863c0d884421cb04b6`). Source and Git bundle verified. The inspection copy matched 353/353 blobs and file modes.
 
-Initial review of unmerged `082447e` found that query-only discovery exposed the report-only booking clock and that disabling Meta and GHL hid `client_summary` even with a configured goal. On 13 December 2026, the feature owner reported that both regressions added in `b5551ba` failed on `8ab8c75` (Analyst guidance) and passed with the fixes. The 71 isolated MCP and 41 targeted runtime tests passed. These results do not verify actual model answers, end-to-end comparisons, independent review or release approval. See the [discovery checklist](program.md#analyst-discovery-checklist).
+- **Independent PASS on `cdb6f79..6147dcb`.** [Recheck permissions and certify the Analyst discovery patch](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3Abffe0d6f-1b42-4584-a880-8792312dd12e). Both findings from `082447e` were confirmed fixed in `b5551ba`. Query-only access hides the booking clock. With Meta and GHL off, report-only access offers `client_summary` for a saved goal with actuals unavailable. Without a goal it omits the summary.
+- **Integrated checks.** 457/457 isolated tests passed (198 runtime, 184 web, 71 MCP, 4 release/installer), plus five workspace typechecks, offline Next.js and MCP builds and 416 local links.
+- **Tool checks.** In-memory PGlite tests used the actual tool schema, `runTool` and `serialize` for 9 successful round trips and 4 expected denials. Checks covered restricted clocks, goal visibility, DM labels and placement of the Analyst guidance in the prompt.
+- **Limits.** This backend patch changed no UI, SOUL instructions, schemas or grants. User smoke testing did not apply. Checks did not cover deployment, existing databases, browser behavior, model answers or end-to-end comparisons.
+
+[#3 stayed open in Building](https://github.com/getkoup/koup-agents/issues/3#issuecomment-7666233742) for previous-period booking comparisons and [follow-ups](program.md#analyst-discovery-checklist). #4 remained in Backlog.
 
 ## Batch B at 5984e27
 

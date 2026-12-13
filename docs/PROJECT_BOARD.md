@@ -6,11 +6,13 @@
 
 Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
 
-**13 December 2026 · #3 Building.** At [handoff](START_HERE.md), #1 and #2 were closed as Released. Work on #3 began with permission-aware `describe_data` for the Analyst. Check allowed and denied discovery against the [first acceptance scenario](product-board/program.md#first-acceptance-scenario). Period comparisons had not started. C1’s earlier work covered Batch B queue ordering only.
+**13 December 2026 · [#3](https://github.com/getkoup/koup-agents/issues/3#issuecomment-7666233742) remained open · Building.** Next, use the [first acceptance scenario](product-board/program.md#first-acceptance-scenario) to compare bookings with the previous period and check follow-ups.
 
 **#4 · Backlog at handoff.** Compare those answers with Platform using the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf) from `94c094b`.
 
 ## Released source
+
+**13 December 2026 · [v0.3.1](product-board/progress.md#analyst-discovery) · `6147dcb`.** Analyst discovery now respects report and query permissions. The guidance favors eligible standard reports before flexible queries. Independent review passed for this backend patch.
 
 ### Batch B · 13 December 2026
 

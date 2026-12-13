@@ -1,8 +1,8 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` was at `dac3bca`, including documentation added after the [annotated v0.3.0 tag](RELEASES.md#batch-b-release-notes) at `5984e27`. No deployment accompanied the push.
+**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` and the annotated [v0.3.1 tag](RELEASES.md#version-record) were verified at `6147dcb`. The patch covers permitted Analyst discovery and guidance only. Deployment was not verified.
 
-**#3 · Permitted discovery.** Work began on permission-aware `describe_data` for the Analyst. Period comparisons and #4 definitions and parity had not started at handoff. Use the [live project](https://github.com/orgs/getkoup/projects/3) for current status and the [repository board](PROJECT_BOARD.md#current-work) for evidence.
+**Resume #3 · Building.** Compare bookings with the previous period, then check that “Which campaigns?” preserves the client, dates, time zone and filters. See the [patch evidence](product-board/progress.md#analyst-discovery) and [live project](https://github.com/orgs/getkoup/projects/3).
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ These commands read local Git state without contacting GitHub.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD main 'v0.3.0^{}' origin/main
+git rev-parse HEAD main 'v0.3.1^{}' origin/main
 git rev-list --left-right --count main...HEAD
 git tag --list 'v*' --sort=-version:refname
 ```

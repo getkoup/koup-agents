@@ -42,6 +42,7 @@ Open prints a new temporary folder. Use that path for inspection. Each invocatio
 | `v0.1.1` | `9fc0f02` | Release listing, isolated source copies, diff and backup. Two tests with 20 assertions, strict TypeScript and [independent review](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3Ab29f44ce-963c-402a-b66b-b783b3a9e59b) passed. |
 | `v0.2.0` | `a590032` | Batch A through migration `0013`. [Review the final A build and merge the verified version locally](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A8ee9c6f0-fadd-4e6e-9ec6-59873c6f4b54) passed. |
 | `v0.3.0` | `5984e27` | [Batch B](#batch-b-release-notes) through migration `0015` and repeatable SQL `36`. Local tag and verified bundle. |
+| `v0.3.1` | `6147dcb` | 13 December 2026 · [Permitted Analyst discovery and guidance](product-board/progress.md#analyst-discovery). Private push and Git bundle verified. No UI, SOUL, schema or grant changes. |
 
 ## Recovery and limits
 
