@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PGlite, type Transaction } from '@electric-sql/pglite';
 import { expandSql } from '../../../packages/db/src/expand-sql.ts';
-import type { EffectiveAccess } from '@koup-agents/contracts';
+import type { AccessMatrixRow, EffectiveAccess } from '@koup-agents/contracts';
 import { createApp } from '../src/app.ts';
 import { COOKIE, signSession } from '../src/api/http.ts';
 import type { Config } from '../src/config.ts';
@@ -244,8 +244,8 @@ test('only the Owner can disable an individual mapping and it changes current co
     await sql`update app.specialist_access set disabled_tools='{legacy_tool}' where user_id=${user}`;
     expect((await access(user)).specialists[0]?.skills.map(s => s.tool)).toEqual(['query_data', 'report']);
     const rows = await database.withActingUser(user, null, async tx =>
-      tx`select count(*)::integer as remaining from koup_data.appointments where client_id=${client}`);
-    expect(rows).toEqual([{ remaining: 1 }]);
+      tx<{ remaining: number }[]>`select count(*)::integer as remaining from koup_data.appointments where client_id=${client}`);
+    expect(rows[0]?.remaining).toBe(1);
   } finally {
     await sql`update app.specialist_access set disabled_tools='{query_data,legacy_tool}' where user_id=${user}`;
     await call(owner, path, 200, 'PATCH', { enabled: true });
@@ -345,4 +345,24 @@ test('removing administration and approval authority preserves the job title and
   await access(user, admin, 404);
   expect(await access(user)).toMatchObject({ manageClients: false, approvalPower: 'none', clients: [{ ordinal: 1 }] });
   expect(await sql`select role from app.app_user where id=${user}`).toEqual([{ role: 'account_manager' }]);
+});
+
+test('a stale directory edit cannot silently undo a newer grant or revocation', async () => {
+  const path = '/access/users/' + user;
+  const directory = await call<{ rows: AccessMatrixRow[] }>(owner, '/access');
+  const original = directory.rows.find(r => r.user.id === user)!;
+  expect(original.version).toMatch(/^[a-f0-9]{64}$/);
+  const remove = await call<AccessMatrixRow>(admin, path, 200, 'PUT', { expectedVersion: original.version, clientOrdinals: [] });
+  try {
+    expect(remove.version).not.toEqual(original.version);
+    const stale = { expectedVersion: original.version, clientOrdinals: original.clientOrdinals, role: 'media_buyer' };
+    await call(owner, path, 409, 'PUT', stale);
+    await call(admin, path, 403, 'PUT', stale);
+    expect((await access(user)).clients).toEqual([]);
+    expect(await sql`select role from app.app_user where id=${user}`).toEqual([{ role: 'account_manager' }]);
+  } finally {
+    await call(owner, path, 200, 'PUT', { expectedVersion: remove.version, clientOrdinals: [1] });
+  }
+  await call(admin, path, 409, 'PUT', { expectedVersion: remove.version, clientOrdinals: [] });
+  expect((await access(user)).clients.map(c => c.ordinal)).toEqual([1]);
 });

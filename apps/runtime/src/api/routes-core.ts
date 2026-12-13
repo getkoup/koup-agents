@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AccessGroup, AccessLevel, Agent, Client, HardLimits, Health, Settings, User } from '@koup-agents/contracts';
-import { agentLevels, GROUPS, userClientIds, allClientIds } from '../access.ts';
+import { accessMatrixRow } from '../effective-access.ts';
+import { GROUPS, userClientIds, allClientIds } from '../access.ts';
 import { audit } from '../audit.ts';
 import { db } from '../db.ts';
 import { mapAgent, mapClient, mapUser } from '../mappers.ts';
@@ -165,15 +166,13 @@ export const coreRoutes: Route[] = [
     const q = db();
     const users = await q`select * from app.app_user where role <> 'system' and (${c.user.canKillSwitch} or (not can_kill_switch and role <> 'owner')) order by created_at, handle limit 500`;
     const rows = [];
-    for (const u of users) {
-      const ord = await q`select cr.ordinal from app.user_client_access uca join app.client_roster cr on cr.client_id = uca.client_id where uca.user_id = ${u.id} order by cr.ordinal`;
-      rows.push({ user: mapUser(u), agentLevels: await agentLevels(q, u.id), clientOrdinals: ord.map((o: Row) => Number(o.ordinal)) });
-    }
+    for (const u of users) rows.push(await accessMatrixRow(q, mapUser(u)));
     return { rows, adminCanAssign: await adminCanAssign(q) };
   } },
   { method: 'PUT', path: '/access/users/:userId', auth: 'admin', async handler(c) {
     const level = z.union([z.literal(0), z.literal(1), z.literal(2)]);
     const body = await c.body(z.object({
+      expectedVersion: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       agentLevels: z.object(Object.fromEntries(GROUPS.map((g) => [g, level])) as Record<AccessGroup, typeof level>).strict().optional(),
       clientOrdinals: z.array(z.number().int().min(1).max(50)).max(50),
       role: z.enum(['ops_manager', 'account_manager', 'media_buyer', 'creative_lead', 'sales_lead']).optional(),
@@ -184,15 +183,18 @@ export const coreRoutes: Route[] = [
     const userId = c.params.userId!;
     if (!isUuid(userId)) throw notFound('No such person.');
     const q = db();
-    const [u] = await q`select * from app.app_user where id = ${userId} and role <> 'system'`;
-    if (!u) throw notFound('No such person.');
-    if (u.can_kill_switch || u.role === 'owner') throw forbidden('Owner access is protected.');
-    if (!c.user.canKillSwitch) {
-      if (u.id === c.user.id || body.role || body.approvalPower || body.canAdmin !== undefined || body.active !== undefined)
-        throw forbidden('Admins can only change access for other teammates.');
-      if (body.agentLevels && !await adminCanAssign(q)) throw forbidden('Specialist assignment is reserved for the Owner.');
-    }
-    await q.begin(async (tx) => {
+    return q.begin(async (tx) => {
+      const [u] = await tx`select * from app.app_user where id = ${userId} and role <> 'system' for no key update`;
+      if (!u) throw notFound('No such person.');
+      if (u.can_kill_switch || u.role === 'owner') throw forbidden('Owner access is protected.');
+      if (!c.user.canKillSwitch) {
+        if (u.id === c.user.id || body.role || body.approvalPower || body.canAdmin !== undefined || body.active !== undefined)
+          throw forbidden('Admins can only change access for other teammates.');
+        if (body.agentLevels && !await adminCanAssign(tx)) throw forbidden('Specialist assignment is reserved for the Owner.');
+      }
+      if (body.expectedVersion && body.expectedVersion !== (await accessMatrixRow(tx, mapUser(u))).version) {
+        throw conflict('Access changed while you were editing. Reload this person and review the current grants before saving.');
+      }
       if (body.agentLevels) for (const g of GROUPS) {
         await tx`insert into app.user_agent_access (user_id, access_group, level) values (${userId}, ${g}, ${body.agentLevels[g]})
                  on conflict (user_id, access_group) do update set level = excluded.level`;
@@ -206,10 +208,9 @@ export const coreRoutes: Route[] = [
                  can_admin = coalesce(${body.canAdmin ?? null}, can_admin), active = coalesce(${body.active ?? null}, active) where id = ${userId}`;
       }
       await audit(tx, { actorKind: 'user', actorUserId: c.user.id, action: 'access_update', targetType: 'user', targetId: userId, outcome: 'allowed', details: { agentLevels: body.agentLevels, clientOrdinals: body.clientOrdinals, role: body.role, approvalPower: body.approvalPower, canAdmin: body.canAdmin, active: body.active } });
+      const [nu] = await tx`select * from app.app_user where id = ${userId}`;
+      return accessMatrixRow(tx, mapUser(nu!));
     });
-    const [nu] = await q`select * from app.app_user where id = ${userId}`;
-    const ord = await q`select cr.ordinal from app.user_client_access uca join app.client_roster cr on cr.client_id = uca.client_id where uca.user_id = ${userId} order by cr.ordinal`;
-    return { user: mapUser(nu!), agentLevels: await agentLevels(q, userId), clientOrdinals: ord.map((o: Row) => Number(o.ordinal)) };
   } },
   { method: 'POST', path: '/users', auth: 'owner', async handler(c) {
     const body = await c.body(z.object({ handle: z.string().regex(/^[a-z0-9_]{2,32}$/), displayName: z.string().trim().min(1).max(80),

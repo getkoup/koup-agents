@@ -62,7 +62,10 @@ const put = <T>(path: string, body: unknown) => request<T>('PUT', path, { body }
 const del = <T>(path: string) => request<T>('DELETE', path);
 
 export type ApprovalWithChange = Approval & { changeRequest: ChangeRequest };
-export type AccessPut = { agentLevels: Record<AccessGroup, AccessLevel>; clientOrdinals: number[]; role?: UserRole; approvalPower?: ApprovalPower; canAdmin?: boolean };
+export type AccessPut = {
+  expectedVersion?: string; agentLevels?: Record<AccessGroup, AccessLevel>; clientOrdinals: number[];
+  role?: UserRole; approvalPower?: ApprovalPower; canAdmin?: boolean; active?: boolean;
+};
 export type SendResult = { userMessage: Message; cardId: Uuid } | { userMessage: Message; assistantMessage: Message; cardId: null };
 
 export const api = {

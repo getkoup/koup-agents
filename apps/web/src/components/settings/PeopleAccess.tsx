@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import type { AccessGroup, AccessLevel, AccessMatrixRow, ApprovalPower, UserRole } from '@koup-agents/contracts';
-import { api, errorMessage, request } from '@/lib/api';
+import { api, ApiRequestError, errorMessage, request } from '@/lib/api';
 import { GROUP_LABEL, GROUPS, LEVEL_LABEL, ROLE_LABEL, ROLES } from '@/lib/format';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
@@ -190,6 +190,7 @@ function PersonEditor({ row, owner, adminCanAssign, onDirty, saved }: { row: Acc
   };
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
+  const [stale, setStale] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const toast = useToast();
   const base = draftOf(row);
@@ -202,22 +203,24 @@ function PersonEditor({ row, owner, adminCanAssign, onDirty, saved }: { row: Acc
   const approvalReduced = base.power !== draft.power && (base.power === 'all' || draft.power === 'none');
   const workAffected = deactivating || removed.length > 0 || reducedGroups.length > 0;
   const save = async () => {
-    if (!editable || saving || !dirty) return;
+    if (!editable || saving || !dirty || stale) return;
     setSaving(true);
     setFailure('');
     try {
-      await request('PUT', `/access/users/${row.user.id}`, { body: {
+      await api.putAccess(row.user.id, {
+        expectedVersion: row.version,
         clientOrdinals: draft.clients,
         ...(canAssign && GROUP_DEFAULTS.some((group) => draft.levels[group] !== base.levels[group]) ? { agentLevels: draft.levels } : {}),
         ...(owner && base.role !== draft.role ? { role: draft.role } : {}),
         ...(owner && base.power !== draft.power ? { approvalPower: draft.power } : {}),
         ...(owner && base.active !== draft.active ? { active:draft.active } : {}),
         ...(owner && base.admin !== draft.admin ? { canAdmin: draft.admin } : {}),
-      } });
+      });
       toast('ok', `Saved access for ${person}`);
       onDirty(false);
       saved();
     } catch (e) {
+      setStale(e instanceof ApiRequestError && e.status === 409);
       setFailure(errorMessage(e));
     } finally {
       setSaving(false);
@@ -282,7 +285,8 @@ function PersonEditor({ row, owner, adminCanAssign, onDirty, saved }: { row: Acc
         </div>
       )}
       {failure && <InlineError>{failure}</InlineError>}
-      {editable && dirty && (
+      {stale && <Button onClick={() => { setDraft(base); setFailure(''); setStale(false); saved(); }}>Discard draft and reload</Button>}
+      {editable && dirty && !stale && (
         <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
           <Button busy={saving} variant="primary" onClick={() => workAffected || adminRemoved || approvalReduced ? setConfirm(true) : void save()}>Save access</Button>
           <Button disabled={saving} variant="ghost" onClick={() => { setDraft(base); setFailure(''); }}>Discard</Button>

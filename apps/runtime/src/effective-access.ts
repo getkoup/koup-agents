@@ -1,8 +1,21 @@
-import type { ClientCoverage, EffectiveAccess, User } from '@koup-agents/contracts';
-import { withActingUser, type Tx } from './db.ts';
+import { createHash } from 'node:crypto';
+import type { AccessMatrixRow, ClientCoverage, EffectiveAccess, User } from '@koup-agents/contracts';
+import { agentLevels } from './access.ts';
+import { withActingUser, type Q, type Tx } from './db.ts';
 import { specialistGrants } from './studio.ts';
 import { readSource } from './connections.ts';
 import { isUuid, notFound } from './util.ts';
+
+// The editor replaces a whole set of grants. Compare the saved snapshot inside
+// the write lock, so a stale draft cannot silently restore a revoked client.
+export async function accessMatrixRow(q: Q, user: User): Promise<AccessMatrixRow> {
+  const clients = await q<{ ordinal: number; client_id: string }[]>`
+    select cr.ordinal, cr.client_id from app.user_client_access uca
+    join app.client_roster cr on cr.client_id=uca.client_id where uca.user_id=${user.id} order by cr.ordinal`;
+  const levels = await agentLevels(q, user.id);
+  const version = createHash('sha256').update(JSON.stringify([user, clients, levels])).digest('hex');
+  return { user, agentLevels: levels, clientOrdinals: clients.map(c => Number(c.ordinal)), version };
+}
 
 type Mapping = Pick<ClientCoverage, 'meta' | 'ghl' | 'attribution'> & { ordinal: number };
 type Spend = { ordinal: number; oldest: Date | null };

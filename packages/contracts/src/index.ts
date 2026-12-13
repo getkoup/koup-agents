@@ -123,7 +123,12 @@ export interface HardLimits {
 export interface DailyRunSettings { clientLimit: number; clientIds: Uuid[] | null; time: '07:00'; timezone: string }
 export interface KillSwitch { enabled: boolean; reason: string | null; changedByUserId: Uuid | null; changedAt: Iso | null }
 export interface Settings { hardLimits: HardLimits; dailyRun: DailyRunSettings; killSwitch: KillSwitch; dataAsOf: string }
-export interface AccessMatrixRow { user: User; agentLevels: Record<AccessGroup, AccessLevel>; clientOrdinals: number[] }
+export interface AccessMatrixRow {
+  user: User;
+  agentLevels: Record<AccessGroup, AccessLevel>;
+  clientOrdinals: number[];
+  version?: string;
+}
 export interface ClientCoverage {
   ghl: 'complete' | 'incomplete' | 'disabled';
   meta: 'complete' | 'incomplete' | 'disabled';
