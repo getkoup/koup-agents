@@ -37,7 +37,8 @@ test('full roster fits the wire format with every report, every view and typed f
   const catalog = await discover();
   expect(catalog.coverage).toMatchObject({client_id:client,timezone:null,square:{status:'partial'}});
   expect(catalog.coverage.square.rows).toBeUndefined();
-  expect(Object.keys(catalog.reports).sort()).toEqual([...TOOL_SPECS.report.schema.shape.name.options].sort());
+  // Named calculations are offered only alongside approved names for this client.
+  expect(Object.keys(catalog.reports).sort()).toEqual(TOOL_SPECS.report.schema.shape.name.options.filter(n => n !== 'calculation').sort());
   expect(names(catalog)).toEqual(VIEWS.map(v=>v.name));
   expect(catalog.views[0].columns).toBeUndefined();
   expect(catalog.relationships.ads).toContain('ad_sets.campaign_id');

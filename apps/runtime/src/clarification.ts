@@ -1,4 +1,4 @@
-import { BOOKING_DIMENSIONS, isArtifactAnswer, UPLOAD_DIMENSIONS } from '@koup-agents/contracts';
+import { BOOKING_DIMENSIONS, CALCULATION_NAME_MAX, isArtifactAnswer, UPLOAD_DIMENSIONS } from '@koup-agents/contracts';
 import { z } from 'zod';
 import { permittedReports, reportHistory, REPORT_RUN_LIMIT } from './report-events.ts';
 import type { Q } from './db.ts';
@@ -123,6 +123,10 @@ const filters = z.object({
   stale_days:z.number().int().min(1).max(365).optional(),
   limit:z.number().int().min(1).max(50).optional(),
   offset:z.number().int().min(0).max(1_000_000).optional(),
+  // A pinned reference only. The reader re-resolves and rechecks it.
+  calculation_name:z.string().min(2).max(CALCULATION_NAME_MAX).optional(),
+  calculation_source:z.enum(['agency','client']).optional(),
+  calculation_version:z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
 });
 
 // Deliver only registry parameters. Never include tool previews, raw contact
@@ -147,7 +151,7 @@ async function references(q: Q, card: Row, answers: Answer[], correctedClient?: 
   const sources = answers.filter(a => a.report && isArtifactAnswer(a.reply)).slice(0,REPORT_RUN_LIMIT);
   if (!sources.length) return [];
   const { acting_user_id:user, conversation_id:chat } = card;
-  const reports = await reportHistory(q,user,chat,{runs:sources.map(a=>a.run_id)});
+  const reports = await reportHistory(q,user,chat,{runs:sources.map(a=>a.run_id),calculations:true});
   const allowed = await permittedReports(q,user,chat,reports.map(r=>r.seq),card.agent_id,answers[0]?.repeat_for);
   return recentReports(reports.filter(({seq,input}) => isUuid(input.client_id) &&
     (!correctedClient || input.client_id===correctedClient) &&
@@ -299,7 +303,8 @@ export async function followupContext(q: Q, card: Row) {
   if (target) {
     // A report number links to evidence on the original client. Carry only
     // validated parameters, replacing the old scope with the approved target.
-    const reports = await references(q,card,answers);
+    // A calculation pin belongs to the original client's revision. Never carry it.
+    const reports = (await references(q,card,answers)).filter(r => r.name !== 'calculation');
     return { repeatReports: reports.map(({reportNumber, ...params}) => ({ ...params, client_id:target })) };
   }
   if (answers.some(a=>a.report)) {

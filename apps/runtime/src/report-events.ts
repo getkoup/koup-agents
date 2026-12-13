@@ -1,4 +1,4 @@
-import { BOOKING_STATUSES, GHL_REPORTS, isTimeZone, matchingToolCalls, previousBookingPeriod, reportPeriod } from '@koup-agents/contracts';
+import { BOOKING_STATUSES, calculationName, GHL_REPORTS, isTimeZone, matchingToolCalls, previousBookingPeriod, reportPeriod } from '@koup-agents/contracts';
 import { z } from 'zod';
 import type { Q } from './db.ts';
 
@@ -10,10 +10,19 @@ type ReportInput = {
   name?: string; client_id?: string; from?: string; to?: string; stale_days?: number;
   compare?: 'previous_period' | Dates; timezone?: string;
   task_stage?: string; limit?: number; offset?: number;
+  calculation_name?: string; calculation_source?: string; calculation_version?: number;
 };
 // Aggregate reports can be repeated without becoming keys to other record endpoints.
 const summaryReports = new Set(['booking_counts','square_payments','speed_to_lead','appointment_outcomes','stuck_opportunities']);
 const detailReports = new Set(['lead_sources','lead_quality','record_list','creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance']);
+// A named calculation reference is valid only as the exact pinned revision on
+// explicit dates. It never carries a rule, so the reader re-resolves it.
+function calculationPin(input: ReportInput, period?: Period) {
+  const { client_id, from, to, calculation_name:name, calculation_source:source, calculation_version:version } = input;
+  if (typeof name !== 'string' || calculationName(name) !== name || (source !== 'agency' && source !== 'client') ||
+      !Number.isSafeInteger(version) || version! < 1 || !period || period.from !== from || period.to !== to) return;
+  return { name:'calculation', client_id, from, to, calculation_name:name, calculation_source:source, calculation_version:version };
+}
 type Event = {
   seq: string; run_id: string; type: string; allowed: boolean;
   data: { name?: string; toolCallId?: string | null; input?: ReportInput; isError?: boolean; ambiguous?: boolean;
@@ -79,7 +88,9 @@ export function resolvedPeriod(text: string, booking = false): Period | undefine
   }
 }
 
-export function completedReports(events: Event[], forContext = false) {
+// Calculation references are follow-up context only. Saved artifacts, workspace
+// reads and coaching never pick them up or upgrade to a newer revision.
+export function completedReports(events: Event[], forContext = false, calculations = false) {
   const reports: { seq: number; input: ReportInput; period?: Period }[] = [];
   const active = new Map<string, { name: string; toolCallId?: string | null; event: Event; ambiguous: boolean }[]>();
   for (const event of events) {
@@ -102,6 +113,12 @@ export function completedReports(events: Event[], forContext = false) {
     const input = name === 'booking_counts'
       ? { name, client_id:start.data.input?.client_id } : start.data.input;
     if (!start.allowed || event.data.isError !== false || event.data.ambiguous || !input?.name) continue;
+    if (input.name === 'calculation') {
+      const result = event.data.reportPeriod;
+      const pin = calculations && calculationPin(input, validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? ''));
+      if (pin) reports.push({ seq:Number(start.seq), input:pin, period:{from:pin.from!, to:pin.to!} });
+      continue;
+    }
     if (!detailReports.has(input.name) && !(forContext && summaryReports.has(input.name))) continue;
     if (input.stale_days !== undefined && (input.name !== 'stuck_opportunities' ||
         !Number.isInteger(input.stale_days) || input.stale_days < 1 || input.stale_days > 365)) continue;
@@ -154,6 +171,9 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
           and not exists(select from app_private.connection_inventory i where i.client_id=u.client_id
             and i.platform in ('meta','ghl') and not i.linked)
         when e.data->'input'->>'name'='square_payments' then app_private.square_report_allowed(u.client_id)
+        -- Only while the exact pinned revision is still effective for this client.
+        when e.data->'input'->>'name'='calculation' then ${repeatFor ?? null}::uuid is null
+          and app_private.calculation_reference_allowed(u.client_id,e.data->'input')
         when e.data->'input'->>'name'='record_list' then app_private.tool_allowed(${user},r.agent_id,'query_data')
           and app_private.connection_complete(u.client_id,
             case when e.data->'input'->>'entity'='contact' then 'ghl' else 'meta' end)
@@ -167,7 +187,7 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
 }
 
 export const REPORT_RUN_LIMIT = 12;
-type HistorySelection = {seq:number; forArtifact?:true} | {runs:string[]};
+type HistorySelection = {seq:number; forArtifact?:true} | {runs:string[]; calculations?:true};
 // Read one report run, a board batch, or recent runs for a clarification.
 // Never correlate calls across runs, cards or conversations.
 export async function reportHistory(q: Q, user: string, conversation: string, selection: HistorySelection) {
@@ -196,5 +216,6 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
       and e.data->>'name'=case when k.agent_id='mother' then 'booking_counts' else 'report' end
       and (e.card_id is null or e.card_id=k.card_id)
     order by e.seq limit ${eventLimit}`;
-  return completedReports(events, 'runs' in selection || selection.forArtifact === true);
+  return completedReports(events, 'runs' in selection || selection.forArtifact === true,
+    'runs' in selection && selection.calculations === true);
 }

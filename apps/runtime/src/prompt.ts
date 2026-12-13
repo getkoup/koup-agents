@@ -87,6 +87,18 @@ const speedToLead = (action: string) => [
   'Never say a lead was never contacted, received or read a message, or that timing caused a booking change. For a follow-up about staff, automation or never contacted, repeat the same client and from/to and read fresh with current access.',
 ];
 
+// Approved named calculations are opt-in. Supplied in chat to the coordinator
+// and Analyst. A recent pinned reference adds the follow-up rule only.
+function namedCalculations(coordinator: boolean, pinned: boolean): string[] {
+  return [
+    coordinator
+      ? 'Only when the user names an approved calculation, route it to account_analyst with that name, the client and explicit dates. Never compute or approximate it yourself.'
+      : 'Only when the user explicitly names an approved calculation, find it in describe_data calculations for that client_id, then call report calculation with client_id, explicit from/to and the exact calculation_name, calculation_source and calculation_version. Never pass a rule or formula, or rebuild it from other reports.',
+    'Label it by name and version as an approved calculation, not an official metric. When the user asks for an official metric, use the official report. If no listed name matches, or the calculation is changed, unavailable or denied, say so and ask. Never pick another name or version.',
+    ...(pinned ? [`For a follow-up about a recent calculation reference, ${coordinator ? 'ask account_analyst to repeat' : 'repeat'} report calculation with its client, dates, name, source and version. If it is refused, say so and ask before using a newer version. Never relabel an earlier result or present it as current.`] : []),
+  ];
+}
+
 function answerProvenance(coordinator: boolean): string[] {
   return [
     'If the user asks how sure you are or where a figure came from, briefly explain the authorized report and metric or lens, dates and clock, statuses applied, coverage and sync gaps, and campaign match basis where relevant. Use the supplied metric definitions. Say what is unknown instead of giving a confidence score.',
@@ -239,6 +251,8 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
       ...(ctx.replyMode === 'artifact' ? ['For a revision use the selected report inputs over recent conversation references. Keep the same client, dates and filters unless asked to change them. For refresh repeat each selected report.'] : []),
       ...(ctx.replyMode !== 'artifact' && (analyst || (coordinator && ctx.recentReports?.[0]?.name === 'speed_to_lead'))
         ? speedToLead(coordinator ? 'ask account_analyst for' : 'use') : []),
+      ...((coordinator || analyst) && ctx.replyMode === 'chat' && (card.kind === 'question' || card.origin === 'handoff')
+        ? namedCalculations(coordinator, ctx.recentReports?.some(r => r.name === 'calculation') === true) : []),
       ...(ctx.recentReports?.length ? ['Recent authorized report references (context only): ' + JSON.stringify(ctx.recentReports)] : []),
       ...(ctx.repeatReports ? [
         ctx.repeatReports.length
