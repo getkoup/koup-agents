@@ -246,3 +246,21 @@ test('source-specific revocations exclude views from previews, promotion, listin
     }
   }
 });
+
+test('pinning a directly linked older revision keeps it and its original in the returned board',async () => {
+  const root = await answer('/artifact total',{report:'ok'});
+  expect(await saveArtifact(q,user,chat,root)).toBe(true);
+  const revision = await answer('Add KPIs to this artifact',{source:root,report:'ok'});
+  expect(await saveArtifact(q,user,chat,revision)).toBe(true);
+  const note = await answer('A later answer');
+  await q`with newer as (
+    insert into app.message(conversation_id,role,agent_id,run_id,card_id,content)
+      select conversation_id,role,agent_id,run_id,card_id,'Later' from app.message cross join generate_series(1,400)
+      where id=${note} returning id
+    ) insert into app.artifact_view(message_id,conversation_id,artifact_id,action)
+       select id,${chat},id,'create' from newer`;
+  expect((await artifactBoard(q,user,chat,null)).views.some(v => v.messageId === revision)).toBe(false);
+  await pinArtifact(q,user,chat,root,true);
+  const { views } = await artifactBoard(q,user,chat,revision);
+  expect(views.filter(v => v.artifactId === root).map(v => [v.messageId,v.pinned])).toEqual([[revision,true],[root,true]]);
+}, 60000);

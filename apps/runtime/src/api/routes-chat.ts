@@ -1,4 +1,4 @@
-import { artifactBoard, artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../artifacts.ts';
+import { artifactBoard, artifactRequest, pinArtifact, saveArtifact } from '../artifacts.ts';
 import { openWorkspace } from '../workspace.ts';
 import { openCreatives } from '../creative.ts';
 import { z } from 'zod';
@@ -40,7 +40,7 @@ export const chatRoutes: Route[] = [
     return db().begin(async q => {
       await lockConversation(q,conv.id,c.user.id);
       if (!await saveArtifact(q,c.user.id,conv.id,messageId,true)) throw notFound('This answer cannot be saved.');
-      return { views: await artifactViews(q,c.user.id,conv.id) };
+      return artifactBoard(q,c.user.id,conv.id,c.url.searchParams.get('messageId'));
     });
   } },
   { method: 'PATCH', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
@@ -49,7 +49,7 @@ export const chatRoutes: Route[] = [
     return db().begin(async q => {
       await lockConversation(q,conv.id,c.user.id);
       await pinArtifact(q,c.user.id,conv.id,body.artifactId,body.pinned);
-      return { views: await artifactViews(q,c.user.id,conv.id) };
+      return artifactBoard(q,c.user.id,conv.id,c.url.searchParams.get('messageId'));
     });
   } },
   { method: 'GET', path: '/conversations/:id/reports/:seq', auth: 'user', handler: openWorkspace },
