@@ -224,6 +224,18 @@ const EVIDENCE = [
 const GAP = '(?:deposits?(?: notes?)?|conflicting attribution|attribution conflicts?)';
 const REPORT_GAP = new RegExp(`^(?:(?:what|which|any)(?: car| vehicle)? (?:models?|vehicles?)|any ${GAP}|(?:was|were) there (?:any )?${GAP}|(?:what was )?(?:the )?first[- ]touch(?: source)?)$`,'i');
 
+// Only a standalone modifier is implicit context. A new question about
+// a time zone or the origin of something is ordinary conversation.
+const modifierOf = (text: string) => text.replace(/[.!?,\s]+$/, '')
+  .replace(/^(?:in|using|use|for|only|just|include|with|how many(?: (?:are|were|have been|got))?)\s+/i,'')
+  .replace(/\s+(?:only|please|instead)$/i,'');
+
+// A short modifier about who sent the follow-up. It carries context only when
+// the latest authorized report was speed_to_lead. Anchor it so "How many staff
+// should we hire?" stays ordinary conversation.
+const SENDER = '(?:(?:actual|real) )?(?:staff|humans?|people|a person|(?:sales )?reps?|team members?)';
+const SPEED_FOLLOWUP = new RegExp(`^(?:(?:sent )?by )?(?:${SENDER}|automat(?:ed|ion)|workflows?|never contacted|not contacted)$`,'i');
+
 // Only pull authorized business evidence for continuations. A standalone
 // question still uses the local conversation, without consulting source views.
 // Corrections after a failed lookup are handled separately below.
@@ -234,11 +246,7 @@ function mayReferToReport(card: Row) {
   // last answer was a report. Keep genuine references like "add 2 to that".
   const math = text.toLowerCase().replace(/\b(now|please|what|is|s|the|sum|of|calculate|compute|plus|minus|add|subtract|times|multiply|divide|divided|by|and|from|to|with|over|equals?)\b/g,'');
   if (/\d/.test(math) && /^[\d\s.,'’+*/^%!?=×÷()−-]+$/.test(math)) return false;
-  // Only a standalone modifier is implicit context. A new question about
-  // a time zone or the origin of something is ordinary conversation.
-  const modifier = text.replace(/[.!?,\s]+$/, '')
-    .replace(/^(?:in|using|use|for|only|just|include|with|how many(?: (?:are|were|have been|got))?)\s+/i,'')
-    .replace(/\s+(?:only|please|instead)$/i,'');
+  const modifier = modifierOf(text);
   // A paired “How sure are you? Where did you get the figure?” must match in full.
   if (modifier.split(/\?+\s*/).every(part => EVIDENCE.some(pattern => pattern.test(part)))) return true;
   if (REPORT_GAP.test(modifier)) return true;
@@ -266,7 +274,14 @@ export async function followupContext(q: Q, card: Row) {
     const reports = await references(q,card,answers);
     return { repeatReports: reports.map(({reportNumber, ...params}) => ({ ...params, client_id:target })) };
   }
-  if (answers.some(a=>a.report)) return mayReferToReport(card) ? { recentReports:await references(q,card,answers) } : {};
+  if (answers.some(a=>a.report)) {
+    if (mayReferToReport(card)) return { recentReports:await references(q,card,answers) };
+    if (!SPEED_FOLLOWUP.test(modifierOf(String(card.input?.text ?? '').trim()))) return {};
+    // Carry it only when the latest verified reference is speed_to_lead, so the
+    // same words after another report stay ordinary conversation.
+    const reports = await references(q,card,answers);
+    return reports[0]?.name === 'speed_to_lead' ? { recentReports:reports } : {};
+  }
   const leaves = answers.filter(a=>!a.delegated);
   const miss = leaves[0];
   if (!miss || leaves.length!==1 || !await missingClient(q,card.conversation_id,miss)) return {};

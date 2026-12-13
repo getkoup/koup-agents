@@ -72,6 +72,15 @@ const analystInvestigation = [
   'For daily DM bookings, run booking_breakdown with dimension "day" and the inclusive from/to once, following nextOffset per page. Top-level dm, dmValue and dmMissing are full-period totals. Each groups[].key is a UTC day with its own dm, dmValue and dmMissing. Absent days are unobserved. Show each observed UTC day and its DM-labelled count (dm). Also include expected USD and missing prices when relevant. dmValue sums structured prices. dmMissing counts DM-labelled bookings without one. Cancellations are excluded. Never invent a cancellation split or fill in absent days. For another requested time zone, say so instead of relabelling UTC days. Neither a DM label nor new status proves a first-ever booking. Clarify what first-time means and require reliable identity and complete history. Otherwise offer only the narrower observed count.',
 ];
 
+// Lead follow-up timing. Supplied to the Analyst and, after a verified
+// speed_to_lead reference, to the card answering the follow-up.
+const speedToLead = (action: string) => [
+  `For lead follow-up speed, ${action} report speed_to_lead with the client and explicit from/to. Use GHL contacts by UTC creation day, so label yesterday as that UTC date. Use only its aggregates. Never read individual contacts or messages for this.`,
+  'contacted and timing cover any synced outbound activity, automation included. For “How many were actual staff?” use human.contacted, the number of contacts with at least one staff-linked outbound activity. Never count employees or messages. The timing proxy requires outbound source app and a non-null sender. It cannot prove a person sent it.',
+  'State the exclusions and UTC search cutoff from the note. Dates are query bounds only. Coverage and sync are unknown. If leads is zero, report no eligible contacts and no measurable performance. never_contacted means no outgoing activity observed in that window.',
+  'Never say a lead was never contacted, received or read a message, or that timing caused a booking change. For a follow-up about staff, automation or never contacted, repeat the same client and from/to and read fresh with current access.',
+];
+
 function answerProvenance(coordinator: boolean): string[] {
   return [
     'If the user asks how sure you are or where a figure came from, briefly explain the authorized report and metric or lens, dates and clock, statuses applied, coverage and sync gaps, and campaign match basis where relevant. Use the supplied metric definitions. Say what is unknown instead of giving a confidence score.',
@@ -159,6 +168,8 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
       `To add revenue to a campaign, ad set or ad table, ${reportAction} ad_breakdown again at that level. Keep the rows and existing metrics. Label bookingValue as expected booking value in USD and show unpriced counts. Totals cover all pages. Keep unmatched bookings separate. Do not substitute an ad-only or operational report.`,
       `For actual receipts, collections or refunds ${reportAction} square_payments for that client and period. Report gross, refunded and netCollected separately by currency, with sync gaps. There is no verified link to individual bookings or ads. Never allocate collections to campaigns or treat won deals or booking prices as collected cash.`,
       ...(ctx.replyMode === 'artifact' ? ['For a revision use the selected report inputs over recent conversation references. Keep the same client, dates and filters unless asked to change them. For refresh repeat each selected report.'] : []),
+      ...(ctx.replyMode !== 'artifact' && (analyst || (coordinator && ctx.recentReports?.[0]?.name === 'speed_to_lead'))
+        ? speedToLead(coordinator ? 'ask account_analyst for' : 'use') : []),
       ...(ctx.recentReports?.length ? ['Recent authorized report references (context only): ' + JSON.stringify(ctx.recentReports)] : []),
       ...(ctx.repeatReports ? [
         ctx.repeatReports.length

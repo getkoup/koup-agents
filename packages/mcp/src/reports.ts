@@ -284,18 +284,28 @@ async function clientSummary(c: Ctx) {
 async function speedToLead(c: Ctx) {
   // Messages are read from the range start to a few days after the range end, capped at 92 days.
   const end = iso(Math.min(Date.parse(c.to) + 3 * DAY, Date.parse(c.from) + 91 * DAY));
+  const after = (day: string) => iso(Date.parse(day) + DAY);
   const [r] = await q<Record<string, unknown>>(c.tx,
     // Both sides are fetched once (materialized): joining the two foreign-table views directly makes the planner loop
-    // over messages per contact, which took 45 s on the real copy.
+    // over messages per contact, which took 45 s on the real copy. Every bound is an explicit UTC instant.
+    // Human follows Platform first_human_at: outbound, source exactly 'app' and a sender
+    // (staff_key is md5(external_user_id), so it is non-null exactly when the sender is).
+    // Platform makes the external ID unique per mapping. Use that pair on both sides
+    // and exclude missing or ambiguous identities defensively within the bounded cohort.
     `with ct as materialized (
-       select contact_key, created_at from koup_data.contacts where client_id = $1::uuid and created_at >= $2::date and created_at < $3::date + 1),
+       select reply_key, created_at from koup_data.contacts where client_id = $1::uuid
+         and created_at >= ($2::date::timestamp at time zone 'UTC') and created_at < (($3::date + 1)::timestamp at time zone 'UTC')),
+     keyed as (
+       select reply_key, count(*) as n, min(created_at) as created_at from ct group by reply_key),
      outb as materialized (
-       select contact_key, date_added, coalesce(source, '') <> 'workflow' as human from koup_data.messages where client_id = $1::uuid and direction = 'outbound'
-         and date_added >= $2::date and date_added < $4::date + 1),
+       select reply_key, date_added, source = 'app' and staff_key is not null as human from koup_data.messages
+       where client_id = $1::uuid and direction = 'outbound'
+         and date_added >= ($2::date::timestamp at time zone 'UTC') and date_added < (($4::date + 1)::timestamp at time zone 'UTC')),
      lead as (
-       select ct.contact_key, ct.created_at, min(o.date_added) as first_out, min(o.date_added) filter (where o.human) as first_human
-       from ct left join outb o on o.contact_key = ct.contact_key and o.date_added >= ct.created_at
-       group by ct.contact_key, ct.created_at)
+       select k.reply_key, k.created_at, min(o.date_added) as first_out, min(o.date_added) filter (where o.human) as first_human
+       from keyed k left join outb o on o.reply_key = k.reply_key and o.date_added >= k.created_at
+       where k.reply_key is not null and k.n = 1
+       group by k.reply_key, k.created_at)
      select count(*) as leads, count(first_out) as contacted,
             count(*) filter (where first_out <= created_at + interval '5 minutes') as within_5m,
             count(*) filter (where first_out <= created_at + interval '1 hour') as within_1h,
@@ -303,14 +313,22 @@ async function speedToLead(c: Ctx) {
             count(first_human) as human_contacted,
             count(*) filter (where first_human <= created_at + interval '5 minutes') as human_within_5m,
             count(*) filter (where first_human <= created_at + interval '1 hour') as human_within_1h,
-            percentile_cont(0.5) within group (order by extract(epoch from (first_human - created_at)) / 60) as human_median_minutes
+            percentile_cont(0.5) within group (order by extract(epoch from (first_human - created_at)) / 60) as human_median_minutes,
+            (select coalesce(sum(n), 0) from keyed where reply_key is null or n > 1) as excluded
      from lead`, [c.cid, c.from, c.to, end]);
-  const leads = num(r?.leads), contacted = num(r?.contacted);
+  const leads = num(r?.leads), contacted = num(r?.contacted), excluded = num(r?.excluded);
   return { from: c.from, to: c.to, leads, contacted, within_5m: num(r?.within_5m), within_1h: num(r?.within_1h),
            median_minutes: mins(r?.median_minutes), never_contacted: leads - contacted,
-           // Any outbound message counts above, including automated "workflow" texts. A person (app or phone, SMS or call):
            human: { contacted: num(r?.human_contacted), within_5m: num(r?.human_within_5m), within_1h: num(r?.human_within_1h), median_minutes: mins(r?.human_median_minutes) },
-           note: 'contacted/within_* include automated workflow messages; human.* counts only staff messages and calls.' };
+           note: `GHL contacts created from ${c.from}T00:00Z to before ${after(c.to)}T00:00Z (UTC). ` +
+             `${leads} of ${leads + excluded} contacts evaluated, ${excluded} excluded for missing or ambiguous identity within a location. ` +
+             (leads ? '' : 'No eligible contacts. Both response rates and timing are unavailable. ') +
+             `Outbound query window from each creation through ${end} UTC (before ${after(end)}T00:00Z, 92-day cap). ` +
+             'Query bounds do not guarantee coverage. GHL sync and copy times are unknown. ' +
+             'contacted and timing use the first outbound message or call, including automation. ' +
+             'human.contacted counts contacts with at least one staff-linked outbound activity. human.* times the first such activity ' +
+             '(source app with a non-null sender). This proxy cannot prove delivery, reading or actual human contact. ' +
+             'never_contacted means no outbound was observed in that window.' };
 }
 
 async function appointmentOutcomes(c: Ctx) {

@@ -221,3 +221,20 @@ test('partial delivery, form-only Meta and source switches expose different perm
   expect(none.reports).toEqual({});
   expect(names(none)).toEqual(['clients']);
 });
+
+test('speed_to_lead discovery separates any outbound activity from the staff proxy and follows report and GHL access', async () => {
+  const text = String((await discover()).reports.speed_to_lead);
+  for (const part of ['UTC creation day','explicit from/to','any synced outbound activity, automation included',
+    'staff timing proxy: outbound source app with a masked staff user, never proof a person sent it','human.contacted counts contacts, never employees or messages',
+    'exclusions and UTC search bounds without guaranteeing coverage','No eligible contacts means performance is unavailable',
+    'no outgoing activity observed in that window, with sync unknown','Cannot show receipt, reading or a booking effect'])
+    expect(text).toContain(part);
+  expect(text).not.toMatch(/record_list|query_data|messages view/);
+  await f.setup("update app.source_connection set enabled=false where platform='meta'");
+  expect((await discover()).reports.speed_to_lead).toBe(text);
+  await f.setup("update app.source_connection set enabled=false where platform='ghl'");
+  expect((await discover()).reports.speed_to_lead).toBeUndefined();
+  await f.setup(`update app.source_connection set enabled=true;
+    insert into app.specialist_access(user_id,agent_id,disabled_tools) values (md5('user')::uuid,'analyst','{report}')`);
+  expect(JSON.stringify(await discover())).not.toContain('speed_to_lead');
+});
