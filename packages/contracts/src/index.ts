@@ -42,6 +42,13 @@ export interface PreferenceHistory {
   previous: { version: number; instructions: string; createdAt: Iso }[];
 }
 
+// Read on demand for one answer. The optional proposal is untrusted text
+// for explicit review, separate from what the signed-in user actually wrote.
+export interface AnswerCoachingContext {
+  clientId: Uuid | null;
+  lesson?: { correction: string; proposal?: string };
+}
+
 // Only an explicit, standalone correction is a shortcut. Questions, quoted
 // text and commands use their usual paths and never imply a durable save.
 export function separatesDmLeads(text: string) {
@@ -79,6 +86,8 @@ export interface ChatTask {
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   runId: Uuid | null; attempts: number; retryAt: Iso | null;
   canRetry: boolean; canRemove: boolean;
+  // Display hint only. The coaching endpoint rechecks eligibility on open.
+  revised?: true;
 }
 export interface Message { id: Uuid; conversationId: Uuid; role: 'user' | 'assistant' | 'system'; agentId: AgentId | null; authorUserId: Uuid | null; runId: Uuid | null; cardId: Uuid | null; content: string; createdAt: Iso }
 
