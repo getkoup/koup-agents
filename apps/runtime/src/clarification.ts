@@ -168,13 +168,23 @@ async function correctionMatches(q: Q, user: string, answer: Answer) {
   });
 }
 
+// Only pull authorized business evidence for continuations. A standalone
+// question still uses the local conversation, without consulting source views.
+// Corrections after a failed lookup are handled separately below.
+function mayReferToReport(card: Row) {
+  if (card.kind === 'handoff' || card.root_card_id) return true;
+  const text = String(card.input?.text ?? '').trim();
+  return /\b(it|this|that|these|those|they|them|earlier|before|above|again|same|previous|repeat|continue|compare|instead|show|explain|why|also|add|remove|more|less|table|chart|breakdown|detail[s]?|campaigns?|ads?|leads?|contacts?|bookings?|revenue|spend|roas|cost|yesterday|today|week|month|period|report|client|[0-9]+ days?)\b/i.test(text)
+    || /^(and|but|what about|how about|now|aur|phir)\b/i.test(text);
+}
+
 export async function followupContext(q: Q, card: Row) {
   if (!isUuid(card.id) || !card.conversation_id || card.client_scope?.length===0 ||
       !(card.kind === 'question' && card.origin === 'user' && card.interactive ||
         card.kind === 'handoff' && card.origin === 'handoff') ||
       (card.input?.intent && card.input.intent !== 'ask')) return {};
   const answers = await previousAnswers(q,card,0);
-  if (answers.some(a=>a.report)) return { recentReports:await references(q,card,answers) };
+  if (answers.some(a=>a.report)) return mayReferToReport(card) ? { recentReports:await references(q,card,answers) } : {};
   const leaves = answers.filter(a=>!a.delegated);
   const miss = leaves[0];
   if (!miss || leaves.length!==1 || !await missingClient(q,card.conversation_id,miss)) return {};

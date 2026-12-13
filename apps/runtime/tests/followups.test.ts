@@ -11,7 +11,7 @@ const period = {from:'2026-12-09',to:'2026-12-11'};
 const campaign = {client_id:client,name:'ad_breakdown',level:'campaign' as const,statuses:['confirmed','showed'],limit:15,offset:30};
 
 beforeAll(async () => {
-  await q`insert into app.agent_tool values ('mother','resolve_client'),('mother','route_to_agent'),
+  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','route_to_agent'),
     ('account_analyst','resolve_client'),('account_analyst','handoff'),('meta_manager','resolve_client')`;
   await q`insert into app.handoff_rule values ('account_analyst','meta_manager')`;
   await q`update app.client_roster set name='Mango Hand Car Wash' where client_id=${client}`;
@@ -78,7 +78,6 @@ test('a direct booking read carries its resolved clock through a queued investig
   const reportNumber = await tool(run,{ client_id:client },{ reportPeriod:date },'booking_counts');
   const analyst = await child(followup,'account_analyst');
   const expected = [{ reportNumber, name:'booking_counts', client_id:client, ...date }];
-  await q`insert into app.agent_tool values ('mother','booking_counts') on conflict do nothing`;
   await q`insert into app.specialist_access(user_id,agent_id,disabled_tools)
     values (${user},'account_analyst','{query_data}')`;
   try {
@@ -294,15 +293,17 @@ test('ordinary sessions require the same effective client set, and retry checkpo
   expect((await session(retry)).recovery).toEqual({resumed:false,tools:[]});
   const run = await answer(first,'','failed');
   await q`update app.run set hermes_session_id='fixture-session' where id=${run}`;
-  await tool(run,campaign);
+  await tool(run,{query:'Mango'}, {}, 'resolve_client');
   await tool(run,{query:'Other'},{ambiguous:true},'resolve_client');
   await tool(run,{},{isError:true},'list_clients');
   await q`update app.agent_session set access_fingerprint=${pendingKey} where conversation_id=${chat}`;
-  expect((await session(retry)).recovery).toEqual({resumed:true,tools:['report']});
+  expect((await session(retry)).recovery).toEqual({resumed:true,tools:['resolve_client']});
   expect((await session({...first,attempts:1,last_error:'kill_switch'})).resume).toBe('fixture-session');
   expect((await session(next)).resume).toBeNull();
   expect((await session({...next,attempts:2})).resume).toBeNull();
   expect((await session({...retry,client_scope:[second]})).resume).toBeNull();
+  await tool(run,campaign);
+  expect((await session(retry)).resume).toBeNull();
   await q`update app.owner_options set access_revision=access_revision+1`;
   expect((await session(retry)).recovery).toEqual({resumed:false,tools:[]});
 });
@@ -331,5 +332,50 @@ test('an unavailable source cannot strand dispatch or restore a report through a
     expect(retry.recovery).toEqual({resumed:false,tools:[]});
   } finally {
     await pg.exec('reset role; grant select on app_private.connection_inventory to koup_agents_api; set role koup_agents_api');
+  }
+});
+
+test('an ordinary question after bookings needs no source inventory checks', async () => {
+  const chat = await conversation();
+  const previous = await ask(chat,'Booking count?');
+  await tool(await answer(previous),{client_id:client},{reportPeriod:{...period,timezone:'UTC'}},'booking_counts');
+  const ordinary = await ask(chat,'What is 2 + 2?');
+  let businessQueries = 0;
+  const spy = new Proxy(q, {apply(target, receiver, args) {
+    const query = Array.isArray(args[0]) ? args[0].join(' ') : '';
+    if (/connection_complete|connection_inventory|koup_data|source_connection|app\.run_event e join app\.run r/.test(query)) businessQueries++;
+    return Reflect.apply(target, receiver, args);
+  }});
+  expect(await followupContext(spy, ordinary)).toEqual({});
+  expect(businessQueries).toBe(0);
+});
+
+test('an interrupted direct booking attempt must fetch new evidence on retry', async () => {
+  const chat = await conversation();
+  const first = await ask(chat,'Booking count?');
+  const {pendingKey} = await sessionForRun(q,first,1);
+  const failed = await answer(first,'','failed');
+  await q`update app.run set hermes_session_id='old' where id=${failed}`;
+  await q`insert into app.agent_session(conversation_id,agent_id,hermes_session_id,access_fingerprint)
+    values (${chat},'mother','old',${pendingKey})`;
+  const reportPeriod={...period,timezone:'America/Denver'};
+  await tool(failed,{client_id:client},{reportPeriod},'booking_counts');
+  const retry = await sessionForRun(q,{...first,attempts:2},1);
+  expect(retry.resume).toBeNull();
+  expect(retry.recovery).toEqual({resumed:false,tools:[]});
+  const delivered = await answer(first);
+  const [message] = await q`select id from app.message where run_id=${delivered}`;
+  const {saveArtifact,artifactViews} = await import('../src/artifacts');
+  expect(await saveArtifact(q,user,chat,message!.id,true)).toBe(false);
+  const reportNumber = await tool(delivered,{client_id:client},{reportPeriod},'booking_counts');
+  expect(await saveArtifact(q,user,chat,message!.id,true)).toBe(true);
+  const next = await ask(chat,'Why did that change?');
+  expect(await refs(next)).toEqual([{name:'booking_counts',client_id:client,reportNumber,...reportPeriod}]);
+  await q`update app.source_connection set enabled=false where platform='ghl'`;
+  try {
+    expect(await refs(next)).toEqual([]);
+    expect(await artifactViews(q,user,chat)).toEqual([]);
+  } finally {
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
   }
 });

@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'bun:test';
-import { artifactBoard, artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../src/artifacts';
+import { artifactAtDispatch, artifactBoard, artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../src/artifacts';
 import { reportHistory, resolvedPeriod } from '../src/report-events';
 import { reportFixture } from './report-fixture';
 
@@ -302,6 +302,12 @@ test('direct booking reads bind the resolved zone and recheck the Analyst and GH
     const seq = root!.reportSeqs[0]!;
     expect(await reportHistory(q,user,chat,{seq})).toEqual([]);
     const request = await artifactRequest(q,user,chat,{content:'Refresh this artifact',artifactSourceId:id});
+    const questionId=crypto.randomUUID();
+    await q`insert into app.message(id,conversation_id,role,author_user_id,content) values
+      (${questionId},${chat},'user',${user},'Refresh this artifact')`;
+    const queued={acting_user_id:user, conversation_id:chat, client_id:client, client_scope:[client],
+      input:{artifact:request!.artifact, messageId:questionId}};
+    expect(await artifactAtDispatch(q,queued,undefined)).toEqual(request?.text);
     expect(request?.text).toContain(timezone);
     expect(request?.text).toContain(period.from);
     const different = await answer('Refresh this artifact',{...direct,source:id,timezone:'UTC'});
@@ -309,11 +315,14 @@ test('direct booking reads bind the resolved zone and recheck the Analyst and GH
     const specialist = await answer('Refresh this artifact',{source:id,report:'ok',reportName:'booking_counts',timezone});
     expect(await saveArtifact(q,user,chat,specialist)).toBe(true);
     await q`update app.source_connection set enabled=false where platform='ghl'`;
+    await expect(artifactAtDispatch(q,queued,undefined)).rejects.toThrow();
+    await expect(artifactAtDispatch(q,queued,queued)).rejects.toThrow();
     expect(await artifactViews(q,user,chat,id)).toEqual([]);
     await q`update app.source_connection set enabled=true where platform='ghl'`;
     await q`update app.user_agent_access set level=0 where user_id=${user} and access_group='analyst'`;
     expect(await artifactViews(q,user,chat,id)).toEqual([]);
     await expect(pinArtifact(q,user,chat,id,true)).rejects.toThrow();
+    await expect(artifactAtDispatch(q,queued,undefined)).rejects.toThrow();
   } finally {
     await q`update app.user_agent_access set level=1 where user_id=${user} and access_group='analyst'`;
     await q`update app.source_connection set enabled=true where platform='ghl'`;

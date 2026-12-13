@@ -39,7 +39,12 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number) {
     where conversation_id=${card.conversation_id} and agent_id=${card.agent_id}
       and access_fingerprint=${retry ? pendingKey : fingerprint}
       and app_private.conversation_visible(${card.acting_user_id},conversation_id)` : [];
-  const resume: string | null = saved?.hermes_session_id ?? null;
+  // A delivered answer must own its own successful report events. Recover
+  // non-report checkpoints, but require a new authorized read for report retries.
+  const [priorRead] = retry && saved ? await q`select 1 from app.run_event e
+    where e.card_id=${card.id} and e.type='tool.started'
+      and e.data->>'name' in ('report','booking_counts','query_data') limit 1` : [];
+  const resume: string | null = priorRead ? null : saved?.hermes_session_id ?? null;
   const prior = retry && resume ? await q`select e.data->>'name' as name from app.run_event e
     where e.run_id=(select id from app.run where card_id=${card.id} and agent_id=${card.agent_id}
       and hermes_session_id=${resume} order by started_at desc,id desc limit 1)

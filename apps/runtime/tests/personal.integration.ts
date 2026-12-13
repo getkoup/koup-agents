@@ -51,10 +51,21 @@ try {
       return prop === 'begin' ? target.savepoint.bind(target) : Reflect.get(target, prop);
     }}) as unknown as Sql);
     let failOnce = true;
+    let firstBooking = true;
     let failChild = true;
     let delegated = '';
     let handoff = '';
     const runner = new FakeRunner(input => {
+      if (input.prompt.endsWith('New bookings yesterday?')) {
+        const fail = firstBooking;
+        firstBooking = false;
+        const name = 'mcp__koup__booking_counts';
+        const reply = {from:'2026-12-11',to:'2026-12-11',timezone:'America/Denver',totals:{created:3,cancelled:1}};
+        return {fail,text:'Three new bookings. One has since been cancelled.',events:[
+          {type:'tool_use',name,input:{client_id:client}},
+          {type:'tool_result',name,output:JSON.stringify(reply),is_error:false},
+        ]};
+      }
       if (input.prompt.endsWith('Booking example') || input.prompt.includes('Selected report inputs:')) {
         const period={from:'2026-12-05',to:'2026-12-11'};
         const report={name:'booking_breakdown',dimension:'source',client_id:client,...period};
@@ -66,8 +77,8 @@ try {
       if (input.prompt.endsWith('Test recovery') && failOnce) {
         failOnce = false;
         return { fail:true, events:[
-          {type:'tool_use',name:'report',input:{name:'client_summary'}},
-          {type:'tool_result',name:'report',output:'{}',is_error:false},
+          {type:'tool_use',name:'resolve_client',input:{query:'Example'}},
+          {type:'tool_result',name:'resolve_client',output:'{}',is_error:false},
         ] };
       }
       if (input.prompt.endsWith('Delegate recovery')) return { effect:async () => {
@@ -337,6 +348,26 @@ try {
       assert(replies.some(message=>message.role==='assistant' && message.content==='ok'));
       await call(me,adminPath,'GET',undefined,404);
 
+      const direct = '/conversations/'+(await call(boss,'/conversations','POST',{})).data.id;
+      const directAsk = async (content:string,agentId?:string) => String((await call(boss,direct+'/messages','POST',{content,clientId:client,agentId},202)).data.cardId);
+      const interrupted = await directAsk('/artifact New bookings yesterday?');
+      await waitFor(interrupted,'failed');
+      const interruptedRun = runner.calls.at(-1)!.runId;
+      await call(boss,direct+'/retry','POST',{cardId:interrupted,runId:interruptedRun});
+      await waitFor(interrupted,'done');
+      assert(!runner.calls.at(-1)!.resumeSessionId);
+      const connected = (await call(boss,direct+'/artifacts')).data.views as {messageId:string;reportSeqs:number[]}[];
+      assert.equal(connected[0]?.reportSeqs.length,1);
+      const investigation = await directAsk('Why did they fall?', 'account_analyst');
+      await waitFor(investigation,'done');
+      assert(runner.calls.at(-1)!.prompt.includes('America/Denver'));
+      const arithmetic = await directAsk('What is 2 + 2?');
+      await waitFor(arithmetic,'done');
+      assert(!runner.calls.at(-1)!.prompt.includes('Recent authorized report references'));
+      const [read] = await tx`select e.seq from app.run_event e where e.card_id=${interrupted} and e.run_id<>${interruptedRun}
+        and e.type='tool.started' and e.data->>'name'='booking_counts'`;
+      assert.equal(connected[0]!.reportSeqs[0],Number(read!.seq));
+
       const retryChat = await call(boss,'/conversations','POST',{pinnedAgentId:'account_analyst'});
       const path='/conversations/'+retryChat.data.id;
       const ask = async (content:string) => {
@@ -363,7 +394,7 @@ try {
       await waitFor(failed,'done');
       const second = runner.calls.filter(c=>c.prompt.endsWith('Test recovery'))[1]!;
       assert.equal(second.resumeSessionId,'fake-'+first.runId.slice(0,8));
-      assert(second.prompt.includes('Successful tools on the prior attempt: ["report"]'));
+      assert(second.prompt.includes('Successful tools on the prior attempt: ["resolve_client"]'));
       const snapshot = await call(boss,path);
       assert.equal((snapshot.data.messages as unknown[]).length,2,'One question and one final answer');
       assert.equal((snapshot.data.tasks as ChatTask[])[0]?.attempts,2);

@@ -138,7 +138,7 @@ export const chatRoutes: Route[] = [
       const clientScope = request?.scope?.length ? request.scope : clientId ? [clientId] : await userClientIds(q,c.user.id);
       const cardId = await createCard(q, {
         kind: 'question', agentId: target.id, clientId: clientId ?? null, title: body.content.replace(/\s+/g, ' ').trim().slice(0, 100),
-        input: { text: request?.text ?? body.content, messageId: um!.id, artifact: request?.artifact }, origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
+        input: { text: request?.artifact.action === 'create' ? request.text : body.content, messageId: um!.id, artifact: request?.artifact }, origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
         conversationId: conv.id, interactive: true, createdByUserId: c.user.id, actor: { kind: 'user', id: c.user.id },
       });
       await audit(q, { actorKind: 'user', actorUserId: c.user.id, action: 'card_create', targetType: 'card', targetId: cardId, clientId: clientId ?? null, outcome: 'allowed', details: { agentId: targetId } });

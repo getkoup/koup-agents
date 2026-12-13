@@ -2,7 +2,7 @@ import { artifactIntent, isArtifactAnswer, type ArtifactView } from '@koup-agent
 import { z } from 'zod';
 import type { Q } from './db.ts';
 import { permittedReports, REPORT_RUN_LIMIT, reportHistory } from './report-events.ts';
-import { bad, isUuid, isoReq, notFound } from './util.ts';
+import { bad, isUuid, isoReq, notFound, type Row } from './util.ts';
 
 const missing = () => notFound('This artifact is unavailable in this chat.');
 
@@ -55,7 +55,14 @@ async function answerReports(q: Q, user: string, chat: string, run: string) {
   const starts = await q<{seq:string}[]>`
     select seq from app.run_event where run_id=${run} and conversation_id=${chat}
       and type='tool.started' and data->>'name' in ('report','booking_counts') order by seq limit 1001`;
-  if (!starts.length) return [];
+  if (!starts.length) {
+    // Never promote an answer that may have reused a failed attempt's data
+    // without recording a fresh successful read of its own.
+    const [previous] = await q`select 1 from app.run r join app.run_event e on e.card_id=r.card_id
+      where r.id=${run} and e.run_id<>r.id and e.conversation_id=${chat} and e.type='tool.started'
+        and e.data->>'name' in ('report','booking_counts') limit 1`;
+    return previous ? undefined : [];
+  }
   if (starts.length > 1000) return;
   const seqs = starts.map(e => Number(e.seq));
   const allowed = await permittedReports(q,user,chat,seqs);
@@ -136,6 +143,29 @@ const intent = z.discriminatedUnion('action', [
   z.object({action:z.literal('create')}),
   z.object({action:z.enum(['add','refresh']),sourceId:z.string().uuid()}),
 ]);
+
+// Never persist resolved report inputs on a queued question. Resolve the
+// original message again for both the root and any downstream specialist.
+export async function artifactAtDispatch(q: Q, card: Row, root: Row | undefined) {
+  const source = root ?? card;
+  const value = source.input?.artifact;
+  if (value == null) return;
+  const parsed = intent.safeParse(value);
+  if (!parsed.success) throw missing();
+  const target = parsed.data;
+  if (target.action === 'create') return;
+  const [message] = await q`select content from app.message where role='user'
+    and id=${source.input.messageId} and author_user_id=${card.acting_user_id}
+    and conversation_id=${card.conversation_id}`;
+  if (!message || artifactIntent(message.content) !== target.action) throw missing();
+  const request = await artifactRequest(q,card.acting_user_id,card.conversation_id,{
+    content:message.content, artifactSourceId:target.sourceId, clientId:source.client_id ?? undefined,
+  });
+  const scope: string[] = source.client_scope ?? [];
+  if (!request?.scope?.length || scope.length !== request.scope.length ||
+      !request.scope.every(id=>scope.includes(id))) throw missing();
+  return root ? undefined : request.text;
+}
 
 // Delivery and manual promotion share the same eligibility check. Bind to the
 // actual root question even if other questions were queued in the meantime.

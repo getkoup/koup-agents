@@ -1,4 +1,4 @@
-import { saveArtifact } from './artifacts.ts';
+import { artifactAtDispatch, saveArtifact } from './artifacts.ts';
 import { resolvedPeriod } from './report-events.ts';
 import { repeatable } from './chat-tasks.ts';
 import { sessionForRun } from './chat-session.ts';
@@ -166,6 +166,17 @@ export class Dispatcher {
     if (agent) agent.hermes_profile = agent.profile;
     if (!agent?.hermes_profile || !agent.model) { await this.failOrRetry(card, 'agent has no Hermes profile or model', true); return; }
 
+    const [root] = card.root_card_id && card.conversation_id
+      ? await q`select input,client_id,client_scope from app.card where id=${card.root_card_id}
+          and conversation_id=${card.conversation_id} and acting_user_id=${card.acting_user_id}` : [];
+    try {
+      const text = await artifactAtDispatch(q,card,root);
+      if (text) card = { ...card, input: { ...card.input, text } };
+    } catch (error) {
+      log('dispatcher','Could not verify the selected artifact', {cardId:card.id, error:error instanceof Error ? error.name : 'unknown'});
+      await this.failOrRetry(card,'Cannot verify the selected artifact. Reopen it and check your access.',true);
+      return;
+    }
     const { user:u, fingerprint, pendingKey, chatSession, followup, recovery, resume } = await sessionForRun(q,card,agent.config_version);
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
@@ -182,17 +193,13 @@ export class Dispatcher {
     const runId: string = run!.id;
     const ctxIds = { runId, cardId: card.id as string, conversationId: (card.conversation_id ?? null) as string | null };
 
-    // Routed questions may already carry messageId. Only the original user card owns artifact intent.
-    const [root] = card.root_card_id && chatSession
-      ? await q`select input->>'messageId' as message_id, input ? 'artifact' as artifact from app.card where id=${card.root_card_id}
-          and conversation_id=${card.conversation_id} and acting_user_id=${card.acting_user_id}` : [];
     // The provider can fail before its first system frame. Register the run
     // before starting it so the terminal event always has an Activity entry.
-    await emitRunEvent(q,{ type:'run.started',runId,cardId:card.id,userMessageId:card.input?.messageId ?? root?.message_id,
+    await emitRunEvent(q,{ type:'run.started',runId,cardId:card.id,userMessageId:card.input?.messageId ?? root?.input?.messageId,
       resuming:recovery?.resumed ?? false,agentId:agent.id,agentName:agent.name,model:agent.model },ctxIds);
 
     // Prompt context.
-    const artifact = !!(card.input?.artifact || root?.artifact);
+    const artifact = !!(card.input?.artifact || root?.input?.artifact);
     const [cl] = card.client_id ? await q`select name, ordinal from app.client_roster where client_id = ${card.client_id}` : [null];
     const prompt = buildPrompt(card, { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
       replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
