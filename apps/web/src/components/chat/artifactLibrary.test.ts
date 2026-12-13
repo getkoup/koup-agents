@@ -3,7 +3,7 @@ import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { ArtifactView, Message } from '@koup-agents/contracts';
 import { artifactLibrary, canPromote } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
-import { availableTabs, noTabs, openTab } from './artifacts';
+import { availableTabs, closeTab, noTabs, openTab } from './artifacts';
 import type { RunView } from './runs';
 
 function answer(id:string,content:string):Message {
@@ -99,4 +99,24 @@ test('a refreshed board loses access to revoked tabs and cannot reopen the old s
   equal(availableTabs(tabs,revoked.answers),noTabs);
   equal(revoked.answers.has('4'),false);
   equal(revoked.timeline,[]);
+});
+
+test('closing a tab never selects a revoked sibling from the previous board', () => {
+  const tabs = {ids:['old','revoked','active'],active:'active'};
+  equal(availableTabs(closeTab(tabs,'active'),new Set(['old'])),{ids:['old'],active:'old'});
+  equal(availableTabs(closeTab(tabs,'active'),new Set<string>()),noTabs);
+});
+
+test('an unsaved daily reformat keeps the upload safeguard only for the same summary period', () => {
+  const summary = run('1'), daily = run('2');
+  summary.tools[0].input = {name:'client_summary',client_id:'c',from:'2026-01-01',to:'2026-01-07'};
+  const range = ['2026-01-01','2026-01-07'];
+  daily.tools[0].name = 'query_data';
+  daily.tools[0].input = {view:'daily_bookings',filters:[{column:'metric_date',op:'between',value:range}]};
+  const thread:Message[] = [answer('1','Summary'),{...answer('q','Show pending uploads'),role:'user'},answer('2','Old inference')];
+  const sources = new Map([['1',summary],['2',daily]]);
+  equal([...historicalUploads(thread,sources)],['2']);
+  equal(artifactLibrary(thread,'chat',sources,[],null).timeline,[]);
+  range[1] = '2026-01-08';
+  equal(historicalUploads(thread,sources).size,0);
 });

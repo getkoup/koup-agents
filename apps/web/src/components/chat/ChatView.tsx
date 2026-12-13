@@ -559,8 +559,12 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
         }}
         runs={sources} answers={answers} tabs={currentTabs} visible={visible} narrow={narrow} expanded={expanded}
         onExpand={() => setExpanded(value => !value)} onOpen={openAnswer} onClose={close}
-        onRemove={id => {
-          const next = closeTab(currentTabs, id);
+        onRemove={async id => {
+          const current = await syncArtifacts();
+          if (!current) return;
+          const allowed = new Set(current.views.map(v => v.messageId));
+          if (current.previewId) allowed.add(current.previewId);
+          const next = availableTabs(closeTab(currentTabs,id),allowed);
           setTabs(next);
           if (!next.active) setPanel('board');
         }} />

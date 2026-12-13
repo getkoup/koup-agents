@@ -81,7 +81,7 @@ export function closeTab(tabs: ArtifactTabs, id: Uuid): ArtifactTabs {
 }
 
 // Replay can reveal that a saved message was a routing notice rather than an answer.
-export function availableTabs(tabs: ArtifactTabs, answers: ReadonlyMap<Uuid, Artifact>): ArtifactTabs {
+export function availableTabs(tabs: ArtifactTabs, answers: Pick<ReadonlyMap<Uuid, Artifact>, 'has'>): ArtifactTabs {
   if (tabs.ids.every(id => answers.has(id))) return tabs;
   const ids = tabs.ids.filter(id => answers.has(id));
   return { ids, active: tabs.active && answers.has(tabs.active) ? tabs.active : ids.at(-1) ?? null };
