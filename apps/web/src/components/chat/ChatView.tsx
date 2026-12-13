@@ -292,7 +292,10 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       const conv = fresh ? await api.createConversation(agentId === MOTHER ? {} : { pinnedAgentId: agentId }) : conversation;
       if (!conv) throw new Error('Wait for this conversation to finish loading.');
       const id = conv.id;
-      const res = await api.sendMessage(id, { content, agentId, artifactSourceId, ...(turn.clientId ? { clientId: turn.clientId } : {}) });
+      const res = await api.sendMessage(id, {
+        content, agentId, artifactSourceId, clientId: turn.clientId || undefined,
+        repeatFromClientId: !fresh && !artifactSourceId && turn.clientId !== clientId ? clientId : undefined,
+      });
       if (res.cardId) setClientId(turn.clientId);
       const msgs = 'assistantMessage' in res ? [res.userMessage, res.assistantMessage] : [res.userMessage];
       const pendingArtifact = action && res.cardId ? res.userMessage.id : undefined;

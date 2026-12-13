@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { BOOKING_STATUSES } from '@koup-agents/contracts';
-import { followupContext } from '../src/clarification';
+import { followupContext, repeatReportSource } from '../src/clarification';
 import { sessionForRun } from '../src/chat-session';
 import { buildPrompt } from '../src/prompt';
 import type { Row } from '../src/util';
@@ -23,14 +23,14 @@ async function conversation() {
   return id;
 }
 
-async function ask(chat:string, text:string, agent='mother', scope:string[] | null=[client,second]) {
+async function ask(chat:string, text:string, agent='mother', scope:string[] | null=[client,second], repeatOf?:string) {
   const message = crypto.randomUUID();
   await q`insert into app.message(id,conversation_id,role,author_user_id,content,created_at)
     values (${message},${chat},'user',${user},${text},clock_timestamp())`;
   const [card] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_id,client_scope,
     conversation_id,input,interactive,created_at)
     values ('question',${agent},'Fixture','user',${user},${scope?.length===1 ? scope[0]! : null},${scope}::uuid[],
-      ${chat},${JSON.stringify({messageId:message,text})}::jsonb,true,clock_timestamp()) returning *`;
+      ${chat},${JSON.stringify({messageId:message,text,repeatOf})}::jsonb,true,clock_timestamp()) returning *`;
   return card!;
 }
 
@@ -332,4 +332,94 @@ test('an unavailable source cannot strand dispatch or restore a report through a
   } finally {
     await pg.exec('reset role; grant select on app_private.connection_inventory to koup_agents_api; set role koup_agents_api');
   }
+});
+
+test('confirmed repeat waits for the preceding report and carries only verified new-client parameters', async () => {
+  const chat = await conversation();
+  const source = await ask(chat,'Private previous question with a contact id','mother',[client]);
+  const body = { content:'Do the same for Second.', clientId:second, repeatFromClientId:client };
+  const repeatOf = await repeatReportSource(q,user,chat,body);
+  expect(repeatOf).toBe(source.id);
+  const next = await ask(chat,body.content,'mother',[second],repeatOf);
+  expect(await followupContext(q,next)).toEqual({});
+  const future = await ask(chat,'Future report','account_analyst',[client]);
+  await tool(await answer(future),{ ...campaign, offset:44 });
+  const analyst = await child(source,'account_analyst');
+  await answer(source,'Routed');
+  const run = await answer(analyst,'Private result');
+  await tool(run,{...campaign,raw:'Private secret', update_of:42},{reportPeriod:period,outputPreview:'Private preview'});
+  await tool(run,{...campaign,client_id:second});
+  await tool(run,{...campaign,offset:1},{ambiguous:true});
+  const expected = { repeatReports:[{...campaign,...period,client_id:second}] };
+  const recipient = await child(next,'account_analyst',second);
+  const handoff = await child(recipient,'meta_manager',second);
+  for (const live of [next,recipient,handoff]) {
+    const result = await followupContext(q,live);
+    expect(result).toEqual(expected);
+    const prompt = buildPrompt(live,{...result,clientName:'Second',clientOrdinal:2,dataAsOf:null,
+      actingRole:'account_manager',actingName:'Member',replyMode:'chat'});
+    expect(prompt).toContain(second);
+    expect(prompt).toContain(period.from);
+    expect(prompt).not.toContain(client);
+    expect(prompt).not.toContain('Private previous question');
+    expect(prompt).not.toContain('Private result');
+    expect(prompt).not.toContain('Private preview');
+  }
+  expect(await followupContext(q,await child(next,'account_analyst',client))).toEqual({});
+  expect(await followupContext(q,{...next,acting_user_id:other})).toEqual({});
+  expect(await followupContext(q,{...next,conversation_id:different})).toEqual({});
+});
+
+test('a switched booking report preserves its resolved clock and rechecks both clients and the new recipient', async () => {
+  const chat = await conversation();
+  const source = await ask(chat,'Bookings yesterday','mother',[client]);
+  const clock = {...period,timezone:'America/Denver'};
+  await q`insert into app.agent_tool values ('mother','booking_counts') on conflict do nothing`;
+  await tool(await answer(source),{client_id:client},{reportPeriod:clock},'booking_counts');
+  const body = { content:'Repeat that for #2', clientId:second, repeatFromClientId:client };
+  const next = await ask(chat,body.content,'account_analyst',[second],await repeatReportSource(q,user,chat,body));
+  const expected = { repeatReports:[{name:'booking_counts',...clock,client_id:second}] };
+  expect(await followupContext(q,next)).toEqual(expected);
+  for (const id of [client,second]) {
+    const [account] = await q`select id from app_private.connection_inventory where platform='ghl' and client_id=${id}`;
+    await q`insert into app.source_account_access(account_id,enabled,updated_by) values (${account!.id},false,${user})`;
+    try {
+      expect(await followupContext(q,next)).toEqual({repeatReports:[]});
+    } finally {
+      await q`delete from app.source_account_access where account_id=${account!.id}`;
+    }
+    await q`delete from app.user_client_access where user_id=${user} and client_id=${id}`;
+    try {
+      expect(await followupContext(q,next)).toEqual({});
+    } finally {
+      await q`insert into app.user_client_access values (${user},${id})`;
+    }
+  }
+  await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
+  try {
+    expect(await followupContext(q,next)).toEqual({repeatReports:[]});
+  } finally {
+    await q`delete from app.specialist_access where user_id=${user}`;
+  }
+  expect(await followupContext(q,next)).toEqual(expected);
+});
+
+test('no cross-client report without a matching confirmed repeat of the last eligible question', async () => {
+  const chat = await conversation();
+  const source = await ask(chat,'Previous','account_analyst',[client]);
+  await tool(await answer(source),campaign);
+  const body = { content:'Do the same for Second', clientId:second, repeatFromClientId:client };
+  for (const override of [
+    { content:'What is 2+2?' }, { content:'Repeat for Hidden Co' }, { content:'"Do the same for Second"' },
+    { clientId:other }, { repeatFromClientId:other }, { repeatFromClientId:undefined }, { artifactSourceId:crypto.randomUUID() },
+  ]) expect(await repeatReportSource(q,user,chat,{...body,...override})).toBeUndefined();
+  expect(await repeatReportSource(q,other,chat,body)).toBeUndefined();
+  expect(await repeatReportSource(q,user,different,body)).toBeUndefined();
+  expect(await followupContext(q,await ask(chat,body.content,'mother',[second]))).toEqual({});
+  const declined = await ask(chat,'Other turn','account_analyst',[client]);
+  await answer(declined,'','cancelled');
+  expect(await followupContext(q,await ask(chat,body.content,'mother',[second],source.id))).toEqual({});
+  const multi = await ask(chat,'Across clients','account_analyst');
+  await tool(await answer(multi),campaign);
+  expect(await repeatReportSource(q,user,chat,body)).toBeUndefined();
 });

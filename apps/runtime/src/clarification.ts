@@ -9,8 +9,35 @@ export interface Clarification {
   previousPeriod?: { from: string; to: string };
 }
 
+// Called under the conversation lock, before inserting the new user message.
+// Bind an explicit repeat to the immediately preceding single-client question.
+// It may still be queued. Never snapshot its data or filters on the new card.
+export async function repeatReportSource(q: Q, user: string, chat: string, body: {
+  content: string; clientId?: string; repeatFromClientId?: string; artifactSourceId?: string;
+}) {
+  const { clientId, repeatFromClientId: from } = body;
+  if (!from || !clientId || from === clientId || body.artifactSourceId) return;
+  const target = /^(?:\/artifact\s+)?(?:(?:can|could|would) you )?(?:please[, ]+)?(?:(?:(?:do|show|run) )?(?:the )?same(?: report)?|repeat(?: that| it| the report)?) (?:for|on|with) (.+)$/i.exec(body.content.trim())?.[1];
+  if (!target) return;
+  const [row] = await q<{id:string; name:string; ordinal:number}[]>`
+    select c.id, r.name, r.ordinal from app.card c
+    join app.client_roster r on r.client_id=${clientId}
+    join app.user_client_access u on u.client_id=r.client_id and u.user_id=${user}
+    where c.conversation_id=${chat} and c.acting_user_id=${user} and c.client_id=${from}
+      and c.client_scope=array[c.client_id] and c.kind='question' and c.origin='user'
+      and c.interactive and c.parent_card_id is null and c.root_card_id is null
+      and app_private.card_access_ok(c)
+      and c.input->>'messageId'=(select m.id::text from app.message m where m.conversation_id=${chat}
+        and m.role='user' order by m.created_at desc,m.id desc limit 1)
+    limit 1`;
+  if (!row) return;
+  const normalize = (text: string) => text.normalize('NFC').toLowerCase().match(/[\p{L}\p{M}\p{N}_]+/gu)?.join(' ');
+  const name = normalize(row.name);
+  if (target.replace(/[.!?]+$/, '') === '#' + row.ordinal || (name && normalize(target) === name)) return row.id;
+}
+
 type Answer = {
-  run_id: string; card_id: string; scope: string[]; report: boolean;
+  run_id: string; card_id: string; scope: string[]; report: boolean; repeat_for: string | null;
   question: string; current_text: string; reply: string; lookup_allowed: boolean; delegated: boolean;
 };
 
@@ -21,7 +48,8 @@ async function previousAnswers(q: Q, card: Row, skip: 0 | 1) {
   const { acting_user_id:user, conversation_id:chat } = card;
   return q<Answer[]>`
     with recursive anchor as (
-      select root.id, root.created_at, m.id as message_id, m.created_at as sent, m.content
+      select root.id, root.created_at, m.id as message_id, m.created_at as sent, m.content,
+        root.input->>'repeatOf' as repeat_of, root.client_id as target
       from app.card live join app.card root on root.id=coalesce(live.root_card_id,live.id)
       join app.message m on m.id::text=root.input->>'messageId' and m.conversation_id=root.conversation_id
       where live.id=${card.id} and live.agent_id=${card.agent_id} and live.acting_user_id=${user}
@@ -30,7 +58,10 @@ async function previousAnswers(q: Q, card: Row, skip: 0 | 1) {
     ), previous as (
       -- Use the same (created_at,id) tuple as the dispatcher, without
       -- truncating timestamps to JS milliseconds. Cardless refusals count too.
-      select root.id,m.author_user_id,left(m.content,2000) as question from anchor a
+      select root.id,m.author_user_id,left(m.content,2000) as question,root.client_id,
+        case when ${skip}=0 and root.id::text=a.repeat_of and root.client_id<>a.target
+          and root.client_scope=array[root.client_id] then a.target end as repeat_for
+      from anchor a
       join app.message m on m.conversation_id=${chat} and m.role='user' and m.created_at<=a.sent
       left join app.card root on root.conversation_id=m.conversation_id and root.kind='question'
         and root.parent_card_id is null and root.root_card_id is null and root.input->>'messageId'=m.id::text
@@ -62,14 +93,17 @@ async function previousAnswers(q: Q, card: Row, skip: 0 | 1) {
         and app_private.tool_allowed(${user},f.agent_id,case when c.kind='question' then 'route_to_agent' else 'handoff' end)
     )
     select r.id as run_id, prior.id as card_id, p.question, a.content as current_text, reply.content as reply,
-      array(select id from unnest(prior.scope) id where id=any(live.scope)) as scope,
+      p.repeat_for, case when p.repeat_for is not null then prior.scope
+        else array(select id from unnest(prior.scope) id where id=any(live.scope)) end as scope,
       app_private.tool_allowed(${user},prior.agent_id,'resolve_client')
         and app_private.tool_allowed(${user},live.agent_id,'resolve_client') as lookup_allowed,
       exists(select from app.card child where child.parent_card_id=prior.id) as delegated,
       exists(select from app.run_event e where e.run_id=r.id and e.conversation_id=${chat}
         and e.type='tool.started' and e.data->>'name' in ('report','booking_counts')) as report
-    from family live join family prior on not prior.current_turn and prior.scope && live.scope
-    cross join previous p cross join anchor a
+    from family live cross join previous p cross join anchor a
+    join family prior on not prior.current_turn and (
+      (p.repeat_for is null and prior.scope && live.scope) or
+      (p.repeat_for is not null and prior.scope=array[p.client_id] and live.scope=array[p.repeat_for]))
     join lateral (select id,agent_id,status from app.run where card_id=prior.id
       order by started_at desc,id desc limit 1) r on r.status='succeeded' and r.agent_id=prior.agent_id
     join app.message reply on reply.run_id=r.id and reply.card_id=prior.id and reply.agent_id=r.agent_id
@@ -109,7 +143,7 @@ async function references(q: Q, card: Row, answers: Answer[], correctedClient?: 
   if (!sources.length) return [];
   const { acting_user_id:user, conversation_id:chat } = card;
   const reports = await reportHistory(q,user,chat,{runs:sources.map(a=>a.run_id)});
-  const allowed = await permittedReports(q,user,chat,reports.map(r=>r.seq),card.agent_id);
+  const allowed = await permittedReports(q,user,chat,reports.map(r=>r.seq),card.agent_id,answers[0]?.repeat_for);
   return recentReports(reports.filter(({seq,input}) => isUuid(input.client_id) &&
     (!correctedClient || input.client_id===correctedClient) &&
     sources.find(a=>a.run_id===allowed.get(seq))?.scope.includes(input.client_id)));
@@ -174,6 +208,13 @@ export async function followupContext(q: Q, card: Row) {
         card.kind === 'handoff' && card.origin === 'handoff') ||
       (card.input?.intent && card.input.intent !== 'ask')) return {};
   const answers = await previousAnswers(q,card,0);
+  const target = answers[0]?.repeat_for;
+  if (target) {
+    // A report number links to evidence on the original client. Carry only
+    // validated parameters, replacing the old scope with the approved target.
+    const reports = await references(q,card,answers);
+    return { repeatReports: reports.map(({reportNumber, ...params}) => ({ ...params, client_id:target })) };
+  }
   if (answers.some(a=>a.report)) return { recentReports:await references(q,card,answers) };
   const leaves = answers.filter(a=>!a.delegated);
   const miss = leaves[0];

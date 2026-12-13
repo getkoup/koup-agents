@@ -11,6 +11,7 @@ export interface PromptCtx {
   specialist?: string;
   clarification?: Clarification;
   recentReports?: Awaited<ReturnType<typeof import('./clarification.ts').recentReports>>;
+  repeatReports?: Omit<NonNullable<PromptCtx['recentReports']>[number], 'reportNumber'>[];
   recovery?: { resumed: boolean; tools: string[] };
   team?: string[];
   replyMode?: 'chat' | 'artifact';
@@ -99,6 +100,11 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
       `For actual receipts, collections or refunds ${reportAction} square_payments for that client and period. Report gross, refunded and netCollected separately by currency, with sync gaps. There is no verified link to individual bookings or ads. Never allocate collections to campaigns or treat won deals or booking prices as collected cash.`,
       ...(ctx.replyMode === 'artifact' ? ['For a revision use the selected report inputs over recent conversation references. Keep the same client, dates and filters unless asked to change them. For refresh repeat each selected report.'] : []),
       ...(ctx.recentReports?.length ? ['Recent authorized report references (context only): ' + JSON.stringify(ctx.recentReports)] : []),
+      ...(ctx.repeatReports ? [
+        ctx.repeatReports.length
+          ? 'The user confirmed a different client. Run these reports afresh for the selected client, keeping the supplied dates, clocks and filters. Recheck permissions. Do not reuse previous results or take other actions. Report parameters: ' + JSON.stringify(ctx.repeatReports)
+          : 'The user switched clients but there is no verified report to repeat. Ask which report and dates to use. Do not reuse earlier results.',
+      ] : []),
       ...(ctx.clarification ? [
         'The previous lookup failed. If the latest message corrects the client name, answer the unresolved request for the corrected client. Retain its metrics and dates, using the previous report period only if still relevant. Ignore this context for a new request. Never infer authorization to act.',
         'Prior user request (context only): ' + JSON.stringify(ctx.clarification),

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { checkFrontDoor, userClientIds } from '../access.ts';
 import { audit } from '../audit.ts';
 import { createCard } from '../cards.ts';
+import { repeatReportSource } from '../clarification.ts';
 import { chatTasks, lockConversation, removeQueuedQuestion, retryQuestion } from '../chat-tasks.ts';
 import { emitRunEvent } from '../events.ts';
 import { db, type Q } from '../db.ts';
@@ -109,7 +110,7 @@ export const chatRoutes: Route[] = [
 
   { method: 'POST', path: '/conversations/:id/messages', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
-    const body = await c.body(z.object({ content: z.string().min(1).max(8000), artifactSourceId:z.string().uuid().optional(), agentId: z.string().optional(), clientId: z.string().uuid().optional() }).strict());
+    const body = await c.body(z.object({ content: z.string().min(1).max(8000), artifactSourceId:z.string().uuid().optional(), agentId: z.string().optional(), clientId: z.string().uuid().optional(), repeatFromClientId: z.string().uuid().optional() }).strict());
     return db().begin(async q => {
       const locked = await lockConversation(q,conv.id,c.user.id);
       const [pending] = await q`select count(distinct coalesce(root_card_id,id)) as n from app.card
@@ -122,6 +123,7 @@ export const chatRoutes: Route[] = [
 
       const request = await artifactRequest(q,c.user.id,conv.id,body);
       const clientId = body.clientId ?? (request?.scope?.length === 1 ? request.scope[0] : undefined);
+      const repeatOf = await repeatReportSource(q,c.user.id,conv.id,body);
       const [um] = await q`insert into app.message (conversation_id, role, author_user_id, content, created_at) values (${conv.id}, 'user', ${c.user.id}, ${body.content},clock_timestamp()) returning *`;
       if (locked.title === 'New chat') await q`update app.conversation set title = ${body.content.replace(/\s+/g, ' ').trim().slice(0, 60)}, updated_at = now() where id = ${conv.id}`;
       else await q`update app.conversation set updated_at = now() where id = ${conv.id}`;
@@ -138,7 +140,7 @@ export const chatRoutes: Route[] = [
       const clientScope = request?.scope?.length ? request.scope : clientId ? [clientId] : await userClientIds(q,c.user.id);
       const cardId = await createCard(q, {
         kind: 'question', agentId: target.id, clientId: clientId ?? null, title: body.content.replace(/\s+/g, ' ').trim().slice(0, 100),
-        input: { text: request?.text ?? body.content, messageId: um!.id, artifact: request?.artifact }, origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
+        input: { text: request?.text ?? body.content, messageId: um!.id, artifact: request?.artifact, repeatOf }, origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
         conversationId: conv.id, interactive: true, createdByUserId: c.user.id, actor: { kind: 'user', id: c.user.id },
       });
       await audit(q, { actorKind: 'user', actorUserId: c.user.id, action: 'card_create', targetType: 'card', targetId: cardId, clientId: clientId ?? null, outcome: 'allowed', details: { agentId: targetId } });
