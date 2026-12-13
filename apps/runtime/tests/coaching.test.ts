@@ -213,6 +213,33 @@ test('a correction checks the receiving specialist, exact scope and resolved per
   await expect(chatCoaching(q,card!)).rejects.toThrow('unavailable');
 });
 
+test('a query answer loses both its private pin and correction context on source revocation', async () => {
+  const conversation = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Private query')`;
+  const path = '/conversations/' + conversation;
+  const original = await call<{cardId:string}>(user,path + '/messages','POST',
+    {content:'List campaigns',clientId:client,agentId:'account_analyst'},202);
+  const {answer,run} = await delivered(original.cardId,false,conversation);
+  await q`insert into app.run_event(run_id,conversation_id,type,data) values
+    (${run},${conversation},'tool.started','{"name":"query_data","input":{"view":"campaigns"}}')`;
+  await call(user,path + '/artifacts','POST',{messageId:answer,pin:true});
+  const pins = async () => (await call<{pins:{messageId:string}[]}>(user,'/artifacts/pinned')).pins;
+  expect((await pins()).map(p => p.messageId)).toContain(answer);
+  const body = {content:'Use plain language',correctionOf:answer};
+  await call(user,path + '/messages','POST',{...body,agentId:'meta_manager'},404);
+  const turn = await call<{cardId:string}>(user,path + '/messages','POST',body,202);
+  const [card] = await q`select * from app.card where id=${turn.cardId}`;
+  expect((await chatCoaching(q,card!))?.revise?.question).toBe('List campaigns');
+  await q`update app.source_connection set enabled=false where platform='meta'`;
+  try {
+    expect(await pins()).toEqual([]);
+    await call(user,path + '/coaching/' + answer,'GET',undefined,404);
+    await expect(chatCoaching(q,card!)).rejects.toThrow('unavailable');
+  } finally {
+    await q`update app.source_connection set enabled=true where platform='meta'`;
+  }
+});
+
 test('only the same correction, private preference version and access can resume a chat session', async () => {
   const original = await ask('Weekly leads');
   const {answer} = await delivered(original.cardId,true);

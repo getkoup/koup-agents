@@ -12,11 +12,13 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
   if (!isUuid(id)) throw unavailable();
   const [row] = await q<{
     agent_id: string; client_id: string | null; client_scope: string[] | null;
-    run_id: string; question: string; question_id: string; report_count: number;
+    run_id: string; question: string; question_id: string; report_count: number; queried: boolean;
   }[]>`
     select root.agent_id, coalesce(c.client_id, root.client_id) as client_id,
       coalesce(c.client_scope, root.client_scope) as client_scope, r.id as run_id,
       left(question.content,8000) as question, question.id as question_id,
+      exists(select from app.run_event e where e.run_id=r.id and e.type='tool.started'
+        and e.data->>'name'='query_data') as queried,
       (select count(*)::int from app.run_event e where e.run_id=r.id and e.conversation_id=m.conversation_id
        and e.type='tool.started' and e.data->>'name' in ('report','booking_counts')) as report_count
     from app.message m join app.run r on r.id=m.run_id and r.card_id=m.card_id and r.agent_id=m.agent_id
@@ -33,13 +35,20 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
       and (root.client_id is null or c.client_id is null or root.client_id=c.client_id)
       and app_private.conversation_visible(${user},m.conversation_id)
       and app_private.card_access_ok(c) and app_private.card_access_ok(root)
+      and app_private.artifact_tools_allowed(c,r.id)
       and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')`;
   if (!row || row.report_count > 20) throw unavailable();
+  const target = recipient ?? row.agent_id;
+  if (row.queried) {
+    const [grant] = await q`select app_private.tool_allowed(${user},${target},
+      ${target === 'mother' ? 'route_to_agent' : 'query_data'}) as allowed`;
+    if (!grant?.allowed) throw unavailable();
+  }
   const history = row.report_count ? await reportHistory(q, user, chat, {runs:[row.run_id]}) : [];
   if (history.length !== row.report_count) throw unavailable();
   // A selected answer must be reproducible in full by the current recipient,
   // including after a queued correction is routed to a different specialist.
-  const allowed = await permittedReports(q, user, chat, history.map(r => r.seq), recipient ?? row.agent_id);
+  const allowed = await permittedReports(q, user, chat, history.map(r => r.seq), target);
   const reports = history.map(r => {
     const reference = reportReference(r);
     if (!reference || allowed.get(r.seq) !== row.run_id) throw unavailable();
