@@ -7,6 +7,21 @@ const ctx: PromptCtx = {
 const question = { id: 'q1', kind: 'question', origin: 'user', agent_id: 'mother', input: { text: 'Structure the data' } };
 
 describe('chat answer format', () => {
+  test('personal questions allow tool-free answers and only the direct booking read, even without saved preferences', () => {
+    const personal = buildPrompt({ ...question, input: { text:'What is 2 + 2?' } }, ctx);
+    expect(personal).toContain('without tools or delegation');
+    expect(personal).not.toContain('resolve from the question');
+    const selected = { ...question, client_id:'selected', input:{ text:'How many bookings yesterday?' } };
+    const prompt = buildPrompt(selected, { ...ctx, clientName:'Sample', clientOrdinal:3, dataAsOf:'2025-03-01' });
+    expect(prompt).toContain('Sample (#3, selected)');
+    expect(prompt).toContain('booking_counts directly');
+    expect(prompt).toContain('delegate to account_analyst');
+    expect(prompt).not.toContain('use report ');
+    const specialist = buildPrompt({ ...selected, agent_id:'account_analyst' }, ctx);
+    expect(specialist).toContain('use report booking_counts');
+    expect(specialist).not.toContain('booking_counts directly');
+  });
+
   test('personal chat keeps routing and preferences alongside follow-up guidance', () => {
     const prompt = buildPrompt(question, { ...ctx, persona: { name: 'Sam', style: 'brief', instructions: 'Use CSV' } });
     expect(prompt).toContain('delegate to account_analyst');
@@ -71,7 +86,9 @@ describe('chat answer format', () => {
       { ...question, kind: 'handoff' },
       { ...question, origin: 'system' },
     ]) {
-      expect(buildPrompt(card, ctx)).not.toContain('pipe table');
+      const prompt = buildPrompt(card, ctx);
+      expect(prompt).not.toContain('pipe table');
+      expect(prompt).not.toContain('booking_counts');
     }
     expect(buildPrompt(question, { ...ctx, actingRole: 'system' })).not.toContain('pipe table');
   });
