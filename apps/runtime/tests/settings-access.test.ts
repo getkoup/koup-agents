@@ -321,3 +321,20 @@ test('custom agents need explicit grants and disabling the specialist removes it
     await sql`delete from app.agent where id='custom_test'`;
   }
 });
+
+test('removing administration and approval authority preserves the job title and personal client grants', async () => {
+  const path = '/access/users/' + user;
+  const grants = { clientOrdinals: [1], canAdmin: true, approvalPower: 'all' };
+  await call(admin, path, 403, 'PUT', grants);
+  try {
+    await call(owner, path, 200, 'PUT', grants);
+    expect(await access(user)).toMatchObject({ manageClients: true, assignGroups: false, approvalPower: 'all' });
+    await call(user, '/connections');
+  } finally {
+    await call(owner, path, 200, 'PUT', { clientOrdinals: [1], canAdmin: false, approvalPower: 'none' });
+  }
+  await call(user, '/connections', 403);
+  await access(user, admin, 404);
+  expect(await access(user)).toMatchObject({ manageClients: false, approvalPower: 'none', clients: [{ ordinal: 1 }] });
+  expect(await sql`select role from app.app_user where id=${user}`).toEqual([{ role: 'account_manager' }]);
+});

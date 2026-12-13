@@ -178,7 +178,7 @@ interface Draft { levels: Record<AccessGroup, AccessLevel>; clients: number[]; r
 const draftOf = (r: AccessMatrixRow): Draft => ({ levels: { ...r.agentLevels }, clients: [...r.clientOrdinals], role: r.user.role, power: r.user.approvalPower, admin: r.user.canAdmin, active:r.user.active });
 
 function PersonEditor({ row, owner, adminCanAssign, onDirty, saved }: { row: AccessMatrixRow; owner: boolean; adminCanAssign: boolean; onDirty: (value: boolean) => void; saved: () => void }) {
-  const { session, mock } = useApp();
+  const { session, mock, clients } = useApp();
   const editable = !session.viewingAs && !row.user.canKillSwitch && row.user.role !== 'owner' && row.user.id !== session.user.id;
   const canAssign = editable && (owner || adminCanAssign);
   const person = plainName(row.user.displayName);
@@ -196,7 +196,11 @@ function PersonEditor({ row, owner, adminCanAssign, onDirty, saved }: { row: Acc
   const dirty = JSON.stringify(draft) !== JSON.stringify(base);
   const removed = row.clientOrdinals.filter((id) => !draft.clients.includes(id));
   const reducedGroups = GROUP_DEFAULTS.filter(group => draft.levels[group] < base.levels[group]);
+  const lostGroups = reducedGroups.filter(group => draft.levels[group] === 0);
   const deactivating = base.active && !draft.active;
+  const adminRemoved = base.admin && !draft.admin;
+  const approvalReduced = base.power !== draft.power && (base.power === 'all' || draft.power === 'none');
+  const workAffected = deactivating || removed.length > 0 || reducedGroups.length > 0;
   const save = async () => {
     if (!editable || saving || !dirty) return;
     setSaving(true);
@@ -258,29 +262,29 @@ function PersonEditor({ row, owner, adminCanAssign, onDirty, saved }: { row: Acc
       {tab === 'Role' && (
         <div className="grid gap-4 @md:grid-cols-2">
           <Field label="Job title" hint="Client, specialist and approval permissions are set separately.">
-            {(id) => <Select id={id} disabled={!owner || saving} value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value as UserRole })}>
+            {(id) => <Select id={id} disabled={!owner || !editable || saving} value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value as UserRole })}>
               {MEMBER_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </Select>}
           </Field>
           <Field label="Approval rights" hint="Both levels require access to the client.">
-            {(id) => <Select id={id} disabled={!owner || saving} value={draft.power} onChange={(e) => setDraft({ ...draft, power: e.target.value as ApprovalPower })}>
+            {(id) => <Select id={id} disabled={!owner || !editable || saving} value={draft.power} onChange={(e) => setDraft({ ...draft, power: e.target.value as ApprovalPower })}>
               {(Object.keys(POWER_LABEL) as ApprovalPower[]).map((p) => <option key={p} value={p}>{POWER_LABEL[p]}</option>)}
             </Select>}
           </Field>
           <div className="flex items-center justify-between gap-4 @md:col-span-2">
             <div><p className="text-[13.5px] font-medium">Administrator</p><p className="text-[12.5px] text-muted">Can manage client access and inspect connections.</p></div>
-            <Switch checked={draft.admin} disabled={!owner || saving} onChange={(v) => setDraft({ ...draft, admin: v })} label={`Admin rights for ${person}`} />
+            <Switch checked={draft.admin} disabled={!owner || !editable || saving} onChange={(v) => setDraft({ ...draft, admin: v })} label={`Admin rights for ${person}`} />
           </div>
           {owner && <div className="flex items-center justify-between gap-4 border-t border-line pt-4 @md:col-span-2">
             <div><p className="text-[13.5px] font-medium">Active account</p><p className="text-[12.5px] text-muted">Turning this off blocks account access and pauses scheduled briefs.</p></div>
-            <Switch checked={draft.active} disabled={saving} onChange={(v) => setDraft({ ...draft, active: v })} label={`Active account for ${person}`} />
+            <Switch checked={draft.active} disabled={!editable || saving} onChange={(v) => setDraft({ ...draft, active: v })} label={`Active account for ${person}`} />
           </div>}
         </div>
       )}
       {failure && <InlineError>{failure}</InlineError>}
       {editable && dirty && (
         <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-          <Button busy={saving} variant="primary" onClick={() => removed.length || reducedGroups.length || deactivating ? setConfirm(true) : void save()}>Save access</Button>
+          <Button busy={saving} variant="primary" onClick={() => workAffected || adminRemoved || approvalReduced ? setConfirm(true) : void save()}>Save access</Button>
           <Button disabled={saving} variant="ghost" onClick={() => { setDraft(base); setFailure(''); }}>Discard</Button>
         </div>
       )}
@@ -288,11 +292,19 @@ function PersonEditor({ row, owner, adminCanAssign, onDirty, saved }: { row: Acc
         description={deactivating ? `${person} will lose access to this workspace while the account is inactive.` : `Review what will change for ${person}.`}
         footer={<><Button variant="ghost" disabled={saving} onClick={() => setConfirm(false)}>Cancel</Button><Button variant="danger" busy={saving} onClick={() => void save()}>{deactivating ? 'Deactivate account' : 'Save changes'}</Button></>}>
         <ul className="list-disc space-y-2 pl-4 text-[13px] leading-relaxed">
-          {removed.length > 0 && <li>Reports and approvals will be blocked for {removed.length} removed {removed.length === 1 ? 'client' : 'clients'}. A chat that includes one of them can be hidden in full, even if it covers other clients.</li>}
-          {reducedGroups.length > 0 && <li>Lower group access for {reducedGroups.map(g => GROUP_LABEL[g]).join(', ')}. Individual overrides still apply. Losing a specialist can hide chats that used it.</li>}
-          <li>Work that loses required access can be cancelled and pending proposals blocked.</li>
-          {(deactivating || removed.length > 0 || reducedGroups.includes('analyst')) && <li>Losing account, client or Account Analyst report access pauses affected briefs. Restoring access requires a separate step to resume them.</li>}
-          {(reducedGroups.includes('meta') || reducedGroups.includes('sales')) && <li>Losing Meta Manager or Sales Manager reporting hides the corresponding brief sections.</li>}
+          {removed.length > 0 && <li className="break-words">
+            Reports, queries and approvals will be blocked for {removed.slice(0, 3).map(id => clients.find(c => c.ordinal === id)?.name ?? `#${id}`).join(', ')}
+            {removed.length > 3 && ` and ${removed.length - 3} more`}. A chat that includes a removed client can be hidden in full.
+          </li>}
+          {reducedGroups.length > 0 && <li>
+            New defaults for {reducedGroups.map(g => `${GROUP_LABEL[g]} (${LEVEL_LABEL[draft.levels[g]]})`).join(', ')}. Individual overrides still apply.
+            {lostGroups.length > 0 && ' Losing a specialist can hide entire chats that used it.'}
+          </li>}
+          {adminRemoved && <li>Admin tools, including team access and Connections, will be unavailable. Personal client grants are separate.</li>}
+          {approvalReduced && <li>{draft.power === 'none' ? 'This person will no longer be able to approve changes.' : 'This person will no longer be able to approve elevated changes.'}</li>}
+          {workAffected && <li>Work that loses required access can be cancelled and pending proposals blocked.</li>}
+          {(deactivating || removed.length > 0 || lostGroups.includes('analyst')) && <li>Losing account, client or Account Analyst report access stops direct booking counts and pauses affected briefs. Resume them manually after restoring access.</li>}
+          {(lostGroups.includes('meta') || lostGroups.includes('sales')) && <li>Losing Meta Manager or Sales Manager reporting hides the corresponding brief sections.</li>}
         </ul>
       </Modal>
     </div>
@@ -357,7 +369,7 @@ function AddPerson({ open, onClose, onAdded }: { open: boolean; onClose: () => v
         {err && <InlineError>{err}</InlineError>}
         <Field label="Display name">{(id) => <Input id={id} data-autofocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Priya" />}</Field>
         <Field label="Handle" hint="Use a unique lowercase handle.">{(id) => <Input id={id} maxLength={32} value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase())} placeholder="priya" />}</Field>
-        <Field label="Role">{(id) => <Select id={id} value={role} onChange={(e) => setRole(e.target.value as UserRole)}>{MEMBER_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select>}</Field>
+        <Field label="Job title" hint="Set client, specialist and approval permissions separately.">{(id) => <Select id={id} value={role} onChange={(e) => setRole(e.target.value as UserRole)}>{MEMBER_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select>}</Field>
         <button type="submit" hidden />
       </form>
     </Modal>

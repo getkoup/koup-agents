@@ -90,7 +90,8 @@ function SpecialistEditor({ agent, userName, path, edit, onSaved, onClose }: {
       <div className="space-y-4">
         {error && <InlineError>{error}</InlineError>}
         {edit && dirty && (reduced || agent.tools.some(blocked)) && <Notice tone="warn" title="What changes">
-          {reduced && 'Work that needs a higher level can be cancelled. Losing this specialist can hide entire chats. '}
+          {reduced && 'Work that needs a higher level can be cancelled. '}
+          {reduced && nextLevel === 0 && 'Losing this specialist can hide entire chats. '}
           {blocked('report') && agent.id === 'account_analyst' && 'Direct booking counts will stop. Briefs will pause until access is restored and they are resumed. '}
           {blocked('report') && ['sales_manager', 'meta_manager'].includes(agent.id) && 'Briefs will hide this specialist’s figures. '}
           {blocked('report') && 'Report links from this specialist may stop opening. '}
