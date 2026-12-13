@@ -298,22 +298,24 @@ export async function readAds(tx: Tx, clientId: string, p: Period, bookings: Pai
   })), currency, bookings) };
 }
 
-async function readResponse(tx: Tx, clientId: string, p: Period): Promise<ResponseData> {
+export async function readResponse(tx: Tx, clientId: string, p: Period): Promise<ResponseData> {
   // Both sides are fetched once (materialized): joining the two foreign-table views directly took 45 s on the real copy.
-  // A reply counts when a person (not a workflow) wrote or called within 3 days of the contact, the same window for both periods.
+  // Match speed_to_lead's staff timing proxy and unique identity per location. Keep the old label for display only.
+  // Each contact in either period has its own three UTC days, even across a session time zone's DST change.
   const rows = whole(await tx`
     with ct as materialized (
-      select contact_key, min(created_at) as created_at from koup_data.contacts
+      select reply_key, left(min(contact_key), 8) as contact, min(created_at) as created_at from koup_data.contacts
       where client_id = ${clientId} and created_at >= ${`${p.previousFrom}T00:00:00Z`}::timestamptz
-        and created_at < ${`${addDays(p.to, 1)}T00:00:00Z`}::timestamptz group by 1),
+        and created_at < ${`${addDays(p.to, 1)}T00:00:00Z`}::timestamptz
+      group by reply_key having reply_key is not null and count(*) = 1),
     outb as materialized (
-      select contact_key, date_added from koup_data.messages
-      where client_id = ${clientId} and direction = 'outbound' and coalesce(source, '') <> 'workflow'
+      select reply_key, date_added from koup_data.messages
+      where client_id = ${clientId} and direction = 'outbound' and source = 'app' and staff_key is not null
         and date_added >= ${`${p.previousFrom}T00:00:00Z`}::timestamptz and date_added < ${`${addDays(p.to, 4)}T00:00:00Z`}::timestamptz)
-    select left(ct.contact_key, 8) as contact, ct.created_at,
+    select ct.contact, ct.created_at,
            extract(epoch from min(o.date_added) - ct.created_at) / 60 as minutes
-    from ct left join outb o on o.contact_key = ct.contact_key and o.date_added >= ct.created_at and o.date_added < ct.created_at + interval '3 days'
-    group by ct.contact_key, ct.created_at limit ${MAX_ROWS + 1}`);
+    from ct left join outb o on o.reply_key = ct.reply_key and o.date_added >= ct.created_at and o.date_added < ct.created_at + interval '72 hours'
+    group by ct.reply_key, ct.contact, ct.created_at limit ${MAX_ROWS + 1}`);
   return buildResponse(rows.map((r) => ({ contact: r.contact, createdAt: isoReq(r.created_at), minutes: r.minutes === null ? null : Number(r.minutes) })), p);
 }
 
