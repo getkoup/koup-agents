@@ -8,7 +8,7 @@ import { audit } from '../audit.ts';
 import { createCard } from '../cards.ts';
 import { repeatReportSource } from '../clarification.ts';
 import { coachingSource, resolveCorrection } from '../coaching.ts';
-import { chatTasks, lockConversation, removeQueuedQuestion, retryQuestion } from '../chat-tasks.ts';
+import { chatTasks, lockConversation, nextMessageTime, removeQueuedQuestion, retryQuestion } from '../chat-tasks.ts';
 import { emitRunEvent } from '../events.ts';
 import { db, type Q } from '../db.ts';
 import { subscribe, TOPIC } from '../hub.ts';
@@ -146,14 +146,9 @@ export const chatRoutes: Route[] = [
       const request = correction ? undefined : await artifactRequest(q,c.user.id,conv.id,body);
       const clientId = body.clientId ?? correction?.clientId ?? (request?.scope?.length === 1 ? request.scope[0] : undefined);
       const repeatOf = await repeatReportSource(q,c.user.id,conv.id,body);
-      // Under the conversation lock, advance past both cardless refusals and
-      // older roots that were timestamped separately from their user messages.
       const [um] = await q`insert into app.message (conversation_id, role, author_user_id, content, created_at)
-        values (${conv.id}, 'user', ${c.user.id}, ${body.content}, greatest(clock_timestamp(), greatest(
-          (select max(created_at) from app.message where conversation_id=${conv.id} and role='user'),
-          (select max(created_at) from app.card where conversation_id=${conv.id} and kind='question'
-            and parent_card_id is null and root_card_id is null)
-        ) + interval '1 microsecond')) returning *, created_at::text as turn_at`;
+        values (${conv.id}, 'user', ${c.user.id}, ${body.content}, ${nextMessageTime(q,conv.id)})
+        returning *, created_at::text as turn_at`;
       if (locked.title === 'New chat') await q`update app.conversation set title = ${body.content.replace(/\s+/g, ' ').trim().slice(0, 60)}, updated_at = now() where id = ${conv.id}`;
       else await q`update app.conversation set updated_at = now() where id = ${conv.id}`;
       const userMessage = mapMessage(um!);
@@ -161,7 +156,8 @@ export const chatRoutes: Route[] = [
 
       const door = await checkFrontDoor(q, { userId: c.user.id, agentId: targetId, clientId: clientId ?? null, intent: 'ask', via: 'api' });
       if (!door.allowed) {
-        const [am] = await q`insert into app.message (conversation_id, role, agent_id, content, created_at) values (${conv.id}, 'assistant', ${targetId}, ${door.reply},clock_timestamp()) returning *`;
+        const [am] = await q`insert into app.message (conversation_id, role, agent_id, content, created_at)
+          values (${conv.id}, 'assistant', ${targetId}, ${door.reply}, ${nextMessageTime(q,conv.id)}) returning *`;
         const assistantMessage = mapMessage(am!);
         await emitRunEvent(q,{type:'message.created', message:assistantMessage},{conversationId:conv.id});
         return Response.json({ userMessage, assistantMessage, cardId: null });
