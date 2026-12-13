@@ -1,11 +1,13 @@
-import { metaReportScope, metaSpendCurrency, entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview } from '@koup-agents/db';
-import { GHL_REPORTS, type EntityKind, reportPeriod, type BookingStatus, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
+import { metaReportScope, metaSpendCurrency, entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview, bookingCounts } from '@koup-agents/db';
+import { GHL_REPORTS, reportPeriod, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
+import type { z } from 'zod/v4';
+import { bookingCountsSchema, type TOOL_SPECS } from './schemas';
 import { callFn, type Tx } from './db';
 import { squarePayments } from './square';
 import { adBreakdown } from './ad-breakdown';
 import { ToolError } from './errors';
 
-export interface ReportArgs { entity?:EntityKind; name: string; client_id: string; dimension?: BookingDimension | UploadDimension; task_stage?: string; update_of?: number; from?: string; to?: string; level?: 'ad' | 'ad_set' | 'campaign'; limit?: number; stale_days?: number; offset?: number; statuses?: BookingStatus[] }
+export type ReportArgs = z.infer<typeof TOOL_SPECS.report.schema>;
 
 const DAY = 86_400_000;
 const mins = (v: unknown): number | null => (v === null || v === undefined ? null : Math.round(Number(v) * 10) / 10);
@@ -16,8 +18,34 @@ const q = <T = Record<string, unknown>>(tx: Tx, sql: string, params: unknown[]) 
 
 interface Ctx { tx: Tx; cid: string; from: string; to: string; dataAsOf: string; cities: string[]; client: { client_id: string; ordinal: number; name: string }; limit: number }
 
+function checkedPeriod(from: string | undefined, to: string) {
+  const period = reportPeriod(from, to);
+  if (period === 'invalid') throw new ToolError('INVALID', 'from and to must be YYYY-MM-DD dates.');
+  if (period === 'reversed') throw new ToolError('INVALID', 'to must not be before from.');
+  if (period === 'limit') throw new ToolError('LIMIT', 'The date range may span at most 92 days.');
+  return period;
+}
+
 export async function runReport(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
+  if (a.name === 'booking_counts') {
+    const {name, ...args} = a;
+    if (!bookingCountsSchema.safeParse(args).success) throw new ToolError('INVALID', 'Use client_id, optional dates and an optional IANA timezone only.');
+    // Resolve yesterday on the effective clock, independently of the global ad data date.
+    const end = a.to ?? a.from;
+    const period = end === undefined ? undefined : checkedPeriod(a.from ?? end, end);
+    const result = await bookingCounts(tx, a.client_id, a.timezone, period);
+    if (!result) throw new ToolError('NOT_FOUND', 'Complete GHL connection required. Check the client locations in Settings.');
+    if (result === 'invalid_timezone') throw new ToolError('INVALID', 'Use an IANA timezone such as America/Denver.');
+    const fallback = result.timezoneSource.endsWith('_fallback')
+      ? 'No single verified client timezone. State the fallback zone or ask for one. ' : '';
+    return {
+      ...result,
+      basis:'Distinct GHL appointments by local creation day. Deleted appointments are excluded and counted separately. Cancelled is the current status of those created, even if cancelled later. Remaining is created minus cancelled.',
+      warning:fallback + 'Observed counts only. GHL sync and copy time are unknown. checkedAt is the read time. Null means unknown, never zero.',
+    };
+  }
+  if (a.timezone !== undefined) throw new ToolError('INVALID', 'Only booking_counts accepts timezone.');
   if (a.update_of && (a.name==='ad_breakdown' || a.name==='creative_performance')) {
     if (!a.from || !a.to || !a.statuses || (a.name==='ad_breakdown' && !a.level)) {
       throw new ToolError('INVALID','Repeat from, to, statuses and the ad_breakdown level on revisions. For an unfiltered report specify all six statuses.');
@@ -48,10 +76,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   }
   if (a.task_stage || (a.dimension && a.name !== 'booking_breakdown')) throw new ToolError('INVALID','Choose dimensions and stage for the correct report.');
   const dataAsOf: string = info.data_as_of ?? iso(Date.now() - DAY);
-  const period = reportPeriod(a.from, a.to ?? dataAsOf);
-  if (period === 'invalid') throw new ToolError('INVALID', 'from and to must be YYYY-MM-DD dates.');
-  if (period === 'reversed') throw new ToolError('INVALID', 'to must not be before from.');
-  if (period === 'limit') throw new ToolError('LIMIT', 'The date range may span at most 92 days.');
+  const period = checkedPeriod(a.from, a.to ?? dataAsOf);
   const { from, to } = period;
   if (a.name==='record_list') {
     if (!a.entity || a.statuses || a.level) throw new ToolError('INVALID','Specify one entity type for record_list.');
