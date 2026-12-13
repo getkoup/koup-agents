@@ -273,6 +273,19 @@ test('pricing guidance is scoped to chat follow-ups from the coordinator or Anal
   const handoff = {...question,kind:'handoff',origin:'handoff',agent_id:'account_analyst',input:{brief:'Check details'}};
   expect(buildPrompt(question,ctx)).toContain(pricing);
   expect(buildPrompt(handoff,ctx)).toContain('For this pricing follow-up, read');
+  for (const card of [question, handoff]) {
+    const rule = { order: 'booking_value_first' as const, includeCollections: true, separateDm: false };
+    const reporting = { source: 'client' as const, version: 3, rule };
+    const enabled = buildPrompt(card, { ...ctx, reporting });
+    expect(enabled).not.toContain('For requested receipts only');
+    expect(enabled).toContain('when the approved default applies to booking value');
+    expect(enabled).toContain("The user's explicit request");
+    expect(enabled).toContain('a simple count stays a simple count');
+    expect(enabled).toContain('If unavailable or denied');
+    expect(enabled).toContain('pricing.status');
+    expect(buildPrompt(card, { ...ctx, reporting: { ...reporting, rule: { ...rule, includeCollections: false } } }))
+      .toContain('For requested receipts only');
+  }
   const excluded: [Record<string, unknown>, PromptCtx][] = [
     [question, {...ctx, pricingFollowup:undefined}],
     [question, {...ctx, recentReports:[]}],

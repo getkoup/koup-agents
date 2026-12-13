@@ -1,7 +1,8 @@
 import {
-  REPORTING_ORDERS, effectiveReportingRule, type EffectiveReportingRule, type ReportingRule, type ReportingRuleHead,
+  effectiveReportingRule, type EffectiveReportingRule, type ReportingRuleHead,
 } from '@koup-agents/contracts';
 import type { Q } from './db.ts';
+import { reportingRuleSchema } from './reporting-rules.ts';
 import { isUuid, type Row } from './util.ts';
 
 const AGENTS = new Set(['mother', 'account_analyst']);
@@ -24,11 +25,7 @@ function head(value: unknown): ReportingRuleHead {
   if (value == null) return NONE;
   const row = value as { version?: unknown; rule?: unknown };
   if (!Number.isInteger(row.version) || (row.version as number) < 1) throw new Error('Invalid reporting rule version');
-  if (row.rule === null) return { version: row.version as number, rule: null };
-  const r = row.rule as Partial<ReportingRule> | undefined;
-  if (!r || typeof r !== 'object' || Object.keys(r).length !== 3 || !REPORTING_ORDERS.includes(r.order as never) ||
-      typeof r.includeCollections !== 'boolean' || typeof r.separateDm !== 'boolean') throw new Error('Invalid reporting rule');
-  return { version: row.version as number, rule: { order: r.order!, includeCollections: r.includeCollections, separateDm: r.separateDm } };
+  return { version: row.version as number, rule: row.rule === null ? null : reportingRuleSchema.parse(row.rule) };
 }
 
 /**

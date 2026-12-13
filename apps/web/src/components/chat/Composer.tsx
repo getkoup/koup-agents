@@ -139,12 +139,12 @@ function ClientOption({ selected, onPick, label, hint, ordinal }: { selected: bo
   );
 }
 
-/** Owner only. Hands the unsent note to the reporting defaults editor; it is never posted, saved or put in a URL. */
+/** The Owner editor gets a copy without sending the note or changing the local draft. */
 export function ReportingRulesAction({ text, disabled, onOpen }: { text: string; disabled: boolean; onOpen: (text: string) => void }) {
   const note = text.trim();
   return (
     <button type="button" disabled={disabled || !note || note.startsWith('/')}
-      title="Turn this note into reporting defaults. It is not sent." aria-label="Turn this note into reporting defaults"
+      title="Review reporting defaults. Your note stays in the local chat draft." aria-label="Turn this note into reporting defaults"
       onClick={() => onOpen(note)}
       className="flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40">
       <Icon name="bars" size={15} /><span className="hidden xl:inline">Report defaults</span>

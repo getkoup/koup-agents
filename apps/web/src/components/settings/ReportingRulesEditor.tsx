@@ -7,7 +7,7 @@ import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
 import { Button, Checkbox, cx, Modal, Notice, Segmented, Select, Skeleton, Tag } from '../ui';
 import {
-  applySuggestion, canManageReportingRules, changeSummary, headOf, ORDER_LABEL, revisionNote, sameRule, scopeParam, SOURCE_LABEL,
+  applySuggestion, canManageReportingRules, changeSummary, chooseOrder, headOf, ORDER_LABEL, revisionNote, sameRule, scopeParam, SOURCE_LABEL,
   suggestReportingRule, type RuleScope, type RuleSuggestion,
 } from './reportingRules';
 import { canConfirm, currentDraft, initialRules, rulesReducer } from './rulesState';
@@ -22,11 +22,11 @@ export function ReportingRulesEditor({ teaching }: { teaching?: string }) {
   return <RulesEditor key={session.user.id} userId={session.user.id} clients={permitted} teaching={teaching} client={api} />;
 }
 
-/** Chat entry point. The unsent text stays in memory here and is dropped on close. */
+/** Closing the editor drops its copy and leaves the composer's local draft alone. */
 export function ReportingRulesDialog({ teaching, onClose }: { teaching: string | null; onClose: () => void }) {
   return (
     <Modal wide open={teaching !== null} onClose={onClose} title="Reporting defaults"
-      description="Turn your note into settings you can check. Nothing is saved or posted to chat until you review and confirm.">
+      description="Your original note stays in the local chat draft. This editor never sends the note. Only the settings you approve are shared.">
       {teaching !== null && <ReportingRulesEditor teaching={teaching} />}
     </Modal>
   );
@@ -74,13 +74,14 @@ export function RulesEditor({ userId, clients, teaching, client }: { userId: str
     }
   };
   const settle = (e: unknown, my: number) => {
+    if (my !== seq.current) return; // A stale 409 must not restart a load in the previous scope.
     if (e instanceof ApiRequestError && e.status === 409) {
       dispatch({ type: 'conflict', seq: my });
       if (s.scope !== undefined) void load(s.scope);
     } else dispatch({ type: 'failed', seq: my, message: errorMessage(e) });
   };
 
-  const loading = s.scope !== undefined && !s.history && s.pending?.kind === 'load';
+  const loading = s.scope !== undefined && !s.history && !s.error;
   const locked = s.pending?.kind === 'publish';
   return (
     <div className="flex flex-col gap-5">
@@ -120,7 +121,7 @@ export function RulesEditor({ userId, clients, teaching, client }: { userId: str
 export function TeachingSuggestion({ text, suggestion, ready, onUse }: { text: string; suggestion: RuleSuggestion; ready: boolean; onUse: () => void }) {
   return (
     <section aria-label="Your note" className="rounded-xl border border-line bg-sunken/60 px-3.5 py-3">
-      <p className="text-[12px] font-medium text-muted">Your note · not sent or saved</p>
+      <p className="text-[12px] font-medium text-muted">Your note stays in this browser’s chat draft</p>
       <blockquote className="mt-1 whitespace-pre-wrap text-[13.5px] leading-relaxed [overflow-wrap:anywhere]">{text}</blockquote>
       {suggestion.status === 'suggested' ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -171,9 +172,10 @@ export function RuleControls({ rule, onChange, disabled }: { rule: ReportingRule
       <legend className="px-1 text-[13px] font-medium">Report layout</legend>
       <div className="flex flex-col gap-1.5">
         <span className="text-[12.5px] text-muted">Lead with</span>
-        <Segmented label="Lead with" size="sm" className="max-w-full flex-wrap" options={ORDERS} value={rule.order} onChange={order => onChange({ ...rule, order })} />
+        <Segmented label="Lead with" size="sm" className="max-w-full flex-wrap" options={ORDERS} value={rule.order} onChange={order => onChange(chooseOrder(rule, order))} />
       </div>
-      <Checkbox label="Show Square collections separately" description="Collections stay apart from booking value." disabled={disabled}
+      <Checkbox label="Show Square collections separately" disabled={disabled || rule.order === 'collections_first'}
+        description={rule.order === 'collections_first' ? 'Required for collections first. Choose another order to turn this off.' : 'Include permitted collections alongside booking value.'}
         checked={rule.includeCollections} onChange={includeCollections => onChange({ ...rule, includeCollections })} />
       <Checkbox label="Break out DM bookings" description="DM bookings still count in the total." disabled={disabled}
         checked={rule.separateDm} onChange={separateDm => onChange({ ...rule, separateDm })} />

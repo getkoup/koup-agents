@@ -25,7 +25,9 @@ const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 const version = z.number().int().min(0).max(MAX_VERSION);
 export const reportingRuleSchema = z.object({
   order: z.enum(REPORTING_ORDERS), includeCollections: z.boolean(), separateDm: z.boolean(),
-}).strict();
+}).strict().refine(r => r.order !== 'collections_first' || r.includeCollections, {
+  message: 'Enable Square collections to show them first.', path: ['includeCollections'],
+});
 const target = z.object({
   expectedUserId: uuid, clientId: uuid.nullable(), agencyVersion: version, clientVersion: version,
 }).strict().refine(t => t.clientId !== null || t.clientVersion === 0, {
@@ -98,24 +100,21 @@ async function head(q: Q, clientId: string | null): Promise<ReportingRuleHead> {
   return row ? { version: Number(row.version), rule: toRule(row.rule) } : { version: 0, rule: null };
 }
 
-// Which clients currently override the agency. It never leaves the server:
-// only its digest is bound into an agency confirmation.
+// Bind agency previews to the client heads, including resets. An override
+// added and then removed still invalidates the earlier review. No IDs leave the server.
 async function overrideCoverage(q: Q): Promise<string> {
-  const rows = await q`select client_id from (
-      select distinct on (client_id) client_id, rule from app.reporting_rule_revision
-      where client_id is not null order by client_id, version desc) h
-    where rule is not null order by client_id`;
-  return createHash('sha256').update(rows.map(r => String(r.client_id)).join(',')).digest('base64url');
+  const rows = await q`select client_id, max(version) as version from app.reporting_rule_revision
+    where client_id is not null group by client_id order by client_id`;
+  return createHash('sha256').update(rows.map(r => r.client_id + ':' + r.version).join(',')).digest('base64url');
 }
 
 export async function reportingRuleHistory(q: Q, userId: string, clientId: string | null): Promise<ReportingRuleHistory> {
-  const agency = await head(q, null);
   const rows = await scopeRows(q, clientId, HISTORY_LIMIT);
   const own = rows[0] ? { version: Number(rows[0].version), rule: toRule(rows[0].rule) } : { version: 0, rule: null };
-  const current = clientId ? own : agency;
+  const agency = clientId ? await head(q, null) : own;
   return {
-    target: { expectedUserId: userId, clientId, agencyVersion: clientId ? agency.version : own.version, clientVersion: clientId ? own.version : 0 },
-    effective: clientId ? effectiveReportingRule(agency, current) : effectiveReportingRule(current),
+    target: { expectedUserId: userId, clientId, agencyVersion: agency.version, clientVersion: clientId ? own.version : 0 },
+    effective: effectiveReportingRule(agency, clientId ? own : undefined),
     revisions: rows.map(row => ({
       version: Number(row.version), rule: toRule(row.rule), createdAt: isoReq(row.created_at),
       restoredVersion: row.restored_version == null ? null : Number(row.restored_version),
@@ -193,22 +192,19 @@ function verify(secret: string, token: string, material: unknown[], now: number)
   }
 }
 
-const SAMPLE = 'Synthetic example, not client data. Asked: "How did leads, bookings and spend do last week?"';
+const SAMPLE = 'Synthetic example for a weekly booking report';
 /** The same fixed facts, arranged by a rule. No source is queried. */
 export function syntheticLines(rule: ReportingRule): string[] {
-  const leads = rule.separateDm
-    ? 'Leads: 30 form leads; DM leads shown separately: 12'
-    : 'Leads: 42 (form and DM leads combined)';
-  const booking = 'Booking value: ₹1,84,000 from 18 priced bookings; 3 more are unpriced, so this total is partial';
-  const spend = 'Meta spend: unavailable (not connected in this example)';
-  const refunds = 'Refunds: ₹0 (none recorded, a genuine zero)';
+  const counts = ['8 non-cancelled bookings created this week (UTC).'];
+  if (rule.separateDm) counts.push('DM bookings account for 3 of the 8.');
+  const booking = 'Expected booking value is USD 600, a partial total from 6 bookings including one priced at USD 0. The 2 unpriced bookings are excluded from value.';
   const collections = rule.includeCollections
-    ? ['Square collections (only where Square is permitted): ₹96,500 from 11 payments, kept separate from booking value']
-    : [];
-  const body = rule.order === 'booking_value_first' ? [booking, ...collections, leads, spend, refunds]
-    : rule.order === 'collections_first' ? [...collections, booking, leads, spend, refunds]
-    : [leads, booking, spend, refunds, ...collections];
-  return [SAMPLE, ...body];
+    ? ['Square collections were USD 400 net after refunds, separate from booking value.'] : [];
+  const lines = rule.order === 'booking_value_first' ? [booking, ...collections, ...counts]
+    : rule.order === 'collections_first' ? [...collections, booking, ...counts]
+    : [...counts, booking, ...collections];
+  if (rule.includeCollections) lines.push('Without permitted Square data, keep the booking figures and say “Square collections unavailable”.');
+  return [SAMPLE, ...lines];
 }
 
 export async function previewReportingRule(q: Q, secret: string, userId: string, draft: ReportingRuleDraft, now = Date.now()): Promise<ReportingRulePreview> {
@@ -233,7 +229,7 @@ export async function publishReportingRule(
   verify(secret, approval.confirmation, material, now);
   try {
     await tx`insert into app.reporting_rule_revision(client_id,version,rule,restored_version,author_id)
-      values (${clientId}::uuid,${next.version},${next.rule ? JSON.stringify(next.rule) : null}::jsonb,${next.restoredVersion},${userId})`;
+      values (${clientId}::uuid,${next.version},${next.rule ? tx.json({ ...next.rule }) : null},${next.restoredVersion},${userId})`;
   } catch (e) {
     if ((e as { code?: string }).code === '23505') throw conflict('Reporting defaults changed. Reopen to review the latest version.');
     throw e;

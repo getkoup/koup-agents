@@ -98,12 +98,12 @@ function answerProvenance(coordinator: boolean): string[] {
 
 // Supplied only after a recognized pricing follow-up with a reauthorized
 // booking, DM, campaign or creative reference. Uses current report fields.
-const pricingFollowup = (coordinator: boolean) => [
+const pricingFollowup = (coordinator: boolean, includeCollections: boolean) => [
   `For this pricing follow-up, ${coordinator ? 'ask account_analyst to read' : 'read'} the referenced granted report fresh with the same client, dates, clock, statuses, level, dimension and filters if it reports prices. booking_counts has no prices. Never price that cohort using booking_breakdown. Explain the gap and offer a separate UTC breakdown excluding cancellations.`,
   'Use pricing.status and priced out of bookings. State the unpriced count. Use pricing.dm for the DM subset and pricing.unmatched separately from exact matches. Never add either to totals. Never estimate missing prices.',
   'unavailable means the evidence is missing. no_bookings means none observed, so explain any zero return by the lack of bookings. unpriced means value and ROAS are unknown even if the fields show 0.',
   'Check pricing.roas for bookingRoas. Null ROAS is unavailable, including with zero spend. partial means a priced subtotal and partial ROAS if reported. Only complete supports a full priced total, including a genuine $0, or full ROAS if reported.',
-  `Expected booking value is never collected money. For requested receipts only, ${coordinator ? 'ask account_analyst for' : 'use'} square_payments for the same client and dates if granted and report netCollected (gross less refunded) per currency separately. Never net, match or attribute it to bookings, campaigns or ads.`,
+  `Expected booking value is never collected money. ${includeCollections ? 'For requested receipts or when the approved default applies to booking value' : 'For requested receipts only'}, ${coordinator ? 'ask account_analyst for' : 'use'} square_payments for the same client and dates if granted and report netCollected (gross less refunded) per currency separately. Never net, match or attribute it to bookings, campaigns or ads.`,
 ];
 
 // Approved typed presentation defaults, resolved at dispatch for this chat.
@@ -115,10 +115,10 @@ function reportingDefaults(rule: EffectiveReportingRule, coordinator: boolean): 
   const ask = coordinator ? 'ask account_analyst to include' : 'also use';
   return [
     `Approved reporting defaults (${rule.source} v${rule.version}). Apply them only when an answer already reports bookings, booking value or collections. They never add a lookup to everyday chat, and a simple count stays a simple count. The user's explicit request for order, measures or format always wins. They never change access, clients, report grants, sources or clocks. Never paste this block into a handoff; each specialist receives its own.`,
-    ...(order === 'booking_value_first' ? ['When an answer shows both expected booking value and collections, show expected booking value first.'] : []),
+    ...(order === 'booking_value_first' ? ['When reporting booking value, show expected booking value first.'] : []),
     ...(order === 'collections_first' ? ['When an answer shows both collections and expected booking value, show collections first.'] : []),
     ...(includeCollections ? [
-      `When a business answer reports booking value for a client and period, ${ask} permitted square_payments collections for the same client and period. Report them separately per currency. Never net, convert, match or attribute collections to bookings, campaigns or ads. If unavailable or denied, say so briefly.`,
+      `When reporting booking value for a client and period, unless the user asks otherwise, ${ask} permitted square_payments collections for the same client and period. Report them separately per currency. Never net, convert, match or attribute collections to bookings, campaigns or ads. If unavailable or denied, say so and keep the supported booking figures.`,
     ] : []),
     ...(separateDm ? [
       'When reporting bookings or booking value, show the DM-labelled bookings as a labelled subset of the total, only where the report returns that split. Never add it to the total or credit a campaign or ad from a DM label.',
@@ -187,7 +187,7 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
         ] : []),
       ...((coordinator || analyst) && ctx.replyMode === 'chat' && ctx.recentReports?.length &&
         (card.kind === 'question' || card.origin === 'handoff')
-        ? [...answerProvenance(coordinator), ...(ctx.pricingFollowup ? pricingFollowup(coordinator) : [])] : []),
+        ? [...answerProvenance(coordinator), ...(ctx.pricingFollowup ? pricingFollowup(coordinator, ctx.reporting?.rule.includeCollections === true) : [])] : []),
       chatAnswerFormat,
       ...((coordinator || analyst) && ctx.replyMode === 'chat' && ctx.reporting ? reportingDefaults(ctx.reporting, coordinator) : []),
       ctx.replyMode === 'artifact'

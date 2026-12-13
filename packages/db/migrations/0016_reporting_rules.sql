@@ -10,7 +10,8 @@ create table app.reporting_rule_revision (
     and rule - array['order','includeCollections','separateDm'] = '{}'::jsonb
     and rule->>'order' in ('as_asked','booking_value_first','collections_first')
     and jsonb_typeof(rule->'includeCollections') = 'boolean'
-    and jsonb_typeof(rule->'separateDm') = 'boolean')),
+    and (rule->>'order' <> 'collections_first' or rule->'includeCollections' = 'true'::jsonb)
+    and jsonb_typeof(rule->'separateDm') = 'boolean') is true),
   restored_version integer check (restored_version is null or (restored_version >= 0 and restored_version < version)),
   created_at timestamptz not null default clock_timestamp(),
   author_id uuid not null references app.app_user(id),

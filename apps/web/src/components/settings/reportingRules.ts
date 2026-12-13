@@ -20,13 +20,16 @@ export const SOURCE_LABEL: Record<EffectiveReportingRule['source'], string> = {
   default: 'Neutral default', agency: 'Agency default', client: 'Client override',
 };
 
+export const chooseOrder = (rule: ReportingRule, order: ReportingRule['order']): ReportingRule =>
+  ({ ...rule, order, includeCollections: order === 'collections_first' || rule.includeCollections });
+
 export const sameRule = (a: ReportingRule | null | undefined, b: ReportingRule | null | undefined) =>
   !!a && !!b && a.order === b.order && a.includeCollections === b.includeCollections && a.separateDm === b.separateDm;
 
 export function describeRule(rule: ReportingRule | null, scope: RuleScope): string {
   if (!rule) return scope ? 'No override. Inherits the agency default.' : 'No agency default. Uses the neutral default.';
   const parts = [ORDER_LABEL[rule.order]];
-  parts.push(rule.includeCollections ? 'Square collections separately' : 'No separate collections');
+  parts.push(rule.includeCollections ? 'Square collections separately when permitted' : 'Collections only on request');
   parts.push(rule.separateDm ? 'DM bookings broken out' : 'DM bookings in the total');
   return parts.join(' · ');
 }
@@ -113,7 +116,8 @@ export function suggestReportingRule(text: string): RuleSuggestion {
     Object.assign(changes, hit.change);
     if (!labels.includes(hit.label)) labels.push(hit.label);
   }
-  return { status: 'suggested', changes, labels };
+  return labels.length ? { status: 'suggested', changes, labels }
+    : { status: 'review', reason: 'Choose the settings below.' };
 }
 
 export const applySuggestion = (rule: ReportingRule, s: RuleSuggestion): ReportingRule =>

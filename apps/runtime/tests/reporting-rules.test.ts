@@ -60,7 +60,7 @@ async function call<T = unknown>(actor: string, path: string, status = 200, meth
     body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
   }), { requestIP: () => null, timeout() {} });
   const text = await res.text();
-  expect(res.status, method + ' ' + path + ' ' + text).toBe(status);
+  expect(res.status, method + ' ' + path).toBe(status);
   if (status === 200) expect(res.headers.get('cache-control')).toBe('private, no-store');
   expect(text).not.toContain('PRIVATE');
   expect(text).not.toContain(hidden);
@@ -72,8 +72,8 @@ const history = (id: string | null, actor = owner, status = 200) =>
 const rule = (order: ReportingRule['order'], includeCollections: boolean, separateDm: boolean): ReportingRule =>
   ({ order, includeCollections, separateDm });
 const draft = (h: ReportingRuleHistory, change: ReportingRuleDraft['change']): ReportingRuleDraft => ({ target: h.target, change });
-const preview = (d: unknown, actor = owner, status = 200) => call<ReportingRulePreview>(actor, '/reporting-rules/preview', status, 'POST', d);
-const publish = (p: Pick<ReportingRulePreview, 'draft' | 'confirmation'>, status = 200, actor = owner) =>
+const preview = (d: unknown, actor: string = owner, status = 200) => call<ReportingRulePreview>(actor, '/reporting-rules/preview', status, 'POST', d);
+const publish = (p: Pick<ReportingRulePreview, 'draft' | 'confirmation'>, status = 200, actor: string = owner) =>
   call<ReportingRuleHistory>(actor, '/reporting-rules/publish', status, 'POST', { draft: p.draft, confirmation: p.confirmation, confirm: true });
 async function apply(id: string | null, change: ReportingRuleDraft['change']) {
   return publish(await preview(draft(await history(id), change)));
@@ -106,6 +106,13 @@ test('missing history is version 0 with neutral defaults, and only the current O
     headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, `${owner}:${member}:${previewId}`) },
   }), { requestIP: () => null, timeout() {} });
   expect(res.status).toBe(403);
+  const d = draft(agency, { kind: 'publish', rule: rule('booking_value_first', true, true) });
+  const p = await preview(d);
+  for (const actor of [member, admin, holder, legacyOwner, `${owner}:${member}:${previewId}`]) {
+    await preview(d, actor, 403);
+    await publish(p, 403, actor);
+  }
+  expect((await count()).revisions).toBe(0);
   await sql`delete from app.support_preview where owner_id=${owner}`;
   // Unauthenticated.
   const anon = await app.handle(new Request(origin + '/api/reporting-rules?scope=agency'), { requestIP: () => null, timeout() {} });
@@ -132,6 +139,7 @@ test('strict inputs reject extra keys, missing scope, free text and invalid vers
     { ...good, change: { kind: 'publish', rule: { order: 'revenue first please', includeCollections: true, separateDm: true } } },
     { ...good, change: { kind: 'publish', rule: { order: 'as_asked', includeCollections: 'yes', separateDm: true } } },
     { ...good, change: { kind: 'publish', rule: { order: 'as_asked', separateDm: true } } },
+    draft(h, { kind: 'publish', rule: rule('collections_first', false, true) }),
     { ...good, change: { kind: 'publish', text: 'Always separate DM leads' } },
     { ...good, change: { kind: 'restore', version: -1 } },
     { ...good, change: { kind: 'restore', version: 1, rule: good.change.kind === 'publish' && good.change.rule } },
@@ -167,19 +175,21 @@ test('preview is synthetic, deterministic, recomputed server-side and writes not
   expect(a.after.effective).toEqual({ source: 'agency', version: 1, rule: rule('collections_first', true, true) });
   expect(a.before.lines).toEqual(syntheticLines(rule('as_asked', false, false)));
   expect(a.before.lines[0]).toContain('Synthetic example');
-  expect(a.before.lines.slice(1).map(l => l.split(':')[0])).toEqual(['Leads', 'Booking value', 'Meta spend', 'Refunds']);
-  expect(a.after.lines.slice(1).map(l => l.split(':')[0])).toEqual(['Square collections (only where Square is permitted)', 'Booking value', 'Leads', 'Meta spend', 'Refunds']);
-  expect(a.before.lines.join('\n')).toContain('Leads: 42 (form and DM leads combined)');
-  expect(a.after.lines.join('\n')).toContain('30 form leads; DM leads shown separately: 12');
+  expect(a.before.lines.join('\n')).not.toMatch(/Square|DM bookings/);
+  expect(a.after.lines[1]).toStartWith('Square collections');
+  expect(a.after.lines[2]).toStartWith('Expected booking value');
   const all = a.after.lines.join('\n');
-  expect(all).toMatch(/unavailable/);
-  expect(all).toMatch(/₹0 \(none recorded, a genuine zero\)/);
-  expect(all).toMatch(/unpriced, so this total is partial/);
-  // The same facts appear before and after: only arrangement and DM split differ.
-  const facts = (lines: string[]) => lines.join(' ').match(/₹[\d,]+|\b\d+\b/g)!.filter(n => n !== '42' && n !== '30' && n !== '12');
-  expect(facts(a.after.lines).filter(n => !['₹96,500', '11'].includes(n)).sort()).toEqual(facts(a.before.lines).sort());
-  expect(syntheticLines(rule('booking_value_first', true, false)).slice(1, 3).map(l => l.split(':')[0]))
-    .toEqual(['Booking value', 'Square collections (only where Square is permitted)']);
+  expect(all).toContain('DM bookings');
+  expect(all).toContain('3 of the 8');
+  expect(all).toContain('USD 400 net');
+  expect(all).toContain('Square collections unavailable');
+  expect(all).not.toMatch(/₹|DM leads|Meta spend/);
+  for (const line of a.before.lines) expect(a.after.lines).toContain(line);
+  expect(a.before.lines.join('\n')).toMatch(/USD 600.*partial.*priced at USD 0.*2 unpriced/);
+  const bookingFirst = syntheticLines(rule('booking_value_first', true, false));
+  expect(bookingFirst[1]).toBe(a.after.lines[2]!);
+  expect(bookingFirst[2]).toBe(a.after.lines[1]!);
+  expect(bookingFirst.join('\n')).not.toContain('DM bookings');
 });
 
 test('publish, precedence, restore as a new version, and audited safe metadata', async () => {
@@ -193,7 +203,7 @@ test('publish, precedence, restore as a new version, and audited safe metadata',
   expect(client1.effective).toEqual({ source: 'client', version: 1, rule: rule('as_asked', false, false) });
   expect((await history(second)).effective).toEqual(agency1.effective);
   // Later agency edits do not reach an overriding client.
-  const agency2 = await apply(null, { kind: 'publish', rule: rule('collections_first', false, true) });
+  const agency2 = await apply(null, { kind: 'publish', rule: rule('collections_first', true, true) });
   expect((await history(client)).effective).toEqual(client1.effective);
   // Restoring version 0 appends a null so the client resumes inheritance.
   const client2 = await apply(client, { kind: 'restore', version: 0 });
@@ -210,7 +220,7 @@ test('publish, precedence, restore as a new version, and audited safe metadata',
   expect((await history(second)).effective.source).toBe('default');
   expect((await history(client)).target).toEqual({ expectedUserId: owner, clientId: client, agencyVersion: 3, clientVersion: 3 });
   const audits = (await sql`select actor_user_id, action, target_id, client_id, details from app.audit_log
-    where action='reporting_rule_update' order by id`) as Record<string, any>[];
+    where action='reporting_rule_update' order by id`) as (Record<string, unknown> & { details: Record<string, unknown> })[];
   expect(audits).toHaveLength(6);
   expect(audits[3]).toEqual({ actor_user_id: owner, action: 'reporting_rule_update', target_id: client, client_id: client,
     details: { scope: 'client', kind: 'restore', version: 2, restoredVersion: 0, rule: null } });
@@ -262,6 +272,9 @@ test('tampered, stale, replayed, expired and concurrent approvals are refused', 
   await sql`insert into app.reporting_rule_revision(client_id,version,rule,author_id)
     values (${hidden},1,'{"order":"as_asked","includeCollections":false,"separateDm":false}',${owner})`;
   await publish(agencyPending, 409);
+  await sql`insert into app.reporting_rule_revision(client_id,version,rule,restored_version,author_id)
+    values (${hidden},2,null,0,${owner})`;
+  await publish(agencyPending, 409); // reset still advances the reviewed client head
   expect((await history(null)).target.agencyVersion).toBe(a.target.agencyVersion);
   await publish(await preview(draft(a, { kind: 'publish', rule: rule('booking_value_first', true, true) })));
   // Losing the client between preview and publish.
@@ -290,8 +303,15 @@ test('storage is append-only with one version per scope and no free text', async
   expect(await insert('{"order":"anything","includeCollections":false,"separateDm":false}')).toBe('23514');
   expect(await insert('{"order":"as_asked","includeCollections":"no","separateDm":false}')).toBe('23514');
   expect(await insert('null', 0)).toBe('23514');
+  const valid = rule('as_asked', false, false);
+  const invalid = [{}, ...Object.keys(valid).map(key => Object.fromEntries(Object.entries(valid).filter(([k]) => k !== key))),
+    { ...valid, order: null }, { ...valid, order: 'collections_first' }, null];
+  for (const value of invalid) expect(await insert(JSON.stringify(value)), JSON.stringify(value)).toBe('23514');
+  const [reset] = await sql`insert into app.reporting_rule_revision(client_id,version,rule,restored_version,author_id)
+    values (null,1000,null,0,${owner}) returning rule is null as cleared`;
+  expect(reset).toEqual({ cleared: true });
   expect(await sql`update app.reporting_rule_revision set rule=null where version=1`.then(() => 'ok', e => e.code)).toBe('42501');
-  expect(await sql`delete from app.reporting_rule_revision`.then(() => 'ok', e => e.code)).toBe('42501');
+  expect(await sql`delete from app.reporting_rule_revision where version=1`.then(() => 'ok', e => e.code)).toBe('42501');
   const [grants] = await sql`select has_table_privilege('koup_agents_api','app.reporting_rule_revision','INSERT') as ins,
     has_table_privilege('koup_ai_runtime','app.reporting_rule_revision','SELECT') as mcp,
     has_table_privilege('koup_agents_api','app.preference_revision','UPDATE') as other`;

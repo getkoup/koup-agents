@@ -2,7 +2,7 @@ import { deepStrictEqual, doesNotMatch, match, strictEqual } from 'node:assert/s
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReportingRule, ReportingRuleHistory, ReportingRulePreview, SessionInfo, User } from '@koup-agents/contracts';
-import { applySuggestion, canManageReportingRules, DEFAULT_REPORTING_RULE, draftKey, publishDraft, restoreDraft, suggestReportingRule } from './reportingRules';
+import { applySuggestion, canManageReportingRules, chooseOrder, DEFAULT_REPORTING_RULE, draftKey, publishDraft, restoreDraft, suggestReportingRule } from './reportingRules';
 import { canConfirm, currentDraft, initialRules, rulesReducer, type RulesAction, type RulesState } from './rulesState';
 import { RuleControls, RuleHistory, RulePreview, RulesEditor, RuleStatus, TeachingSuggestion } from './ReportingRulesEditor';
 
@@ -50,13 +50,23 @@ test('the example note maps to exactly the three controls without choosing a sco
   deepStrictEqual(applySuggestion(DEFAULT_REPORTING_RULE, s), RULE);
   deepStrictEqual(Object.keys(s.status === 'suggested' ? s.changes : {}).sort(), ['includeCollections', 'order', 'separateDm']);
   const partial = suggestReportingRule('Break out DM bookings');
-  deepStrictEqual(applySuggestion({ order: 'collections_first', includeCollections: false, separateDm: false }, partial),
-    { order: 'collections_first', includeCollections: false, separateDm: true });
+  deepStrictEqual(applySuggestion({ order: 'collections_first', includeCollections: true, separateDm: false }, partial),
+    { order: 'collections_first', includeCollections: true, separateDm: true });
+});
+
+test('choosing collections first enables collections until another order is chosen', () => {
+  const first = chooseOrder(DEFAULT_REPORTING_RULE, 'collections_first');
+  deepStrictEqual(first, applySuggestion(DEFAULT_REPORTING_RULE, suggestReportingRule('Show Square collections first')));
+  strictEqual(first.includeCollections, true);
+  const controls = (rule: ReportingRule) => renderToStaticMarkup(<RuleControls rule={rule} onChange={() => {}} />);
+  match(controls(first), /<input type="checkbox"(?=[^>]*disabled="")(?=[^>]*checked="")/);
+  match(controls(first), /Choose another order to turn this off/);
+  doesNotMatch(controls(chooseOrder(first, 'as_asked')), /disabled=""/);
 });
 
 test('unsupported, negated, conflicting or financial text needs manual review', () => {
   for (const text of [
-    '', 'Show revenue by campaign', 'Do not break out DM bookings', 'Show booking value first, then Square collections first',
+    '', '...', 'Show revenue by campaign', 'Do not break out DM bookings', 'Show booking value first, then Square collections first',
     'Show booking value first and subtract refunds from collections', 'Break out DM bookings for Mango', 'Should DM bookings be separate?',
     'Show booking value first. ' + 'x'.repeat(500),
   ]) strictEqual(suggestReportingRule(text).status, 'review', text);
@@ -186,7 +196,7 @@ test('controls, note and initial editor never choose a scope or call the server'
   match(controls, /Show Square collections separately/);
   match(controls, /Break out DM bookings/);
   const note = renderToStaticMarkup(<TeachingSuggestion text="Show revenue by campaign" suggestion={suggestReportingRule('Show revenue by campaign')} ready onUse={() => {}} />);
-  match(note, /not sent or saved/);
+  match(note, /Your note stays in this browser’s chat draft/);
   match(note, /Needs manual review/);
   doesNotMatch(note, /Use these choices/);
   const refuse = () => { throw Error('No request before an explicit scope'); };

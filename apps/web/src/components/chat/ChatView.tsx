@@ -130,7 +130,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const agentId = pinned ?? selectedAgent;
   const [clientId, setClientId] = useState<Uuid | ''>(initial?.clientId ?? '');
   const [sendError, setSendError] = useState<string | null>(null);
-  // Unsent text for the Owner's reporting defaults. Held in memory only and dropped on close.
+  // The editor gets a copy. The composer retains its local draft, including any newer edits.
   const [ruleNote, setRuleNote] = useState<string | null>(null);
   const manageRules = canManageReportingRules(session);
   const [chosen, setChosen] = useState(false);

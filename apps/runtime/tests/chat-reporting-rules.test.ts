@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import type { Transaction } from '@electric-sql/pglite';
-import type { ReportingRule } from '@koup-agents/contracts';
+import type { ReportingRule, ReportingRuleDraft, ReportingRuleHistory, ReportingRulePreview } from '@koup-agents/contracts';
 import { createApp } from '../src/app';
 import { COOKIE, signSession } from '../src/api/http';
 import { chatReportingRule } from '../src/chat-reporting-rules';
@@ -73,19 +73,10 @@ beforeAll(async () => {
   restore = () => mock.mockRestore();
   await pg.refreshArrayTypes();
   await pg.exec('reset role');
-  // Isolated stand-in for the shared 0016 migration, matching its agreed
-  // columns. Skipped once the shared fixture installs the real table.
-  const [existing] = await q`select to_regclass('app.reporting_rule_revision') as t`;
-  if (!existing?.t) {
-    await pg.exec(`create table app.reporting_rule_revision(
-      client_id uuid, version integer not null check (version >= 1), rule jsonb, restored_version integer,
-      created_at timestamptz not null default now(), author_id uuid not null,
-      unique nulls not distinct (client_id, version));
-      grant select on app.reporting_rule_revision to koup_agents_api;`);
-  }
   await q`update app.agent set hermes_profile='fixture-'||id, model='fixture-model', max_turns=5`;
   await q`insert into app.agent_tool values ('mother','route_to_agent'),('mother','handoff')`;
-  await q`insert into app.app_user(id,handle,display_name,role) values (${owner},'owner','Owner','owner')`;
+  await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
+  await q`insert into app.user_client_access values (${owner},${client}),(${owner},${second})`;
   await pg.exec('set role koup_agents_api');
   dispatcher['stopped'] = false;
   dispatcher['lastSweep'] = Number.MAX_SAFE_INTEGER;
@@ -96,11 +87,24 @@ async function asSuperuser<T>(fn: () => Promise<T>) {
   await pg.exec('reset role');
   try { return await fn(); } finally { await pg.exec('set role koup_agents_api'); }
 }
-// Approved publication or restore: append the next version in that scope.
-const publish = (scope: string | null, rule: ReportingRule | null, restored: number | null = null) => asSuperuser(() =>
-  q`insert into app.reporting_rule_revision(client_id,version,rule,restored_version,author_id)
-    select ${scope}::uuid, coalesce(max(version),0)+1, ${rule && JSON.stringify(rule)}::jsonb, ${restored}::int, ${owner}::uuid
-    from app.reporting_rule_revision where client_id is not distinct from ${scope}::uuid`);
+// Use the same authenticated review and confirmation sequence as the editor.
+// The user whose chat is dispatched is a different, non-Owner account.
+async function manage<T>(path: string, body?: unknown, expected = 200): Promise<T> {
+  const res = await app.handle(new Request('http://localhost/api/reporting-rules' + path, {
+    method: body ? 'POST' : 'GET', headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, owner), 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  }), { requestIP: () => null, timeout() {} });
+  expect(res.status).toBe(expected);
+  return await res.json() as T;
+}
+async function review(scope: string | null, change: ReportingRuleDraft['change']) {
+  const { target } = await manage<ReportingRuleHistory>(`?expectedUserId=${owner}&scope=${scope ?? 'agency'}`);
+  return manage<ReportingRulePreview>('/preview', { target, change });
+}
+const approve = ({ draft, confirmation }: ReportingRulePreview, status = 200) =>
+  manage<ReportingRuleHistory>('/publish', { draft, confirmation, confirm: true }, status);
+const publish = async (scope: string | null, rule: ReportingRule) => approve(await review(scope, { kind: 'publish', rule }));
+const revert = async (scope: string | null, version: number) => approve(await review(scope, { kind: 'restore', version }));
 
 async function newChat() {
   const id = crypto.randomUUID();
@@ -233,26 +237,27 @@ test('restoring v0 resumes inheritance; agency changes and agency restore reach 
   };
   expect(block((await askClient()).prompt)).toBe('client v1');
 
-  await publish(client, null, 0); // restore client v0 -> v2 with SQL NULL
+  await revert(client, 0); // restore client v0 -> v2 with SQL NULL
   const inherited = await askClient();
   expect(block(inherited.prompt)).toBe('agency v1');
   expect(inherited.resumeSessionId).toBeNull();
   expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:agency:1');
 
-  await publish(null, { order: 'collections_first', includeCollections: false, separateDm: false });
+  await publish(null, { order: 'collections_first', includeCollections: true, separateDm: false });
   const changed = await askClient();
   expect(block(changed.prompt)).toBe('agency v2');
   expect(changed.prompt).toContain('show collections first');
+  expect(changed.prompt).toContain('also use permitted square_payments');
   expect(changed.resumeSessionId).toBeNull();
 
   // Roll the agency back to v1 by appending a copy: a new version, new session.
-  await publish(null, agencyRule, 1);
+  await revert(null, 1);
   const rolledBack = await askClient();
   expect(block(rolledBack.prompt)).toBe('agency v3');
   expect(rolledBack.resumeSessionId).toBeNull();
 
   // Restore the agency to v0: neutral, no defaults in the prompt.
-  await publish(null, null, 0);
+  await revert(null, 0);
   const neutral = await askClient();
   expect(block(neutral.prompt)).toBeNull();
   expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:default:0');
@@ -348,4 +353,47 @@ test('revoked access, excluded cards and the prompt gate', async () => {
   expect(block(buildPrompt(row!, { ...ctx, replyMode: undefined }))).toBeNull();
   expect(block(buildPrompt(row!, { ...ctx, actingRole: 'system', replyMode: 'chat' }))).toBeNull();
   expect(block(buildPrompt(row!, { ...ctx, reporting: { source: 'default', version: 0, rule: { ...clientRule, order: 'as_asked', separateDm: false } }, replyMode: 'chat' }))).toBeNull();
+});
+
+test('Owner review, publish and undo change the next scoped Mira and routed Analyst prompts together', async () => {
+  const chat = await newChat();
+  async function investigate(marker: string) {
+    spawns.set(marker, { kind: 'question', client: second, scope: [second] });
+    const parent = await ask(chat, marker + ' Show this week’s booking value.', { clientId: second });
+    await done(parent);
+    const child = children.at(-1)!;
+    await done(child);
+    return [runFor(parent), runFor(child)] as const;
+  }
+  const proposed: ReportingRule = { order: 'collections_first', includeCollections: true, separateDm: true };
+  const preview = await review(second, { kind: 'publish', rule: proposed });
+  const baseline = preview.before.effective;
+  const prior = await investigate('BEFORE-APPROVAL');
+  for (const run of prior) expect(run.prompt).not.toContain('show collections first');
+  const published = await approve(preview);
+  expect(published.effective).toEqual(preview.after.effective);
+  await approve(preview, 409);
+  const live = await investigate('AFTER-APPROVAL');
+  for (const run of live) {
+    expect(run.resumeSessionId).toBeNull();
+    expect(block(run.prompt)).toBe('client v1');
+    expect(run.prompt).toContain('show collections first');
+    expect(run.prompt).toContain('DM-labelled bookings as a labelled subset');
+    expect(run.prompt).not.toContain(preview.confirmation);
+    expect(run.prompt).not.toContain('USD 600');
+  }
+  expect(live[0].prompt).toContain('ask account_analyst to include permitted square_payments');
+  expect(live[1].prompt).toContain('also use permitted square_payments');
+  const other = await ask(await newChat(), 'Show booking value', { clientId: client });
+  await done(other);
+  expect(runFor(other).prompt).not.toContain('show collections first');
+  const reset = await revert(second, 0);
+  expect(reset.revisions[0]).toMatchObject({ version: 2, rule: null, restoredVersion: 0 });
+  expect(reset.effective).toEqual(baseline);
+  const after = await investigate('AFTER-RESTORE');
+  for (const [i, run] of after.entries()) {
+    expect(run.resumeSessionId).toBeNull();
+    expect(block(run.prompt)).toBe(block(prior[i]!.prompt));
+    expect(run.prompt).not.toContain('show collections first');
+  }
 });
