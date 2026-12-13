@@ -19,7 +19,7 @@ function counts({created, cancelled, deleted}: Observed): BookingCounts {
 }
 
 export async function bookingCounts(tx: TransactionSql, clientId: string, requested?: string,
-  period?: {from: string; to: string}): Promise<BookingCountsReport | 'invalid_timezone' | null> {
+  period?: {from: string; to: string}): Promise<(BookingCountsReport & {yesterday:string}) | 'invalid_timezone' | null> {
   // Resolve names (including aliases) against the same database that buckets
   // timestamps. AT TIME ZONE alone also accepts ambiguous abbreviations and POSIX offsets.
   const [clock] = await tx<Clock[]>`
@@ -70,7 +70,7 @@ export async function bookingCounts(tx: TransactionSql, clientId: string, reques
   // Source connection coverage, the global ad data date and a read timestamp
   // cannot certify GHL sync or the age of the protected copy.
   return {
-    from, to, timezone, timezoneSource, name:'booking_counts', client:maskDigits(clock.name),
+    from, to, timezone, timezoneSource, yesterday, name:'booking_counts', client:maskDigits(clock.name),
     totals:counts(total),
     coverage:{
       source:'GHL', locations, connectionsComplete:true, status:'unverified',

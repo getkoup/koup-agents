@@ -4,6 +4,33 @@ import { workspaceRequest } from '../src/workspace';
 import { completedReports, resolvedPeriod } from '../src/report-events';
 import { buildPrompt } from '../src/prompt';
 import { recentReports } from '../src/clarification';
+import { runTool, serialize } from '../../../packages/mcp/src/tools';
+import { client, reportFixture } from '../../../packages/mcp/test/report-fixture';
+
+test('a serialized 92-day booking comparison preserves both dates and clock in a truncated tool preview', async () => {
+  const f = await reportFixture();
+  try {
+    await f.setup("update app.client_roster set name=repeat('Mango',5000)");
+    const dates = {from:'2025-01-01',to:'2025-04-02'};
+    const input = {name:'booking_counts',client_id:client,...dates,compare:'previous_period'} as const;
+    const text = serialize(await runTool(f.tx,'report',input));
+    expect(text.length).toBeLessThanOrEqual(20_000);
+    const report = JSON.parse(text);
+    expect(report.rows).toHaveLength(92);
+    expect(report.truncated).toBeUndefined();
+    expect(report.baseline.rows).toBeUndefined();
+    const expected = {...dates,timezone:'America/New_York',compare:{from:'2024-10-01',to:'2024-12-31'}};
+    const base = {allowed:true,run_id:'a'};
+    const start = {...base,seq:'1',type:'tool.started',data:{name:'report',input}};
+    for (const preview of [text, text.slice(0,500), JSON.stringify({result:text}).slice(0,500)]) {
+      expect(resolvedPeriod(preview,true)).toEqual(expected);
+      const end = {...base,seq:'2',type:'tool.completed',data:{name:'report',isError:false,outputPreview:preview}};
+      expect(recentReports(completedReports([start,end],true))).toEqual([
+        {name:'booking_counts',client_id:client,reportNumber:1,...expected},
+      ]);
+    }
+  } finally { await f.db.close(); }
+},20_000);
 
 test('follow-ups retain paid campaign filters and dates while payments never grant record access',async()=>{
   const client_id=crypto.randomUUID();

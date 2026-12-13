@@ -100,6 +100,49 @@ test('a direct booking read carries its resolved clock through a queued investig
   }
 });
 
+test('a cancellation follow-up keeps both verified booking windows through routing and handoff', async () => {
+  const chat = await conversation();
+  const first = await ask(chat,'How did Mango bookings change yesterday?','mother',[client]);
+  const source = await child(first,'account_analyst');
+  await answer(first,'Checking with Analyst');
+  const run = await answer(source);
+  const question = await ask(chat,'And cancellations?','mother',[client]);
+  const analyst = await child(question,'account_analyst');
+  const meta = await child(analyst,'meta_manager');
+  const input = {name:'booking_counts',client_id:client,compare:'previous_period'};
+  const dates = {from:'2025-03-09',to:'2025-03-09',timezone:'America/Denver'};
+  const resolved = {...dates,compare:{from:'2025-03-08',to:'2025-03-08'}};
+  const reportNumber = await tool(run,input,{reportPeriod:resolved});
+  await tool(run,input,{reportPeriod:dates});
+  await tool(run,{...input,compare:{}},{reportPeriod:dates});
+  await tool(run,input,{reportPeriod:{...dates,from:'2025-03-08',compare:{from:'2025-03-06',to:'2025-03-07'}}});
+  await tool(run,{...input,compare:{from:'2025-03-01',to:'2025-03-07'}},{reportPeriod:resolved});
+  await tool(run,input,{reportPeriod:{...resolved,compare:{...resolved.compare,from:'2025-03-07'}}});
+  await tool(run,{...input,from:'2025-03-10'},{reportPeriod:resolved});
+  await tool(run,{...input,timezone:'UTC'},{reportPeriod:resolved});
+  await tool(run,input,{reportPeriod:resolved,isError:true});
+  const expected = [{...input,...resolved,reportNumber}];
+  for (const card of [question,analyst,meta]) expect(await refs(card)).toEqual(expected);
+  const prompt = buildPrompt(analyst,{recentReports:expected,clientName:'Mango',clientOrdinal:1,
+    actingName:'Test',actingRole:'account_manager',dataAsOf:'2025-02-01'});
+  expect(prompt).toContain('repeat both resolved windows');
+  expect(prompt).toContain(JSON.stringify(resolved.compare));
+  try {
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
+    expect(await refs(question)).toEqual([]);
+    await q`delete from app.specialist_access where user_id=${user} and agent_id='mother'`;
+    await q`update app.source_connection set enabled=false where platform='ghl'`;
+    expect(await refs(analyst)).toEqual([]);
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
+    expect(await refs(question)).toEqual([]);
+    expect(await refs(meta)).toEqual([]);
+  } finally {
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+    await q`delete from app.specialist_access where user_id=${user} and agent_id in ('mother','account_analyst')`;
+  }
+});
+
 test('queued question and its specialists inherit only the earlier completed turn, even when its handoff ran later',async()=>{
   const chat = await conversation();
   const old = await ask(chat,'Unrelated earlier report','account_analyst');

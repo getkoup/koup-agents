@@ -1,7 +1,7 @@
 import { metaReportScope, metaSpendCurrency, entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview, bookingCounts } from '@koup-agents/db';
-import { GHL_REPORTS, reportPeriod, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
+import { GHL_REPORTS, previousBookingPeriod, reportPeriod, type BookingCounts, type BookingCountsReport, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
 import type { z } from 'zod/v4';
-import { bookingCountsSchema, type TOOL_SPECS } from './schemas';
+import { bookingReportSchema, type TOOL_SPECS } from './schemas';
 import { callFn, type Tx } from './db';
 import { squarePayments } from './square';
 import { adBreakdown } from './ad-breakdown';
@@ -26,26 +26,64 @@ function checkedPeriod(from: string | undefined, to: string) {
   return period;
 }
 
+async function readBookings(tx: Tx, client: string, zone?: string, period?: {from:string; to:string}) {
+  const result = await bookingCounts(tx,client,zone,period);
+  if (!result) throw new ToolError('NOT_FOUND', 'Complete GHL connection required. Check the client locations in Settings.');
+  if (result === 'invalid_timezone') throw new ToolError('INVALID', 'Use an IANA timezone such as America/Denver.');
+  return result;
+}
+
+function bookingChanges(current: BookingCountsReport, baseline: BookingCountsReport) {
+  function change(key: keyof BookingCounts) {
+    // A non-null observed total may still span days with no known cohort.
+    const currentUnknownDays = current.rows.filter(row => row[key] === null).length;
+    const baselineUnknownDays = baseline.rows.filter(row => row[key] === null).length;
+    const value = current.totals[key], prior = baseline.totals[key];
+    const delta = currentUnknownDays || baselineUnknownDays || value === null || prior === null ? null : value - prior;
+    const percent = delta === null || !prior ? null : Math.round(delta * 10_000 / prior) / 100;
+    return {delta, percent, currentUnknownDays, baselineUnknownDays};
+  }
+  return {created:change('created'), cancelled:change('cancelled'), remaining:change('remaining'), deleted:change('deleted')};
+}
+
 export async function runReport(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
   if (a.name === 'booking_counts') {
     const {name, ...args} = a;
-    if (!bookingCountsSchema.safeParse(args).success) throw new ToolError('INVALID', 'Use client_id, optional YYYY-MM-DD dates and an optional IANA timezone only.');
+    if (!bookingReportSchema.safeParse(args).success) throw new ToolError('INVALID', 'Use client_id, optional dates, an IANA timezone and an optional comparison only.');
     // Resolve yesterday on the effective clock, independently of the global ad data date.
     const end = a.to ?? a.from;
     const period = end === undefined ? undefined : checkedPeriod(a.from ?? end, end);
-    const result = await bookingCounts(tx, a.client_id, a.timezone, period);
-    if (!result) throw new ToolError('NOT_FOUND', 'Complete GHL connection required. Check the client locations in Settings.');
-    if (result === 'invalid_timezone') throw new ToolError('INVALID', 'Use an IANA timezone such as America/Denver.');
+    const explicit = typeof a.compare === 'object' ? checkedPeriod(a.compare.from,a.compare.to) : undefined;
+    const {yesterday, ...result} = await readBookings(tx,a.client_id,a.timezone,period);
     const fallback = result.timezoneSource.endsWith('_fallback')
       ? 'No single verified client timezone. State the fallback zone or ask for one. ' : '';
-    return {
+    const output = {
       ...result,
       basis:'Distinct GHL appointments by local creation day. Deleted appointments are excluded and counted separately. Cancelled is the current status of those created, even if cancelled later. Remaining is created minus cancelled.',
       warning:fallback + 'Observed counts only. GHL sync and copy time are unknown. checkedAt is the read time. Null means unknown, never zero.',
     };
+    if (!a.compare) return output;
+    const compare = explicit ?? previousBookingPeriod(result);
+    if (!compare) throw new ToolError('INVALID','The preceding period is outside supported calendar dates.');
+    const prior = await readBookings(tx,a.client_id,result.timezone,compare);
+    const incomplete = result.to > yesterday || prior.to > prior.yesterday;
+    const reason = result.rows.length !== prior.rows.length ? 'Unequal calendar spans.'
+      : incomplete ? 'A window includes an unfinished or future local day.' : null;
+    // Keep both windows in the bounded event header. Only the current report
+    // needs daily rows, even when each period covers the full 92 days.
+    const {from,to,timezone,rows,...current} = output;
+    return {
+      from,to,timezone,compare, ...current, client:current.client.slice(0,160),
+      baseline:{totals:prior.totals, coverage:prior.coverage},
+      changes:reason ? null : bookingChanges(result,prior),
+      comparisonBasis:reason
+        ? reason + ' Show the observed totals with their dates separately. No delta or percentage.'
+        : 'Observed totals on the same clock. Delta is current minus baseline. Withhold changes for any metric with unknown days. Percent is unavailable for a zero baseline.',
+      rows,
+    };
   }
-  if (a.timezone !== undefined) throw new ToolError('INVALID', 'Only booking_counts accepts timezone.');
+  if (a.timezone !== undefined || a.compare !== undefined) throw new ToolError('INVALID', 'Only booking_counts accepts timezone or compare.');
   if (a.update_of && (a.name==='ad_breakdown' || a.name==='creative_performance')) {
     if (!a.from || !a.to || !a.statuses || (a.name==='ad_breakdown' && !a.level)) {
       throw new ToolError('INVALID','Repeat from, to, statuses and the ad_breakdown level on revisions. For an unfiltered report specify all six statuses.');

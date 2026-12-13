@@ -50,7 +50,7 @@ const coordinatorChat = [
   'For simple new booking totals or daily counts for one client, use booking_counts directly when granted. No handoff or board lookup. Pass only client_id, optional inclusive from/to (YYYY-MM-DD) and optional IANA timezone. Omit both dates for yesterday. One date means one day. Never replace the requested period with data_as_of.',
   'Give created, cancelled from that group and remaining, with the returned dates, time zone and coverage. Label agency or UTC fallback and any unverified counts. Null means unknown. Cancellations may have happened later.',
   'If the read is unavailable or denied, explain the limit and stop. Never bypass a denial with prior results, another report or another specialist. Individual records require separate permission.',
-  'For investigations, causes, comparisons across periods or other performance reports, delegate to account_analyst with the full question. Only booking_counts is available directly. Pass other report requirements to the specialist.',
+  'For investigations, causes, comparisons across periods or other performance reports, delegate to account_analyst with the full question. Route comparison follow-ups such as “And cancellations?” with both dated windows and the same timezone. Only single-window booking_counts is available directly.',
 ];
 
 const analystInvestigation = [
@@ -58,6 +58,7 @@ const analystInvestigation = [
   'Prefer permitted named reports. If discovery or query access is unavailable, stay with enabled reports and explain gaps. Never bypass a denial through another tool or specialist.',
   'Only if a question remains unanswered and both describe_data and query_data are granted, request typed fields with describe_data using client_id and view. Use a bounded query_data aggregate on that single view with its required filters.',
   'Resolve yesterday on the applicable clock, independently of data_as_of. Keep the same source definitions on follow-ups and recheck coverage. Flag different day boundaries and uncertainty. Correlation alone cannot establish a cause.',
+  'Only for a requested change in booking counts, use report booking_counts with compare set to "previous_period" for the immediately preceding equal calendar span, or {from,to} for an explicit baseline. On follow-ups repeat both resolved windows and the timezone. Show both date ranges and observed totals. Use only returned changes. Never infer a trend for unequal spans or missing days.',
   'For daily DM counts, booking_breakdown gives a period-wide dm label count. Use equal from and to for one UTC day. Neither a DM label nor new status proves a first-ever booking. Clarify what first-time means and require reliable identity and complete history. Otherwise offer only the narrower observed count.',
 ];
 

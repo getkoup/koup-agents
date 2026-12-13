@@ -1,12 +1,14 @@
-import { BOOKING_STATUSES, GHL_REPORTS, isTimeZone, matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
+import { BOOKING_STATUSES, GHL_REPORTS, isTimeZone, matchingToolCalls, previousBookingPeriod, reportPeriod } from '@koup-agents/contracts';
 import { z } from 'zod';
 import type { Q } from './db.ts';
 
-type Period = { from: string; to: string; timezone?: string };
+type Dates = { from: string; to: string };
+type Period = Dates & { timezone?: string; compare?: Dates };
 const statusFilter = z.array(z.enum(BOOKING_STATUSES)).min(1).max(6);
 type ReportInput = {
   entity?: string; level?: string; statuses?: unknown; dimension?: string; update_of?: number;
   name?: string; client_id?: string; from?: string; to?: string; stale_days?: number;
+  compare?: 'previous_period' | Dates; timezone?: string;
   task_stage?: string; limit?: number; offset?: number;
 };
 // Aggregate reports can be repeated without becoming keys to other record endpoints.
@@ -18,7 +20,7 @@ type Event = {
     reportPeriod?: Period; outputPreview?: string };
 };
 
-function validated(from: unknown, to: unknown): Period | undefined {
+function validated(from: unknown, to: unknown): Dates | undefined {
   if (typeof to !== 'string' || (from !== undefined && typeof from !== 'string')) return;
   const p = reportPeriod(from, to);
   return typeof p === 'string' ? undefined : p;
@@ -26,10 +28,25 @@ function validated(from: unknown, to: unknown): Period | undefined {
 
 // The same absolute dates describe different appointment cohorts across zones.
 // Require both resolved bounds and a named clock for a repeatable booking read.
-function bookingPeriod(from: unknown, to: unknown, timezone: unknown): Period | undefined {
+function bookingPeriod(from: unknown, to: unknown, timezone: unknown, compare?: Dates): Period | undefined {
   if (typeof from !== 'string' || typeof timezone !== 'string' || timezone.length > 64 || !isTimeZone(timezone)) return;
   const period = validated(from, to);
-  return period && { ...period, timezone };
+  if (!period) return;
+  if (compare === undefined) return {...period, timezone};
+  const dates = typeof compare?.from === 'string' && validated(compare.from,compare.to);
+  if (dates) return {...period, timezone, compare:dates};
+}
+
+// Never turn a damaged comparison into a single-window reference or supply
+// missing dates from the request. Both windows must come from the result.
+function matchesBookingRequest(input: ReportInput, period: Period) {
+  if (input.compare === undefined) return period.compare === undefined;
+  const expected = input.compare === 'previous_period' ? previousBookingPeriod(period) : input.compare;
+  if (!expected || !period.compare || expected.from !== period.compare.from || expected.to !== period.compare.to) return false;
+  if (input.timezone !== undefined && (typeof input.timezone !== 'string' ||
+      input.timezone.toLowerCase() !== period.timezone?.toLowerCase())) return false;
+  if (input.from === undefined && input.to === undefined) return period.from === period.to;
+  return (input.from ?? input.to) === period.from && (input.to ?? input.from) === period.to;
 }
 
 // Capture the resolved dates before the output is reduced to a 500-character preview.
@@ -37,7 +54,7 @@ export function resolvedPeriod(text: string, booking = false): Period | undefine
   try {
     const outer = JSON.parse(text);
     const value = typeof outer?.result === 'string' ? JSON.parse(outer.result) : outer?.result ?? outer;
-    return booking ? bookingPeriod(value?.from,value?.to,value?.timezone) : validated(value?.from, value?.to);
+    return booking ? bookingPeriod(value?.from,value?.to,value?.timezone,value?.compare) : validated(value?.from, value?.to);
   } catch {
     // Hermes can truncate a report before it reaches the dispatcher. Decode only
     // a bounded prefix of the optional string wrapper and anchor to known headers.
@@ -49,7 +66,11 @@ export function resolvedPeriod(text: string, booking = false): Period | undefine
     }
     if (booking) {
       const clock = prefix.match(/^\s*\{\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"\s*,\s*"timezone"\s*:\s*"([^"]{1,64})"/);
-      return clock ? bookingPeriod(clock[1],clock[2],clock[3]) : undefined;
+      if (!clock) return;
+      const rest = prefix.slice(clock[0].length);
+      const baseline = rest.match(/^\s*,\s*"compare"\s*:\s*\{\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"\s*\}/);
+      if (!baseline && /^\s*,\s*"compare"/.test(rest)) return;
+      return bookingPeriod(clock[1],clock[2],clock[3],baseline ? {from:baseline[1]!,to:baseline[2]!} : undefined);
     }
     const range = prefix.match(/^\s*\{\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"/);
     if (range) return validated(range[1],range[2]);
@@ -88,8 +109,9 @@ export function completedReports(events: Event[], forContext = false) {
         !statusFilter.safeParse(input.statuses).success)) continue;
     const result = event.data.reportPeriod;
     if (input.name === 'booking_counts') {
-      const period = bookingPeriod(result?.from,result?.to,result?.timezone) ?? resolvedPeriod(event.data.outputPreview ?? '',true);
-      if (period) reports.push({seq:Number(start.seq), input:{name:input.name,client_id:input.client_id}, period});
+      const period = bookingPeriod(result?.from,result?.to,result?.timezone,result?.compare)
+        ?? resolvedPeriod(event.data.outputPreview ?? '',true);
+      if (period && matchesBookingRequest(input,period)) reports.push({seq:Number(start.seq), input:{name:input.name,client_id:input.client_id}, period});
       continue;
     }
     const snapshot = input.name === 'creative_uploads' || input.name === 'stuck_opportunities';
@@ -119,6 +141,7 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
       and (${recipient ?? null}::text is null or case
         when ${recipient ?? null}::text='mother' then app_private.tool_allowed(${user},'mother',
           case when r.agent_id='mother' or e.data->'input'->>'name'='booking_counts' then 'booking_counts' else 'route_to_agent' end)
+          and (e.data->'input'->'compare' is null or app_private.tool_allowed(${user},'mother','route_to_agent'))
         else app_private.tool_allowed(${user},${recipient ?? null},'report') and
           (e.data->'input'->>'name' is distinct from 'record_list' or app_private.tool_allowed(${user},${recipient ?? null},'query_data')) end)
       and (e.data->'input'->>'name' is distinct from 'lead_quality' or app_private.connection_complete(u.client_id,'meta'))

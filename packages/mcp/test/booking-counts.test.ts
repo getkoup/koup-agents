@@ -44,9 +44,9 @@ const observed = {created:5, cancelled:1, remaining:4, deleted:2};
 const unknown = {created:null, cancelled:null, remaining:null, deleted:null};
 const discover = () => runTool(f.tx, 'describe_data', {client_id:client});
 
-async function report(options: Record<string, unknown> = {}) {
+async function report(options: Record<string, unknown> = {}, tx = f.tx) {
   const args = TOOL_SPECS.report.schema.parse({...request, ...options});
-  const text = serialize(await runTool(f.tx, 'report', args));
+  const text = serialize(await runTool(tx, 'report', args));
   expect(text).not.toContain('"truncated"');
   return JSON.parse(text) as BookingCountsReport & {warning:string; basis:string};
 }
@@ -105,6 +105,9 @@ test('omitting dates resolves actual yesterday on the requested clock, independe
     const result = await report({timezone});
     const yesterday = new Date(Date.parse(result.coverage.checkedAt) + (hours - 24) * 3_600_000).toISOString().slice(0,10);
     expect(result).toMatchObject({from:yesterday, to:yesterday, timezone, rows:[{date:yesterday}]});
+    const compared = await report({timezone,compare:'previous_period'});
+    const prior = new Date(Date.parse(compared.from)-86_400_000).toISOString().slice(0,10);
+    expect(compared).toMatchObject({timezone,compare:{from:prior,to:prior}});
   }
 });
 
@@ -118,6 +121,10 @@ test('missing, conflicting and invalid location clocks use a labeled fallback, e
     }
     await f.setup("update src.agency_integration_mapping set timezone='Mars/Olympus' where id=md5('ghl')::uuid; update src.agency_setting set reporting_timezone='PST' where id=1");
     expect(await report({to:spring})).toMatchObject({timezone:'UTC', timezoneSource:'utc_fallback'});
+    expect(await report({to:spring,compare:{from:'2025-03-10',to:'2025-03-10'}})).toMatchObject({
+      timezone:'UTC',timezoneSource:'utc_fallback',warning:expect.stringContaining('fallback'),
+      baseline:{totals:(await report({to:'2025-03-10',timezone:'UTC'})).totals},
+    });
     expect(await report({to:spring, timezone:'America/Denver'})).toMatchObject({timezoneSource:'requested', totals:observed});
   } finally {
     await f.setup(`update src.agency_integration_mapping set timezone='America/Denver' where client_id='${client}';
@@ -167,7 +174,9 @@ test('discovery and reads require every GHL location and no Meta or flexible que
       on conflict(user_id,agent_id) do update set disabled_tools=excluded.disabled_tools`);
     expect(await discover()).toMatchObject({reports:{booking_counts:expect.any(String)}, views:[]});
     expect((await report({from:spring})).totals).toEqual(observed);
+    expect(await report({from:spring,compare:'previous_period'})).toMatchObject({changes:{created:{delta:4}}});
     await f.setup("update app.source_connection set enabled=false where platform='ghl'");
+    await expect(report({from:spring,compare:'previous_period'})).rejects.toThrow(/Complete GHL/);
     await checkDenied();
     await f.setup(`update app.source_connection set enabled=true where platform='ghl';
       insert into app.source_account_access(account_id,enabled,updated_by) values(md5('second')::uuid,false,md5('user')::uuid)`);
@@ -205,6 +214,7 @@ test('tool revocation, specialist level and revoked token are enforced on subseq
       on conflict(user_id,agent_id) do update set disabled_tools=excluded.disabled_tools`);
     expect(await discover()).not.toHaveProperty('reports.booking_counts');
     await expect(report({from:spring})).rejects.toThrow(/ACCESS_DENIED/);
+    await expect(report({from:spring,compare:'previous_period'})).rejects.toThrow(/ACCESS_DENIED/);
     await f.setup("update app.specialist_access set disabled_tools='{}',level=0");
     await expect(report({from:spring})).rejects.toThrow(/TOKEN_INVALID/);
     await f.setup("update app.specialist_access set level=null; update app.run_token set revoked_at=now()");
@@ -213,4 +223,66 @@ test('tool revocation, specialist level and revoked token are enforced on subseq
   } finally {
     await f.setup("update app.specialist_access set disabled_tools='{}',level=null; update app.run_token set revoked_at=null");
   }
+});
+
+test('opt-in comparisons use adjacent local days across DST and preserve zero subsets', async () => {
+  const compare = 'previous_period';
+  let reads = 0;
+  const tx = new Proxy(f.tx, {apply(target, receiver, args) {
+    if (Array.isArray(args[0]) && args[0].join(' ').includes('koup_data.appointments')) reads++;
+    return Reflect.apply(target, receiver, args);
+  }});
+  const single = await report({from:spring},tx);
+  expect(reads).toBe(1);
+  expect(Object.keys(single)).toEqual(['from','to','timezone','timezoneSource','name','client','totals','coverage','rows','basis','warning']);
+  expect(await report({from:spring,compare},tx)).toMatchObject({
+    from:spring,to:spring,timezone:'America/Denver',timezoneSource:'client',totals:observed,
+    compare:{from:'2025-03-08',to:'2025-03-08'},
+    baseline:{totals:{created:1,cancelled:0,remaining:1,deleted:0},coverage:{status:'unverified'}},
+    changes:{created:{delta:4,percent:400},cancelled:{delta:1,percent:null},
+      remaining:{delta:3,percent:300},deleted:{delta:2,percent:null}},
+    warning:expect.stringContaining('Observed counts only'),
+  });
+  expect(reads).toBe(3);
+  expect(await report({to:'2025-03-10',compare})).toMatchObject({
+    compare:{from:spring,to:spring},baseline:{totals:observed},
+    changes:{created:{delta:-4,percent:-80},cancelled:{delta:0,percent:0},remaining:{delta:-4,percent:-100}},
+  });
+  expect(await report({from:'2025-11-03',timezone:'America/New_York',compare})).toMatchObject({
+    compare:{from:'2025-11-02',to:'2025-11-02'},baseline:{totals:{created:4,cancelled:1}},
+    totals:{created:1,cancelled:1},changes:{created:{delta:-3,percent:-75,currentUnknownDays:0}},
+  });
+  expect(await report({from:'2024-03-01',compare})).toMatchObject({compare:{from:'2024-02-29',to:'2024-02-29'}});
+});
+
+test('partial periods with observed totals do not imply comparable activity, including deletion-only days', async () => {
+  expect(await report({from:spring,to:'2025-03-10',compare:'previous_period'})).toMatchObject({
+    totals:{created:6},compare:{from:'2025-03-07',to:'2025-03-08'},baseline:{totals:{created:1}},
+    changes:{created:{delta:null,percent:null,currentUnknownDays:0,baselineUnknownDays:1},
+      cancelled:{delta:null,percent:null},deleted:{delta:null,percent:null}},
+  });
+  expect(await report({from:'2025-03-11',compare:'previous_period'})).toMatchObject({
+    totals:{created:null,deleted:1},changes:{remaining:{delta:null,percent:null},deleted:{delta:1,percent:null}},
+  });
+  const compare = {from:'2025-03-08',to:spring};
+  expect(await report({from:'2025-03-10',compare})).toMatchObject({
+    compare,baseline:{totals:{created:6}},changes:null,comparisonBasis:expect.stringContaining('Unequal'),
+  });
+  expect(await report({from:spring,compare:{from:'9999-01-01',to:'9999-01-01'}})).toMatchObject({
+    totals:observed,changes:null,comparisonBasis:expect.stringContaining('unfinished or future'),
+  });
+});
+
+test('comparison is strict, bounded and limited to the standard booking report', async () => {
+  const compare = 'previous_period';
+  expect(bookingCountsSchema.safeParse({client_id:client,compare}).success).toBe(false);
+  expect(TOOL_SPECS.report.schema.safeParse({...request,name:'client_summary',compare}).success).toBe(false);
+  for (const invalid of [true,'last_week',{from:spring},{from:spring,to:spring,client_id:other},
+    {from:spring,to:spring,timezone:'UTC'},{from:'2025-02-29',to:spring}]) {
+    expect(TOOL_SPECS.report.schema.safeParse({...request,compare:invalid}).success).toBe(false);
+  }
+  await expect(report({from:spring,compare:{from:spring,to:'2025-03-08'}})).rejects.toThrow('before');
+  await expect(report({from:spring,compare:{from:'2025-01-01',to:'2025-04-03'}})).rejects.toThrow('92 days');
+  await expect(report({from:'0001-01-01',compare})).rejects.toThrow('outside supported');
+  await expect(report({client_id:other,compare})).rejects.toThrow('NOT_FOUND');
 });
