@@ -1,5 +1,5 @@
-import { entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview } from '@koup-agents/db';
-import { type EntityKind, reportPeriod, type BookingStatus, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
+import { metaReportScope, metaSpendCurrency, entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview } from '@koup-agents/db';
+import { GHL_REPORTS, type EntityKind, reportPeriod, type BookingStatus, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
 import { callFn, type Tx } from './db';
 import { squarePayments } from './square';
 import { adBreakdown } from './ad-breakdown';
@@ -12,10 +12,9 @@ const mins = (v: unknown): number | null => (v === null || v === undefined ? nul
 const num = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v));
 const div = (a: number, b: number): number | null => (b === 0 ? null : Math.round((a / b) * 10_000) / 10_000);
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const dstr = (v: unknown): string => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v));
 const q = <T = Record<string, unknown>>(tx: Tx, sql: string, params: unknown[]) => tx.unsafe(sql, params as never[]) as unknown as Promise<T[]>;
 
-interface Ctx { tx: Tx; cid: string; from: string; to: string; dataAsOf: string; currency: string; cities: string[]; client: { client_id: string; ordinal: number; name: string }; limit: number }
+interface Ctx { tx: Tx; cid: string; from: string; to: string; dataAsOf: string; cities: string[]; client: { client_id: string; ordinal: number; name: string }; limit: number }
 
 export async function runReport(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
@@ -80,7 +79,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
       basis:'List names and relevant figures in chat. Follow nextOffset for additional rows. Users can choose Save as artifact for details.',
       rows:page.rows.map(r=>({id:r.id,name:r.title,summary:r.subtitle}))};
   }
-  const ctx: Ctx = { tx, cid: a.client_id, from, to, dataAsOf, currency: info.currency, cities: info.service_area_cities ?? [], client: info.client, limit: a.limit ?? 20 };
+  const ctx: Ctx = { tx, cid: a.client_id, from, to, dataAsOf, cities: info.service_area_cities ?? [], client: info.client, limit: a.limit ?? 20 };
   if (a.name === 'booking_breakdown') {
     const dimension = a.dimension ?? 'source';
     if (a.statuses || !['source','day','status','service'].includes(dimension)) throw new ToolError('INVALID','Group bookings by source, status, service or day.');
@@ -91,6 +90,10 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   if (a.name === 'ad_breakdown') return adBreakdown(tx, { ...a, from, to });
   if (a.name !== 'creative_performance' && (a.offset !== undefined || a.statuses !== undefined)) {
     throw new ToolError('INVALID', 'Use ad_breakdown or creative_performance for status filters and paging.');
+  }
+  if (GHL_REPORTS.includes(a.name)) {
+    const [source] = await tx`select ghl_complete from koup_data.clients where client_id=${a.client_id}`;
+    if (!source?.ghl_complete) throw new ToolError('NOT_FOUND','Complete GHL connection required. Check the client locations in Settings.');
   }
   switch (a.name) {
     case 'square_payments':
@@ -121,37 +124,55 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   }
 }
 
-// Reported leads select the DM, website or instant-form counter. Bookings = appointments created in the range (UTC days, the agency
-// reporting timezone) that are not deleted and not cancelled: the same rule as koup-platform's daily report (dailyReportSync.ts).
-async function periodTotals(c: Ctx, from: string, to: string) {
-  const [p] = await q<{ spend: string; leads: string }>(c.tx,
-    `select coalesce(sum(spend), 0) as spend, coalesce(sum(reported_leads), 0) as leads
-     from koup_data.ad_daily where client_id = $1::uuid and date between $2::date and $3::date`, [c.cid, from, to]);
-  const [b] = await q<{ n: string }>(c.tx,
-    `select count(*) as n from koup_data.appointments where client_id = $1::uuid and created_at >= $2::date and created_at < $3::date + 1
-       and not coalesce(deleted, false) and status <> 'cancelled'`, [c.cid, from, to]);
-  const spend = num(p?.spend), leads = num(p?.leads), bookings = num(b?.n);
-  return { spend, leads, bookings, cpl: div(spend, leads), cac: div(spend, bookings) };
-}
-
+// Read each fact table once for both windows. Aggregating before joining prevents
+// one day's ad rows from multiplying its bookings. Daily operations use UTC.
 async function clientSummary(c: Ctx) {
+  const scope = await metaReportScope(c.tx,c.cid,c.to);
+  if (!scope) throw new ToolError('NOT_FOUND','Client unavailable.');
   const days = (Date.parse(c.to) - Date.parse(c.from)) / DAY + 1;
-  const cur = await periodTotals(c, c.from, c.to);
-  const prev = await periodTotals(c, iso(Date.parse(c.from) - days * DAY), iso(Date.parse(c.from) - DAY));
-  const byDay = await q<{ d: unknown; spend: string; leads: string; bookings: string; goal: string | null }>(c.tx,
-    `select g.d::date as d,
-       (select coalesce(sum(spend), 0) from koup_data.ad_daily where client_id = $1::uuid and date = g.d::date) as spend,
-       (select coalesce(sum(reported_leads), 0) from koup_data.ad_daily where client_id = $1::uuid and date = g.d::date) as leads,
-       (select count(*) from koup_data.appointments where client_id = $1::uuid and created_at >= g.d::date and created_at < g.d::date + 1
-          and not coalesce(deleted, false) and status <> 'cancelled') as bookings,
-       coalesce((select max(daily_goal) from koup_data.daily_bookings where client_id = $1::uuid and metric_date = g.d::date),
-                (select daily_booking_goal from koup_data.clients where client_id = $1::uuid)) as goal
-     from generate_series($2::date, $3::date, interval '1 day') g(d) order by 1`, [c.cid, c.from, c.to]);
-  const goal = byDay.reduce((s, r) => s + num(r.goal), 0);
+  const start = iso(Date.parse(c.from) - days * DAY);
+  type Day = { date:string; spend:string; leads:string; bookings:string; goal:string|null; currencies:string[]|null };
+  const rows = await q<Day>(c.tx, `
+    with ads as (
+      select p.date, sum(p.spend) as spend, sum(p.reported_leads) as leads,
+        array_agg(distinct coalesce(upper(btrim(p.currency)),'')) filter(where p.spend<>0) as currencies
+      from koup_data.ad_daily p join koup_data.meta_spend_accounts s
+        on s.id=p.source_account_id and s.client_id=p.client_id
+      where p.client_id=$1 and p.date between $2::date and $3::date group by 1
+    ), appointments as (
+      select (created_at at time zone 'UTC')::date as date,count(*) as n
+      from koup_data.appointments where client_id=$1 and not coalesce(deleted,false) and status<>'cancelled'
+        and created_at>=($2::date::timestamp at time zone 'UTC')
+        and created_at<(($3::date+1)::timestamp at time zone 'UTC') group by 1
+    ), goals as (
+      select metric_date as date,max(daily_goal) as goal from koup_data.daily_bookings
+      where client_id=$1 and metric_date between $2::date and $3::date group by 1
+    )
+    select to_char(d,'YYYY-MM-DD') as date, a.spend, a.leads, a.currencies, b.n as bookings,
+      coalesce(g.goal,(select daily_booking_goal from koup_data.clients where client_id=$1)) as goal
+    from generate_series($2::date::timestamp,$3::date::timestamp,interval '1 day') d
+      left join ads a on a.date=d left join appointments b on b.date=d left join goals g on g.date=d
+    order by d`, [c.cid, start, c.to]);
+  const currency = metaSpendCurrency([...new Set(rows.flatMap(r => r.currencies ?? []))],scope.currency);
+  const {metaComplete,ghlComplete} = scope.sources;
+  const observed = (n:number) => metaComplete || n ? n : null;
+  const byDay = rows.map(r => ({
+    date:r.date, spend:observed(num(r.spend)), leads:observed(num(r.leads)),
+    bookings:ghlComplete ? num(r.bookings) : null, goal:r.goal == null ? null : num(r.goal),
+  }));
+  function totals(period: typeof byDay) {
+    const spend = Math.round(period.reduce((s,r)=>s+num(r.spend),0)*100)/100;
+    const leads = period.reduce((s,r)=>s+num(r.leads),0);
+    const bookings = period.reduce((s,r)=>s+num(r.bookings),0);
+    return { spend:observed(spend), leads:observed(leads), bookings:ghlComplete ? bookings : null,
+      cpl:metaComplete ? div(spend,leads) : null, cac:metaComplete && ghlComplete ? div(spend,bookings) : null };
+  }
+  const current = byDay.slice(days);
+  const {bookings,...delivery} = totals(current);
+  const goal = current.some(r=>r.goal===null) ? null : current.reduce((s,r)=>s+num(r.goal),0);
   return {
-    client: c.client, from: c.from, to: c.to, currency: c.currency, bookings: { actual: cur.bookings, goal }, spend: cur.spend, leads: cur.leads, cpl: cur.cpl, cac: cur.cac,
-    by_day: byDay.map((r) => ({ date: dstr(r.d), spend: num(r.spend), leads: num(r.leads), bookings: num(r.bookings), goal: r.goal === null ? null : num(r.goal) })),
-    prev: { spend: prev.spend, leads: prev.leads, bookings: prev.bookings, cpl: prev.cpl, cac: prev.cac },
+    client:c.client, from:c.from, to:c.to, currency, bookings:{actual:bookings,goal}, ...delivery,
+    sources:scope.sources, warning:scope.warning, by_day:current, prev:totals(byDay.slice(0,days)),
   };
 }
 

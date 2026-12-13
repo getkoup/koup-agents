@@ -65,6 +65,26 @@ async function report(args: Record<string,unknown> = {}) {
   return JSON.parse(serialize(await runTool(f.tx,'report',input)));
 }
 
+test('operational summaries keep independent sources, UTC days, and covered zeros',async()=>{
+  const summary=()=>report({name:'client_summary'});
+  const full=await summary();
+  expect(full).toMatchObject({currency:'USD',spend:100,leads:8,cpl:12.5,bookings:{actual:7},prev:{spend:0,leads:0,bookings:0}});
+  expect(full.by_day).toMatchObject([{date:'2025-03-08',spend:20,bookings:7},{date:'2025-03-09',spend:80,bookings:0}]);
+  try {
+    await f.setup("update app.source_connection set enabled=false where platform='ghl'");
+    expect(await summary()).toMatchObject({bookings:{actual:null},cac:null,prev:{bookings:null},spend:100});
+    const offered = await runTool(f.tx,'describe_data',{client_id:client});
+    for (const name of ['speed_to_lead','appointment_outcomes','stuck_opportunities','lead_sources']) {
+      expect(offered).not.toHaveProperty('reports.'+name);
+      await expect(report({name})).rejects.toThrow(/GHL/);
+    }
+    await f.setup("update app.source_connection set enabled=(platform<>'meta')");
+    expect(await summary()).toMatchObject({spend:null,leads:null,cac:null,cpl:null,bookings:{actual:7},prev:{spend:null}});
+  } finally {
+    await f.setup("update app.source_connection set enabled=true");
+  }
+});
+
 test('stuck opportunities count includes stages beyond the displayed top 50',async()=>{
   await f.setup(`
     insert into src.agency_ghl_opportunity (id,integration_mapping_id,status,pipeline_id,pipeline_stage_id,provider_updated_at)
@@ -120,6 +140,7 @@ test('partial attribution is unknown and cross-currency sums are refused', async
     expect(partial.warning).toBeTruthy();
     await f.setup("update src.agency_ad_performance_daily set currency='CAD' where date='2025-03-08'");
     await expect(report({level:'campaign'})).rejects.toThrow(/currencies/);
+    await expect(report({name:'client_summary'})).rejects.toThrow(/currencies/);
     await f.setup("update app.source_connection set enabled=false where platform='meta'");
     expect(await report({level:'campaign'})).toMatchObject({totals:null,unmatched:null,rows:[],sources:{visibleMetaAccounts:0}});
   } finally {

@@ -83,5 +83,5 @@ export async function creativeReport(tx: TransactionSql, args: {
     totalAds: r.n, totals: metrics(r, available, currency, complete),
     rows: r.ads.map(ad => ({ adId: ad.id, ad: ad.name, headline: ad.headline, ...metrics(ad, available, currency, complete) })),
     nextOffset: offset + r.ads.length < r.n ? offset + r.ads.length : null,
-  } satisfies CreativeReport & {warning?:string};
+  } satisfies CreativeReport;
 }

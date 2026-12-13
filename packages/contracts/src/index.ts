@@ -133,6 +133,8 @@ export type StreamEvent =
 
 export const BOOKING_STATUSES = ['confirmed', 'showed', 'new', 'cancelled', 'noshow', 'invalid'] as const;
 export type BookingStatus = typeof BOOKING_STATUSES[number];
+/** These reports cannot be interpreted from a partial list of GHL locations. */
+export const GHL_REPORTS: string[] = ['booking_breakdown','lead_sources','speed_to_lead','appointment_outcomes','stuck_opportunities'];
 export interface CreativeMetrics {
   spend: number;
   leads: number;
@@ -149,6 +151,7 @@ export interface CreativeReport {
   timezone: string;
   statuses: BookingStatus[];
   sources: { metaComplete: boolean; ghlComplete: boolean; attributionAvailable: boolean };
+  warning?: string;
   totalAds: number;
   totals: CreativeMetrics;
   rows: (CreativeMetrics & { adId: string; ad: string; headline: string | null })[];

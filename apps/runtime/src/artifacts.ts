@@ -1,4 +1,4 @@
-import { artifactIntent, isArtifactAnswer, type ArtifactView } from '@koup-agents/contracts';
+import { artifactIntent, GHL_REPORTS, isArtifactAnswer, type ArtifactView } from '@koup-agents/contracts';
 import { z } from 'zod';
 import type { Q } from './db.ts';
 import { reportHistory } from './report-events.ts';
@@ -16,12 +16,12 @@ async function permittedReports(q: Q, user: string, chat: string, seqs: number[]
     join app.user_client_access u on u.user_id=${user} and u.client_id::text=e.data->'input'->>'client_id'
     where e.seq=any(${seqs}::bigint[]) and e.conversation_id=${chat} and e.type='tool.started'
       and e.data->>'name'='report' and app_private.tool_allowed(${user},r.agent_id,'report')
-      and case e.data->'input'->>'name'
-        when 'record_list' then app_private.tool_allowed(${user},r.agent_id,'query_data')
+      and case
+        when e.data->'input'->>'name'='record_list' then app_private.tool_allowed(${user},r.agent_id,'query_data')
           and app_private.connection_complete(u.client_id,
             case when e.data->'input'->>'entity'='contact' then 'ghl' else 'meta' end)
-        when 'booking_breakdown' then app_private.connection_complete(u.client_id,'ghl')
-        when 'creative_uploads' then app_private.tool_allowed(${user},'meta_manager','report')
+        when e.data->'input'->>'name'=any(${GHL_REPORTS}::text[]) then app_private.connection_complete(u.client_id,'ghl')
+        when e.data->'input'->>'name'='creative_uploads' then app_private.tool_allowed(${user},'meta_manager','report')
           or app_private.tool_allowed(${user},'creative_head','report')
         else true end`;
   for (const row of rows) allowed.set(Number(row.seq),row.run_id);

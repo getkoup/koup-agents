@@ -215,7 +215,7 @@ test('all clients and reports are required for a successful refresh',async () =>
 });
 
 test('source-specific revocations exclude views from previews, promotion, listing, pin and updates',async () => {
-  for (const reportName of ['record_list','creative_uploads','booking_breakdown']) {
+  for (const reportName of ['record_list','creative_uploads','booking_breakdown','appointment_outcomes']) {
     const id = await answer('/artifact report',{report:'ok',reportName});
     const legacy = await answer('Show the report',{report:'ok',reportName});
     expect(await saveArtifact(q,user,chat,id)).toBe(true);

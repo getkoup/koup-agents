@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
 import { metaReportScope } from '@koup-agents/db';
+import { GHL_REPORTS } from '@koup-agents/contracts';
 import { VIEWS } from './catalog';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
@@ -41,7 +42,7 @@ export async function describeData(tx: Tx, args: {client_id?: string; view?: str
   const permitted = access.report ? Object.entries(reports).filter(([name]) => {
     if (name === 'creative_uploads') return access.uploads;
     if (name === 'record_list') return access.query && (!coverage || coverage.metaConnectionsComplete || coverage.ghlComplete);
-    if (name === 'booking_breakdown') return !coverage || coverage.ghlComplete;
+    if (GHL_REPORTS.includes(name)) return !coverage || coverage.ghlComplete;
     return true;
   }) : [];
   return {

@@ -1,8 +1,8 @@
 import { BOOKING_STATUSES, reportPeriod } from '@koup-agents/contracts';
 import { z } from 'zod';
-import { db, withActingUser, creativeReport } from './db.ts';
+import { db, withActingUser, creativeReport, MetaSpendError } from './db.ts';
 import { reportHistory } from './report-events.ts';
-import { bad, isUuid, notFound } from './util.ts';
+import { bad, HttpError, isUuid, notFound } from './util.ts';
 import type { Ctx } from './api/http.ts';
 
 const options = z.object({
@@ -39,7 +39,10 @@ export async function openCreatives(c: Ctx) {
   if (!event.period) throw bad('The original report dates could not be recovered. Ask for a new report with explicit dates.');
   const args = creativeFilters(c.url.searchParams, event.input, event.period);
   const report = await withActingUser(c.user.id, [args.clientId], async tx => {
-    const result = await creativeReport(tx, args);
+    const result = await creativeReport(tx, args).catch(error => {
+      if (error instanceof MetaSpendError) throw new HttpError('invalid', error.message, {cause:error});
+      throw error;
+    });
     // A settings change may have revoked access while reading from the foreign tables.
     const [stillAllowed] = await tx`select 1 from app.run_event e join app.run r on r.id=e.run_id
       where e.seq=${seq} and e.conversation_id=${id}

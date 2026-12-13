@@ -60,8 +60,9 @@ function LiveReport({ path, visible }: { path: string; visible: boolean }) {
   const ratio = (n: number | null) => n === null ? '—' : n.toFixed(2) + '×';
   const currencyFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const cost = (n: number | null) => n === null ? '—' : currencyFormat.format(n);
+  const observed = (value: number) => sources.metaComplete || value ? value : null;
   const labels = [
-    ['Spend · ' + currency, cost(totals.spend)], ['Leads', totals.leads],
+    ['Spend · ' + currency, cost(observed(totals.spend))], ['Leads', observed(totals.leads) ?? '—'],
     ['Meta bookings', totals.bookings ?? '—'], ['Value · USD', cost(totals.bookingValue)], ['Booking ROAS', ratio(totals.bookingRoas)],
   ];
   const names = new Set<string>();
@@ -99,7 +100,7 @@ function LiveReport({ path, visible }: { path: string; visible: boolean }) {
     </dl>
     <p className="my-3 text-xs leading-relaxed text-muted">
       {sources.attributionAvailable ? <>Exact Meta ad matches{statuses.includes('cancelled')?', including cancellations':''}. Expected value excludes {totals.unpriced} {totals.unpriced === 1 ? 'booking' : 'bookings'} without a price. Payments are separate.</> : 'Attribution unavailable. Check source connections before comparing bookings.'}
-      {(!sources.metaComplete || !sources.ghlComplete) && ' Only enabled sources are included.'}
+      {report.warning && <span className="mt-1 block">{report.warning}</span>}
     </p>
     {rows.length ? <div className="md"><RowDetailsContext.Provider value={(headers,values,column)=>{
       const adId=values[headers.indexOf('Ad ID')];
@@ -114,7 +115,7 @@ function LiveReport({ path, visible }: { path: string; visible: boolean }) {
         const name = r.ad || 'Untitled';
         const label = names.has(name) ? name + ' · ' + r.adId.slice(-8) : name;
         names.add(name);
-        return <tr key={r.adId}><td><span title={label} className="block w-[clamp(88px,27cqw,164px)] break-all leading-snug">{label}</span></td><td>{cost(r.spend)}</td><td>{r.leads}</td><td>{r.bookings ?? '—'}</td>
+        return <tr key={r.adId}><td><span title={label} className="block w-[clamp(88px,27cqw,164px)] break-all leading-snug">{label}</span></td><td>{cost(observed(r.spend))}</td><td>{observed(r.leads) ?? '—'}</td><td>{r.bookings ?? '—'}</td>
           <td>{cost(r.bookingValue)}</td><td>{ratio(r.bookingRoas)}</td><td>{r.unpriced ?? '—'}</td><td><span title={r.headline ?? undefined} className="block w-48 truncate">{r.headline ?? '—'}</span></td>
           <td><span title={r.adId} className="block w-32 truncate">{r.adId}</span></td></tr>;
       })}</tbody>
