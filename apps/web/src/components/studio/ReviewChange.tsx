@@ -49,8 +49,8 @@ export function ChangeList({ changes }: { changes: FieldChange[] }) {
 }
 
 /** Shows the server's own preview of a change, then saves it only when confirmed. Used for edits, proposals and restores. */
-export function ReviewChange({ title, confirmLabel, run, onClose, onSaved, onStale }: {
-  title: string; confirmLabel: string; run: (o: { confirm: boolean; note?: string; toolsApproved?: boolean }) => Promise<ChangeResult>;
+export function ReviewChange({ title, confirmLabel, run, onClose, onSaved, onStale, noteHint = 'Saved in this agent’s history.' }: {
+  title: string; confirmLabel: string; noteHint?: string; run: (o: { confirm: boolean; note?: string; toolsApproved?: boolean }) => Promise<ChangeResult>;
   onClose: () => void; onSaved: (r: ChangeResult) => void; onStale: () => void;
 }) {
   // Keep the exact version and patch previewed, even if the live page refreshes.
@@ -83,7 +83,7 @@ export function ReviewChange({ title, confirmLabel, run, onClose, onSaved, onSta
         {preview && <ChangeList changes={preview.changes} />}
         {preview?.warnings.map((w) => <Notice key={w} tone="warn" icon="alert">{w}</Notice>)}
         {preview?.needsToolApproval && <Checkbox checked={approved} onChange={setApproved} label="I approve the new skills" description="Each person’s client and agent access still applies." />}
-        {preview && !stale && <Field label="Reason (optional)" hint="Saved in this agent’s history.">{(id) => <Input id={id} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Why this change?" />}</Field>}
+        {preview && !stale && <Field label="Reason (optional)" hint={noteHint}>{(id) => <Input id={id} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Why this change?" />}</Field>}
         {error && <InlineError>{error}</InlineError>}
       </div>
     </Modal>

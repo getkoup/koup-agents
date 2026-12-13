@@ -2,7 +2,7 @@ export const groups = ['Personal', 'Data & access', 'Agents & automation', 'Appl
 
 const sections = [
   { id: 'account', label: 'Account', icon: 'user', blurb: 'Your profile, permissions and sign-in.', group: 'Personal' },
-  { id: 'personal', label: 'My agent', icon: 'sparkle', blurb: 'Personal instructions and response style.', group: 'Personal' },
+  { id: 'personal', label: 'My agent', icon: 'sparkle', blurb: 'Personal instructions, response style and team suggestion history.', group: 'Personal' },
   { id: 'briefs', label: 'Briefs & schedules', icon: 'calendar', blurb: 'Manage the reports you receive.', group: 'Personal' },
   { id: 'people', label: 'People & access', icon: 'users', blurb: 'Team roles, client access and specialist permissions.', group: 'Data & access' },
   { id: 'connections', label: 'Connections', icon: 'link', blurb: 'Connected apps, data sources and client accounts.', group: 'Data & access' },

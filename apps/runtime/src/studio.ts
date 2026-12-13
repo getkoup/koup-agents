@@ -702,11 +702,13 @@ export const studioRoutes: Route[] = [
 
   // Anyone who can use an agent can propose a shared improvement. The author always comes from the session.
   { method: 'GET', path: '/agent-suggestions', auth: 'user', async handler(c) {
+    if (c.viewer) throw forbidden('Your suggestions are private while viewing another account.');
     return { suggestions: await suggestions(db(), { userId: c.user.id, limit: limitOf(c, 30, 50) }) };
   } },
   { method: 'POST', path: '/agent-suggestions', auth: 'user', async handler(c) {
     const body = await c.body(suggestionSchema);
     const text = cleanText('Your proposal', body.text);
+    if (text.length < 5) throw bad('Use at least 5 characters for your proposal.');
     const q = db();
     const [a] = await q`select id, name, kind, access_group, enabled, template_agent_id from app.agent where id = ${body.agentId}`;
     const [grant] = await q`select app_private.agent_level(${c.user.id}, ${body.agentId}) as level`;

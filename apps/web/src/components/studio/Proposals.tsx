@@ -5,29 +5,36 @@ import { timeAgo } from '@/lib/format';
 import { useAsync } from '@/lib/hooks';
 import { Button, ErrorState, Field, Input, InlineError, LoadingBlock, Modal, plainName, Segmented, Tag, Textarea, useToast } from '../ui';
 import { studioApi, type AgentDetail, type Suggestion } from './api';
-import { MAX_INSTRUCTIONS } from './instructions';
+import { appendRule, MAX_INSTRUCTIONS } from './instructions';
 import { ReviewChange } from './ReviewChange';
 
-export function ProposalList({ items, showAgent, onReviewed }: { items: Suggestion[]; showAgent?: boolean; onReviewed: () => void }) {
+export function ProposalList({ items, showAgent, onReviewed }: { items: Suggestion[]; showAgent?: boolean; onReviewed?: () => void }) {
   const [accept, setAccept] = useState<Suggestion | null>(null);
   const [decline, setDecline] = useState<Suggestion | null>(null);
-  if (!items.length) return <p className="border-y border-line py-8 text-center text-[13px] text-faint">No proposals here. People can suggest a change from any answer.</p>;
+  if (!items.length) return <p className="border-y border-line py-8 text-center text-[13px] text-faint">{onReviewed ? 'No proposals here. People can suggest a change from My agent.' : 'You haven’t sent any suggestions yet.'}</p>;
   return (
     <>
       <ul className="divide-y divide-line border-y border-line">
         {items.map((s) => (
           <li key={s.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start">
             <div className="min-w-0 flex-1">
-              <p className="flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted">{showAgent && <><span className="font-medium text-fg">{s.agentName}</span><span className="text-faint">·</span></>}{plainName(s.person)}<span className="text-faint">·</span>{timeAgo(s.createdAt)}</p>
+              <p className="flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted">{showAgent && <><span className="font-medium text-fg">{s.agentName}</span><span className="text-faint">·</span></>}{onReviewed ? plainName(s.person) : 'You'}<span className="text-faint">·</span>{timeAgo(s.createdAt)}</p>
               <p className="mt-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed">{s.text}</p>
-              {s.status !== 'pending' && <p className="mt-1.5 text-[12.5px] text-muted"><Tag tone={s.status === 'accepted' ? 'ok' : 'neutral'}>{s.status === 'accepted' ? `Accepted in version ${s.version}` : 'Declined'}</Tag>{s.reviewNote && <span className="ml-2">{s.reviewNote}</span>}</p>}
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
+                <Tag tone={s.status === 'accepted' ? 'ok' : 'neutral'}>
+                  {s.status === 'accepted' ? 'Accepted' : s.status === 'pending' ? 'Awaiting Owner review' : 'Declined'}
+                  {s.version != null && ` in version ${s.version}`}
+                </Tag>
+                {s.reviewedAt && <span>Reviewed {timeAgo(s.reviewedAt)}</span>}
+              </div>
+              {s.reviewNote && <p className="mt-1 break-words text-[13px] text-muted">Owner’s note · {s.reviewNote}</p>}
             </div>
-            {s.status === 'pending' && <div className="flex shrink-0 gap-2"><Button size="sm" onClick={() => setDecline(s)}>Decline</Button><Button size="sm" variant="primary" onClick={() => setAccept(s)}>Review</Button></div>}
+            {onReviewed && s.status === 'pending' && <div className="flex shrink-0 gap-2"><Button size="sm" onClick={() => setDecline(s)}>Decline</Button><Button size="sm" variant="primary" onClick={() => setAccept(s)}>Review</Button></div>}
           </li>
         ))}
       </ul>
-      {accept && <AcceptProposal suggestion={accept} onClose={() => setAccept(null)} onDone={() => { setAccept(null); onReviewed(); }} />}
-      {decline && <DeclineProposal suggestion={decline} onClose={() => setDecline(null)} onDone={() => { setDecline(null); onReviewed(); }} />}
+      {onReviewed && accept && <AcceptProposal suggestion={accept} onClose={() => setAccept(null)} onDone={() => { setAccept(null); onReviewed(); }} />}
+      {onReviewed && decline && <DeclineProposal suggestion={decline} onClose={() => setDecline(null)} onDone={() => { setDecline(null); onReviewed(); }} />}
     </>
   );
 }
@@ -62,18 +69,20 @@ function AcceptForm({ detail, suggestion, onClose, onDone, onStale }: { detail: 
   const current = detail.config.instructions;
   const [text, setText] = useState(current);
   const [review, setReview] = useState(false);
+  const proposed = appendRule(text, suggestion.text);
   if (review) {
-    return <ReviewChange title={`Update ${suggestion.agentName}?`} confirmLabel="Accept and save" onClose={() => setReview(false)} onStale={() => { setReview(false); onStale(); }}
+    return <ReviewChange title={`Update ${suggestion.agentName}?`} confirmLabel="Accept and save" noteHint="The author can see this note. It also appears in the agent’s history." onClose={() => setReview(false)} onStale={() => { setReview(false); onStale(); }}
       run={({ confirm, note }) => studioApi.review(suggestion.id, { decision: 'accept', version: detail.version, instructions: text, note, confirm })}
       onSaved={(r) => { toast('ok', `${suggestion.agentName} updated to version ${r.version}`); onDone(); }} />;
   }
   return (
-    <Modal open wide onClose={onClose} title={`Improve ${suggestion.agentName}`} description="Write the change in your own words. Nothing applies until you confirm."
+    <Modal open wide onClose={onClose} title={`Improve ${suggestion.agentName}`} description="Review the wording for everyone who uses this specialist. Accepting changes only its instructions."
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={text.trim() === current.trim()} onClick={() => setReview(true)}>Review change</Button></>}>
       <div className="flex flex-col gap-4">
         <blockquote className="rounded-xl bg-sunken px-3.5 py-3 text-[13.5px] leading-relaxed"><p className="mb-1 text-[12.5px] text-muted">{plainName(suggestion.person)} suggests</p><p className="whitespace-pre-wrap break-words">{suggestion.text}</p></blockquote>
         <Field label="Shared instructions" hint={`${text.length.toLocaleString()} of ${MAX_INSTRUCTIONS.toLocaleString()} characters`}>{(id) => <Textarea id={id} data-autofocus rows={10} maxLength={MAX_INSTRUCTIONS} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
-        <div><Button size="sm" disabled={(text + suggestion.text).length > MAX_INSTRUCTIONS} onClick={() => setText((t) => (t.trim() ? `${t.trimEnd()}\n${suggestion.text}` : suggestion.text))}>Add the proposal’s wording</Button></div>
+        <div>{proposed === null ? <p className="text-[13px] text-muted">The proposal is already included or would exceed the character limit.</p>
+          : <Button size="sm" onClick={() => setText(proposed)}>Add the proposal’s wording</Button>}</div>
       </div>
     </Modal>
   );
