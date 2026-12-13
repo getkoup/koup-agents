@@ -1,6 +1,7 @@
 import { saveArtifact } from './artifacts.ts';
 import { resolvedPeriod } from './report-events.ts';
 import { repeatable } from './chat-tasks.ts';
+import { sessionForRun } from './chat-session.ts';
 import { followupContext } from './clarification.ts';
 // Card dispatcher (SPEC 8.3): claim with leases, two concurrency pools, heartbeat, sweep, kill switch.
 import { hostname } from 'node:os';
@@ -166,25 +167,9 @@ export class Dispatcher {
     if (agent) agent.hermes_profile = agent.profile;
     if (!agent?.hermes_profile || !agent.model) { await this.failOrRetry(card, 'agent has no Hermes profile or model', true); return; }
 
-    const [u] = await q`select display_name, role, persona_name, persona_style, persona_instructions,
-      md5(concat_ws(':', access_revision,persona_name,persona_style,persona_instructions,
-        (select string_agg(client_id::text,',' order by client_id) from app.user_client_access where user_id=u.id),
-        (select string_agg(access_group::text || level::text,',' order by access_group) from app.user_agent_access where user_id=u.id),
-        (select string_agg(x::text,',' order by x.agent_id) from app.specialist_access x where x.user_id=u.id),
-        ${card.client_id ?? 'roster'}::text, ${agent.config_version}::int)) as fingerprint
-      from app.app_user u cross join app.owner_options where u.id=${card.acting_user_id}`;
+    const { user:u, fingerprint, pendingKey, chatSession, recovery, resume } = await sessionForRun(q,card,agent.config_version);
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
-    let resume: string | null = null;
-    const fingerprint = String(u!.fingerprint);
-    const pendingKey = 'retry:' + card.id + ':' + fingerprint;
-    // AI handoffs run in the background pool but still answer in this chat.
-    const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
-    if (chatSession) {
-      const [s] = await q`select hermes_session_id from app.agent_session where conversation_id = ${card.conversation_id}
-        and agent_id = ${card.agent_id} and access_fingerprint in (${fingerprint},${pendingKey})`;
-      resume = s?.hermes_session_id ?? null;
-    }
     const saveSession = async (id: string, key: string) => {
       await q`insert into app.agent_session (conversation_id,agent_id,hermes_session_id,access_fingerprint)
         select ${card.conversation_id},${card.agent_id},${id},${key} from app.card
@@ -192,11 +177,6 @@ export class Dispatcher {
         on conflict (conversation_id,agent_id) do update set hermes_session_id=excluded.hermes_session_id,
           access_fingerprint=excluded.access_fingerprint,updated_at=now()`;
     };
-    const retry = chatSession && (card.attempts > 1 || card.last_error === 'kill_switch');
-    const prior = retry && resume ? await q`select e.data->>'name' as name from app.run_event e
-      join app.run r on r.id=e.run_id where r.id=(select id from app.run where card_id=${card.id}
-        and hermes_session_id=${resume} order by started_at desc limit 1)
-      and e.type='tool.completed' and e.data->>'isError'='false' order by e.seq desc limit 24` : [];
     const timeoutMs = Number(agent.timeout_ms) || this.cfg.runTimeoutMs;
     const [run] = await q`insert into app.run (card_id, agent_id, hermes_profile, model, reasoning_effort, resumed, status, started_at)
                           values (${card.id}, ${agent.id}, ${agent.hermes_profile}, ${agent.model}, ${agent.reasoning_effort}, ${resume !== null}, 'starting',clock_timestamp()) returning id`;
@@ -210,16 +190,16 @@ export class Dispatcher {
     // The provider can fail before its first system frame. Register the run
     // before starting it so the terminal event always has an Activity entry.
     await emitRunEvent(q,{ type:'run.started',runId,cardId:card.id,userMessageId:card.input?.messageId ?? root?.message_id,
-      resuming:retry && !!resume,agentId:agent.id,agentName:agent.name,model:agent.model },ctxIds);
+      resuming:recovery?.resumed ?? false,agentId:agent.id,agentName:agent.name,model:agent.model },ctxIds);
 
     // Prompt context.
     const artifact = !!(card.input?.artifact || root?.artifact);
     const [cl] = card.client_id ? await q`select name, ordinal from app.client_roster where client_id = ${card.client_id}` : [null];
     const prompt = buildPrompt(card, { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
       replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
-      recovery: retry ? { resumed: !!resume, tools: prior.reverse().map(r => String(r.name).slice(0,64)) } : undefined,
+      recovery,
       instructions: agent.instructions, specialist: agent.name, ...await followupContext(q,card),
-      persona: { name: u!.persona_name, style: u!.persona_style, instructions: u!.persona_instructions },
+      persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions },
       team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
     });
 

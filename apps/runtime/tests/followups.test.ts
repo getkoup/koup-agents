@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { BOOKING_STATUSES } from '@koup-agents/contracts';
 import { followupContext } from '../src/clarification';
+import { sessionForRun } from '../src/chat-session';
 import { buildPrompt } from '../src/prompt';
 import type { Row } from '../src/util';
 import { reportFixture } from './report-fixture';
@@ -236,4 +237,34 @@ test('an access denial, a successful match, or a failed or ambiguous attempt can
     if (state==='assignment') await q`update app.card set input=input||'{"intent":"assign"}'::jsonb where id=${current.id}`;
     expect(await followupContext(q,current)).toEqual({});
   }
+});
+
+test('ordinary sessions require the same effective client set, and retry checkpoints belong to just one card',async()=>{
+  const chat = await conversation();
+  const first = await ask(chat,'First question','account_analyst');
+  const session = (card:Row) => sessionForRun(q,card,1);
+  const { fingerprint, pendingKey } = await session(first);
+  await q`insert into app.agent_session(conversation_id,agent_id,hermes_session_id,access_fingerprint)
+    values (${chat},'account_analyst','fixture-session',${fingerprint})`;
+  const next = await ask(chat,'Queued question','account_analyst',[second,client]);
+  expect((await session(next)).resume).toBe('fixture-session');
+  expect((await session({...next,client_scope:[client]})).resume).toBeNull();
+  expect((await session({...next,client_id:client})).resume).toBeNull();
+  expect((await session({...next,client_scope:null})).resume).toBeNull();
+  expect((await session({...next,interactive:false,kind:'daily_run'})).resume).toBeNull();
+  const retry = {...first,attempts:2};
+  expect((await session(retry)).recovery).toEqual({resumed:false,tools:[]});
+  const run = await answer(first,'','failed');
+  await q`update app.run set hermes_session_id='fixture-session' where id=${run}`;
+  await tool(run,campaign);
+  await tool(run,{query:'Other'},{ambiguous:true},'resolve_client');
+  await tool(run,{},{isError:true},'list_clients');
+  await q`update app.agent_session set access_fingerprint=${pendingKey} where conversation_id=${chat}`;
+  expect((await session(retry)).recovery).toEqual({resumed:true,tools:['report']});
+  expect((await session({...first,attempts:1,last_error:'kill_switch'})).resume).toBe('fixture-session');
+  expect((await session(next)).resume).toBeNull();
+  expect((await session({...next,attempts:2})).resume).toBeNull();
+  expect((await session({...retry,client_scope:[second]})).resume).toBeNull();
+  await q`update app.owner_options set access_revision=access_revision+1`;
+  expect((await session(retry)).recovery).toEqual({resumed:false,tools:[]});
 });

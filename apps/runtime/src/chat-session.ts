@@ -1,0 +1,35 @@
+import type { Q } from './db.ts';
+import type { Row } from './util.ts';
+
+// Two roster questions can have different captured scopes (for example an
+// artifact and a full-roster question). A session contains prior tool results,
+// so both compatible history and an in-progress checkpoint need the exact set.
+export async function sessionForRun(q: Q, card: Row, configVersion: number) {
+  const scope = card.client_scope == null ? null : [...new Set<string>(card.client_scope)].sort();
+  const [user] = await q`select display_name, role, persona_name, persona_style, persona_instructions,
+    md5(concat_ws(':', access_revision,persona_name,persona_style,persona_instructions,
+      (select string_agg(client_id::text,',' order by client_id) from app.user_client_access where user_id=u.id),
+      (select string_agg(access_group::text || level::text,',' order by access_group) from app.user_agent_access where user_id=u.id),
+      (select string_agg(x::text,',' order by x.agent_id) from app.specialist_access x where x.user_id=u.id),
+      ${JSON.stringify([card.client_id ?? null,scope])}::text, ${configVersion}::int)) as fingerprint
+    from app.app_user u cross join app.owner_options where u.id=${card.acting_user_id}`;
+  if (!user) throw new Error('Run identity unavailable');
+  const fingerprint = String(user.fingerprint);
+  const pendingKey = 'retry:' + card.id + ':' + fingerprint;
+  // AI handoffs run in the background pool but still answer in this chat.
+  const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
+  const retry = chatSession && (card.attempts > 1 || card.last_error === 'kill_switch');
+  const [saved] = chatSession ? await q`select hermes_session_id from app.agent_session
+    where conversation_id=${card.conversation_id} and agent_id=${card.agent_id}
+      and access_fingerprint=${retry ? pendingKey : fingerprint}
+      and app_private.conversation_visible(${card.acting_user_id},conversation_id)` : [];
+  const resume: string | null = saved?.hermes_session_id ?? null;
+  const prior = retry && resume ? await q`select e.data->>'name' as name from app.run_event e
+    where e.run_id=(select id from app.run where card_id=${card.id} and agent_id=${card.agent_id}
+      and hermes_session_id=${resume} order by started_at desc,id desc limit 1)
+    and e.card_id=${card.id} and e.conversation_id=${card.conversation_id}
+    and e.type='tool.completed' and e.data->'isError'='false'::jsonb
+    and coalesce(e.data->'ambiguous','false'::jsonb)='false'::jsonb order by e.seq desc limit 24` : [];
+  const recovery = retry ? { resumed: !!resume, tools: prior.reverse().map(r => String(r.name).slice(0,64)) } : undefined;
+  return { user, fingerprint, pendingKey, chatSession, recovery, resume };
+}
