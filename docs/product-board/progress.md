@@ -1,5 +1,7 @@
 # Koup Agents · Baseline progress
 
+Skip to the [Batch 1 candidate assessment](#batch-1-candidate-at-94532ad). The checklist and observations below retain their original baseline status.
+
 **13 December 2026 · `63fc9a0` · All 20 items have open acceptance work.** Only docs changed between the [guide](README.md) revision `e5e8514`, local tag `v0.1.0` at `b31c5a4` and this baseline. The [manifest](../../package.json) says `0.0.0`. A1–E4 are [program identifiers](program.md). See the [delivery record](../PROJECT_BOARD.md) for releases.
 
 Each item starts with local code evidence, followed by what remains against the [roadmap](roadmap.md). Examples are acceptance targets. Observed results appear at the end. Profile instructions alone prove neither enforcement nor installation.
@@ -87,3 +89,39 @@ Use the [original scenarios](../SPEC.md), [role definitions](../../packages/db/s
 - **261 tests passed at `63fc9a0` with frozen dependencies.** 107 [runtime tests](../../apps/runtime/tests) excluding the live socket suite, 27 MCP tests ([reports](../../packages/mcp/test/reports.test.ts), [creative](../../packages/mcp/test/creative.test.ts), [entities](../../packages/mcp/test/entities.test.ts)) and 127 [web tests](../../apps/web/package.json). Coverage includes [references](../../apps/runtime/tests/workspace.test.ts), [revocation](../../apps/runtime/tests/artifacts.test.ts), [brief redaction](../../apps/runtime/tests/briefs.test.ts), [limits](../../apps/runtime/tests/limits.test.ts) and [skills](../../apps/runtime/tests/studio.test.ts).
 - **In-memory observations.** With [PGlite](../../packages/mcp/test/report-fixture.ts) and queries disabled, ten creations with two cancellations returned eight UTC operational bookings. Out-of-scope client, contact list and flexible query calls failed. After a 10:03 UTC report completion, a 10:02 queued card saw zero references and a 10:05 card saw one. Preview listed a synthetic chat title without chat selection.
 - **Limits.** No service, persistent DB, profile, provider, browser or live model checks. The [recorded Square probe](../DATA_ACCURACY.md#square-prerequisites-and-checks) lacked source access. Expected prices and won deals cannot establish collections. Verify [Windsor spend](../../packages/db/src/meta-report.ts), GHL freshness and copy age independently.
+
+## Batch 1 candidate at 94532ad
+
+**Candidate only.** This comparison uses committed source and test cases from `63fc9a0..94532ad` on `integration/intelligence-a`. The local tag `v0.1.1` at `9fc0f02` covers release tooling. No Batch 1 release is claimed.
+
+### What changed against the founder decisions
+
+| Item · [decision numbers](#founder-decisions) | Candidate evidence | Remaining acceptance work |
+| --- | --- | --- |
+| **A1** · 1, 8 | Migration `0011`, [permissions](../../packages/db/repeatable/15_permissions.sql) and [MCP](../../packages/mcp/src/tools.ts) give Mira one direct report, `booking_counts`. In `packages/mcp/test/mother.test.ts`, it works with queries off. Losing Analyst reporting, client scope or a GHL location blocks it. Ask-only access allows investigation but denies assignment. | Check [Mira’s instructions](../../hermes/souls/mother.md) against tool history after profile sync. Expect no tools for “2 + 2”, one count after context lookup for “Mango bookings yesterday?” and Analyst routing for “why?”. A denied count must stop without rerouting. |
+| **A2** · 10, 11 | `packages/db/src/booking-counts.ts` counts distinct creations by requested or client clock, with labeled agency or UTC fallback. `packages/mcp/test/booking-counts.test.ts` covers 23- and 25-hour days. The Denver fixture for March 9, 2025 has five created, one now cancelled, four remaining and two deletions excluded. The UTC operational series still gives three. | Confirm whether deleted records belong in the headline. Each call takes one zone. Verify the same date in Denver and UTC side by side without summing the overlapping days. |
+| **A3** · follow-ups | [Clarification](../../apps/runtime/src/clarification.ts) and [history](../../apps/runtime/src/report-events.ts) follow the preceding question and its delivered replies. `apps/runtime/tests/followups.test.ts` covers a paraphrased “Mangoo” miss, queued “add revenue”, campaign dates, statuses, page and the direct booking clock. It excludes later, foreign and revoked references. Sessions require matching client sets. Retries also require the same card to resume. | Recheck `55ee7ea` in the merge. When a source check fails with an error, `apps/runtime/src/chat-session.ts` starts fresh without references or a saved session. Verify that ordinary replies and retries both avoid stale context. |
+| **A4** · 7 | Migration `0012`, `apps/runtime/src/api/routes-support.ts` and `apps/web/src/components/SupportView.tsx` limit preview to permissions, layout and activity counts. The chooser gives IDs and update times only. An audited read returns one five-minute snapshot of up to 200 messages. `apps/runtime/tests/support.test.ts` covers denied second reads, links, streams, revocation and exit. | Check the signed-in flow across tabs. Open one chat, revoke access or exit elsewhere, then revisit the old tab and direct link. Neither should restore text. |
+
+The A3 and A4 fixtures address both [baseline observations](#evidence-and-limits). I did not rerun them against the candidate.
+
+| Other decisions | Status at this target |
+| --- | --- |
+| 2 · Client switch | The prompt asks for confirmation. B1 still needs an explicit accept or decline flow and pinned specialist handling. |
+| 3 · Evidence missing | GHL sync and copy times remain unknown. Read time cannot certify completeness, so empty days return null. Verify that missing Sales evidence leaves supported counts visible without implying a cause. |
+| 4, 5 · Save and refresh | [Artifact tests](../../apps/runtime/tests/artifacts.test.ts) check that refresh retains booking dates and zone, rejects a changed zone and hides revoked views. Cross-chat pins and Run for yesterday remain open. |
+| 6 · Correction | Name correction applies to the unresolved question. Offering private memory or a reviewed team rule still needs B2. |
+| 9 · Admin scope | Admins can change eligible teammates’ clients. Group assignments still require Owner delegation. The integration owner reports B2 and B3 in progress. |
+| 12, 13 · Dashboard defaults | [Layouts](../../apps/runtime/src/dashboards.ts) remain fixed to one client. Remembered ranking, attached pages and the saved zone with client-local fallback remain open. A2’s fallback applies to reports only. |
+| 14, 15 · Invitations and collaboration | Sharing still requires an Owner who created the dashboard. Other creators cannot invite Priya or grant page editing yet. |
+
+### Operational continuity and verification
+
+- **Agency review and private briefs.** Daily tickets retain UTC operational counts. Mira’s direct tool rejects daily cards. [Brief tests](../../apps/runtime/tests/briefs.test.ts) cover local scheduling and redaction. The [HTTP scenarios](../../apps/runtime/tests/personal.integration.ts) include pausing on Analyst report loss and denying another reader.
+- **Meta, Agent 1 and creative QC.** [Prompts](../../apps/runtime/src/prompt.ts) still route upload questions to a specialist for the undated task snapshot. Check that one queued task with three files counts once and that failed QC returns work to production without publication.
+- **Sales and Liaison.** [Shared instructions](../../hermes/souls/_common.md) retain required findings and handoffs when GHL evidence is incomplete. Check that Sales separates staff replies from automation and returns a client-safe summary to Liaison without inventing a location count.
+- **Approvals, watchdog and Account Success.** HTTP scenarios reject a revoked Meta proposal. The full simulated approval, reversal and day 3 and 7 follow-ups still need workflow evidence. The combined Mango investigation and dashboard, brief, sharing and assignment request remains open.
+
+**Integration owner’s evidence at `69f7750`.** The owner reported 132 runtime, 127 web and 64 isolated SQL and release tests passing, along with five typechecks, the MCP build, an isolated web production build and 164 HTTP checks in a rolled-back transaction. The compiled support component passed visual inspection with placeholder data at 1100×725 and 375×812.
+
+**Still open.** Final checks including the source-failure change in `55ee7ea` merged at `94532ad`, installed Hermes instruction sync and user smoke. Runtime prerequisites include migrations `0011` and `0012` plus the updated repeatable SQL. This comparison did not inspect installed state.
