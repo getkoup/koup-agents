@@ -25,7 +25,7 @@ export const preferenceEdit = z.union([
 // for the authorized question, never through a card payload or a tool.
 export async function clientPreference(q: Q, card: Row) {
   if (!card.client_id || !card.conversation_id || !card.interactive ||
-      card.kind !== 'question' || card.origin !== 'user') return;
+      card.kind !== 'question' || card.origin !== 'user' || card.input?.intent === 'assign') return;
   const [row] = await q<{ version: number; instructions: string }[]>`
     select r.version, r.instructions from app.card c join app.preference_revision r
       on r.user_id=c.acting_user_id and r.client_id=c.client_id

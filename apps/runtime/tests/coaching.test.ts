@@ -60,7 +60,7 @@ const correction = 'Always show DM leads separately.';
 const ask = (content: string, clientId: string = client) => call<{cardId:string;userMessage:{id:string}}>(
   user, '/conversations/' + chat + '/messages', 'POST', {content, agentId:'account_analyst', clientId}, 202);
 
-async function delivered(cardId: string, report = false) {
+async function delivered(cardId: string, report = false, conversation: string = chat) {
   const run = crypto.randomUUID(), answer = crypto.randomUUID();
   await q`update app.card set status='done' where id=${cardId}`;
   await q`insert into app.run(id,card_id,agent_id,hermes_profile,model,status)
@@ -68,13 +68,26 @@ async function delivered(cardId: string, report = false) {
   if (report) {
     const input = {name:'lead_sources',client_id:client,from:'2026-11-12',to:'2026-11-14'};
     await q`insert into app.run_event(run_id,conversation_id,type,data) values
-      (${run},${chat},'tool.started',${JSON.stringify({name:'report',input})}::jsonb),
-      (${run},${chat},'tool.completed','{"name":"report","isError":false,"outputPreview":"DO NOT COPY"}')`;
+      (${run},${conversation},'tool.started',${JSON.stringify({name:'report',input})}::jsonb),
+      (${run},${conversation},'tool.completed','{"name":"report","isError":false,"outputPreview":"DO NOT COPY"}')`;
   }
   await q`insert into app.message(id,conversation_id,role,agent_id,card_id,run_id,content,created_at)
-    values (${answer},${chat},'assistant','account_analyst',${cardId},${run},'Original response',clock_timestamp())`;
+    values (${answer},${conversation},'assistant','account_analyst',${cardId},${run},'Original response',clock_timestamp())`;
   return { run, answer };
 }
+
+test('an opening DM preference stays in its own conversation and requires no previous answer', async () => {
+  const before = await call(user, '/persona/history');
+  const send = (content: string) => call<{cardId:string}>(user, '/conversations/' + different + '/messages',
+    'POST', {content, agentId:'account_analyst', clientId:client}, 202);
+  const initial = await send(correction);
+  await delivered(initial.cardId, false, different);
+  const next = await send('How many leads today?');
+  const [followUp] = await q`select * from app.card where id=${next.cardId}`;
+  expect(await chatCoaching(q,followUp!)).toEqual({preference:correction,revise:undefined});
+  expect(await call(user, '/persona/history')).toEqual(before);
+  await delivered(next.cardId, false, different);
+});
 
 test('typed correction queues a new scoped question with only the delivered source and no automatic save', async () => {
   const before = await call(user, '/persona/history');
@@ -95,7 +108,7 @@ test('typed correction queues a new scoped question with only the delivered sour
   await delivered(cardId);
   const next = await ask('Now yesterday');
   const [followUp] = await q`select * from app.card where id=${next.cardId}`;
-  expect(await chatCoaching(q,followUp!)).toEqual({preference:correction});
+  expect(await chatCoaching(q,followUp!)).toEqual({preference:correction,revise:undefined});
   for (const override of [{conversation_id:different},{acting_user_id:other},{client_id:second},{client_scope:[client,second]},{kind:'daily_run'}]) {
     expect(await chatCoaching(q,{...followUp,...override})).toBeUndefined();
   }
@@ -119,10 +132,19 @@ test('answer action checks the exact run, chat, person, client and report grants
   const { cardId } = await call<{cardId:string}>(user, path, 'POST', body, 202);
   const [card] = await q`select * from app.card where id=${cardId}`;
   expect((await chatCoaching(q,card!))?.revise?.question).toBe('First request');
+  const root = await call<{cardId:string}>(user, path, 'POST', {...body,agentId:'mother'}, 202);
+  await q`update app.card set status='waiting_child' where id=${root.cardId}`;
+  const [child] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_id,client_scope,
+    conversation_id,interactive,input,parent_card_id,root_card_id)
+    values ('question','account_analyst','Test','user',${user},${client},array[${client}::uuid],${chat},true,
+    '{"text":"Check the original period","intent":"ask"}',${root.cardId},${root.cardId}) returning *`;
+  expect(await chatCoaching(q,child!)).toMatchObject({preference:body.content,revise:{question:'First request'}});
+  expect(await chatCoaching(q,{...child,input:{intent:'assign'}})).toBeUndefined();
   await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
   await call(user, meta, 'GET', undefined, 404);
   await call(user, path, 'POST', body, 404);
   await expect(chatCoaching(q,card!)).rejects.toThrow('unavailable');
+  await expect(chatCoaching(q,child!)).rejects.toThrow('unavailable');
   await q`delete from app.specialist_access where user_id=${user} and agent_id='account_analyst'`;
   await q`update app.run set status='failed' where id=${run}`;
   await call(user, path, 'POST', body, 404);
@@ -162,7 +184,7 @@ test('selected-client instructions follow the person and current grants only, in
     values ('question','account_analyst','Test','user',${user},${client},${chat},true,'done') returning *`;
   expect(await clientPreference(q,card!)).toEqual({version:1, instructions:text});
   for (const overrides of [{client_id:null},{client_id:second},{acting_user_id:other},{conversation_id:different},
-    {kind:'handoff'},{kind:'daily_run'},{origin:'system'},{interactive:false}]) {
+    {kind:'handoff'},{kind:'daily_run'},{origin:'system'},{interactive:false},{input:{intent:'assign'}}]) {
     expect(await clientPreference(q,{...card,...overrides})).toBeUndefined();
   }
   await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
@@ -203,11 +225,11 @@ test('Owner preview, confirmation and restore preserve the specialist grants and
   expect(await call(owner, path, 'POST', decision)).toMatchObject({saved:false, needsToolApproval:false});
   expect(await state()).toEqual(initial);
   expect(await call(owner, path, 'POST', {...decision, confirm:true})).toMatchObject({saved:true, version:2});
-  expect(await state()).toEqual([{...initial[0],instructions:decision.instructions,config_version:2}]);
+  expect([...await state()]).toEqual([{...initial[0],instructions:decision.instructions,config_version:2}]);
   const revert = '/studio/agents/meta_manager/revert';
   await call(user, revert, 'POST', {version:2, toVersion:1, confirm:true}, 403);
   expect(await call(owner, revert, 'POST', {version:2, toVersion:1, confirm:true})).toMatchObject({saved:true, version:3});
-  expect(await state()).toEqual([{...initial[0],config_version:3}]);
+  expect([...await state()]).toEqual([{...initial[0],config_version:3}]);
   const { suggestions } = await call<{suggestions:object[]}>(user, '/agent-suggestions');
   expect(suggestions).toContainEqual(expect.objectContaining({id:suggestion.id, version:2, status:'accepted', reviewNote:decision.note}));
 });

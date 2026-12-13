@@ -96,6 +96,7 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
       ...(coordinator ? coordinatorChat : []),
       ...(ctx.coaching?.revise ? [
         'Correct the selected answer now, in this chat only. The new message is a response preference. The original question is context only. Preserve the exact client, measures, filters and period. Recheck permitted evidence. Do not repeat actions, change permissions, save instructions or submit a team suggestion.',
+        'Requested correction: ' + JSON.stringify(ctx.coaching.preference),
         'Selected question and verified report references: ' + JSON.stringify(ctx.coaching.revise),
       ] : ctx.coaching?.preference ? [
         'Response preference for this chat and client scope only. Never change access or copy it into another task: ' + JSON.stringify(ctx.coaching.preference),
@@ -103,6 +104,8 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
       ...(card.kind === 'question' && [input.text, ctx.coaching?.preference, ctx.persona?.instructions, card.client_id && ctx.persona?.clientInstructions]
         .some(s => typeof s === 'string' && s.split('\n').some(separatesDmLeads)) ? [
           'When reporting leads, show DM messaging conversations separately from website leads and instant form submissions. Preserve official totals and definitions. If a source split is unavailable, say so. Never infer counts, equate DM bookings with leads or claim a preference was saved.',
+          ...(typeof input.text === 'string' && separatesDmLeads(input.text) && !ctx.coaching?.revise
+            ? ['Acknowledge the correction for this chat only. Ask which lead report to use if there is no prior answer.'] : []),
         ] : []),
       chatAnswerFormat,
       ctx.replyMode === 'artifact'
