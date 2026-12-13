@@ -2,6 +2,25 @@ import { test, expect } from 'bun:test';
 import { workspaceRequest } from '../src/workspace';
 import { completedReports, resolvedPeriod } from '../src/report-events';
 import { buildPrompt } from '../src/prompt';
+import { recentReports } from '../src/clarification';
+import type { Q } from '../src/db';
+
+test('follow-ups retain paid campaign filters and dates while payments never grant record access',async()=>{
+  const client_id=crypto.randomUUID();
+  const base={allowed:true,run_id:'a'};
+  const period={from:'2026-12-05',to:'2026-12-11'};
+  const start={...base,seq:'23',type:'tool.started',data:{input:{client_id,name:'ad_breakdown',level:'campaign',statuses:['showed']}}};
+  const end={...base,seq:'24',type:'tool.completed',data:{isError:false,reportPeriod:period}};
+  const payments={...start,seq:'25',data:{input:{client_id,name:'square_payments'}}};
+  const events=[start,end,payments,{...end,seq:'26'}];
+  expect(completedReports(events).map(r=>r.seq)).toEqual([23]);
+  const query=(async()=>events) as unknown as Q;
+  const card={kind:'question',origin:'user',created_at:new Date(),conversation_id:'c',client_id};
+  const refs=await recentReports(query,card);
+  expect(refs).toMatchObject([{name:'square_payments',...period},{level:'campaign',statuses:['showed'],...period}]);
+  expect(await recentReports(query,{...card,client_scope:[]})).toEqual([]);
+  expect(completedReports([{...start,data:{input:{...start.data.input,statuses:['irrelevant']}}},end])).toHaveLength(0);
+});
 
 test('record filters cannot select a client, widen a booking period or supply arbitrary grouping',()=>{
   const parse=(s:string)=>workspaceRequest(new URLSearchParams(s));

@@ -43,6 +43,8 @@ export async function recentReports(q: Q, card: Row) {
     && (!card.client_id || r.input.client_id === card.client_id)
     && (!card.client_scope || card.client_scope.includes(r.input.client_id)));
   return allowed.slice(0,5).map(({seq,input,period}) => ({
-    reportNumber:seq, client_id:input.client_id, name:input.name, ...period, dimension:input.dimension, ...(input.entity ? {entity:input.entity} : {}), ...(input.level ? {level:input.level} : {}),
+    reportNumber:seq, client_id:input.client_id, name:input.name, ...period, dimension:input.dimension,
+    ...(input.entity ? {entity:input.entity} : {}), ...(input.level ? {level:input.level} : {}),
+    ...(input.statuses ? {statuses:input.statuses} : {}),
   }));
 }

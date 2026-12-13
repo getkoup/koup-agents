@@ -1,8 +1,10 @@
-import { matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
+import { BOOKING_STATUSES, matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
+import { z } from 'zod';
 import type { Q } from './db.ts';
 
 type Period = { from: string; to: string };
-type ReportInput = { entity?: string; level?:string; dimension?: string; update_of?: number; name?: string; client_id?: string; from?: string; to?: string };
+const statusFilter = z.array(z.enum(BOOKING_STATUSES)).min(1).max(6);
+type ReportInput = { entity?: string; level?:string; statuses?:unknown; dimension?: string; update_of?: number; name?: string; client_id?: string; from?: string; to?: string };
 type Event = {
   seq: string; run_id: string; type: string; allowed: boolean;
   data: { toolCallId?: string | null; input?: ReportInput; isError?: boolean; ambiguous?: boolean;
@@ -37,7 +39,7 @@ export function resolvedPeriod(text: string): Period | undefined {
   }
 }
 
-export function completedReports(events: Event[]) {
+export function completedReports(events: Event[], forContext = false) {
   const reports: { seq: number; input: ReportInput; period?: Period }[] = [];
   const active = new Map<string, { name: string; toolCallId?: string | null; event: Event; ambiguous: boolean }[]>();
   for (const event of events) {
@@ -56,8 +58,12 @@ export function completedReports(events: Event[]) {
     if (call.ambiguous) continue;
     const start = call.event;
     const input = start.data.input;
-    if (!start.allowed || event.data.isError !== false || event.data.ambiguous ||
-        (!input?.name || !['lead_sources','lead_quality','record_list','creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance'].includes(input.name))) continue;
+    if (!start.allowed || event.data.isError !== false || event.data.ambiguous || !input?.name) continue;
+    // Payment summaries inform follow-ups but can never unlock a booking or ad details endpoint.
+    if (input.name === 'square_payments' ? !forContext :
+      !['lead_sources','lead_quality','record_list','creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance'].includes(input.name)) continue;
+    if (input.statuses !== undefined && (!['ad_breakdown','creative_performance'].includes(input.name) ||
+        !statusFilter.safeParse(input.statuses).success)) continue;
     const result = event.data.reportPeriod;
     const period = input.name === 'creative_uploads' ? undefined : validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? '') ?? validated(input.from, input.to);
     reports.push({ seq: Number(start.seq), input, period });
@@ -89,5 +95,5 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
     where e.conversation_id=${conversation} and e.type in ('tool.started','tool.completed')
       and e.data->>'name'='report' and (${before}::timestamptz is null or e.created_at<${before})
     order by e.seq limit 2000`;
-  return completedReports(events);
+  return completedReports(events, 'before' in selection);
 }
