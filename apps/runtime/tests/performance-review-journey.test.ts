@@ -1,0 +1,298 @@
+import { expect, test } from 'bun:test';
+import { mango, mangoHarness, referencesIn, second } from './mango-harness';
+
+// #8 first acceptance scenario (docs/product-board/program.md), offline, end to end.
+// A signed-in member asks Mira “How did Mango do yesterday, why did bookings change,
+// and what should I do today?” and then “Which campaigns?”. The real chat API,
+// dispatcher, prompts, run tokens, grants, TOOL_SPECS and runTool + serialize run on
+// synthetic PGlite. Only Hermes is scripted: the runner decides which tools to call,
+// so model choices and the wording of answers stay unverified. Answers are scripted
+// and never used as evidence. Every figure asserted below is read back from a real
+// tool result or a run event written by the dispatcher.
+//
+// Agreed contract (#8): report({name:'performance_review', client_id, from?, to?, timezone?})
+// under the existing Analyst report grant. No dates means yesterday on the booking clock
+// and an automatic equal preceding period.
+//
+// “Yesterday” is relative. The rows are planted around the real clock in the client zone
+// America/Denver (GHL mapping timezone, so timezoneSource is 'client'). Local times are
+// converted by PostgreSQL, so daylight saving does not move them. The run could only fail
+// spuriously if Denver midnight passes between setup and the report call; the clock test
+// below names that case explicitly.
+//
+// Clocks:  bookings  America/Denver local creation day        (booking_counts semantics)
+//          Meta      ad account days                           (ad_daily.date)
+//          sales     GHL contacts created on the UTC day       (speed_to_lead semantics)
+//          campaigns ad_breakdown: Meta account days, agency (New York) days for bookings
+const DENVER = 'America/Denver';
+const DAY = 86_400_000;
+const shift = (date: string, days: number) => new Date(Date.parse(date + 'T00:00:00Z') + days * DAY).toISOString().slice(0, 10);
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: DENVER, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const Y = shift(today, -1);   // yesterday in Denver
+const P = shift(today, -2);   // the automatic equal preceding period
+const local = (date: string, time: string) => `('${date} ${time}'::timestamp at time zone '${DENVER}')`;
+
+// Planted conflicting signals, derived by hand:
+//   bookings  P: 4 created, 0 cancelled, 4 remaining.  Y: 5 created, 2 cancelled, 3 remaining, 1 deleted.
+//             More bookings were created, but cancellations rose and fewer remain.
+//   Meta      P: spend 100, leads 6.  Y: spend 127.65, leads 12. Leads doubled while remaining bookings fell.
+//   sales     P: 2 leads, both answered by staff.  Y: 3 leads, automation answered all three within
+//             5 minutes, but only one got a staff-linked reply. Automation hides the staff gap.
+//   key   day  local time  status       deleted
+const bookings: [string, string, string, string, boolean][] = [
+  ['p1', P, '09:00', 'confirmed', false],
+  ['p2', P, '11:00', 'confirmed', false],
+  ['p3', P, '13:00', 'showed',    false],
+  ['p4', P, '15:00', 'new',       false],
+  ['y1', Y, '09:00', 'confirmed', false],
+  ['y2', Y, '10:00', 'cancelled', false],
+  ['y3', Y, '12:00', 'cancelled', false],
+  ['y4', Y, '14:00', 'new',       false],
+  ['y5', Y, '16:00', 'confirmed', true],
+  // Denver evening, already the next UTC day. Counts on the local clock only.
+  ['y6', Y, '23:30', 'new',       false],
+];
+//   campaign ad set ad  day  spend  Meta lead forms
+const spend: [string, string, string, string, number, number][] = [
+  ['C', 'S', 'A', P, 80, 4], ['D', 'S2', 'A2', P, 20, 2],
+  ['C', 'S', 'A', Y, 90, 9], ['D', 'S2', 'A2', Y, 37.65, 3],
+];
+//   contact  created (UTC)    outbound replies: [minutes after creation, source, sender]
+const contacts: [string, string, [number, string, string | null][]][] = [
+  ['s-p1', `${P} 16:00Z`, [[3, 'app', 'u-rep']]],
+  ['s-p2', `${P} 17:00Z`, [[20, 'app', 'u-rep']]],
+  ['s-y1', `${Y} 16:00Z`, [[1, 'workflow', null]]],
+  ['s-y2', `${Y} 17:00Z`, [[1, 'workflow', null]]],
+  ['s-y3', `${Y} 18:00Z`, [[2, 'workflow', null], [180, 'app', 'u-rep']]],
+];
+const SPEND_Y = '127.65';
+
+const h = mangoHarness(() => `
+  update src.agency_integration_mapping set timezone='${DENVER}' where id=md5('ghl')::uuid;
+  update src.agency_source_account set last_synced_at=now() where id=md5('meta')::uuid;
+  insert into src.agency_ghl_appointment(id,integration_mapping_id,status,provider_created_at,deleted) values
+    ${bookings.map(([key, day, time, status, deleted]) =>
+      `(md5('${key}')::uuid,md5('ghl')::uuid,'${status}',${local(day, time)},${deleted})`).join(',\n    ')};
+  insert into src.agency_campaign(id,source_account_id,name) values
+    (md5('C')::uuid,md5('meta')::uuid,'Mango prospecting'),(md5('D')::uuid,md5('meta')::uuid,'Mango retargeting');
+  insert into src.agency_ad_group(id,campaign_id) values (md5('S')::uuid,md5('C')::uuid),(md5('S2')::uuid,md5('D')::uuid);
+  insert into src.agency_ad(id,ad_group_id) values (md5('A')::uuid,md5('S')::uuid),(md5('A2')::uuid,md5('S2')::uuid);
+  insert into src.agency_ad_performance_daily(source_account_id,campaign_id,ad_group_id,ad_id,date,spend,meta_lead_forms,currency) values
+    ${spend.map(([c, s, a, day, usd, leads]) =>
+      `(md5('meta')::uuid,md5('${c}')::uuid,md5('${s}')::uuid,md5('${a}')::uuid,'${day}',${usd},${leads},'USD')`).join(',\n    ')};
+  insert into src.agency_ghl_contact(id,integration_mapping_id,external_id,source,provider_created_at) values
+    ${contacts.map(([key, created]) => `(md5('${key}')::uuid,md5('ghl')::uuid,'${key}','form','${created}')`).join(',\n    ')};
+  insert into src.agency_ghl_analytics_message(id,client_id,integration_mapping_id,contact_external_id,conversation_external_id,
+      direction,message_type,source,external_user_id,date_added,status,body) values
+    ${contacts.flatMap(([key, created, replies]) => replies.map(([minutes, source, sender]) =>
+      `(gen_random_uuid(),'${mango}',md5('ghl')::uuid,'${key}','conv-${key}','outbound','TYPE_SMS','${source}',` +
+      `${sender ? `'${sender}'` : 'null'},'${created}'::timestamptz + interval '${minutes} minutes','delivered','synthetic')`)).join(',\n    ')}`);
+const { q, asPostgres, call, next, card, done, chat } = h;
+
+const QUESTION = 'How did Mango do yesterday, why did bookings change, and what should I do today?';
+const PERIOD = { from: Y, to: Y, timezone: DENVER, compare: { from: P, to: P } };
+// Scripted, deliberately unsupported text. It must never become context for a later turn.
+const SCRIPTED = 'SCRIPTED JOURNEY ANSWER: Mango made 4321 bookings.';
+const SCRIPTED_FIGURE = /\b4321\b/;
+
+// The planted figures that a correct performance_review must return.
+const BOOKINGS = {
+  totals: { created: 5, cancelled: 2, remaining: 3, deleted: 1 },
+  baseline: { totals: { created: 4, cancelled: 0, remaining: 4, deleted: 0 } },
+  changes: {
+    created: { delta: 1, percent: 25 },
+    cancelled: { delta: 2, percent: null },   // zero baseline: no percentage
+    remaining: { delta: -1, percent: -25 },
+  },
+};
+const META = { current: { spend: 127.65, leads: 12 }, previous: { spend: 100, leads: 6 } };
+const SALES = {
+  current: { leads: 3, contacted: 3, within_5m: 3, human: { contacted: 1 } },
+  previous: { leads: 2, contacted: 2, within_5m: 1, human: { contacted: 2 } },
+};
+
+const runEvents = (cardId: string, type: string, name: string) =>
+  q`select seq, data from app.run_event where card_id=${cardId} and type=${type} and data->>'name'=${name} order by seq`;
+
+/** Mira routes the question once; the Analyst reads one performance_review with query_data disabled. */
+async function investigate() {
+  const c = await chat();
+  const parentId = await c.ask(QUESTION);
+  const mira = await next();
+  expect(mira.input.profile).toBe('fixture-mother');
+  expect(mira.input.prompt).toContain(`client: Mango Hand Car Wash (#1, ${mango})`);
+  expect(referencesIn(mira.input.prompt)).toEqual([]);
+  // Mira has no report grant: the investigation must go through the Analyst.
+  expect((await mira.tool('report' as never, { name: 'performance_review', client_id: mango })).json)
+    .toEqual({ error: { code: 'ACCESS_DENIED' } });
+  // The brief carries no dates. The Analyst's report resolves “yesterday” itself.
+  const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask', question: QUESTION });
+  expect(routed).toMatchObject({ isError: false, json: { status: 'routed' } });
+  mira.succeed('Asking the Analyst.');
+
+  const analyst = await next();
+  const childId = routed.json.card_id as string;
+  expect(analyst.input.profile).toBe('fixture-account_analyst');
+  expect(analyst.input.prompt).toContain(QUESTION);
+  expect(await card(childId)).toMatchObject({ parent_card_id: parentId, root_card_id: parentId, client_id: mango, client_scope: [mango] });
+  // Reports only.
+  expect((await analyst.tool('query_data', { view: 'appointments' })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
+  // The run token is scoped to Mango, even under the same report grant.
+  expect((await analyst.tool('report', { name: 'performance_review', client_id: second })).json)
+    .toEqual({ error: { code: 'NOT_FOUND' } });
+  const review = await analyst.tool('report', { name: 'performance_review', client_id: mango });
+  // EXPECTED RED BOUNDARY until lane A lands: TOOL_SPECS rejects the name as INVALID.
+  expect(review.isError, review.text).toBe(false);
+  analyst.succeed(SCRIPTED);
+  await done(childId);
+  await done(parentId);
+
+  // Routed exactly once, recorded by the dispatcher.
+  const route = await q`select data from app.run_event where card_id=${parentId} and type='route'`;
+  expect(route.map(r => r.data)).toMatchObject([{ fromAgentId: 'mother', toAgentId: 'account_analyst', cardId: childId }]);
+  const [started] = await runEvents(childId, 'tool.started', 'report')
+    .then(rows => rows.filter(r => r.data.input?.name === 'performance_review' && r.data.input?.client_id === mango));
+  expect(started!.data.input).toEqual({ name: 'performance_review', client_id: mango });
+  return { ...c, parentId, childId, mira, analyst, review: review.json, reportNumber: Number(started!.seq) };
+}
+
+const expectedReference = (reportNumber: number) =>
+  [{ reportNumber, client_id: mango, name: 'performance_review', ...PERIOD }];
+
+test('the synthetic clock: “yesterday” in Denver is the day the database resolves', async () => {
+  // If this fails, Denver midnight passed during setup. Rerun; it is not a product failure.
+  const [{ day }] = await q`select to_char((statement_timestamp() at time zone ${DENVER})::date - 1,'YYYY-MM-DD') as day` as [{ day: string }];
+  expect(day).toBe(Y);
+  expect(shift(Y, -1)).toBe(P);
+});
+
+test('yesterday’s performance review: resolved dates and zone, conflicting signals and a fresh two-window campaign follow-up', async () => {
+  const c = await investigate();
+  const review = c.review;
+
+  // 1. Resolved client, calendar day, client time zone and automatic comparison come first.
+  expect(Object.keys(review).slice(0, 4)).toEqual(['from', 'to', 'timezone', 'compare']);
+  expect(review).toMatchObject({ ...PERIOD, timezoneSource: 'client' });
+
+  // 2. Conflicting planted evidence, each on its own clock.
+  expect(review.bookings).toMatchObject({ available: true, ...BOOKINGS });
+  expect(review.meta).toMatchObject({ available: true, ...META });
+  expect(review.sales).toMatchObject({ available: true, ...SALES });
+  // Automation reached every lead fast; staff did not.
+  expect(review.sales.current.contacted - review.sales.current.human.contacted).toBe(2);
+
+  // 3. The dispatcher, not the test, recorded the resolved period on the completed event.
+  const [completed] = await runEvents(c.childId, 'tool.completed', 'report')
+    .then(rows => rows.filter(r => r.data.isError === false));
+  expect(completed!.data.reportPeriod).toEqual(PERIOD);
+
+  // 4. “Which campaigns?” carries the verified reference, not the answer text or raw facts.
+  const id = await c.ask('Which campaigns?');
+  const mira = await next();
+  expect(await card(id)).toMatchObject({ agent_id: 'mother', client_id: mango, client_scope: [mango] });
+  expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask',
+    question: `Which campaigns? reportNumber ${c.reportNumber}, same client and dates.` });
+  expect(routed.json).toMatchObject({ status: 'routed' });
+  mira.succeed('Asking the Analyst about campaigns.');
+
+  const analyst = await next();
+  const childId = routed.json.card_id as string;
+  expect(await card(childId)).toMatchObject({ root_card_id: id, client_id: mango, client_scope: [mango] });
+  expect(referencesIn(analyst.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  expect(analyst.input.prompt).toContain('ad_breakdown accepts no timezone');
+  for (const turn of [mira, analyst]) {
+    expect(turn.input.prompt).not.toMatch(SCRIPTED_FIGURE);
+    expect(turn.input.prompt).not.toContain(SPEND_Y);
+    expect(turn.input.prompt).not.toContain('s-y3');
+  }
+  // The carried clock does not apply to ad_breakdown.
+  expect((await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: Y, to: Y, timezone: DENVER })).json)
+    .toEqual({ error: { code: 'INVALID' } });
+  // Fresh, authorized reads: one per dated window of the comparison, from the carried dates.
+  const campaigns = async (day: string) => {
+    const out = await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: day, to: day });
+    expect(out.isError).toBe(false);
+    expect(out.json).toMatchObject({ level: 'campaign', from: day, to: day, timezone: 'America/New_York' });
+    return out.json.rows.map((r: Record<string, unknown>) => ({ name: r.name, spend: r.spend, leads: r.leads }));
+  };
+  expect(await campaigns(Y)).toEqual([
+    { name: 'Mango prospecting', spend: 90, leads: 9 }, { name: 'Mango retargeting', spend: 37.65, leads: 3 }]);
+  expect(await campaigns(P)).toEqual([
+    { name: 'Mango prospecting', spend: 80, leads: 4 }, { name: 'Mango retargeting', spend: 20, leads: 2 }]);
+  analyst.succeed('Scripted campaign answer.');
+  await done(childId);
+  await done(id);
+
+  const windows = (await runEvents(childId, 'tool.completed', 'report'))
+    .filter(r => r.data.isError === false).map(r => r.data.reportPeriod);
+  expect(windows).toEqual([{ from: Y, to: Y }, { from: P, to: P }]);
+  const inputs = (await runEvents(childId, 'tool.started', 'report')).map(r => r.data.input);
+  expect(inputs.filter(i => !('timezone' in i))).toEqual([
+    { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: Y, to: Y },
+    { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: P, to: P }]);
+}, 30_000);
+
+test('negative controls: ordinary chat and a simple count stay with Mira, without routing or a performance review', async () => {
+  const c = await chat();
+  const hello = await c.ask('Thanks, that is all for now.');
+  const plain = await next();
+  expect(plain.input.profile).toBe('fixture-mother');
+  expect(referencesIn(plain.input.prompt)).toEqual([]);
+  plain.succeed('You are welcome.');
+  await done(hello);
+
+  const count = await c.ask('How many bookings did Mango have yesterday?');
+  const mira = await next();
+  // A narrow count reads Mira's own single-window booking tool on the same clock.
+  const direct = await mira.tool('booking_counts', { client_id: mango });
+  expect(direct.json).toMatchObject({ from: Y, to: Y, timezone: DENVER, timezoneSource: 'client',
+    totals: { created: 5, cancelled: 2, remaining: 3, deleted: 1 } });
+  expect(direct.json).not.toHaveProperty('meta');
+  expect(direct.json).not.toHaveProperty('compare');
+  mira.succeed('Scripted count answer.');
+  await done(count);
+
+  const events = await q`select type, data from app.run_event where conversation_id=${c.id}`;
+  expect(events.filter(e => e.type === 'route')).toEqual([]);
+  expect(events.filter(e => e.type === 'tool.started').map(e => e.data.name)).toEqual(['booking_counts']);
+  const cards = await q`select agent_id, parent_card_id from app.card where conversation_id=${c.id}`;
+  expect(cards).toEqual([{ agent_id: 'mother', parent_card_id: null }, { agent_id: 'mother', parent_card_id: null }]);
+}, 30_000);
+
+test('revoking the Analyst report grant removes the performance review reference and blocks a reread', async () => {
+  const c = await investigate();
+  await asPostgres(`update app.specialist_access set disabled_tools='{query_data,report}' where user_id='${h.user}'`);
+  try {
+    const id = await c.ask('Which campaigns?');
+    const mira = await next();
+    expect(await card(id)).toMatchObject({ client_id: mango });
+    expect(referencesIn(mira.input.prompt)).toEqual([]);
+    expect(mira.input.resumeSessionId).toBeNull();
+    expect(mira.input.prompt).not.toMatch(SCRIPTED_FIGURE);
+    expect((await mira.tool('booking_counts', { client_id: mango })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
+    mira.succeed('Report access is no longer available.');
+    await done(id);
+  } finally {
+    await asPostgres(`update app.specialist_access set disabled_tools='{query_data}' where user_id='${h.user}'`);
+  }
+}, 30_000);
+
+test('a missing Meta source leaves bookings and sales and withholds Meta facts instead of reporting zero', async () => {
+  // Remove the only Meta spend account. This is a missing source, not a grant change.
+  await asPostgres(`delete from src.agency_source_account where id=md5('meta')::uuid`);
+  try {
+    const { review, analyst } = await investigate();
+    expect(review).toMatchObject({ ...PERIOD, timezoneSource: 'client' });
+    expect(review.bookings).toMatchObject({ available: true, ...BOOKINGS });
+    expect(review.sales).toMatchObject({ available: true, ...SALES });
+    expect(review.meta.available).toBe(false);
+    expect(review.meta.current ?? null).toBeNull();
+    expect(review.meta.previous ?? null).toBeNull();
+    expect(JSON.stringify(review)).not.toContain(SPEND_Y);
+    expect(analyst.input.prompt).not.toContain(SPEND_Y);
+  } finally {
+    await asPostgres(`insert into src.agency_source_account(id,client_id,platform,status,data_provider,connector,last_synced_at)
+      values (md5('meta')::uuid,'${mango}','facebook','active','windsor','facebook',now())`);
+  }
+}, 30_000);
