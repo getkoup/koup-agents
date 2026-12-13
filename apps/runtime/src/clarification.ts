@@ -207,6 +207,17 @@ async function correctionMatches(q: Q, user: string, answer: Answer) {
   });
 }
 
+// A short question about the last answer's evidence or confidence. Anchor the
+// whole message so "What is a primary source?" or "How sure are you about the
+// weather?" stay ordinary conversation.
+const FIGURE = '(?:(?:the|your|that|this|those|these) )?(?:figures?|numbers?|totals?|results?|data|stats?|count)';
+const EVIDENCE = [
+  /^(?:(?:what(?:['’]s| is| was| are) )?(?:the |your )?)?(?:sources?|evidence|proof|citations?)$/i,
+  /^(?:how (?:sure|confident|certain) are you|are you (?:sure|certain|confident))$/i,
+  new RegExp(`^(?:where did you (?:get|find|pull) ${FIGURE}|where (?:did|does|do) ${FIGURE} come from)$`,'i'),
+  new RegExp(`^how (?:(?:was|were|is|are) ${FIGURE} |did you )(?:calculated?|computed?|derived?|counted|count|worked out|work (?:it|that|this|them) out)(?: ${FIGURE})?$`,'i'),
+];
+
 // Only pull authorized business evidence for continuations. A standalone
 // question still uses the local conversation, without consulting source views.
 // Corrections after a failed lookup are handled separately below.
@@ -222,6 +233,7 @@ function mayReferToReport(card: Row) {
   const modifier = text.replace(/[.!?,\s]+$/, '')
     .replace(/^(?:in|using|use|for|only|just|include|with|how many(?: (?:are|were|have been|got))?)\s+/i,'')
     .replace(/\s+(?:only|please|instead)$/i,'');
+  if (EVIDENCE.some(pattern => pattern.test(modifier))) return true;
   if (/^(?:utc|gmt|[ecmp][sd]?t|ist|time ?zone|cancel(?:led|ed|lations?)|remaining|deleted|created|appointments?)$/i.test(modifier)) return true;
   // Validate the whole zone with the same calendar implementation as the
   // reports. IANA locations can contain punctuation, digits and subregions.
