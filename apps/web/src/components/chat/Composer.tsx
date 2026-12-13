@@ -26,32 +26,35 @@ function Pill({ children, open, ...rest }: React.ComponentProps<'button'> & { op
   );
 }
 
-export function AgentPicker({ agents, value, onChange, disabled }: { agents: Agent[]; value: AgentId; onChange: (id: AgentId) => void; disabled?: boolean }) {
+export function AgentPicker({ agents, value, onChange, disabled, pinned }: { agents: Agent[]; value: AgentId; onChange: (id: AgentId) => void; disabled?: boolean; pinned: boolean }) {
   const pop = usePopover<HTMLDivElement>();
   const { place, space } = usePlacementSpace(pop.triggerRef, pop.open, 380);
-  const { personal } = useAgentLabels();
+  const { personal, label } = useAgentLabels();
   const ai = useMemo(() => agents.filter((a) => a.kind === 'ai' && a.accessGroup && a.id !== MOTHER), [agents]);
   const usable = ai.filter(usableAgent);
   const locked = ai.filter((a) => !usableAgent(a));
-  const current = ai.find((a) => a.id === value);
+  const title = label(value);
   const pick = (id: AgentId) => { onChange(id); pop.close(); pop.triggerRef.current?.focus(); };
 
   return (
     <div className="min-w-0">
-      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} aria-label={`Agent: ${value === MOTHER ? personal : current?.name ?? value}`}>
-        <Icon name={value === MOTHER ? 'sparkle' : 'bot'} size={14} className="shrink-0" />
-        <span className="truncate">{value === MOTHER ? personal : current?.name ?? value}</span>
+      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open}
+        aria-label={pinned ? 'Pinned to ' + title + '. Start a new chat with another agent' : 'Agent: ' + title}>
+        <Icon name={pinned ? 'lock' : value === MOTHER ? 'sparkle' : 'bot'} size={14} className="shrink-0" />
+        <span className="truncate">{title}</span>
         <Icon name="chevronDown" size={12} className="shrink-0 text-faint" />
       </Pill>
       {pop.open && (
         <MenuPanel panelRef={pop.ref} label="Choose an agent" style={{ maxHeight: Math.min(460, space) }}
           className={cx('absolute left-0 max-h-[min(460px,60dvh)] w-[min(360px,calc(100vw-3rem))] overflow-y-auto', place === 'up' ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]')}>
+          {pinned && <MenuLabel>Pinned to {title}. Choosing another agent starts a new chat. Your draft stays here.</MenuLabel>}
           <div role="listbox" aria-label="Agent">
-            <AgentOption selected={value === MOTHER} onPick={() => pick(MOTHER)} title={personal} hint="Your personal agent coordinates the specialists you can use." icon="sparkle" autoFocus={value === MOTHER} />
+            <AgentOption selected={value === MOTHER} onPick={() => pick(MOTHER)} title={personal} hint="Your personal agent coordinates the specialists you can use." icon="sparkle" autoFocus={value === MOTHER}
+              level={pinned && value !== MOTHER ? 'New chat' : undefined} />
             {usable.length > 0 && <><MenuSeparator /><MenuLabel>Ask an agent directly</MenuLabel></>}
             {usable.map((a) => (
               <AgentOption key={a.id} selected={a.id === value} onPick={() => pick(a.id)} title={a.name} hint={a.description} autoFocus={a.id === value}
-                level={a.myLevel === 2 ? 'Ask + assign' : 'Ask only'} />
+                level={(pinned && a.id !== value ? 'New chat · ' : '') + (a.myLevel === 2 ? 'Ask + assign' : 'Ask only')} />
             ))}
             {locked.length > 0 && <><MenuSeparator /><MenuLabel>Not available to you</MenuLabel></>}
             {locked.map((a) => (
@@ -76,7 +79,7 @@ function AgentOption({ selected, onPick, title, hint, level, icon, autoFocus }: 
       className={cx('flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-hover focus-visible:bg-hover', selected && 'bg-hover/70')}>
       <Icon name={icon ?? 'bot'} size={14} className="mt-[3px] shrink-0 text-muted" />
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2"><span className="text-[13.5px] text-fg">{title}</span>{level && <span className="shrink-0 text-[11.5px] text-faint">{level}</span>}</span>
+        <span className="flex flex-wrap items-baseline gap-x-2"><span className="text-[13.5px] text-fg">{title}</span>{level && <span className="text-[11.5px] text-faint">{level}</span>}</span>
         <span className="line-clamp-2 block text-[12px] leading-snug text-muted">{hint}</span>
       </span>
       {selected && <Icon name="check" size={14} className="mt-[3px] shrink-0" />}
@@ -137,11 +140,11 @@ function ClientOption({ selected, onPick, label, hint, ordinal }: { selected: bo
 export interface ComposerHandle { focus: () => void; setText: (t: string) => void }
 
 export const Composer = forwardRef<ComposerHandle, {
-  draftKey: string;
+  draftKey: string; pinned: boolean;
   agents: Agent[]; clients: Client[]; agentId: AgentId; onAgent: (id: AgentId) => void; clientId: Uuid | ''; onClient: (id: Uuid | '') => void;
   onSend: (text: string, terminal: boolean) => Promise<boolean>; onStop: () => void; busy: boolean; running: boolean;
   disabledReason?: string | null; autoFocus?: boolean; placeholder?: string;
-}>(function Composer({ draftKey, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder }, ref) {
+}>(function Composer({ draftKey, pinned, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder }, ref) {
   const [text, setText] = useState('');
   const [terminal, setTerminal] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -251,7 +254,7 @@ export const Composer = forwardRef<ComposerHandle, {
         }}
         className={cx('block max-h-[230px] min-h-[62px] w-full resize-none bg-transparent px-4 pb-1 text-[16px] leading-relaxed text-fg outline-none placeholder:text-muted focus-visible:outline-none disabled:cursor-not-allowed sm:text-[15px]', terminal ? 'pt-2 font-mono' : 'pt-4')} />
       <div className="relative flex items-center gap-0.5 px-2 pb-2 pt-1">
-        <AgentPicker agents={agents} value={agentId} onChange={onAgent} disabled={busy || !!disabledReason} />
+        <AgentPicker agents={agents} value={agentId} pinned={pinned} onChange={onAgent} disabled={busy || !!disabledReason} />
         <ClientPicker clients={clients} value={clientId} onChange={onClient} disabled={busy || !!disabledReason} />
         <div className="ml-auto flex shrink-0 items-center gap-1 pl-1">
           {text.length > 7000 && <span className="tabular absolute bottom-full right-3 bg-surface px-1 text-xs text-warn">{8000 - text.length} left</span>}

@@ -14,6 +14,7 @@ import { Markdown } from '../Markdown';
 import { Button, cx, ErrorState, IconButton, Input, MenuItem, MenuPanel, Modal, Notice, Skeleton, firstName, useNarrow, usePopover, useToast } from '../ui';
 import { useConversationActions } from '../Shell';
 import { Composer, MOTHER, usableAgent, type ComposerHandle } from './Composer';
+import { agentChoice } from './agentChoice';
 import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
@@ -102,11 +103,20 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [replaying, setReplaying] = useState(!!conversationId);
   const [streamState, setStreamState] = useState<StreamState>('connecting');
-  const [agentId, setAgentId] = useState<AgentId>(initial?.agentId ?? direct?.id ?? MOTHER);
+  const [selectedAgent, setAgentId] = useState<AgentId>(initial?.agentId ?? direct?.id ?? MOTHER);
+  const pinned = conversation?.pinnedAgentId ?? null;
+  const agentId = pinned ?? selectedAgent;
   const [clientId, setClientId] = useState<Uuid | ''>(initial?.clientId ?? '');
   const [sendError, setSendError] = useState<string | null>(null);
   const [chosen, setChosen] = useState(false);
-  const chooseAgent = (id: AgentId) => { setAgentId(id); setChosen(true); setSendError(null); };
+  const chooseAgent = (id: AgentId) => {
+    if (readOnly || loading || sending) return;
+    const choice = agentChoice(pinned, id);
+    if (choice.href !== undefined) { router.push(choice.href); return; }
+    setAgentId(choice.agentId);
+    setChosen(true);
+    setSendError(null);
+  };
   const unavailable = !!target && !direct && !chosen;
   const [sending, setSending] = useState(false);
   const [tasks, setTasks] = useState<ChatTask[]>([]);
@@ -162,7 +172,6 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       setConversation(r.conversation);
       void syncArtifacts();
       setTasks(r.tasks ?? []);
-      if (r.conversation.pinnedAgentId && !seeded) setAgentId(r.conversation.pinnedAgentId);
       // Replay rebuilds runs from seq 0; keep messages from the server.
       dispatch({ t: 'reset', state: { ...emptyChat, messages: r.messages } });
       setLoading(false);
@@ -446,7 +455,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
 
   const composerEl = (
     <Composer ref={composer} draftKey={session.user.id + ':' + (conversationId ?? 'new:' + (direct?.id ?? MOTHER))} agents={agents} clients={clients} agentId={agentId} onAgent={chooseAgent} clientId={clientId} onClient={setClientId}
-      onSend={send} onStop={() => void stop()} busy={sending} running={running} disabledReason={disabledReason} autoFocus
+      pinned={!!pinned} onSend={send} onStop={() => void stop()} busy={sending} running={running} disabledReason={disabledReason} autoFocus
       placeholder={empty ? 'Ask ' + label(agentId) + ' anything, or type / for commands' : 'Reply or type / for commands'} />
   );
 
@@ -566,7 +575,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
           recheckTabs();
         }} />
       <ChatPanel narrow={narrow} panel={toolPanel} work={work} chat={chat} conversationId={conversationId} client={briefClient}
-        close={close} onAgent={id => { chooseAgent(id); composer.current?.focus(); }} />
+        pinned={pinned} busy={sending || loading} close={close} onAgent={id => { chooseAgent(id); composer.current?.focus(); }} />
     </div>
   );
 }

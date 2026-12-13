@@ -18,7 +18,7 @@ const BriefPanel = dynamic(() => import('@/components/briefs/BriefPanel'), {
 });
 
 type Work = ReturnType<typeof useMyWork>;
-type PanelProps = { narrow: boolean; panel: Panel | null; work: Work; chat: ChatState; conversationId?: string; client?: string; onAgent: (id: AgentId) => void; close: () => void };
+type PanelProps = { narrow: boolean; panel: Panel | null; work: Work; chat: ChatState; conversationId?: string; client?: string; onAgent: (id: AgentId) => void; pinned: AgentId | null; busy: boolean; close: () => void };
 
 export function ChatTools({ panel, work, toggle, running, children }: { children?: ReactNode; panel: Panel | null; work: Work; toggle: (p: Panel) => void; running: boolean }) {
   const count = work.running || (running ? 1 : 0);
@@ -37,7 +37,7 @@ export function ChatTools({ panel, work, toggle, running, children }: { children
   );
 }
 
-export function ChatPanel({ narrow, panel, work, chat, conversationId, client, onAgent, close }: PanelProps) {
+export function ChatPanel({ narrow, panel, work, chat, conversationId, client, onAgent, pinned, busy, close }: PanelProps) {
   const cardOpen = useSearchParams().has('card');
   const overlay = useOverlay(narrow && !!panel && !cardOpen, close);
   if (!panel) return null;
@@ -49,16 +49,16 @@ export function ChatPanel({ narrow, panel, work, chat, conversationId, client, o
         className={cx('slide-in z-30 flex min-h-0 shrink-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none',
           narrow ? 'absolute inset-y-2 right-2 w-[min(520px,calc(100%-1rem))]' : 'my-3 mr-3', !narrow && (panel === 'brief' ? 'w-[45%] max-w-[650px]' : 'w-[36%] min-w-[310px] max-w-[415px]'))}>
         {panel === 'status' && <ActivityPanel work={work} chat={chat} conversationId={conversationId} close={close} />}
-        {panel === 'agents' && <AgentList onAgent={id => { onAgent(id); close(); }} close={close} />}
+        {panel === 'agents' && <AgentList pinned={pinned} busy={busy} onAgent={id => { onAgent(id); close(); }} close={close} />}
         {panel === 'brief' && <BriefPanel client={client} onClose={close} />}
       </div>
     </>
   );
 }
 
-function AgentList({ close, onAgent }: Pick<PanelProps, 'onAgent' | 'close'>) {
+function AgentList({ close, onAgent, pinned, busy }: Pick<PanelProps, 'onAgent' | 'close' | 'pinned' | 'busy'>) {
   const { agents, session } = useApp();
-  const { personal } = useAgentLabels();
+  const { personal, label } = useAgentLabels();
   const choices = agents.filter(a => a.kind === 'ai' && a.accessGroup && usableAgent(a));
   return (
     <>
@@ -68,8 +68,9 @@ function AgentList({ close, onAgent }: Pick<PanelProps, 'onAgent' | 'close'>) {
         <IconButton size="sm" label="Close specialists" onClick={close}><Icon name="x" /></IconButton>
       </header>
       <div className="scroll-y min-h-0 flex-1 px-2 py-3">
+        {pinned && <p className="px-2.5 pb-2 text-[13px] text-muted">Pinned to {label(pinned)}. Choosing another agent starts a new chat. Your draft stays here.</p>}
         {choices.map(a => (
-          <button key={a.id} type="button" disabled={!!session.viewingAs} onClick={() => onAgent(a.id)}
+          <button key={a.id} type="button" disabled={busy || !!session.viewingAs} onClick={() => onAgent(a.id)}
             className="flex w-full items-start gap-2.5 rounded-xl p-2.5 text-left text-[13px] enabled:hover:bg-hover">
             <span className={cx('grid size-7 shrink-0 place-items-center rounded-lg', a.id === MOTHER ? 'bg-accent-soft text-accent' : 'bg-sunken text-muted')}>
               <Icon name={a.id === MOTHER ? 'sparkle' : 'bot'} />
@@ -77,7 +78,7 @@ function AgentList({ close, onAgent }: Pick<PanelProps, 'onAgent' | 'close'>) {
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center justify-between gap-1">
                 <span className="font-medium">{a.id === MOTHER ? personal : a.name}</span>
-                <span className="text-xs text-muted">{a.id === MOTHER ? 'Personal' : a.myLevel === 2 ? 'Ask + assign' : 'Ask'}</span>
+                <span className="text-xs text-muted">{pinned && a.id !== pinned && 'New chat · '}{a.id === MOTHER ? 'Personal' : a.myLevel === 2 ? 'Ask + assign' : 'Ask'}</span>
               </span>
               <span className="mt-1 block text-[12.5px] text-muted">{a.id === MOTHER ? 'Coordinates work across your specialists and clients.' : a.description}</span>
             </span>
