@@ -1,0 +1,69 @@
+'use client';
+import { useState } from 'react';
+import { clock } from '@/lib/format';
+import { Icon } from '../icons';
+import { cx, Input } from '../ui';
+import type { Artifact, ArtifactTabs } from './artifacts';
+import styles from './ArtifactPanel.module.css';
+
+export const artifactIcons = { Report: 'table', Code: 'keyboard', Answer: 'doc' };
+
+export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
+  timeline: Artifact[];
+  board: boolean;
+  tabs: ArtifactTabs;
+  onOpen: (id: string) => void;
+  label: (id: string | null) => string;
+}) {
+  const [query, setQuery] = useState('');
+  const search = query.trim().toLocaleLowerCase();
+  const groups = new Map<string, Artifact[]>();
+  for (const item of timeline) {
+    const { title, kind, message } = item;
+    if (search && ![title, kind, label(message.agentId)].some(s => s.toLocaleLowerCase().includes(search))) continue;
+    const day = new Date(message.createdAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+    const group = groups.get(day);
+    if (group) group.push(item);
+    else groups.set(day, [item]);
+  }
+  return (
+    <section hidden={!board} aria-label="Artifacts in this chat" className={cx(styles.page, 'scroll-y')}>
+      <div className={styles.timeline}>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h3 className="font-display text-[23px]">This conversation</h3>
+          <span className="text-xs text-muted">{timeline.length} {timeline.length === 1 ? 'item' : 'items'}</span>
+        </div>
+        <div className="relative mb-5">
+          <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-2.5 text-muted" />
+          <Input type="search" aria-label="Search artifacts by title or agent" className="pl-9" placeholder="Search by title or agent"
+            value={query} onChange={e => setQuery(e.target.value)} />
+        </div>
+        {!groups.size && <p role="status" className="text-sm text-muted">No matching artifacts in this conversation.</p>}
+        {Array.from(groups, ([date, items]) => <div key={date}>
+          <h4 className={styles.day}>{date}</h4>
+          <ol>
+            {items.map(item => {
+              const { message, title, kind } = item;
+              const latest = item === timeline[0];
+              return <li key={message.id}>
+                <button type="button" className={styles.entry} data-latest={latest} onClick={() => onOpen(message.id)}>
+                  <span className={styles.marker}><Icon name={artifactIcons[kind]} size={17} /></span>
+                  <span className="min-w-0">
+                    <span className={styles.meta}>
+                      <time dateTime={message.createdAt}>{clock(message.createdAt)}</time>
+                      <span>·</span><span>{label(message.agentId)}</span>
+                      {latest && <span className={styles.latest}>Latest</span>}
+                      {tabs.ids.includes(message.id) && <span>· Open</span>}
+                    </span>
+                    <span className={styles.title}>{title}</span>
+                  </span>
+                  <Icon name="chevron" size={16} className="self-center text-faint" />
+                </button>
+              </li>;
+            })}
+          </ol>
+        </div>)}
+      </div>
+    </section>
+  );
+}

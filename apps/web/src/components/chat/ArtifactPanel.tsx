@@ -1,9 +1,9 @@
 'use client';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { clock, dateTime } from '@/lib/format';
+import { dateTime } from '@/lib/format';
 import { Icon } from '../icons';
 import { Markdown } from '../Markdown';
-import { cx, IconButton, Input, useToast } from '../ui';
+import { cx, IconButton, useToast } from '../ui';
 import { isHistoricalUpload } from './artifactProse';
 import { ArtifactCharts } from './AnswerTable';
 import { ReportBlock } from './ReportBlock';
@@ -11,9 +11,8 @@ import { CreativeExplorer } from './CreativeExplorer';
 import type { RunView } from './runs';
 import type { Artifact, ArtifactTabs } from './artifacts';
 import { useAgentLabels } from './useAgentLabels';
+import { ArtifactBoard, artifactIcons } from './ArtifactBoard';
 import styles from './ArtifactPanel.module.css';
-
-const icons = { Report: 'table', Code: 'keyboard', Answer: 'doc' };
 
 type Props = {
   runs: ReadonlyMap<string, RunView>;
@@ -32,6 +31,7 @@ type Props = {
 };
 
 export function ArtifactPanel({ runs, answers, tabs, timeline, board, onBoard, visible, narrow, expanded, onExpand, onOpen, onRemove, onClose }: Props) {
+  const { label } = useAgentLabels();
   const prefix = useId();
   const boardTitle = useRef<HTMLHeadingElement>(null);
   const selected = useRef<HTMLButtonElement>(null);
@@ -78,7 +78,7 @@ export function ArtifactPanel({ runs, answers, tabs, timeline, board, onBoard, v
                   role="tab" aria-keyshortcuts="Delete" aria-selected={active} aria-controls={prefix + '-answer-' + id}
                   tabIndex={active ? 0 : -1} title={answer.title} className="focus-ring-inset"
                   onKeyDown={e => navigate(e, id)} onClick={() => onOpen(id)}>
-                  <Icon name={icons[answer.kind]} size={15} className="shrink-0" />
+                  <Icon name={artifactIcons[answer.kind]} size={15} className="shrink-0" />
                   <span className="truncate">{answer.title}</span>
                 </button>
                 <IconButton size="sm" label={'Close tab ' + answer.title} tabIndex={-1} onClick={() => onRemove(id)}>
@@ -96,7 +96,7 @@ export function ArtifactPanel({ runs, answers, tabs, timeline, board, onBoard, v
           <Icon name="x" size={18} />
         </IconButton>
       </header>
-      <ArtifactBoard board={board} timeline={timeline} tabs={tabs} onOpen={onOpen} />
+      <ArtifactBoard label={label} board={board} timeline={timeline} tabs={tabs} onOpen={onOpen} />
       {/* Keep each report's view, selections and scroll position while moving between tabs. */}
       {tabs.ids.map(id => (
         <div key={id} id={prefix + '-answer-' + id} aria-labelledby={prefix + '-tab-' + id}
@@ -105,61 +105,6 @@ export function ArtifactPanel({ runs, answers, tabs, timeline, board, onBoard, v
         </div>
       ))}
     </aside>
-  );
-}
-
-function ArtifactBoard({ timeline, board, tabs, onOpen }: Pick<Props, 'timeline' | 'board' | 'tabs' | 'onOpen'>) {
-  const { label } = useAgentLabels();
-  const [query, setQuery] = useState('');
-  const search = query.trim().toLocaleLowerCase();
-  const groups = new Map<string, Artifact[]>();
-  for (const item of timeline) {
-    const { title, kind, message } = item;
-    if (search && ![title, kind, label(message.agentId)].some(s => s.toLocaleLowerCase().includes(search))) continue;
-    const day = new Date(message.createdAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
-    const group = groups.get(day);
-    if (group) group.push(item);
-    else groups.set(day, [item]);
-  }
-  return (
-    <section hidden={!board} aria-label="Artifacts in this chat" className={cx(styles.page, 'scroll-y')}>
-      <div className={styles.timeline}>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h3 className="font-display text-[23px]">This conversation</h3>
-          <span className="text-xs text-muted">{timeline.length} {timeline.length === 1 ? 'item' : 'items'}</span>
-        </div>
-        {(timeline.length > 4 || query) && <div className="relative mb-5">
-          <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-2.5 text-muted" />
-          <Input type="search" aria-label="Search artifacts by title or agent" className="pl-9" placeholder="Search by title or agent"
-            value={query} onChange={e => setQuery(e.target.value)} />
-        </div>}
-        {!groups.size && <p role="status" className="text-sm text-muted">No matching artifacts in this conversation.</p>}
-        {Array.from(groups, ([date, items]) => <div key={date}>
-          <h4 className={styles.day}>{date}</h4>
-          <ol>
-            {items.map(item => {
-              const { message, title, kind } = item;
-              const latest = item === timeline[0];
-              return <li key={message.id}>
-                <button type="button" className={styles.entry} data-latest={latest} onClick={() => onOpen(message.id)}>
-                  <span className={styles.marker}><Icon name={icons[kind]} size={17} /></span>
-                  <span className="min-w-0">
-                    <span className={styles.meta}>
-                      <time dateTime={message.createdAt}>{clock(message.createdAt)}</time>
-                      <span>·</span><span>{label(message.agentId)}</span>
-                      {latest && <span className={styles.latest}>Latest</span>}
-                      {tabs.ids.includes(message.id) && <span>· Open</span>}
-                    </span>
-                    <span className={styles.title}>{title}</span>
-                  </span>
-                  <Icon name="chevron" size={16} className="self-center text-faint" />
-                </button>
-              </li>;
-            })}
-          </ol>
-        </div>)}
-      </div>
-    </section>
   );
 }
 

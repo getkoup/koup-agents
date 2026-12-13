@@ -23,7 +23,8 @@ type ChartChoice = { id: string; view: Exclude<View, 'table'> } | null | undefin
 type ChartRequest = { id: string; view: View; initial?: boolean };
 export function chartChoice(previous: ChartChoice, request: ChartRequest): ChartChoice {
   if (request.initial && previous !== undefined) return previous;
-  return request.view === 'table' ? null : { id: request.id, view: request.view };
+  if (request.view === 'table') return previous?.id === request.id ? null : previous;
+  return { id: request.id, view: request.view };
 }
 const ChartContext = createContext<{ choice: ChartChoice; choose: Dispatch<ChartRequest> } | null>(null);
 export function ArtifactCharts({ children, startWithChart }: { children: ReactNode; startWithChart: boolean }) {
@@ -170,7 +171,7 @@ function ReportView({ data, rows, header }: TableData) {
     return (
       <div className={styles.report} data-expanded={full}>
         <div className={styles.toolbar}>
-          {options.length > 1 ? <Segmented<View> size="sm" label="Report view" value={view} onChange={switchView} options={options} />
+          {options.length > 1 ? <Segmented<View> size="sm" label="Report view" value={view} onChange={next => { if (next !== view) switchView(next); }} options={options} />
             : <span className="inline-flex items-center gap-1.5 pl-1 text-[13px] font-medium text-muted"><Icon name="table" size={15} />Table</span>}
           <div className="flex">
             <IconButton size="sm" label="Copy table" onClick={copy}><Icon name="copy" size={15} /></IconButton>

@@ -151,8 +151,10 @@ test('two chartable tables share one chart and never override an explicit table 
   const first = chartChoice(undefined, { id: 'campaigns', view: 'bars', initial: true });
   const second = chartChoice(first, { id: 'days', view: 'trend', initial: true });
   equal(second, { id: 'campaigns', view: 'bars' });
+  equal(chartChoice(second, { id: 'days', view: 'table' }), first);
   const switched = chartChoice(second, { id: 'days', view: 'trend' });
   equal(switched, { id: 'days', view: 'trend' });
+  equal(chartChoice(switched, { id: 'campaigns', view: 'table' }), switched);
   const table = chartChoice(switched, { id: 'days', view: 'table' });
   equal(table, null);
   equal(chartChoice(table, { id: 'campaigns', view: 'bars', initial: true }), null);
