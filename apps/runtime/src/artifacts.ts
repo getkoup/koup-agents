@@ -21,8 +21,7 @@ async function permittedReports(q: Q, user: string, chat: string, seqs: number[]
           and app_private.connection_complete(u.client_id,
             case when e.data->'input'->>'entity'='contact' then 'ghl' else 'meta' end)
         when 'booking_breakdown' then app_private.connection_complete(u.client_id,'ghl')
-        when 'creative_uploads' then app_private.tool_allowed(${user},'meta_manager','report')
-          or app_private.tool_allowed(${user},'creative_head','report')
+        when 'creative_uploads' then app_private.artifact_upload_allowed(${user},r.agent_id,u.client_id)
         else true end`;
   for (const row of rows) allowed.set(Number(row.seq),row.run_id);
   return allowed;
@@ -58,6 +57,10 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
 
 type Reports = Awaited<ReturnType<typeof reportHistory>>;
 
+function resolved({input,period}: Reports[number]) {
+  return !!period || input.name === 'creative_uploads' || input.name === 'stuck_opportunities';
+}
+
 // Every report call in the answer must have a successful, scoped reference.
 // In particular, a supported report cannot mask another failed or unknown one.
 async function answerReports(q: Q, user: string, chat: string, run: string) {
@@ -71,7 +74,7 @@ async function answerReports(q: Q, user: string, chat: string, run: string) {
   if (!seqs.every(seq => allowed.get(seq) === run)) return;
   const seq = seqs[0]!;
   const reports = await reportHistory(q,user,chat,{seq});
-  if (reports.length === seqs.length && reports.every(r => allowed.has(r.seq))) return reports;
+  if (reports.length === seqs.length && reports.every(r => allowed.has(r.seq) && resolved(r))) return reports;
 }
 
 // A missing board entry can mean revoked access or an older saved view. Never
@@ -112,7 +115,7 @@ async function sourceView(q: Q, user: string, chat: string, id: string) {
   if (!source) throw missing();
   const seq = source.reportSeqs[0];
   const reports = seq ? (await reportHistory(q,user,chat,{seq})).filter(r => source.reportSeqs.includes(r.seq)) : [];
-  if (reports.length !== source.reportSeqs.length) throw missing();
+  if (reports.length !== source.reportSeqs.length || !reports.every(resolved)) throw missing();
   return { source, reports };
 }
 
@@ -132,9 +135,6 @@ export async function artifactRequest(q: Q, user: string, chat: string, body: {
   if (body.clientId && !clients.includes(body.clientId)) throw bad('Choose the client for this artifact.');
   if (action === 'refresh' && body.clientId && clients.length > 1) {
     throw bad('Clear the client selection to refresh all clients in this artifact.');
-  }
-  if (action === 'refresh' && reports.some(r => !r.period && r.input.name !== 'creative_uploads' && r.input.name !== 'stuck_opportunities')) {
-    throw bad('Refresh needs a connected report with a known scope.');
   }
   const scope = body.clientId ? [body.clientId] : clients;
   const selected = reports.filter(r => r.input.client_id && scope.includes(r.input.client_id));

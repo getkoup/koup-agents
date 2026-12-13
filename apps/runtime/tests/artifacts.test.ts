@@ -18,13 +18,18 @@ beforeAll(async () => {
     await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
   }
   await pg.exec(`create role koup_agents_api; create role koup_ai_runtime;
+    create table src.client(id uuid,status text);
+    create table src.agent_client_settings(client_id uuid,hidden boolean);
     create table src.agency_source_account(id uuid,client_id uuid,platform text,external_account_name text,status text);
     create table src.agency_integration_mapping(id uuid,client_id uuid,provider text,external_location_id text);`);
   await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/25_connections.sql', import.meta.url)).text());
+  await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/36_artifact_access.sql', import.meta.url)).text());
   await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/90_grants.sql', import.meta.url)).text());
   await q`insert into app.app_user(id,handle,display_name,role) values
     (${user},'member','Member','account_manager'),(${other},'other','Other','account_manager')`;
   await q`insert into app.client_roster(ordinal,client_id,name) values (1,${client},'Test'),(2,${second},'Second')`;
+  await q`insert into src.client values (${client},'active')`;
+  await q`insert into src.agent_client_settings values (${client},false)`;
   await q`insert into src.agency_integration_mapping values
     (gen_random_uuid(),${client},'ghl','one'),(gen_random_uuid(),${second},'ghl','two')`;
   await q`insert into app.agent(id,name,kind,access_group,description,sort)
@@ -44,7 +49,7 @@ afterAll(async () => { await pg.close(); });
 const period = {from:'2026-01-01',to:'2026-01-07'};
 async function answer(content: string, opts: {source?: string; failed?: boolean; routed?: boolean;
   reply?: string; multi?: boolean; reportName?: string; extra?: string;
-  report?: 'ok'|'failed'|'ambiguous'|'wrong dates'|'outside'; handoff?: boolean} = {}) {
+  report?: 'ok'|'failed'|'ambiguous'|'wrong dates'|'missing dates'|'outside'; handoff?: boolean} = {}) {
   const request = await artifactRequest(q,user,chat,{content,artifactSourceId:opts.source});
   const question = crypto.randomUUID(), message = crypto.randomUUID(), root = crypto.randomUUID(), run = crypto.randomUUID();
   const card = opts.handoff ? crypto.randomUUID() : root;
@@ -65,7 +70,7 @@ async function answer(content: string, opts: {source?: string; failed?: boolean;
   if (opts.extra) calls.push({name:opts.extra,client_id:client});
   for (const call of calls) {
     const input = call.name === 'record_list' ? {...call,entity:'contact'} : call;
-    const reportPeriod = opts.report==='wrong dates' ? {...period,from:'2026-01-02'} : period;
+    const reportPeriod = opts.report==='missing dates' ? undefined : opts.report==='wrong dates' ? {...period,from:'2026-01-02'} : period;
     await q`insert into app.run_event(run_id,conversation_id,type,data) values
       (${run},${chat},'tool.started',${JSON.stringify({name:'report',input})}::jsonb),
       (${run},${chat},'tool.completed',${JSON.stringify({name:'report',isError:opts.report==='failed',ambiguous:opts.report==='ambiguous',reportPeriod})}::jsonb)`;
@@ -229,6 +234,49 @@ test('source-specific revocations exclude views from previews, promotion, listin
       await q`update app.specialist_access set disabled_tools='{}' where user_id=${user}`;
       await q`update app.user_agent_access set level=1 where user_id=${user} and access_group in ('creative','meta')`;
       await q`update app.source_connection set enabled=true where platform='ghl'`;
+    }
+  }
+});
+
+test('only snapshot reports may omit dates, including on add and refresh',async () => {
+  const id = await answer('/artifact totals',{report:'missing dates'});
+  expect(await saveArtifact(q,user,chat,id)).toBe(false);
+  expect(await saveArtifact(q,user,chat,id,true)).toBe(false);
+  expect((await artifactBoard(q,user,chat,id)).previewId).toBeUndefined();
+  const dated = await answer('/artifact totals',{report:'ok'});
+  expect(await saveArtifact(q,user,chat,dated)).toBe(true);
+  await q`update app.run_event set data=data-'reportPeriod' where run_id=(select run_id from app.message where id=${dated})`;
+  const snapshot = await answer('/artifact uploads',{report:'missing dates',reportName:'creative_uploads'});
+  expect(await saveArtifact(q,user,chat,snapshot)).toBe(true);
+  for (const content of ['Add KPIs to this artifact','Refresh this artifact']) {
+    await expect(artifactRequest(q,user,chat,{content,artifactSourceId:dated})).rejects.toThrow();
+    expect((await artifactRequest(q,user,chat,{content,artifactSourceId:snapshot}))?.scope).toEqual([client]);
+  }
+});
+
+test('hidden and inactive Agent 1 clients invalidate uploads even with roster and specialist grants',async () => {
+  const id = await answer('/artifact uploads',{report:'ok',reportName:'creative_uploads'});
+  const legacy = await answer('Uploads',{report:'ok',reportName:'creative_uploads'});
+  expect(await saveArtifact(q,user,chat,id)).toBe(true);
+  const [grants] = await q`select has_function_privilege('koup_ai_runtime',
+    'app_private.artifact_upload_allowed(uuid,text,uuid)','execute') as direct`;
+  expect(grants?.direct).toBe(false);
+  for (const hidden of [true,false]) {
+    await pg.exec('reset role');
+    await q`update src.agent_client_settings set hidden=${hidden} where client_id=${client}`;
+    await q`update src.client set status=${hidden ? 'active' : 'inactive'} where id=${client}`;
+    await pg.exec('set role koup_agents_api');
+    try {
+      expect(await artifactViews(q,user,chat,id)).toEqual([]);
+      expect((await artifactBoard(q,user,chat,legacy)).previewId).toBeUndefined();
+      expect(await saveArtifact(q,user,chat,legacy,true)).toBe(false);
+      await expect(pinArtifact(q,user,chat,id,true)).rejects.toThrow();
+      await expect(artifactRequest(q,user,chat,{artifactSourceId:id,content:'Refresh this artifact'})).rejects.toThrow();
+    } finally {
+      await pg.exec('reset role');
+      await q`update src.agent_client_settings set hidden=false where client_id=${client}`;
+      await q`update src.client set status='active' where id=${client}`;
+      await pg.exec('set role koup_agents_api');
     }
   }
 });
