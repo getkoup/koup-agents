@@ -7,29 +7,41 @@ import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
 import { Preferences, Suggestion } from '../settings/PersonalAgent';
-import { Button, ErrorState, Field, InlineError, LoadingBlock, Modal, Notice, Segmented, Textarea, useToast } from '../ui';
+import { Button, ErrorState, InlineError, LoadingBlock, Modal, Notice, useToast } from '../ui';
+import { CoachingFields, CoachingDismiss } from './CoachingFields';
 import { answerDraft, visitCoachingTab, type CoachingTab } from './coachingDraft';
 
 type Answer = { message: Message; preview: string; selectedClient: string; question?: string };
 
 export function AnswerCoaching(props: Answer) {
   const [open, setOpen] = useState(false);
+  const [unsent, setUnsent] = useState<string>();
   const { message, question } = props;
   if (!message.runId || !message.cardId) return null;
   return <>
-    <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
+    <button type="button" onClick={event => {
+      // The shared modal restores the active element, including on Escape.
+      event.currentTarget.focus({preventScroll:true});
+      setOpen(true);
+    }} aria-haspopup="dialog"
       className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-fg">
       <Icon name="sparkle" size={13} />
       {question && separatesDmLeads(question) ? 'Remember privately or suggest to team' : 'Correct answer'}
     </button>
-    {open && <CoachingDialog {...props} close={() => setOpen(false)} />}
+    {open && <CoachingDialog {...props} unsent={unsent} close={text => {
+      setUnsent(text);
+      setOpen(false);
+    }} />}
   </>;
 }
 
-function CoachingDialog({ message, preview, question, selectedClient, close }: Answer & { close: () => void }) {
+function CoachingDialog({ message, preview, question, selectedClient, unsent, close }: Answer & {
+  unsent?: string; close: (text?: string) => void;
+}) {
   const { clientById, killSwitch } = useApp();
   const toast = useToast();
-  const [draft, setDraft] = useState(() => answerDraft(question));
+  const [draft, setDraft] = useState(() => answerDraft(question, unsent));
+  const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { data, error: loadError, reload } = useAsync(() => request<{clientId:string|null}>('GET',
@@ -37,6 +49,11 @@ function CoachingDialog({ message, preview, question, selectedClient, close }: A
   const client = data?.clientId && clientById(data.clientId);
   const mismatch = !!selectedClient && selectedClient !== data?.clientId;
   const sent = !!draft.applied && draft.correction.trim() === draft.applied;
+  const dismiss = () => { if (!busy) close(sent ? undefined : draft.correction); };
+  const submission = (state: 'saving' | 'saved' | 'failed') => {
+    setBusy(state === 'saving');
+    if (state === 'saved') setSubmitted(true);
+  };
   const choose = (tab: CoachingTab) => setDraft(current => visitCoachingTab(current, tab));
   const apply = async () => {
     const content = draft.correction.trim();
@@ -54,6 +71,7 @@ function CoachingDialog({ message, preview, question, selectedClient, close }: A
         return;
       }
       setDraft(current => ({...current, applied:content}));
+      setSubmitted(true);
       toast('ok', 'Correction queued in this chat');
     } catch (e) {
       setError(errorMessage(e));
@@ -62,25 +80,14 @@ function CoachingDialog({ message, preview, question, selectedClient, close }: A
     }
   };
 
-  return <Modal open wide title="Correct this answer" onClose={() => { if (!busy) close(); }}
+  return <Modal open wide title="Correct this answer" onClose={dismiss}
     description="Corrections change how you get an answer. Access, approvals and official metrics stay the same."
-    footer={<Button disabled={busy} onClick={close}>Done</Button>}>
+    footer={<CoachingDismiss submitted={submitted} busy={busy} onDismiss={dismiss} />}>
     {loadError ? <ErrorState compact error={loadError} onRetry={() => void reload()} /> : !data ? <LoadingBlock /> :
-      <div className="space-y-4">
-        <blockquote className="line-clamp-2 break-words border-l-2 border-line-strong pl-3 text-[13px] text-muted">
-          {preview.slice(0,220)}
-        </blockquote>
-        <Segmented size="sm" label="Correction scope" value={draft.tab} onChange={choose}
-          options={[{id:'chat',label:'Just this chat'},{id:'personal',label:'Private'},{id:'team',label:'Team review'}]} />
+      <fieldset disabled={busy} className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
+        <CoachingFields preview={preview} question={question} client={client ? client.name : undefined} tab={draft.tab} choose={choose}
+          busy={busy} correction={draft.correction} onChange={correction => { setDraft({...draft,correction}); setError(''); }} />
         <div hidden={draft.tab !== 'chat'} className="space-y-3">
-          <Field label="What should change?" hint={`A new answer will appear in this chat for ${client ? client.name : 'the original scope'}. Nothing is saved for other chats or sent to the team.`}>
-            {id => <Textarea id={id} data-autofocus disabled={busy} rows={3} maxLength={1000}
-              placeholder="Always show DM leads separately." value={draft.correction}
-              onChange={e => { setDraft({...draft, correction:e.target.value}); setError(''); }} />}
-          </Field>
-          {!draft.correction && <Button size="sm" onClick={() => setDraft({...draft,correction:'Always show DM leads separately.'})}>
-            Separate DM leads
-          </Button>}
           {mismatch && <Notice>Return to the original client scope to revise this answer.</Notice>}
           {killSwitch?.enabled && <Notice>Sending is paused while the kill switch is on.</Notice>}
           {error && <InlineError>{error}</InlineError>}
@@ -93,11 +100,11 @@ function CoachingDialog({ message, preview, question, selectedClient, close }: A
           </div>
         </div>
         {draft.personal !== undefined && <div hidden={draft.tab !== 'personal'}>
-          <Preferences teaching={draft.personal} answerClient={data.clientId} />
+          <Preferences teaching={draft.personal} answerClient={data.clientId} onSubmission={submission} />
         </div>}
         {draft.team !== undefined && <div hidden={draft.tab !== 'team'}>
-          <Suggestion initial={draft.team} initialAgent={message.agentId} active={draft.tab === 'team'} />
+          <Suggestion initial={draft.team} initialAgent={message.agentId} active={draft.tab === 'team'} onSubmission={submission} />
         </div>}
-      </div>}
+      </fieldset>}
   </Modal>;
 }

@@ -22,10 +22,10 @@ export type CoachingTab = 'chat' | 'personal' | 'team';
 // Only seed from a deliberate correction, never from assistant prose, the
 // composer, or the saved private instructions. Editors own their drafts after
 // the first visit so switching tabs can't replace an edit.
-export function answerDraft(question?: string) {
+export function answerDraft(question?: string, unsent?: string) {
   const applied = question && separatesDmLeads(question) ? question.trim() : '';
   return {
-    applied, correction:applied, tab:'chat' as CoachingTab,
+    applied, correction:unsent ?? applied, tab:'chat' as CoachingTab,
     personal:undefined as string | undefined, team:undefined as string | undefined,
   };
 }
