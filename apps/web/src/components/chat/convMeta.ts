@@ -1,4 +1,36 @@
 'use client';
+import type { Client, SessionInfo } from '@koup-agents/contracts';
+
+// Only the explicit picker choice belongs to this tab. '' means all clients.
+// null requires a new choice, so a lost grant can never widen a follow-up.
+export function chatScope(
+  session: Pick<SessionInfo, 'clientIds' | 'viewingAs'> & {user: {id: string}},
+  roster: Client[], conversationId?: string,
+  storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = () => sessionStorage,
+) {
+  const clients = roster.filter(c => session.clientIds.includes(c.id));
+  const key = (id: string) => `ka_chat_client:${session.user.id}:${id}`;
+  const current = (id: string | null) => id === '' || clients.some(c => c.id === id) ? id : null;
+  function read(handoff?: string) {
+    if (!conversationId || session.viewingAs) return '';
+    if (handoff !== undefined) return current(handoff);
+    try {
+      const saved = storage().getItem(key(conversationId));
+      // All clients removes the key. An existing key must hold an allowed ID.
+      return saved === null ? '' : current(saved || null);
+    } catch { return null; }
+  }
+  function remember(clientId: string, id = conversationId) {
+    if (!id || session.viewingAs) return true;
+    try {
+      if (clientId) storage().setItem(key(id), clientId);
+      else storage().removeItem(key(id));
+      return true;
+    } catch { return false; }
+  }
+  return { clients, current, read, remember };
+}
+
 /**
  * Conversation has no "last answering agent" field (see docs/NOTES-UI.md), so the chat view
  * remembers it locally to show as quiet metadata in the sidebar. Per browser, best effort.

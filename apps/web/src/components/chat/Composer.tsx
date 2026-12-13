@@ -87,20 +87,20 @@ function AgentOption({ selected, onPick, title, hint, level, icon }: { selected:
   );
 }
 
-export function ClientPicker({ clients, value, onChange, disabled }: { clients: Client[]; value: Uuid | ''; onChange: (id: Uuid | '') => void; disabled?: boolean }) {
+export function ClientPicker({ clients, value, onChange, disabled }: { clients: Client[]; value: Uuid | null; onChange: (id: Uuid | '') => void; disabled?: boolean }) {
   const pop = usePopover<HTMLDivElement>();
   const [q, setQ] = useState('');
   useEffect(() => { if (!pop.open) setQ(''); }, [pop.open]);
   const current = clients.find((c) => c.id === value);
   const { list, unique } = useMemo(() => searchClients(clients, q), [clients, q]);
   const title = current && clients.some(c => c.id !== value && c.name.toLowerCase() === current.name.toLowerCase())
-    ? '#' + current.ordinal + ' · ' + current.name : current?.name;
+    ? '#' + current.ordinal + ' · ' + current.name : current?.name ?? (value === '' ? 'All my clients' : 'Choose scope');
   const pick = (id: Uuid | '') => { onChange(id); pop.close(); pop.triggerRef.current?.focus(); };
   return (
     <div className="min-w-0">
-      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} title={title ?? 'All my clients'} aria-label={`Client scope: ${title ?? 'all my clients'}`}>
+      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} title={title} aria-label={`Client scope: ${value === '' ? 'all my clients' : title}`}>
         <Icon name="users" size={14} className="shrink-0" />
-        <span className="truncate">{title ?? 'All my clients'}</span>
+        <span className="truncate">{title}</span>
         <Icon name="chevronDown" size={12} className="shrink-0 text-faint" />
       </Pill>
       {pop.open && (
@@ -119,7 +119,7 @@ export function ClientPicker({ clients, value, onChange, disabled }: { clients: 
             </div>
           )}
           <div role="listbox" aria-label="Client" className="scroll-y min-h-0 pt-1">
-            {!q && <ClientOption selected={!value} onPick={() => pick('')} label="All my clients" hint={`${clients.length} client${clients.length === 1 ? '' : 's'} you can see`} />}
+            {!q && <ClientOption selected={value === ''} onPick={() => pick('')} label="All my clients" hint={`${clients.length} client${clients.length === 1 ? '' : 's'} you can see`} />}
             {list.map((c) => <ClientOption key={c.id} selected={c.id === value} onPick={() => pick(c.id)} label={c.name} ordinal={c.ordinal} />)}
             {list.length === 0 && <p className="px-2.5 py-3 text-[13px] text-muted">No client matches “{q}”.</p>}
           </div>
@@ -169,7 +169,7 @@ export interface ComposerHandle { focus: () => void; setText: (t: string) => voi
 
 export const Composer = forwardRef<ComposerHandle, {
   draftKey: string; pinned: boolean;
-  agents: Agent[]; clients: Client[]; agentId: AgentId; onAgent: (id: AgentId) => void; clientId: Uuid | ''; onClient: (id: Uuid | '') => void;
+  agents: Agent[]; clients: Client[]; agentId: AgentId; onAgent: (id: AgentId) => void; clientId: Uuid | null; onClient: (id: Uuid | '') => void;
   onSend: (text: string, terminal: boolean, onPost: () => void) => Promise<boolean>; onStop: () => void; busy: boolean; running: boolean;
   disabledReason?: string | null; autoFocus?: boolean; placeholder?: string;
   /** Owner only. Opens the reporting defaults editor with the unsent text; never sends it. */
@@ -227,7 +227,7 @@ export const Composer = forwardRef<ComposerHandle, {
   }, [showMenu, highlight, menuId]);
 
   const submit = async (value: string) => {
-    if (!value.trim() || busy || disabledReason) return;
+    if (!value.trim() || busy || disabledReason || clientId === null) return;
     setMenu(false);
     await submitDraft({ draftKey, text, posting, setText }, value, onPost => onSend(value.trim(), terminal, onPost));
     ta.current?.focus();
@@ -237,7 +237,7 @@ export const Composer = forwardRef<ComposerHandle, {
     if (complete || ['teach', 'suggest', 'artifact', 'dashboard'].includes(command)) fill(name + ' ');
     else void submit(name);
   };
-  const canSend = !!text.trim() && !busy && !disabledReason;
+  const canSend = !!text.trim() && !busy && !disabledReason && clientId !== null;
   return (
     <div ref={box} data-composer className={cx('relative rounded-[21px] border bg-surface shadow-composer transition-colors', disabledReason ? 'border-line' : 'border-line-strong focus-within:border-faint')}>
       {showMenu && (

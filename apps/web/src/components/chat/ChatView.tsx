@@ -32,7 +32,7 @@ import { useClientConfirmation } from './ClientConfirmation';
 import { AnswerCoaching } from './AnswerCoaching';
 import { useAgentLabels } from './useAgentLabels';
 import { useMyWork } from './LiveWork';
-import { rememberConvAgent } from './convMeta';
+import { chatScope, rememberConvAgent } from './convMeta';
 import { ReportingRulesDialog } from '../settings/ReportingRulesEditor';
 import { canManageReportingRules } from '../settings/reportingRules';
 import { ChatWorkflowDialog } from '../settings/ChatWorkflowsEditor';
@@ -77,7 +77,8 @@ function ChatRoute({ conversationId }: { conversationId?: Uuid }) {
 
 function Chat({ conversationId, target }: { conversationId?: Uuid; target: string | null }) {
   const { agents, clients: roster, refreshConversations, setConversations, killSwitch, session } = useApp();
-  const clients = useMemo(() => roster.filter(c => session.clientIds.includes(c.id)), [roster, session.clientIds]);
+  const scope = useMemo(() => chatScope(session, roster, conversationId), [session, roster, conversationId]);
+  const { clients } = scope;
   const { personal, label } = useAgentLabels();
   const work = useMyWork();
   const [panel, selectPanel] = useState<Panel | 'artifacts' | 'board' | null>(null);
@@ -129,7 +130,12 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const [selectedAgent, setAgentId] = useState<AgentId>(initial?.agentId ?? direct?.id ?? MOTHER);
   const pinned = conversation?.pinnedAgentId ?? null;
   const agentId = pinned ?? selectedAgent;
-  const [clientId, setClientId] = useState<Uuid | ''>(initial?.clientId ?? '');
+  const [selection, setSelection] = useState(() => scope.read(initial?.clientId));
+  const clientId = scope.current(selection);
+  const selectClient = useCallback((id: string, chatId?: string) => {
+    setSelection(id);
+    if (!scope.remember(id, chatId)) toast('neutral', 'Couldn’t save this choice in the tab. Check the client after reloading.');
+  }, [scope, toast]);
   const [sendError, setSendError] = useState<string | null>(null);
   // The editor gets a copy. The composer retains its local draft, including any newer edits.
   const [ruleNote, setRuleNote] = useState<string | null>(null);
@@ -298,7 +304,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
 
   const { confirm, dialog } = useClientConfirmation(session.user.id, !!disabledReason || !!loadError || loading);
   const send = useCallback(async (content: string, terminal = false, onPost?: () => void): Promise<boolean> => {
-    if (disabledReason || sending) return false;
+    if (disabledReason || sending || clientId === null) return false;
     setSendError(null);
     setSending(true);
     let artifactSourceId: string | undefined;
@@ -326,7 +332,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
         }
       } else if (action) {
         if ('error' in action) { setSendError(action.error); return false; }
-        setClientId(turn.clientId);
+        if (turn.clientId !== clientId) selectClient(turn.clientId);
         if ('href' in action) {
           const suffix = action.coaching ? '&draft=' + stageCoaching(session.user.id, action.coaching) : '';
           router.push(action.href + suffix);
@@ -350,12 +356,14 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
         content, agentId, artifactSourceId, clientId: turn.clientId || undefined,
         repeatFromClientId: !fresh && !artifactSourceId && turn.clientId !== clientId ? clientId : undefined,
       });
-      if (res.cardId) setClientId(turn.clientId);
+      const nextClient = res.cardId ? turn.clientId : clientId;
+      // The first send is the first time a new chat has a persistent ID.
+      if (fresh || nextClient !== clientId) selectClient(nextClient, id);
       const msgs = 'assistantMessage' in res ? [res.userMessage, res.assistantMessage] : [res.userMessage];
       const pendingArtifact = action && res.cardId ? res.userMessage.id : undefined;
       if (fresh) {
         const state = reducer(emptyChat, { t: 'addMessages', msgs });
-        handoff = { id, pendingArtifact, owner: session.user.id, conversation: conv, state, waitingCard: res.cardId, agentId, clientId: res.cardId ? turn.clientId : clientId };
+        handoff = { id, pendingArtifact, owner: session.user.id, conversation: conv, state, waitingCard: res.cardId, agentId, clientId: nextClient };
         setConversations((list) => [{ ...conv, title: content.slice(0, 60) }, ...list.filter((c) => c.id !== id)]);
         void refreshConversations();
         router.push('/c/' + id);
@@ -378,7 +386,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       setSendError(msg);
       return false;
     } finally { setSending(false); }
-  }, [items, chat.runs, ready, replaying, running, saving, checkingTabs, promote, disabledReason, sending, confirm, panel, tabs.active, views, syncArtifacts, invalidateArtifacts, setPanel, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
+  }, [items, chat.runs, ready, replaying, running, saving, checkingTabs, promote, disabledReason, sending, confirm, panel, tabs.active, views, syncArtifacts, invalidateArtifacts, setPanel, conversationId, syncTasks, conversation, agentId, clientId, selectClient, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
 
   const stop = useCallback(async () => {
     if (!conversationId || readOnly) return;
@@ -519,7 +527,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   }
 
   const composerEl = (
-    <Composer ref={composer} draftKey={session.user.id + ':' + (conversationId ?? 'new:' + (direct?.id ?? MOTHER))} agents={agents} clients={clients} agentId={agentId} onAgent={chooseAgent} clientId={clientId} onClient={setClientId}
+    <Composer ref={composer} draftKey={session.user.id + ':' + (conversationId ?? 'new:' + (direct?.id ?? MOTHER))} agents={agents} clients={clients} agentId={agentId} onAgent={chooseAgent} clientId={clientId} onClient={selectClient}
       pinned={!!pinned} onSend={send} onStop={() => void stop()} busy={sending} running={running} disabledReason={disabledReason} autoFocus
       placeholder={empty ? 'Ask ' + label(agentId) + ' anything, or type / for commands' : 'Reply or type / for commands'}
       onReportingRules={manageRules ? setRuleNote : undefined} onChatWorkflow={manageRules ? setWorkflowNote : undefined} />
@@ -575,7 +583,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
               </Notice>}
               {sendError && <Notice tone="danger" className="mb-3">{sendError}</Notice>}
               {composerEl}
-              {!disabledReason && !sending && <Suggestions agentId={agentId} clientId={clientId} onPick={text => composer.current?.setText(text)} />}
+              {!disabledReason && !sending && clientId !== null && <Suggestions agentId={agentId} clientId={clientId} onPick={text => composer.current?.setText(text)} />}
             </div>
           </div>
         ) : (
@@ -619,6 +627,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
             </div>
             <div className="mx-auto w-full max-w-[804px] px-3 pb-3 sm:px-6 sm:pb-4">
               {sendError && <Notice tone="danger" className="mb-2">{sendError}</Notice>}
+              {!loading && clientId === null && <Notice tone="warn" className="mb-2">Couldn’t restore the client. Choose a client or All my clients before sending.</Notice>}
               {!loading && composerEl}
               <p className="mt-2 hidden text-center text-[11.5px] text-faint sm:block">Agents read masked data. Changes they propose are simulated and may need a person to approve.</p>
             </div>
@@ -764,7 +773,7 @@ function isHandoff(message: Message, run?: RunView) {
 
 function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, historicalUpload, minimized, current, selectedClient, question, revised }: {
   message: Message; run?: RunView; routed: boolean; showActions: boolean; artifact?: Artifact;
-  selectedClient: string; question?: string; revised: boolean;
+  selectedClient: string | null; question?: string; revised: boolean;
   historicalUpload: boolean;
   onPromote?: (button: HTMLButtonElement) => void;
   minimized: boolean; current: boolean; onOpen?: (button: HTMLButtonElement) => void;
@@ -809,7 +818,7 @@ function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, ar
           {onPromote && <button type="button" onClick={e => onPromote(e.currentTarget)}
             className="rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">Save as artifact</button>}
           <Copy text={text} />
-          {!session.viewingAs && <AnswerCoaching message={message} preview={text} selectedClient={selectedClient} question={question} revised={revised} />}
+          {!session.viewingAs && selectedClient !== null && <AnswerCoaching message={message} preview={text} selectedClient={selectedClient} question={question} revised={revised} />}
         </div>
       </div>
     </div>
