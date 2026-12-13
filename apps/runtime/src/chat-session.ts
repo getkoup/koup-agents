@@ -29,7 +29,8 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number,
     + (context.workflow?.fingerprint ?? '');
   // Owner workflow turns run in a fresh session that is never resumed or
   // saved. The conversation keeps its ordinary session for later turns.
-  const isolated = !!context.workflow;  const pendingKey = 'retry:' + card.id + ':' + fingerprint;
+  const isolated = !!context.workflow;
+  const pendingKey = 'retry:' + card.id + ':' + fingerprint;
   // AI handoffs run in the background pool but still answer in this chat.
   const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
   const retry = chatSession && (card.attempts > 1 || card.last_error === 'kill_switch');

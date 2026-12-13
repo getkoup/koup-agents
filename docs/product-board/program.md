@@ -10,6 +10,15 @@
 2. Select the agency or one permitted client. In chat, choose **Use these choices** to apply the suggestion to the draft. Edit the display order, whether to include permitted Square collections separately, and whether to break out DM bookings. Review the synthetic before and after, then confirm publication. Only the selected settings are shared. `/teach` stays private.
 3. Select the client explicitly in chat to use its override. Naming it in the question is insufficient. In history, review and confirm a restore to publish a new version. Resetting a client to v0 restores agency inheritance.
 
+## Shared chat workflows
+
+1. As Owner, type “When I say ‘do daily analysis’, compare yesterday’s bookings with the previous day, check cancellations, and suggest one action.” Choose **Workflow** in the composer. The original note stays in your local chat draft. You can also start in **Settings → Agents & skills → Chat workflows**.
+2. Choose the agency or one permitted client. Use the suggested phrase and steps or enter them yourself. Edit them and try “Do daily analysis!” and “Do daily analysis for Tuesday” as local examples. Only the first matches. The whole question must match after ignoring case, extra spaces and final periods, question marks or exclamation marks. Examples show guidance without calling a model or reading reports.
+3. Choose **Review change**, check the scope and before and after, then confirm publication. Mira and the Account Analyst receive the steps on matching new chat questions, including authorized questions Mira routes to the Analyst. The current request, existing access and evidence rules take priority. Steps cannot authorize actions, change calculations or schedule work. Private `/teach`, team `/suggest` and report defaults stay separate.
+4. Select one client explicitly in chat to use its version instead of the agency workflow. A name in the message cannot select an override. Remove that version to inherit from the agency, or restore a version from history. Both require review and confirmation and create a new revision. Try the phrase again in chat.
+
+Each scope allows 20 active phrases. History shows the latest 20 revisions for a phrase. See [candidate checks and limits](progress.md#shared-chat-workflows).
+
 ## First acceptance scenario
 
 “How did Mango do yesterday, why did bookings change, and what should I do today?” Use the same question to check discovery (#3) and parity with Platform (#4).

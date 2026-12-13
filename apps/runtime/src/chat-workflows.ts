@@ -7,8 +7,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import {
-  WORKFLOW_HISTORY_LIMIT, WORKFLOW_INSTRUCTIONS_MAX, WORKFLOW_PHRASE_MAX, WORKFLOW_SCOPE_LIMIT,
-  effectiveWorkflow, workflowPhrase,
+  WORKFLOW_HISTORY_LIMIT, WORKFLOW_INSTRUCTIONS_MAX, WORKFLOW_SCOPE_LIMIT,
+  effectiveWorkflow, validWorkflowInstructions, workflowPhrase,
   type EffectiveWorkflow, type User, type WorkflowDraft, type WorkflowHead, type WorkflowHistory,
   type WorkflowList, type WorkflowPreview,
 } from '@koup-agents/contracts';
@@ -25,21 +25,12 @@ const DOMAIN = 'koup-agents/chat-workflow-confirmation/v1';
 const LOCK = 'app.chat_workflow_revision';
 const CHANGED = 'Chat workflows changed. Reopen to review the latest version.';
 
-// Lone surrogates and private-use characters are refused as well as controls.
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}]/u;
-export const isCanonicalPhrase = (s: string) =>
-  s.length <= WORKFLOW_PHRASE_MAX && !/\p{Cs}|\p{Co}/u.test(s) && workflowPhrase(s) === s;
-/** Plain advisory text: trimmed, NFC, LF line breaks only, no hidden characters. */
-export const isValidInstructions = (s: string) =>
-  s.length >= 1 && s.length <= WORKFLOW_INSTRUCTIONS_MAX && s === s.trim()
-  && s === s.normalize('NFC') && !HIDDEN.test(s.replaceAll('\n', ''));
-
 // Fixed messages only: validation errors never echo what was sent.
 const STRICT = 'Remove unexpected fields.';
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'Expected a lowercase UUID.');
 const version = z.number().int().min(0).max(MAX_VERSION);
-const phrase = z.string().refine(isCanonicalPhrase, 'Use the canonical workflow question.');
-const instructions = z.string().refine(isValidInstructions,
+const phrase = z.string().refine(s => workflowPhrase(s) === s, 'Use the canonical workflow question.');
+const instructions = z.string().refine(validWorkflowInstructions,
   `Use 1 to ${WORKFLOW_INSTRUCTIONS_MAX} characters of plain text without surrounding space or hidden characters.`);
 export const workflowSelection = z.object({ expectedUserId: uuid, clientId: uuid.nullable(), phrase }).strict(STRICT);
 const target = z.object({

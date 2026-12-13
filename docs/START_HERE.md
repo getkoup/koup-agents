@@ -2,7 +2,9 @@
 
 **13 December 2026 · GitHub handoff.** At release, private [getkoup/koup-agents](https://github.com/getkoup/koup-agents) `main` and the annotated [v0.3.11 tag](RELEASES.md#version-record) were verified at `b73e791`. See [Owner teaching, checks and recovery](product-board/progress.md#owner-teaching). No activation or deployment accompanied the release.
 
-**Resume #3 and #4 · Testing.** Both await live verification. Check the [live project](https://github.com/orgs/getkoup/projects/3) and [rollout prerequisites](RELEASES.md#version-record). Keep the prior runtime on pre-0016 databases.
+**Building [#6 · Shared chat workflows](https://github.com/getkoup/koup-agents/issues/6).** See the [Owner walkthrough](product-board/program.md#shared-chat-workflows) and [checks and rollout prerequisites](product-board/progress.md#shared-chat-workflows). The v0.3.12 candidate awaits certification.
+
+**#3 and #4 · Testing.** Both await live verification. Check the [live project](https://github.com/orgs/getkoup/projects/3) and [rollout prerequisites](RELEASES.md#version-record). Keep the prior runtime on pre-0016 databases.
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |

@@ -1,5 +1,5 @@
 import {
-  WORKFLOW_HISTORY_LIMIT, WORKFLOW_INSTRUCTIONS_MAX, WORKFLOW_PHRASE_MAX, WORKFLOW_SCOPE_LIMIT, workflowMatches, workflowPhrase,
+  WORKFLOW_HISTORY_LIMIT, WORKFLOW_INSTRUCTIONS_MAX, WORKFLOW_PHRASE_MAX, WORKFLOW_SCOPE_LIMIT, validWorkflowInstructions, workflowMatches, workflowPhrase,
   type EffectiveWorkflow, type SessionInfo, type WorkflowDraft, type WorkflowHead, type WorkflowHistory, type WorkflowList,
   type WorkflowPreview, type WorkflowRevision, type WorkflowSelection, type WorkflowTarget,
 } from '@koup-agents/contracts';
@@ -22,7 +22,7 @@ export const SOURCE_LABEL: Record<EffectiveWorkflow['source'], string> = { agenc
 
 /* ------------------------------------------------------------------ Steps */
 
-const tidy = (s: string) => s.replace(/\s+/gu, ' ').trim();
+const tidy = (s: string) => s.normalize('NFC').replace(/\s+/gu, ' ').trim();
 const capital = (s: string) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
 
 export type Composed = { ok: true; instructions: string } | { ok: false; reason: string };
@@ -34,9 +34,9 @@ export function composeInstructions(steps: string[]): Composed {
   if (lines.length > STEP_LIMIT) return { ok: false, reason: `Use at most ${STEP_LIMIT} steps.` };
   const long = lines.findIndex(l => l.length > STEP_MAX);
   if (long >= 0) return { ok: false, reason: `Step ${long + 1} is longer than ${STEP_MAX} characters. Shorten it.` };
-  if (lines.some(l => /[\p{Cc}\p{Cf}]/u.test(l))) return { ok: false, reason: 'Remove hidden control characters from the steps.' };
   const instructions = lines.map((l, i) => `${i + 1}. ${l}`).join('\n');
   if (instructions.length > WORKFLOW_INSTRUCTIONS_MAX) return { ok: false, reason: `Steps must fit in ${WORKFLOW_INSTRUCTIONS_MAX} characters together.` };
+  if (!validWorkflowInstructions(instructions)) return { ok: false, reason: 'Remove hidden or unsupported characters from the steps.' };
   return { ok: true, instructions };
 }
 
@@ -56,7 +56,7 @@ export type NoteSuggestion =
 
 const CLOSERS: Record<string, string[]> = { "'": ["'", '’'], '‘': ['’', "'"], '’': ['’'], '"': ['"', '”'], '“': ['”', '"'], '”': ['”'] };
 const LEAD = /^when\s+i\s+say\s*[:,]?\s*/iu;
-const SPLIT = /\s*(?:\n+|;|[.!?](?:\s+|$)|,\s*(?:and\s+then|then|and)\s+|,|\s+and\s+then\s+|\s+then\s+)\s*/iu;
+const SPLIT = /\s*(?:\n+|;|[.!?](?:\s+|$)|,\s*(?:and\s+then|then|and)\s+|,(?!\d)|\s+and\s+then\s+|\s+then\s+)\s*/iu;
 
 export function splitSteps(body: string): string[] {
   return body.split(SPLIT)

@@ -11,7 +11,14 @@ export function workflowPhrase(text: string): string | null {
   const key = text.toLowerCase().normalize('NFC').replace(/\s+/gu, ' ').trim()
     .replace(/[.!?。！？ ]+$/u, '');
   return key && key.length <= WORKFLOW_PHRASE_MAX && !key.startsWith('/')
-    && /[\p{L}\p{N}]/u.test(key) && !/[\p{Cc}\p{Cf}]/u.test(key) ? key : null;
+    && /[\p{L}\p{N}]/u.test(key) && !/[\p{Cc}\p{Cf}\p{Cs}\p{Co}]/u.test(key) ? key : null;
+}
+
+// Keep the editor, approval endpoint and stored revisions on the same plain
+// text boundary. Normalize before preview, never after the Owner confirms.
+export function validWorkflowInstructions(text: string): boolean {
+  return text.length >= 1 && text.length <= WORKFLOW_INSTRUCTIONS_MAX && text === text.trim()
+    && text === text.normalize('NFC') && !/[\p{Cc}\p{Cf}\p{Cs}\p{Co}]/u.test(text.replaceAll('\n', ''));
 }
 
 export function workflowMatches(phrase: string, example: string): boolean {

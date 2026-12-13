@@ -100,16 +100,16 @@ const approvedSteps = (h: WorkflowHistory) => stepsFrom(headOf(h).instructions ?
 function retarget(s: WorkflowState, phrase: string): WorkflowState {
   if (workflowPhrase(phrase) === s.wanted) return { ...s, phrase };
   return { ...s, phrase, wanted: null, history: null, change: null, ...clearReview, pending: release(s), notice: null, error: null,
-    dirty: s.dirty || s.steps.some(x => x.trim() !== '') };
+    steps: s.dirty ? s.steps : [''] };
 }
 
 export function workflowReducer(s: WorkflowState, a: WorkflowAction): WorkflowState {
   switch (a.type) {
     case 'scope':
       if (locked(s) || s.scope === a.scope) return s;
-      // Keep what the Owner typed. Everything tied to the previous scope is dropped.
-      return { ...initialWorkflow(s.userId), scope: a.scope, seq: s.seq, phrase: s.phrase, steps: s.steps,
-        dirty: s.dirty || s.steps.some(x => x.trim() !== '') };
+      // Loaded steps and edits can contain client-specific instructions.
+      // The original chat draft stays in the composer, outside this editor.
+      return { ...initialWorkflow(s.userId), scope: a.scope, seq: s.seq };
     case 'list':
       return { ...s, seq: Math.max(s.seq, a.seq), listing: a.seq };
     case 'listed':
@@ -123,7 +123,7 @@ export function workflowReducer(s: WorkflowState, a: WorkflowAction): WorkflowSt
       return retarget(s, a.phrase);
     case 'fill':
       if (locked(s)) return s;
-      return { ...retarget(s, a.phrase), steps: a.steps.length ? [...a.steps] : [''], dirty: true, change: null, ...clearReview };
+      return { ...retarget(s, a.phrase), steps: a.steps.length ? [...a.steps] : [''], dirty: true, change: null, pending: release(s), ...clearReview };
     case 'select':
       if (locked(s)) return s;
       return { ...s, phrase: a.phrase, steps: [''], dirty: false, wanted: null, history: null, change: null, ...clearReview,

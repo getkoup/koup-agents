@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
+import type { WorkflowDraft, WorkflowHistory, WorkflowPreview } from '@koup-agents/contracts';
 import type { Transaction } from '@electric-sql/pglite';
 import { createApp } from '../src/app';
 import { COOKIE, signSession } from '../src/api/http';
@@ -14,7 +15,8 @@ import { reportFixture } from './report-fixture';
 
 // Real dispatcher, chat routes, route/permission functions and session
 // storage against synthetic in-memory PGlite. Only Hermes is an in-process
-// fake. Owner workflows are inserted directly: management belongs elsewhere.
+// fake. An Owner publishes through the router, a separate member asks.
+const owner = crypto.randomUUID();
 const { pg, q, user, client, second } = reportFixture();
 
 // The next coordinator run spawns a child as the MCP route or handoff tool
@@ -80,17 +82,8 @@ beforeAll(async () => {
   restore = () => { mock.mockRestore(); logged.mockRestore(); };
   await pg.refreshArrayTypes();
   await pg.exec('reset role');
-  // Isolated stand-in for migration 0017 only when this checkout lacks it:
-  // the columns dispatch reads, append-only versions per (scope, phrase).
-  const [table] = await q`select to_regclass('app.chat_workflow_revision') as t`;
-  if (!table?.t) {
-    await pg.exec(`create table app.chat_workflow_revision (
-      client_id uuid references app.client_roster(client_id) on delete cascade,
-      phrase text not null, version integer not null check (version >= 1), instructions text,
-      created_at timestamptz not null default clock_timestamp(),
-      unique nulls not distinct (client_id, phrase, version));
-      grant select on app.chat_workflow_revision to koup_agents_api;`);
-  }
+  await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
+  await q`insert into app.user_client_access values (${owner},${client}),(${owner},${second})`;
   await q`update app.agent set hermes_profile='fixture-'||id, model='fixture-model', max_turns=5`;
   await q`insert into app.agent_tool values ('mother','route_to_agent'),('mother','handoff')`;
   await pg.exec('set role koup_agents_api');
@@ -100,10 +93,23 @@ beforeAll(async () => {
 afterAll(() => { dispatcher['stopped'] = true; restore?.(); });
 
 const DAILY = 'do daily analysis';
+async function manage<T>(path: string, body: unknown, status = 200): Promise<T> {
+  const res = await app.handle(new Request('http://localhost/api/chat-workflows/' + path, {
+    method: 'POST', headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, owner), 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }), { requestIP: () => null, timeout() {} });
+  expect(res.status).toBe(status);
+  return await res.json() as T;
+}
+async function review(clientId: string | null, phrase: string, change: WorkflowDraft['change']) {
+  const { target } = await manage<WorkflowHistory>('history', { expectedUserId: owner, clientId, phrase });
+  return manage<WorkflowPreview>('preview', { target, change });
+}
+const approve = ({ draft, confirmation }: WorkflowPreview, status = 200) =>
+  manage<WorkflowHistory>('publish', { draft, confirmation, confirm: true }, status);
 async function revise(scope: string | null, phrase: string, instructions: string | null) {
-  await asSuperuser(() => q`insert into app.chat_workflow_revision(client_id,phrase,version,instructions)
-    select ${scope}::uuid, ${phrase}, coalesce(max(version),0)+1, ${instructions} from app.chat_workflow_revision
-    where client_id is not distinct from ${scope}::uuid and phrase=${phrase}`);
+  const preview = await review(scope, phrase, instructions === null ? { kind: 'remove' } : { kind: 'publish', instructions });
+  expect((await approve(preview)).effective).toEqual(preview.after);
 }
 
 async function newChat() {
@@ -148,7 +154,7 @@ async function routed(chat: string, content: string, spec: Spawn, clientId?: str
   return [runFor(parent), runFor(child)] as const;
 }
 
-const AGENCY = 'Check yesterday versus the prior seven days for spend, leads and bookings. Flag anomalies.';
+const AGENCY = '1. Compare yesterday’s bookings with the previous day\n2. Check cancellations\n3. Suggest one action';
 const CLIENT = 'For this client lead with booking value by campaign, then speed to lead.';
 
 test('no workflow: ordinary sessions and prompts are unchanged', async () => {
@@ -193,7 +199,7 @@ test('an agency workflow applies to the whole question for Mira and the Analyst 
   const mira = await ask(await newChat(), 'do daily analysis');
   await done(mira);
   expect(block(runFor(mira).prompt)).toBe('agency v1');
-  expect(runFor(mira).prompt).toContain('Ask account_analyst for the analysis in your own words');
+  expect(runFor(mira).prompt).toContain('If the question needs an investigation, ask account_analyst once');
 });
 
 test('only the whole original question matches, never briefs, answers, corrections, artifacts or other agents', async () => {
@@ -285,7 +291,9 @@ test('removal and restoration follow the current effective revision', async () =
     return runFor(card);
   };
   expect(block((await once()).prompt)).toBe('client v1');
+  const stale = await review(null, DAILY, { kind: 'publish', instructions: 'Stale steps' });
   await revise(client, DAILY, null); // client removal restores inheritance
+  await approve(stale, 409);
   expect(block((await once()).prompt)).toBe('agency v1');
   await revise(null, DAILY, 'Second agency version.');
   const v2 = await once();
@@ -294,9 +302,13 @@ test('removal and restoration follow the current effective revision', async () =
   await revise(null, DAILY, null); // agency removal: no workflow at all
   const none = await once();
   expect(block(none.prompt)).toBeNull();
-  await revise(null, DAILY, AGENCY);
-  await revise(client, DAILY, CLIENT);
-  expect(block((await once()).prompt)).toBe('client v3');
+  const prior = await approve(await review(null, DAILY, { kind: 'restore', version: 1 }));
+  expect(prior.revisions[0]).toMatchObject({ version: 4, restoredVersion: 1, instructions: AGENCY });
+  expect(steps((await once()).prompt)).toBe(JSON.stringify(AGENCY));
+  await approve(await review(client, DAILY, { kind: 'restore', version: 1 }));
+  const restored = await once();
+  expect(block(restored.prompt)).toBe('client v3');
+  expect(steps(restored.prompt)).toBe(JSON.stringify(CLIENT));
   // A different phrase in the same scope is a different workflow.
   await revise(null, 'weekly wrap', 'Weekly steps.');
   const weekly = await ask(chat, 'Weekly wrap', { agentId: 'account_analyst', clientId: second });

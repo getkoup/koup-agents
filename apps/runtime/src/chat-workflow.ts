@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  effectiveWorkflow, workflowPhrase, WORKFLOW_INSTRUCTIONS_MAX,
+  effectiveWorkflow, validWorkflowInstructions, workflowPhrase,
   type EffectiveWorkflow, type WorkflowHead,
 } from '@koup-agents/contracts';
 import type { Q } from './db.ts';
@@ -24,8 +24,9 @@ export interface WorkflowSession {
 function head(version: number, instructions: string | null): WorkflowHead {
   if (!Number.isInteger(version) || version < 0) throw new Error('Invalid workflow version');
   if (version === 0) return NONE;
-  if (instructions !== null && (typeof instructions !== 'string' || !instructions.trim()
-    || instructions.length > WORKFLOW_INSTRUCTIONS_MAX)) throw new Error('Invalid workflow revision');
+  if (instructions !== null && (typeof instructions !== 'string' || !validWorkflowInstructions(instructions))) {
+    throw new Error('Invalid workflow revision');
+  }
   return { version, instructions };
 }
 

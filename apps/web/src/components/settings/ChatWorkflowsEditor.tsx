@@ -19,7 +19,8 @@ export function ChatWorkflowsEditor({ note }: { note?: string }) {
   const { session, clients } = useApp();
   const permitted = useMemo(() => clients.filter(c => session.clientIds.includes(c.id)), [clients, session.clientIds]);
   if (!canManageWorkflows(session)) return null;
-  return <WorkflowEditor key={session.user.id} userId={session.user.id} clients={permitted} note={note} client={api} />;
+  const accessKey = [session.user.id, ...permitted.map(c => c.id).sort()].join(':');
+  return <WorkflowEditor key={accessKey} userId={session.user.id} clients={permitted} note={note} client={api} />;
 }
 
 /** Closing the editor drops its copy and leaves the composer's local draft alone. */
@@ -115,7 +116,11 @@ export function WorkflowEditor({ userId, clients, note, client }: { userId: stri
           void open(suggestion.key);
         }} />}
       <WorkflowAbout />
-      <ScopePicker clients={clients} scope={s.scope} disabled={locked} onChange={scope => dispatch({ type: 'scope', scope })} />
+      <ScopePicker clients={clients} scope={s.scope} disabled={locked} onChange={scope => {
+        ++seq.current;
+        setExamples('');
+        dispatch({ type: 'scope', scope });
+      }} />
       {s.scope === undefined ? (
         <p className="text-[13px] text-muted">Choose the agency or one client before you open or change a workflow.</p>
       ) : (
@@ -123,7 +128,10 @@ export function WorkflowEditor({ userId, clients, note, client }: { userId: stri
           <WorkflowListView list={s.list} scope={s.scope} loading={s.listing !== null && !s.list} current={isSelected ? s.wanted : null} disabled={locked}
             onRetry={() => void list(s.scope!)} onOpen={phrase => { dispatch({ type: 'select', phrase }); void open(phrase); }} />
           <PhraseField value={s.phrase} canonical={key} loaded={isSelected} busy={s.pending?.kind === 'history'} disabled={locked}
-            onChange={phrase => dispatch({ type: 'phrase', phrase })} onOpen={() => void open(key)} />
+            onChange={phrase => {
+              if (workflowPhrase(phrase) !== s.wanted) ++seq.current;
+              dispatch({ type: 'phrase', phrase });
+            }} onOpen={() => void open(key)} />
           {key && s.pending?.kind === 'history' && !s.history && <Skeleton className="h-24" />}
           {isSelected && s.history && (
             <>
@@ -152,9 +160,11 @@ export function WorkflowEditor({ userId, clients, note, client }: { userId: stri
           )}
           {s.preview && draft && (
             <WorkflowPreviewView preview={s.preview} reviewed={s.reviewed} busy={locked} canPublish={canConfirm(s)}
+              client={clients.find(c => c.id === s.preview?.draft.target.clientId)}
               onReviewed={value => dispatch({ type: 'reviewed', value })} onConfirm={() => void confirm()} onCancel={() => dispatch({ type: 'discard' })} />
           )}
-          {key && <ExamplesView phrase={key} guidance={guidance} value={examples} onChange={setExamples} />}
+          {key && isSelected && !problem && (!s.change || s.preview) &&
+            <ExamplesView phrase={key} guidance={guidance} value={examples} onChange={setExamples} />}
           {isSelected && s.history && <WorkflowHistoryView history={s.history} pending={s.change} disabled={!!s.pending}
             onRestore={version => dispatch({ type: 'restore', version })} />}
         </>
@@ -187,12 +197,13 @@ export function NoteCard({ text, suggestion, ready, onUse }: { text: string; sug
 export function WorkflowAbout() {
   return (
     <section aria-label="How workflows are used" className="rounded-xl border border-line px-3.5 py-3 text-[13px] leading-relaxed">
-      <p><span className="font-medium">Who uses it:</span> Mira and the Account Analyst follow the approved steps when a chat question is exactly the phrase. Any other question is answered normally.</p>
+      <p><span className="font-medium">Who uses it</span> · Mira and the Account Analyst use these steps as guidance for a new chat question that matches the phrase.</p>
       <ul className="mt-1.5 list-disc pl-5 text-[12.5px] text-muted">
         <li>The whole question must match. Casing, extra spaces and a final ., ! or ? are ignored. Other punctuation counts.</li>
-        <li>Phrase up to {LIMITS.phrase} characters. Up to {LIMITS.steps} steps and {LIMITS.instructions} characters together.</li>
+        <li>Phrase up to {LIMITS.phrase} characters. Up to {LIMITS.steps} steps of {LIMITS.step} characters each, {LIMITS.instructions} total including numbering.</li>
         <li>Up to {LIMITS.scope} workflows in each scope. History shows the latest {LIMITS.history} versions.</li>
-        <li>A client workflow replaces the agency one for that client. Steps never change anyone’s access.</li>
+        <li>A client workflow replaces the agency one only when that client is selected in chat. Naming a client in the question doesn’t select it.</li>
+        <li>Steps never grant access, change calculations or authorize actions. Personal teaching and report defaults stay separate.</li>
       </ul>
     </section>
   );
@@ -203,6 +214,7 @@ export function ScopePicker({ clients, scope, onChange, disabled }: { clients: C
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="text-[13px] font-medium">Applies to</label>
+      {scope !== undefined && <p className="text-[12px] text-muted">Changing scope clears the editor and examples.</p>}
       <Select id={id} disabled={disabled} value={scope === undefined ? '' : scope ?? 'agency'}
         onChange={e => { const v = e.target.value; if (v) onChange(v === 'agency' ? null : v); }}>
         <option value="" disabled>Choose agency or one client</option>
@@ -315,7 +327,8 @@ const Steps = ({ instructions }: { instructions: string }) => (
 );
 const sideLabel = (e: EffectiveWorkflow | null) => e ? `${SOURCE_LABEL[e.source]} v${e.version}` : 'No workflow';
 
-export function WorkflowPreviewView({ preview, reviewed, busy, canPublish, onReviewed, onConfirm, onCancel }: {
+export function WorkflowPreviewView({ preview, client, reviewed, busy, canPublish, onReviewed, onConfirm, onCancel }: {
+  client?: Pick<Client, 'name' | 'ordinal'>;
   preview: WorkflowPreview; reviewed: boolean; busy: boolean; canPublish: boolean;
   onReviewed: (v: boolean) => void; onConfirm: () => void; onCancel: () => void;
 }) {
@@ -329,6 +342,7 @@ export function WorkflowPreviewView({ preview, reviewed, busy, canPublish, onRev
   return (
     <section aria-label="Review change" className="flex min-w-0 flex-col gap-3 rounded-xl border border-accent-line bg-accent-soft/40 p-3.5">
       <p className="text-[13.5px] font-medium [overflow-wrap:anywhere]">{changeSummary(preview.draft)}</p>
+      {client && <p className="text-[13px] [overflow-wrap:anywhere]">#{client.ordinal} · {client.name} only</p>}
       <div className="flex flex-col gap-2 sm:flex-row">{side('Before', preview.before)}{side('After', preview.after)}</div>
       <Checkbox checked={reviewed} disabled={busy} onChange={onReviewed} label="I reviewed the before and after" />
       <div className="flex flex-wrap justify-end gap-2">
@@ -355,11 +369,11 @@ export function ExamplesView({ phrase, guidance, value, onChange }: { phrase: st
             <li key={i} className="min-w-0 rounded-lg border border-line p-2.5 text-[13px]">
               <p className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">“{r.example}”</span>
-                {r.matches ? <Tag tone="accent">Uses this workflow</Tag> : <Tag>Ordinary chat</Tag>}
+                {r.guidance ? <Tag tone="accent">Uses this workflow</Tag> : <Tag>{r.matches ? 'No workflow' : 'No match'}</Tag>}
               </p>
               {r.matches ? (r.guidance ? <div className="mt-1.5"><p className="mb-1 text-[12px] text-muted">Guidance Mira and the Account Analyst would get:</p><Steps instructions={r.guidance} /></div>
                 : <p className="mt-1 text-[12.5px] text-muted">Matches the phrase, but no workflow would apply. Answered normally.</p>)
-                : <p className="mt-1 text-[12.5px] text-muted">No workflow guidance. Answered normally.</p>}
+                : <p className="mt-1 text-[12.5px] text-muted">This phrase doesn’t apply. Other workflows are checked separately.</p>}
             </li>
           ))}
         </ul>

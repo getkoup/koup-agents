@@ -2,6 +2,14 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Shared chat workflows
+
+**[#6 · Building](https://github.com/getkoup/koup-agents/issues/6)** targets v0.3.12 after [v0.3.11](#owner-teaching). Certification and desktop and mobile QA are pending. No activation or live verification is included.
+
+- [Owner walkthrough](program.md#shared-chat-workflows) and [editor tests](../../apps/web/src/components/settings/chatWorkflows.test.tsx) cover whole-question matching, examples and review. [Signed-in API tests](../../apps/runtime/tests/chat-workflows.test.ts) exercise Owner limits, View as, client access and stale approvals.
+- [Dispatch tests](../../apps/runtime/tests/chat-workflow-dispatch.test.ts) and the [Mango investigation](../../apps/runtime/tests/mango-investigation.test.ts) use synthetic data and a controlled runner. Each eligible dispatch rechecks the current revision, so a publication between Mira and the Analyst may change the guidance. Matching turns use a fresh session and leave ordinary session history untouched. Authorized report references can still carry into follow-ups. These checks establish what reaches the prompt, without testing live model responses.
+- Before activating this candidate, apply migrations through [0017](../../packages/db/migrations/0017_chat_workflows.sql) and replay the [repeatables](../../packages/db/repeatable) in order, including 30 then [90](../../packages/db/repeatable/90_grants.sql). Keep the previous compatible build until then. Even unmatched ordinary chats can read the workflow table. The API needs select and insert. MCP gets no table access.
+
 ## Owner teaching
 
 **13 December 2026 · [v0.3.11](../RELEASES.md#version-record) · [#5 closed as Released](https://github.com/getkoup/koup-agents/issues/5).** At release, local and private GitHub `main` and the annotated tag (object `0f2eb669d433791e7807f4e6f99dd33ef1ae4bf5`) resolved to `b73e79154d49a5406153fcfbef2544231556e2b7`. No activation or deployment accompanied the release.

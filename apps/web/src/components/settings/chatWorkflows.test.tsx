@@ -74,6 +74,8 @@ test('straight and curly single or double quotes and any casing give the same ca
   }
   const apostrophe = parseWorkflowNote('When I say ‘check today’s bookings’, list new bookings and flag cancellations.');
   deepStrictEqual(apostrophe, { status: 'suggested', phrase: 'check today’s bookings', key: 'check today’s bookings', steps: ['List new bookings and flag cancellations'] });
+  deepStrictEqual(parseWorkflowNote('When I say “watch spend”, flag spend over $1,000, and show changes.'),
+    { status: 'suggested', phrase: 'watch spend', key: 'watch spend', steps: ['Flag spend over $1,000', 'Show changes'] });
 });
 
 test('nothing is hardcoded to one business: any phrase and steps work the same way', () => {
@@ -105,6 +107,8 @@ test('steps are bounded, numbered and never truncated', () => {
   strictEqual(composeInstructions(['x'.repeat(301)]).ok, false);
   strictEqual(composeInstructions(['x'.repeat(300), 'y'.repeat(300), 'z'.repeat(300), 'w'.repeat(300)]).ok, false, 'over 1200 together');
   strictEqual(composeInstructions(['bad​step']).ok, false);
+  strictEqual(composeInstructions(['bad\uE000step']).ok, false);
+  deepStrictEqual(composeInstructions(['Review cafe\u0301 bookings']), { ok: true, instructions: '1. Review café bookings' });
   deepStrictEqual(composeInstructions([' a \n b ', '', 'c']), { ok: true, instructions: '1. a b\n2. c' });
 });
 
@@ -135,10 +139,10 @@ test('the editor needs a deliberate scope and makes no request before one is cho
 
 test('who uses it and the limits are stated in plain words', () => {
   const html = renderToStaticMarkup(<WorkflowAbout />);
-  match(html, /Who uses it:.*Mira and the Account Analyst/);
-  match(html, /Phrase up to 120 characters\. Up to 8 steps and 1200 characters together/);
+  match(html, /Who uses it.*Mira and the Account Analyst/);
+  match(html, /Phrase up to 120 characters\. Up to 8 steps of 300 characters each, 1200 total/);
   match(html, /Up to 20 workflows in each scope\. History shows the latest 20 versions/);
-  match(html, /A client workflow replaces the agency one/);
+  match(html, /A client workflow replaces the agency one only when that client is selected/);
 });
 
 test('a client inherits the agency workflow until it publishes its own, and removing restores inheritance', () => {
@@ -174,6 +178,8 @@ test('the list shows active and recently removed phrases with the per-scope coun
 /* ------------------------------------------------------------------ Selection and examples */
 
 test('an edited phrase selects a different workflow and drops the old history and review', () => {
+  const loaded = opened(history(null, [rev(1, '1. Old step')]));
+  deepStrictEqual(run(loaded, { type: 'phrase', phrase: 'new question' }).steps, [''], 'loaded instructions belong to one phrase');
   let s = previewed(run(opened(history(null, [rev(1, '1. Old step')])), { type: 'steps', steps: STEPS }));
   strictEqual(canConfirm(s), true);
   s = run(s, { type: 'phrase', phrase: 'DO DAILY ANALYSIS?' });
@@ -202,8 +208,10 @@ test('examples are checked locally with the shared matcher and show the resultin
   const html = renderToStaticMarkup(<ExamplesView phrase={PHRASE} guidance={INSTRUCTIONS} value={'Do daily analysis!\nhow were bookings yesterday?'} onChange={() => {}} />);
   match(html, /Nothing is sent, saved or answered/);
   match(html, /“Do daily analysis!”.*Uses this workflow.*Compare yesterday’s bookings with the previous day.*Suggest one action/);
-  match(html, /“how were bookings yesterday\?”.*Ordinary chat.*No workflow guidance\. Answered normally\./);
-  match(renderToStaticMarkup(<ExamplesView phrase={PHRASE} guidance={null} value="do daily analysis" onChange={() => {}} />), /no workflow would apply/);
+  match(html, /“how were bookings yesterday\?”.*No match.*This phrase doesn’t apply/);
+  const removed = renderToStaticMarkup(<ExamplesView phrase={PHRASE} guidance={null} value="do daily analysis" onChange={() => {}} />);
+  match(removed, /no workflow would apply/);
+  doesNotMatch(removed, /Uses this workflow/);
 });
 
 test('the phrase field explains the canonical match and refuses commands', () => {
@@ -232,9 +240,22 @@ test('approval needs a matching server preview and an explicit check, and edits,
   strictEqual(canConfirm({ ...s, userId: OTHER }), false, 'another identity cannot use this confirmation');
   const blank = { ...preview(s), confirmation: '' };
   strictEqual(run(s, { type: 'start', kind: 'preview', seq: 3 }, { type: 'previewed', seq: 3, preview: blank }).preview, null);
-  const kept = run(s, { type: 'scope', scope: CLIENT });
-  deepStrictEqual(kept.steps, STEPS, 'changing scope keeps the typed steps but needs a new review');
-  strictEqual(kept.history, null);
+  const changed = run(s, { type: 'scope', scope: CLIENT });
+  deepStrictEqual(changed.steps, ['']);
+  strictEqual(changed.history, null);
+});
+
+test('a client’s loaded workflow or edits cannot prefill another scope', () => {
+  const client = opened(history(CLIENT, [rev(1, '1. Client-only instructions')]), CLIENT);
+  for (const previous of [client, run(client, { type: 'steps', steps: ['Edited client-only instructions'] })]) {
+    const agency = run(previous, { type: 'scope', scope: null });
+    strictEqual(agency.phrase, '');
+    strictEqual(agency.dirty, false);
+    const reopened = run(agency, { type: 'phrase', phrase: PHRASE }, { type: 'start', kind: 'history', seq: 4, phrase: PHRASE },
+      { type: 'loaded', seq: 4, history: history(null, [rev(1, '1. Agency instructions')]) });
+    deepStrictEqual(reopened.steps, ['Agency instructions']);
+    strictEqual(currentDraft(reopened), null);
+  }
 });
 
 test('slow and stale replies are ignored and writes never overlap', () => {

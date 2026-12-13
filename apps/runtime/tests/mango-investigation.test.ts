@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import type { PGlite, Transaction } from '@electric-sql/pglite';
+import type { WorkflowHistory, WorkflowPreview } from '@koup-agents/contracts';
 import { AGENT_TOOLS } from '../../../packages/db/src/seed-data.ts';
 import { callFn, type Tx } from '../../../packages/mcp/src/db';
 import { ToolError, toToolError } from '../../../packages/mcp/src/errors';
@@ -141,10 +142,10 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { dispatcher['stopped'] = true; restore(); await f?.db.close(); });
 
-async function call<T>(path: string, body: object, status: number) {
+async function call<T>(path: string, body: object, status: number, actor = user) {
   const res = await app.handle(new Request('http://localhost/api' + path, {
     method: 'POST', body: JSON.stringify(body),
-    headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, user), 'content-type': 'application/json' },
+    headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, actor), 'content-type': 'application/json' },
   }), { requestIP: () => null, timeout() {} });
   expect(res.status, 'POST ' + path).toBe(status);
   return await res.json() as T;
@@ -181,9 +182,9 @@ const referencesIn = (prompt: string) => {
 };
 
 /** Mira routes to the Analyst, who runs a booking comparison and delivers in chat. */
-async function investigate() {
+async function investigate(question = QUESTION) {
   const c = await chat();
-  const parentId = await c.ask(QUESTION);
+  const parentId = await c.ask(question);
   const mira = await next();
   expect(mira.input.profile).toBe('fixture-mother');
   expect(mira.input.resumeSessionId).toBeNull();
@@ -217,11 +218,39 @@ async function investigate() {
   expect(route.map(r => r.data)).toMatchObject([{ fromAgentId: 'mother', toAgentId: 'account_analyst', cardId: childId }]);
   const answers = await q`select agent_id, content from app.message where conversation_id=${c.id} and role='assistant' order by created_at`;
   expect(answers).toEqual([{ agent_id: 'mother', content: 'Asking the Analyst.' }, { agent_id: 'account_analyst', content: PRIOR_ANSWER }]);
-  return { ...c, mira, reportNumber: Number(started!.seq) };
+  return { ...c, mira, analyst, reportNumber: Number(started!.seq) };
 }
 
 const expectedReference = (reportNumber: number) =>
   [{ reportNumber, client_id: mango, name: 'booking_counts', ...PERIOD, compare: BASELINE }];
+
+test('a published workflow reaches the routed Analyst and leaves only permitted report references on the next question', async () => {
+  const owner = crypto.randomUUID();
+  await asPostgres(`insert into app.app_user(id,handle,display_name,role,can_kill_switch)
+    values ('${owner}','workflow_owner','Owner','owner',true);
+    insert into app.user_client_access values ('${owner}','${mango}')`);
+  const { target } = await call<WorkflowHistory>('/chat-workflows/history',
+    { expectedUserId: owner, clientId: mango, phrase: 'do daily analysis' }, 200, owner);
+  const instructions = '1. Compare bookings with the previous period.\n2. Check cancellations.\n3. Suggest one action.';
+  const { draft, confirmation } = await call<WorkflowPreview>('/chat-workflows/preview',
+    { target, change: { kind: 'publish', instructions } }, 200, owner);
+  await call('/chat-workflows/publish', { draft, confirmation, confirm: true }, 200, owner);
+
+  // Real route_to_agent call. The brief in investigate() does not contain the trigger.
+  const c = await investigate('Do daily analysis!');
+  for (const turn of [c.mira, c.analyst]) {
+    expect(turn.input.prompt).toContain(JSON.stringify(instructions));
+    expect(turn.input.resumeSessionId).toBeNull();
+  }
+  const id = await c.ask('Which campaigns?');
+  const nextMira = await next();
+  expect(referencesIn(nextMira.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  expect(nextMira.input.prompt).not.toContain('<owner_workflow_steps>');
+  expect(nextMira.input.prompt).not.toContain(PRIOR_ANSWER);
+  expect(nextMira.input.resumeSessionId).toBeNull();
+  nextMira.succeed('Checking the authorized dates.');
+  await done(id);
+}, 30_000);
 
 test('evidence follow-up: Mira receives the routed Analyst report parameters, not the prior answer, and rereads with the same clock', async () => {
   const c = await investigate();
