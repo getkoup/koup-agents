@@ -14,6 +14,8 @@ import { PersonalAgent } from './PersonalAgent';
 import { Connections } from './Connections';
 import { ReportingRulesEditor } from './ReportingRulesEditor';
 import { canManageReportingRules } from './reportingRules';
+import { ChatWorkflowsEditor } from './ChatWorkflowsEditor';
+import { canManageWorkflows } from './chatWorkflows';
 import { AgentDirectory } from '../studio/AgentDirectory';
 import { groups, searchSections, visibleSections, type SectionId } from './navigation';
 export type { SectionId } from './navigation';
@@ -146,6 +148,9 @@ function SectionBody({ id }: { id: SectionId }) {
             <SettingsLink href="/activity" icon="chart" title="Activity" description="Inspect runs and current workloads" />
           </div>
         )}
+        {canManageWorkflows(session) && <Section title="Chat workflows" description="Name a whole chat question and the steps Mira and the Account Analyst follow when someone asks it. Choose the agency or one client. Every change is reviewed before and after, then published only after you confirm.">
+          <ChatWorkflowsEditor />
+        </Section>}
         {!mock ? <AgentDirectory /> : (
           <Section title="Your specialists" className="!pt-0"><AgentsList /></Section>
         )}

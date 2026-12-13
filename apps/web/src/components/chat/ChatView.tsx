@@ -35,6 +35,7 @@ import { useMyWork } from './LiveWork';
 import { rememberConvAgent } from './convMeta';
 import { ReportingRulesDialog } from '../settings/ReportingRulesEditor';
 import { canManageReportingRules } from '../settings/reportingRules';
+import { ChatWorkflowDialog } from '../settings/ChatWorkflowsEditor';
 
 type Action = { t: 'reset'; state: ChatState } | { t: 'event'; ev: Parameters<typeof applyEvent>[1]; seq: number } | { t: 'addMessages'; msgs: Message[] } | { t: 'removeMessage'; id: string } | { t: 'settle'; active: ReadonlySet<Uuid>; lastSeq: number };
 function reducer(s: ChatState, a: Action): ChatState {
@@ -133,6 +134,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   // The editor gets a copy. The composer retains its local draft, including any newer edits.
   const [ruleNote, setRuleNote] = useState<string | null>(null);
   const manageRules = canManageReportingRules(session);
+  // Same rule for workflows: a copy for the editor, the composer keeps its draft.
+  const [workflowNote, setWorkflowNote] = useState<string | null>(null);
   const [chosen, setChosen] = useState(false);
   const chooseAgent = (id: AgentId) => {
     if (readOnly || loading || sending) return;
@@ -518,7 +521,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     <Composer ref={composer} draftKey={session.user.id + ':' + (conversationId ?? 'new:' + (direct?.id ?? MOTHER))} agents={agents} clients={clients} agentId={agentId} onAgent={chooseAgent} clientId={clientId} onClient={setClientId}
       pinned={!!pinned} onSend={send} onStop={() => void stop()} busy={sending} running={running} disabledReason={disabledReason} autoFocus
       placeholder={empty ? 'Ask ' + label(agentId) + ' anything, or type / for commands' : 'Reply or type / for commands'}
-      onReportingRules={manageRules ? setRuleNote : undefined} />
+      onReportingRules={manageRules ? setRuleNote : undefined} onChatWorkflow={manageRules ? setWorkflowNote : undefined} />
   );
 
   const lastAssistantId = [...chat.messages].reverse().find((m) => m.role === 'assistant')?.id;
@@ -531,6 +534,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   return (
     <div className="relative flex h-full min-h-0">
       {manageRules && <ReportingRulesDialog teaching={ruleNote} onClose={() => setRuleNote(null)} />}
+      {manageRules && <ChatWorkflowDialog note={workflowNote} onClose={() => setWorkflowNote(null)} />}
       <div className="flex min-w-0 flex-1 flex-col" inert={visible && !split}>
         <ChatHeader conversation={conversation} streamState={conversationId ? streamState : 'open'} agent={label(agentId)}>
           <ChatTools work={work} panel={toolPanel} toggle={toggle} running={live}>

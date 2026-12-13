@@ -2,6 +2,7 @@ import type {
   Agent, AgentId, AccessGroup, AccessLevel, AccessMatrixRow, Approval, ApprovalPower, AuditEntry, Card, CardDetail, ChatTask, CardKind,
   ChangeRequest, ChangeStatus, Client, ClientGroupMessage, Conversation, DailyRun, DailyRunSettings, ErrorCode, HardLimits, Health, KillSwitch,
   Lane, Message, ReportingRuleApproval, ReportingRuleDraft, ReportingRuleHistory, ReportingRulePreview, SessionInfo, Settings, User, UserRole, Uuid, WatchdogCheck, ApprovalStatus,
+  WorkflowApproval, WorkflowDraft, WorkflowHistory, WorkflowList, WorkflowPreview, WorkflowSelection,
 } from '@koup-agents/contracts';
 
 /** Empty = same-origin /api (served by our proxy or mock). Set NEXT_PUBLIC_RUNTIME_URL to call the runtime directly. */
@@ -121,6 +122,12 @@ export const api = {
   reportingRules: (expectedUserId: Uuid, scope: 'agency' | Uuid) => get<ReportingRuleHistory>('/reporting-rules', { expectedUserId, scope }),
   previewReportingRule: (draft: ReportingRuleDraft) => post<ReportingRulePreview>('/reporting-rules/preview', draft),
   publishReportingRule: (approval: ReportingRuleApproval) => post<ReportingRuleHistory>('/reporting-rules/publish', approval),
+
+  // Owner chat workflows. Phrases and steps travel only in POST bodies, never in URLs. Never send the chat note or examples.
+  chatWorkflows: (expectedUserId: Uuid, scope: 'agency' | Uuid) => get<WorkflowList>('/chat-workflows', { expectedUserId, scope }),
+  chatWorkflowHistory: (selection: WorkflowSelection) => post<WorkflowHistory>('/chat-workflows/history', selection),
+  previewChatWorkflow: (draft: WorkflowDraft) => post<WorkflowPreview>('/chat-workflows/preview', draft),
+  publishChatWorkflow: (approval: WorkflowApproval) => post<WorkflowHistory>('/chat-workflows/publish', approval),
 };
 
 export function errorMessage(e: unknown): string {
