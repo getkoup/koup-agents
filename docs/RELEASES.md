@@ -52,10 +52,11 @@ Open prints a new temporary folder. Use that path for inspection. Each invocatio
 | `v0.3.8` | `b076e40` | 13 December 2026 · [Platform fixtures and evidence follow-ups](product-board/progress.md#platform-fixture-evidence). Independent review, fixture regeneration, private push and bundle recovery passed. |
 | `v0.3.9` | `76f9ce7` | 13 December 2026 · [Sales timing and booking evidence](product-board/progress.md#sales-and-booking-evidence). Independent review, private push and bundle recovery passed. |
 | `v0.3.10` | `dfceaf7` | 13 December 2026 · [Pricing coverage and follow-ups](product-board/progress.md#pricing-coverage). Independent review, private push and full recovery passed. |
+| `v0.3.11` | `b73e791` | 13 December 2026 · [Owner reporting defaults, preview and restore](product-board/progress.md#owner-teaching). Independent continuity recheck, isolated Chrome checks, private push and full recovery passed. No activation or deployment. |
 
 **Rollout from v0.3.9 onward.** Reapply [30_views.sql](../packages/db/repeatable/30_views.sql) then [90_grants.sql](../packages/db/repeatable/90_grants.sql) before activating either runtime or MCP. Both readers need the internal `reply_key` on contacts and messages. See [verification and limits](product-board/progress.md#sales-and-booking-evidence).
 
-The [Owner teaching candidate](product-board/progress.md#owner-teaching) also requires migration 0016 before replaying the repeatables. It has no release tag.
+**Rollout for v0.3.11.** Keep the prior runtime until numbered migrations through [0016](../packages/db/migrations/0016_reporting_rules.sql) are in place. Then replay all repeatables in order, including 30 and 90, before activating either the new runtime or MCP.
 
 ## Recovery and limits
 

@@ -2,11 +2,11 @@
 
 [Open the board](index.html) · [Founder decisions](README.md) · [Implementation map](architecture.md) · [Data rules](access-and-data.md) · [Incident guide](operations.md)
 
-These examples cover behavior through [v0.3.10](progress.md#pricing-coverage) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
+These examples cover behavior through [v0.3.11](progress.md#owner-teaching) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
 
 ## First priority · a useful conversation
 
-**13 December 2026 · [#5 Building](https://github.com/getkoup/koup-agents/issues/5).** [Owner teaching](progress.md#owner-teaching) covers approved report order, separate permitted Square collections and a DM booking subset. Keep calculations, grants and private preferences intact.
+**13 December 2026 · [#5 Released](https://github.com/getkoup/koup-agents/issues/5).** [Owner teaching](program.md#product-intent) covers report order, separate permitted Square collections and a DM booking subset. It leaves calculations, grants and private preferences unchanged. General skill editing remains outside this release.
 
 ### 1. Everyday replies and direct reports
 

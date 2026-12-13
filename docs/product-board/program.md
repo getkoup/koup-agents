@@ -4,9 +4,11 @@
 
 ## Product intent
 
-**13 December 2026 · [v0.3.10 released](progress.md#pricing-coverage).** [#5 · Owner teaching](https://github.com/getkoup/koup-agents/issues/5) is Building. [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) are in Testing pending live verification. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [v0.3.11 released](progress.md#owner-teaching).** [#5 · Owner teaching](https://github.com/getkoup/koup-agents/issues/5) is closed. [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) are in Testing pending live verification. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
-For [Owner teaching](progress.md#owner-teaching), start in chat or Settings, pick the agency or one permitted client, review a synthetic example and confirm. Check the next eligible chat and a routed Analyst answer. Restore an earlier version and check that an unrelated client and private preferences remain unchanged.
+1. As Owner, type “Show booking value first, then Square collections separately. Break out DM bookings.” in chat and choose **Report defaults**. The note stays in the local draft. You can also start in **Settings → Reporting rules**.
+2. Select the agency or one permitted client. In chat, choose **Use these choices** to apply the suggestion to the draft. Edit the display order, whether to include permitted Square collections separately, and whether to break out DM bookings. Review the synthetic before and after, then confirm publication. Only the selected settings are shared. `/teach` stays private.
+3. Select the client explicitly in chat to use its override. Naming it in the question is insufficient. In history, review and confirm a restore to publish a new version. Resetting a client to v0 restores agency inheritance.
 
 ## First acceptance scenario
 
