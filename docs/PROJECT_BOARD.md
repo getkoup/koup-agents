@@ -1,10 +1,24 @@
 # Koup Agents project board
 
-[Releases and recovery](RELEASES.md) · [Release process](product-board/release-process.md) · [Progress tracker](product-board/progress.md) · [Implementation program](product-board/program.md)
+[Start here](START_HERE.md) · [Release process](product-board/release-process.md) · [Evidence log](product-board/progress.md) · [Plan](product-board/program.md)
 
-## Batch A · Released locally on 13 December 2026
+## Current work
 
-**`v0.2.0` · `a590032` · Runtime activation unverified.** The independent Astra reviewer returned **PASS**, merged the reviewed commit into local `main` and created the annotated tag. The source bundle was verified. No push, publication or deployment.
+Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
+
+**13 December 2026 · Work resumed. Batch B release blocked on Library titles.** At this checkpoint `integration/usability-b` combined B1–B4 at `cf5d01d16e38c9ab85833af28794c41c49d7c8dc`, 63 local commits ahead of `main`. The candidate was unmerged and unreleased. No `v0.3.0` tag existed.
+
+- **#1 · Batch B.** The independent review found title errors despite 436 passing isolated tests. The B4 owner is correcting them. The integrator will submit a new candidate for [affected checks and fresh review](product-board/progress.md#batch-b-in-integration).
+- **#2 · Session continuity.** [Start here](START_HERE.md) links the decisions, issue keys and checks after a reset.
+- **#3 and #4 · Next priority.** Prove [permitted discovery and reporting parity](product-board/program.md#first-acceptance-scenario). Fable delivered the Advanced Analytics audit and a [roadmap](product-board/roadmap.md) update separately, pending incorporation. The four C branches were planning only at `6f4d047`.
+
+## Released source
+
+Local `main` and `v0.2.0` point to `a590032`. The approved push to the verified [private repository](https://github.com/getkoup/koup-agents) included `main` and tags `v0.1.0`, `v0.1.1` and `v0.2.0`. The private project is linked. Future GitHub changes and publication require exact approval. No deployment is authorized. See [releases and recovery](RELEASES.md).
+
+### Batch A · 13 December 2026
+
+The independent Astra reviewer returned **PASS**, merged the reviewed commit into local `main` and created the annotated tag. The source bundle was verified.
 
 | Feature | What changed |
 | --- | --- |
@@ -17,15 +31,11 @@
 
 **Limits.** GHL freshness remains unverified. Square payment data is unavailable. See [release dependencies and recovery limits](RELEASES.md#batch-a-release-notes).
 
-## Batch B · In integration
-
-Client switching, coaching, access and private pins are being combined. B1 diagnostics and the B4 revocation check are underway. [Track the outstanding checks](product-board/progress.md#batch-b-in-integration).
-
 ## Program references
 
 **Product discovery** · [Interactive board](product-board/index.html) · [Guide and founder decisions](product-board/README.md) · [Proposed work and acceptance cases](product-board/roadmap.md)
 
-The linked guide documents the local system at `e5e8514`. Its interactive examples use sample data.
+The guide separates founder decisions from delivery. Interactive examples use sample data from the original discovery pass.
 
 Keep customer records, credentials and chat transcripts out of these notes.
 
@@ -45,7 +55,7 @@ The sections below preserve the earlier implementation and verification record f
 - [Agent settings · skills, activity and coaching](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:e7d607aba7d8a0b88c621c4a16a76092081e700fdf6760435e23bd8aaaf2c61d)
 - [Chat and artifacts · explicit creation, pins and refresh](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:263461e0dbf81d770cd2e7bb3394a013d77a9e02a560df9147bdecf2869fde55)
 
-## Local implementation
+## Baseline implementation
 
 | ID | What changed | Checks and decisions |
 | --- | --- | --- |
@@ -60,13 +70,13 @@ The sections below preserve the earlier implementation and verification record f
 | QA-1 | Four real local sign-in sessions | HTTP checks exercise the actual session routes, a deterministic agent runner, separate conversations, access removal, view-only mode, dashboard recipients and redaction. The test rolls back its database changes. |
 | QA-2 | Integration checks | Inspected chat, the artifact board, agent counts and dashboard layouts on desktop and mobile in T3 Code. Rechecked live replay with concurrent subscriptions. See the integration notes below. |
 
-## Open items
+## Open items at the baseline
 
 | Area | Status | Decision |
 | --- | --- | --- |
 | Square ledger | Source access required | All four mapped tables exist. The source role cannot select the required columns. Keep amounts unavailable until an authorized database owner grants those reads and a reconciliation is possible. |
 | Measurement | Partial coverage | An end-day sync can be incomplete. Show observed counts with coverage and withhold ratios. Exact Meta matches omit inferred DM attribution. |
-| Team deployment | Local only | The app still uses a local identity picker. Authenticated identity and deployment review are needed before exposing it to a team. No public dashboards, external push, deployment or Git publication. |
+| Team deployment | Local only | The local identity picker was for development. Authenticated identity and deployment review are needed before exposing the app to a team. |
 | Model behavior | Verification limit | Automated chat uses a controlled runner and real HTTP and database paths. No paid conversation runs or model training were performed. |
 
 ## Integration notes · December 13
@@ -74,9 +84,9 @@ The sections below preserve the earlier implementation and verification record f
 - The original baseline `128ef2f` retains normal chat tables and one active chart per artifact. The local changes are isolated in commits. `20f8302` starts this board.
 - Dashboard design started in `7d453a8` and `01cc035`. Review fixes in `1717d11` protect withdrawn audiences and correct the quota. `81786de` shares Meta coverage and currency checks between dashboards and briefs.
 - Data reporting through `6063215` and agent setup through `b737e31` had separate reviews. `aee7d45` connects the source checks to daily summaries. `5809924` covers source gaps in lead quality and dashboard regressions.
-- The local Agents database runs the new migrations and repeatable views. The protected source remains read-only. Source verification reports the expected Square access warnings. The project has no configured Git remote. Keep commits local.
+- The baseline used the new migrations and repeatable views with a read-only protected source. Source verification reported Square access warnings. The repository had no remote at that time.
 
-## Local verification record
+## Baseline verification record
 
 | Area | Observed result |
 | --- | --- |
@@ -88,11 +98,11 @@ The sections below preserve the earlier implementation and verification record f
 | User check | The user confirmed that a saved pin survived reopening and ordinary tables stayed in chat. |
 | Independent review | [Recheck final saved report and panel safeguards](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3Ada316fc7-4296-4043-a1c3-d8e9c00b8963) passed for `5c88895..f744c3f` with no remaining findings. The follow-up guide and board update changes documentation only. |
 
-The standalone app has its own local runtime and web process. Platform-only Swarm, lint, root check and migration-review scripts are unavailable here. The checks below cover the Agents workspaces. The repository has updated Hermes guidance. Existing local profiles were left intact.
+The baseline checks covered the standalone Agents workspaces. Platform-only Swarm, lint, root check and migration-review scripts were unavailable. The baseline updated repository guidance and left installed profiles intact. The [Batch A setup](RELEASES.md#batch-a-release-notes) came later.
 
-## Reproduce the checks
+## Baseline check commands
 
-Run these commands from the Agents repository. The upload check needs the configured local database. The reporting and artifact fixtures run in memory.
+These historical commands are for an authorized local test environment. The upload check needs a configured test database. The reporting and artifact fixtures run in memory.
 
 ```sh
 bun run typecheck

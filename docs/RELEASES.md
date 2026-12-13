@@ -1,10 +1,10 @@
-# Local Koup Agents releases
+# Koup Agents releases
 
 [Project board](PROJECT_BOARD.md) · [Release process](product-board/release-process.md) · [Feature sequence](product-board/program.md) · [Operating guide](product-board/operations.md)
 
 ## Batch A release notes
 
-**13 December 2026 · `v0.2.0` · `9fc0f02..a590032`.** After a PASS, the independent Astra reviewer merged the exact candidate into local `main` and created the annotated tag. Both identify `a5900325be72bdde500c6c4d096863e5276490a8`. The source bundle was verified. **Runtime activation is unverified.**
+**13 December 2026 · `v0.2.0` · `9fc0f02..a590032`.** After a PASS, the independent Astra reviewer merged the exact candidate into local `main` and created the annotated tag at `a5900325be72bdde500c6c4d096863e5276490a8`. The source bundle was verified. The [approved private push](PROJECT_BOARD.md#released-source) included all three tags below. The [local test app](product-board/progress.md#earlier-batch-b-evidence) was observed separately.
 
 - **Changes.** Direct authorized booking counts, local calendar days, follow-ups that retain permitted context and a separate audited chat read for Owner support. See the [project board](PROJECT_BOARD.md).
 - **Checks.** All 334 tests passed across runtime (137), web (131) and selected MCP, installer and release tests (66 combined). All five workspaces passed typechecking. The MCP and production web builds with frozen dependencies passed, as did follow-up and privacy checks. Fable completed the delegated desktop and phone checks. The user did not personally test this release. See [detailed results](product-board/progress.md#batch-a-at-a590032).

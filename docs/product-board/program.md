@@ -1,23 +1,51 @@
-# Koup Agents · implementation program
+# Koup Agents · Plan and acceptance
 
-[Decisions](README.md) · [Delivery board](../PROJECT_BOARD.md) · [Acceptance examples](roadmap.md) · [Operating guide](operations.md)
+[Start here](../START_HERE.md) · [Decisions](README.md#ten-product-decisions) · [Evidence](progress.md) · [Reporting roadmap](roadmap.md) · [Operating guide](operations.md)
 
 ## Product intent
 
-A person asks in everyday language. Mira answers simple questions, reads an authorized calculation from synchronized data, or coordinates an investigation. The requesting person's client, specialist, skill, source and action permissions stay in force through every handoff. The agent can discover and aggregate permitted records when flexible queries are enabled and a standard report cannot answer. Confirm changes of selected client. Never use another agent to get around a denial.
+Finish verification of the combined B candidate first. Then prioritize chat intelligence and permitted data discovery. Follow with investigations, responsive chat, memory, agent controls, skills, workflows and connectors. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
-**Reference scenario.** Investigate Mango's last seven days across ads, creatives, leads, bookings, cancellations, sales follow-up and collected revenue. Reconcile coverage. Separate observed evidence, hypotheses, missing data and recommended actions. Continue with “Make this a dashboard, send me a morning brief, share with Meet and assign the corrective work.” Keep the client, dates, selected metrics and approval boundaries. Show a preview of changes and recipients. Support cancellation, partial failures and recovery without duplicating work.
+## First acceptance scenario
+
+“How did Mango do yesterday, why did bookings change, and what should I do today?” Use the same question to check discovery (#3) and parity with Platform (#4).
+
+1. Resolve the authorized client, calendar day, time zone and comparison. Reuse a standard report when possible. Discover approved datasets, joins and definitions before any permitted flexible query. With queries disabled, eligible standard reports still work.
+2. Trace booking creation, cancellations and remaining totals to Platform. Reconcile parsing, vehicle fields, prices, attribution and payment coverage. Keep unmatched and unpriced rows visible. Never treat expected value as collected revenue.
+3. Give the supported answer first. Name sources, dates and gaps. Separate observations from possible causes and recommend one next action. If payments are unavailable, retain supported counts and withhold collections. A handoff cannot expand access.
+4. Ask “Which campaigns?” Retain dates and filters. Confirm a different client before switching, recheck grants and read fresh evidence. Let the person cancel a longer investigation without losing unrelated chat.
+
+**Later extension.** Investigate seven days across ads, creatives, leads, bookings, cancellations, sales follow-up and collections. Then ask “Make this a dashboard, send me a morning brief, share with Meet and assign the corrective work.” Preview changes and recipients, respect each reader’s access and recover from a partial failure without duplicating work.
 
 **Preserve operations.** Keep the existing coordinator, Analyst, Meta, Sales, creative team and QC, Liaison, Safety, Account Success, cards, approvals, daily tickets, scheduled briefs, watchdog and day 3 and 7 checks. Reporting improvements cannot publish ads, change a budget, grant a skill or send an external message. Real writes require separately configured execution, authorization and receipts. Until then present simulated effects explicitly.
 
-## Release sequence
+## Issue keys
 
-At most four implementation tracks in flight. One independent Astra tracker compares the actual changes and test evidence with these requirements after each batch. Feature owners use separate T3 worktrees. The integrator resolves overlap, verifies the combined target, obtains independent review and records local versions on main. A task in this list has no implied completion status. Check the delivery board.
+Use the existing [GitHub issue numbers](../START_HERE.md) for work and the original A1–E4 keys below for acceptance. Keep both stable if a milestone moves. One issue may cover several keys. Search before proposing another issue and link the existing evidence.
+
+## Proposed milestones
+
+These are planning options only. They set no release dates, tags or GitHub milestones. Prefer small independently useful releases with at most four concurrent feature tracks.
+
+| Proposal | Outcome to prove |
+| --- | --- |
+| v0.3 | Finish B1–B4 with a reviewed candidate and desktop and phone evidence. |
+| v0.4 | Answer the first scenario with traceable data discovery and Platform calculations (C1, C2). |
+| v0.5 | Reconcile specialist evidence, explain gaps and keep investigations cancellable (D4, E3). |
+| v0.6 | Carry safe follow-ups and editable, scoped memory across routine work (B1, B2, C3). |
+| v0.7 | Teach, test, review and restore skills and workflows through Owner controls (C3, D3). |
+| v0.8 | Trace workflow and connector coverage while preserving human approvals (D3, E1, E2). |
+| v0.9 | Extend saved work, dashboards and reader-safe collaboration (C4, D1, D2). |
+| v1.0 | Demonstrate reliable internal daily use, isolation and recovery (E3, E4). No launch or deployment is implied. |
+
+## Original acceptance catalogue
+
+Batch numbers preserve the original grouping. Use the [release process](release-process.md) for ownership and gates. A listed capability can be partially implemented or deferred.
 
 | Batch | Feature | Acceptance |
 | --- | --- | --- |
 | 1 | A1 · Everyday intelligence | Mira answers everyday questions without a business lookup. A narrow authorized booking report can run directly. Investigations still route to the Analyst. Access, safety, skills and tool histories remain authoritative. |
-| 1 | A2 · Booking facts | All newly created bookings, cancellations from that group and remaining totals by local calendar day. Explicit time zones, daylight saving boundaries and coverage labels. Preserve the existing UTC operational definition. |
+| 1 | A2 · Booking facts | Distinct non-deleted creations, cancellations within that group and remaining totals by local day. Show deletions separately. Check named time zones, daylight saving and coverage. Preserve the UTC operational definition. |
 | 1 | A3 · Follow-up context | Preserve approved scope and filters through a queued question, clarification and specialist handoff. No future, foreign or denied report context. |
 | 1 | A4 · Support privacy | Owner preview starts with permissions and layout. Viewing one specific chat requires a separate audited read-only action. No leaking through lists, artifacts, streams or navigation. |
 | 2 | B1 · Conversation controls | Confirm a typed switch to a different authorized client. Keep the prior selection on decline. Resolve ambiguous names safely and fix pinned specialist switching. Keep drafts, queue, retry and streaming reliable. |
@@ -39,4 +67,4 @@ At most four implementation tracks in flight. One independent Astra tracker comp
 
 ## What counts as delivered
 
-Record the local commit range and version tag, exact behavior, automated and manual evidence, limitations, schema and profile dependencies, rollback instructions and next work. A prompt alone is insufficient evidence of an enforced rule. Verify direct and denied paths, comparisons, stale and genuinely empty sources, role changes and historical references. App UI changes require visual evidence and user smoke. Local version tags preserve code, not database snapshots, secrets, running processes or provider state. Keep releases local unless explicitly authorized otherwise.
+Record the exact revision, behavior, test results, limitations, schema and profile dependencies, recovery steps and next work. Verify direct and denied paths, stale and genuinely empty sources, role changes and historical references. Include Fable’s delegated visual and functional evidence for UI work. Track review, merge, tag, push and running version separately.

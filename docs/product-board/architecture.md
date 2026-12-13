@@ -2,7 +2,7 @@
 
 [Board](index.html) · [Guide index](README.md) · [Access and reporting](access-and-data.md) · [Operations](operations.md)
 
-**Current local implementation, Agents at `e5e8514`.** “Mira” is the default personal name. The coordinating agent in code is `mother`. A person has private preferences and scoped sessions with shared specialists. This does not start a permanent process per user.
+**Architecture overview.** The diagrams originated at `e5e8514`. See the [release record](../RELEASES.md) for version boundaries. “Mira” is the default personal name. The coordinating agent in code is `mother`. A person has private preferences and scoped sessions with shared specialists. This does not start a permanent process per user.
 
 ## 1. What happens when Meet asks for Mango bookings?
 
@@ -38,7 +38,7 @@ sequenceDiagram
     end
 ```
 
-This is the usual routed path. A direct specialist chat can skip the coordinator. The new decision to answer simple authorized reports through Mira without a second model run is [planned](roadmap.md). An unambiguous target client and suitable permission are still required.
+This is the usual routed path. A direct specialist chat can skip the coordinator. Since `v0.2.0`, Mira can use [booking counts](../../packages/db/src/booking-counts.ts) directly for one authorized client. Broader report discovery remains [planned](program.md#first-acceptance-scenario).
 
 ### Where to look when a turn goes wrong
 
@@ -56,9 +56,9 @@ A user message creates a question card when accepted for work. A card can have s
 ## 2. What does Hermes know?
 
 - [Profile installation](../../hermes/install.ts) defines the built-in AI roles and a scheduler profile. [Shared configuration](../../hermes/config.template.yaml) disables Hermes memory and tool search and selects the Koup toolset. Editing a repository profile template does not prove an already installed profile changed. No profiles were installed for this review.
-- A coordinated request combines the task, person, role, selected client, data cutoff, instructions, allowed team, applicable preferences and bounded evidence. The run credential stays outside the prompt. [Mother](../../hermes/souls/mother.md) currently focuses on routing. [Analyst](../../hermes/souls/account_analyst.md) focuses on evidence.
-- The runtime stores an `app.agent_session` per conversation and agent. Its reuse fingerprint includes access revision, persona, client grants, agent levels and overrides, client ID or roster marker and agent version. A retry can resume a card-specific checkpoint. Avoid assuming a roster marker identifies an exact subset of clients. Future multi-client reuse should include the sorted list of effective client IDs.
-- [Clarification](../../apps/runtime/src/clarification.ts) can attach the unresolved request after a specific lookup failure and up to five prior authorized report references. They carry selected report parameters, not raw contact results. The prior lookup path is sensitive to wording and adjacency. The reference cutoff can precede completion of the report a queued message is asking about.
+- A coordinated request combines the task, person, role, selected client, data cutoff, instructions, allowed team, applicable preferences and bounded evidence. The run credential stays outside the prompt. [Mother](../../hermes/souls/mother.md) handles ordinary questions and routes investigations to the [Analyst](../../hermes/souls/account_analyst.md).
+- The runtime stores an `app.agent_session` per conversation and agent. [Session reuse](../../apps/runtime/src/chat-session.ts) checks the sorted client scope, access, persona and agent configuration. Retry checkpoints belong to a specific card.
+- [Clarification](../../apps/runtime/src/clarification.ts) looks up the preceding question and delivered replies, including queued follow-ups. It can attach the unresolved request after a verified lookup miss and up to five authorized report references carrying selected parameters.
 - [Tool authorization](../../packages/db/repeatable/40_mcp.sql) distinguishes interactive routing and a specialist handoff. AI handoffs can answer within the original conversation from the background pool. Human tasks live outside the chat. Recommendations, a proposal, an approval and successful execution are separate outcomes.
 
 ## 3. How work moves outside chat
