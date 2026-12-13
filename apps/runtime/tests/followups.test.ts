@@ -68,6 +68,33 @@ async function refs(card:Row) {
   return (await followupContext(q,card)).recentReports ?? [];
 }
 
+test('a direct booking read carries its resolved clock through a queued investigation while reporting is authorized', async () => {
+  const chat = await conversation();
+  const prior = await ask(chat,'Bookings yesterday?','mother',[client]);
+  const followup = await ask(chat,'Why did they fall?','mother',[client]);
+  const run = await answer(prior);
+  const date = { from:'2026-12-11', to:'2026-12-11', timezone:'America/Denver' };
+  const reportNumber = await tool(run,{ client_id:client },{ reportPeriod:date },'booking_counts');
+  const analyst = await child(followup,'account_analyst');
+  const expected = [{ reportNumber, name:'booking_counts', client_id:client, ...date }];
+  await q`insert into app.agent_tool values ('mother','booking_counts') on conflict do nothing`;
+  await q`insert into app.specialist_access(user_id,agent_id,disabled_tools)
+    values (${user},'account_analyst','{query_data}')`;
+  try {
+    expect(await refs(followup)).toEqual(expected);
+    expect(await refs(analyst)).toEqual(expected);
+    await q`update app.source_connection set enabled=false where platform='ghl'`;
+    expect(await refs(analyst)).toEqual([]);
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+    await q`update app.specialist_access set disabled_tools='{report}' where user_id=${user}`;
+    expect(await refs(followup)).toEqual([]);
+    expect(await refs(analyst)).toEqual([]);
+  } finally {
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+    await q`delete from app.specialist_access where user_id=${user}`;
+  }
+});
+
 test('queued question and its specialists inherit only the earlier completed turn, even when its handoff ran later',async()=>{
   const chat = await conversation();
   const old = await ask(chat,'Unrelated earlier report','account_analyst');
