@@ -7,7 +7,7 @@ import { checkFrontDoor, userClientIds } from '../access.ts';
 import { audit } from '../audit.ts';
 import { createCard } from '../cards.ts';
 import { repeatReportSource } from '../clarification.ts';
-import { coachingSource, resolveCorrection } from '../coaching.ts';
+import { answerCoaching, resolveCorrection } from '../coaching.ts';
 import { chatTasks, lockConversation, nextMessageTime, removeQueuedQuestion, retryQuestion } from '../chat-tasks.ts';
 import { emitRunEvent } from '../events.ts';
 import { db, type Q } from '../db.ts';
@@ -37,8 +37,7 @@ const privateResult = (value: unknown) => json(value,200,{'cache-control':'priva
 export const chatRoutes: Route[] = [
   { method: 'GET', path: '/conversations/:id/coaching/:answer', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
-    const { clientId } = await coachingSource(db(), c.user.id, conv.id, c.params.answer!);
-    return privateResult({clientId});
+    return privateResult(await answerCoaching(db(), c.user.id, conv.id, c.params.answer!));
   } },
   { method: 'GET', path: '/artifacts/pinned', auth: 'user', async handler(c) {
     if (c.url.searchParams.size) throw bad('The pinned library uses your current account.');

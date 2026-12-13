@@ -1,8 +1,8 @@
-import { separatesDmLeads } from '@koup-agents/contracts';
+import { separatesDmLeads, type AnswerCoachingContext } from '@koup-agents/contracts';
 import { reportReference } from './clarification.ts';
 import type { Q } from './db.ts';
 import { permittedReports, reportHistory } from './report-events.ts';
-import { bad, isUuid, matchesClientScope, notFound, type Row } from './util.ts';
+import { bad, HttpError, isUuid, matchesClientScope, notFound, type Row } from './util.ts';
 
 const unavailable = () => notFound('This answer is unavailable for correction. Ask a fresh question in this chat.');
 
@@ -117,6 +117,76 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
     questionId:row.question_id, question:row.question,
     reports,
   };
+}
+
+// The selected answer's coaching context. A lesson is offered only for the
+// verified, successfully delivered reply to this person's own correction.
+export async function answerCoaching(q: Q, user: string, chat: string, id: string): Promise<AnswerCoachingContext> {
+  const { clientId } = await coachingSource(q, user, chat, id);
+  const lesson = await correctionLesson(q, user, chat, id);
+  return lesson ? { clientId, lesson } : { clientId };
+}
+
+// Eligibility comes only from stored rows and current grants, never from
+// model text. The returned correction is the user's exact correction message.
+async function correctionLesson(q: Q, user: string, chat: string, id: string): Promise<AnswerCoachingContext['lesson']> {
+  const [row] = await q<{
+    recipient: string; client_id: string | null; client_scope: string[] | null;
+    source_id: string; question_id: string; correction: string; answer: string;
+  }[]>`
+    select root.agent_id as recipient, root.client_id, root.client_scope,
+      root.input->>'correctionOf' as source_id, root.input->>'correctedQuestionId' as question_id,
+      correction.content as correction, m.content as answer
+    from app.message m
+    join app.run r on r.id=m.run_id and r.card_id=m.card_id and r.agent_id=m.agent_id and r.status='succeeded'
+    join app.card c on c.id=r.card_id and c.agent_id=r.agent_id and c.conversation_id=m.conversation_id
+    join app.card root on root.id=coalesce(c.root_card_id,c.id) and root.conversation_id=c.conversation_id
+    join app.message correction on correction.id::text=root.input->>'messageId'
+      and correction.conversation_id=root.conversation_id and correction.role='user'
+      and correction.author_user_id=${user} and correction.agent_id is null
+      and correction.card_id is null and correction.run_id is null and correction.created_at<m.created_at
+    join app.message source on source.id::text=root.input->>'correctionOf'
+      and source.conversation_id=root.conversation_id and source.role='assistant'
+      and source.run_id is not null and source.created_at<correction.created_at
+    join app.message question on question.id::text=root.input->>'correctedQuestionId'
+      and question.conversation_id=root.conversation_id and question.role='user'
+      and question.author_user_id=${user} and question.created_at<source.created_at
+    where m.id=${id} and m.conversation_id=${chat} and m.role='assistant'
+      and c.acting_user_id=${user} and root.acting_user_id=${user} and root.created_by_user_id=${user}
+      and root.parent_card_id is null and root.root_card_id is null
+      and c.status='done' and root.status in ('waiting_child','done')
+      and jsonb_typeof(root.input->'correctionOf')='string'
+      and jsonb_typeof(root.input->'correctedQuestionId')='string'
+      and root.input->>'text'=correction.content
+      and length(correction.content)<=1000 and btrim(correction.content)<>''
+      and not (root.input ?| array['artifact','repeatOf','source_card_id','routed_from'])
+      and app_private.conversation_visible(${user},m.conversation_id)
+      -- The reply is the final delivery of a settled correction turn.
+      and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')
+      and not exists(select from app.run later where later.card_id=c.id
+        and (later.started_at,later.id)>(r.started_at,r.id))
+      and not exists(select from app.card f where coalesce(f.root_card_id,f.id)=root.id
+        and (f.status in ('queued','running','waiting_human','failed','cancelled')
+          or (f.status='waiting_child' and f.lease_owner is not null)))
+      and not exists(select from app.message later join app.card f on f.id=later.card_id
+        where later.conversation_id=m.conversation_id and later.role='assistant'
+          and coalesce(f.root_card_id,f.id)=root.id and (later.created_at,later.id)>(m.created_at,m.id)
+          and not exists(select from app.run_event e where e.run_id=later.run_id and e.type='route'))`;
+  if (!row || !isUuid(row.source_id) || !isUuid(row.question_id)) return;
+  // The corrected answer must still be the genuine source for the current
+  // recipient, with the same question, client and exact scope as at send time.
+  let source: Awaited<ReturnType<typeof coachingSource>>;
+  try {
+    source = await coachingSource(q, user, chat, row.source_id, row.recipient);
+  } catch (error) {
+    if (error instanceof HttpError && error.code === 'not_found') return;
+    throw error;
+  }
+  if (source.questionId !== row.question_id || source.clientId !== row.client_id ||
+      !matchesClientScope({client_id:row.client_id,client_scope:row.client_scope}, source.scope)) return;
+  // Integration seam: row.answer is the delivered revised answer, local only.
+  // An optional reviewed proposal may be derived from it here; never return it.
+  return { correction:row.correction };
 }
 
 export async function resolveCorrection(q: Q, user: string, chat: string, body: {
