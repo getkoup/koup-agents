@@ -26,23 +26,22 @@ function barLayout(points: Point[]) {
   });
 }
 
-// Round the axis outwards. Flat series get space on both sides of the one observed value.
+// Filled areas encode distance from zero, including for all-negative series.
 function trendLayout(points: Point[]) {
   const values = numericValues(points);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const pad = min === max ? Math.abs(min) * 0.1 || 1 : 0;
-  const target = values.length ? (max - min + 2 * pad) / 4 : 1;
+  const min = Math.min(0, ...values);
+  const max = Math.max(0, ...values);
+  const target = (max - min) / 4 || 1;
   const unit = 10 ** Math.floor(Math.log10(target));
   const step = ([1, 2, 2.5, 5, 10].find(n => n * unit >= target) ?? 10) * unit;
-  const first = values.length ? Math.floor((min - pad) / step) : 0;
-  const last = values.length ? Math.ceil((max + pad) / step) : 1;
+  const first = Math.floor(min / step);
+  const last = min === max ? 1 : Math.ceil(max / step);
   const divisions = last - first;
-  const ticks = Array.from({ length: values.length ? divisions + 1 : 0 }, (_, i) => ({
+  const ticks = Array.from({ length: divisions + 1 }, (_, i) => ({
     top: i * 100 / divisions,
     value: Number(((last - i) * step).toPrecision(15)),
   }));
-  const baseline = Math.max(0, Math.min(100, last * 100 / divisions));
+  const baseline = last * 100 / divisions;
   const dots = points.map(({ value }, i) => ({
     x: points.length === 1 ? 50 : i * 100 / (points.length - 1),
     y: value === null ? null : (last - value / step) * 100 / divisions,
