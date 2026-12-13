@@ -311,6 +311,65 @@ test('a chat AI handoff rechecks the current correction and never inherits a his
   }
 });
 
+test('a level 2 Mother assignment reaches Meta and Creative without carrying or supplying chat coaching', async () => {
+  const conversation = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Assigned creative work')`;
+  const path = '/conversations/' + conversation;
+  const send = (content:string, correctionOf?:string, status=202) => call<{cardId:string}>(user,path + '/messages',
+    'POST',{content,agentId:'mother',clientId:client,correctionOf},status);
+  async function assign(root:string) {
+    const [mother] = await q`update app.card set status='running' where id=${root} returning *`;
+    const input = {text:'Plan the campaign',intent:'assign',messageId:mother!.input.messageId,
+      source_card_id:root,routed_from:'mother'};
+    // route_to_agent can leave the client unselected and inherit the captured scope.
+    const [assigned] = await q`select app_private.spawn_card(${root},'meta_manager','question',null,'Plan',
+      ${JSON.stringify(input)}::jsonb,'user',array[${client}::uuid],true,${conversation},null,'agent','mother') as id`;
+    const [meta] = await q`update app.card set status='running' where id=${assigned!.id} returning *`;
+    const [child] = await q`select app_private.spawn_card(${meta!.id},'creative_head','handoff',${client},'Design',
+      '{"brief":"Design the campaign"}','handoff',array[${client}::uuid],false,${conversation},null,'agent','meta_manager') as id`;
+    const [creative] = await q`select * from app.card where id=${child!.id}`;
+    return {meta:meta!,creative:creative!};
+  }
+  await q`insert into app.specialist_access(user_id,agent_id,level) values (${user},'meta_manager',2)`;
+  await q`insert into app.agent_tool values ('meta_manager','handoff')`;
+  await q`insert into app.handoff_rule values ('meta_manager','creative_head')`;
+  try {
+    const initial = await send(correction);
+    const source = await delivered(initial.cardId,false,conversation);
+    const turn = await send('Plan a new campaign');
+    const [mother] = await q`select * from app.card where id=${turn.cardId}`;
+    expect((await chatCoaching(q,mother!))?.correctionId).toBe(initial.cardId);
+    const {meta,creative} = await assign(turn.cardId);
+    expect(creative).toMatchObject({status:'queued',parent_card_id:meta.id,root_card_id:turn.cardId});
+    expect(await chatCoaching(q,meta)).toBeUndefined();
+    expect(await chatCoaching(q,creative)).toBeUndefined();
+    expect(await followupContext(q,creative)).toEqual({});
+    await q`update app.specialist_access set level=1 where user_id=${user} and agent_id='meta_manager'`;
+    await expect(chatCoaching(q,creative)).rejects.toThrow('unavailable');
+    await q`update app.specialist_access set level=2 where user_id=${user} and agent_id='meta_manager'`;
+    const result = await delivered(creative.id,false,conversation);
+    await call(user,path + '/coaching/' + result.answer,'GET',undefined,404);
+    await send('Correct the design',result.answer,404);
+
+    // An assignment in an actual correction must fail at either recipient,
+    // even with full assignment access and a valid original answer.
+    const revision = await send('Use one row per source',source.answer);
+    const mixed = await assign(revision.cardId);
+    await expect(chatCoaching(q,mixed.meta)).rejects.toThrow('unavailable');
+    await expect(chatCoaching(q,mixed.creative)).rejects.toThrow('unavailable');
+    // Even if an earlier version delivered this mixed turn, it cannot
+    // establish a preference for the next ordinary question.
+    await delivered(mixed.creative.id,false,conversation);
+    const later = await send('Compare yesterday');
+    const [followup] = await q`select * from app.card where id=${later.cardId}`;
+    expect(await chatCoaching(q,followup!)).toBeUndefined();
+  } finally {
+    await q`delete from app.handoff_rule where from_agent='meta_manager' and to_agent='creative_head'`;
+    await q`delete from app.agent_tool where agent_id='meta_manager' and tool='handoff'`;
+    await q`delete from app.specialist_access where user_id=${user} and agent_id='meta_manager'`;
+  }
+});
+
 for (const viaMother of [false,true]) {
   test('every correction transfer stays authorized through ' +
       (viaMother ? 'Mother → Analyst → Meta → Creative' : 'Analyst → Meta → Creative'), async () => {
@@ -563,7 +622,7 @@ test('answer action checks the exact run, chat, person, client and report grants
     '{"text":"Check the original period","intent":"ask"}'::jsonb || jsonb_build_object('messageId',
       (select input->'messageId' from app.card where id=${root.cardId})),${root.cardId},${root.cardId}) returning *`;
   expect(await chatCoaching(q,child!)).toMatchObject({preference:body.content,revise:{question:'First request'}});
-  expect(await chatCoaching(q,{...child,input:{intent:'assign'}})).toBeUndefined();
+  await expect(chatCoaching(q,{...child,input:{intent:'assign'}})).rejects.toThrow('unavailable');
   await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
   await call(user, meta, 'GET', undefined, 404);
   await call(user, path, 'POST', body, 404);
