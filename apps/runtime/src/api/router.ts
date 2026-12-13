@@ -12,7 +12,7 @@ import { LiveStream, livePort } from './live.ts';
 import { authenticatedStream, sse, corsHeaders, identity, errorResponse, json, readBody, type Ctx } from './http.ts';
 import type { ZodTypeAny } from 'zod';
 
-export type Auth = 'public' | 'user' | 'admin' | 'kill' | 'owner' | 'cron';
+export type Auth = 'public' | 'user' | 'admin' | 'kill' | 'owner' | 'preview' | 'cron';
 export interface App { cfg: Config; dispatcher: Dispatcher; gate: SafetyGate }
 export interface Route {
   method: string;
@@ -84,10 +84,14 @@ export function createHandler(app: App, routes: Route[]) {
         if (session) {
           ctx.user = session.user;
           ctx.viewer = session.viewer;
-          if (session.viewer && req.method !== 'GET' && !(req.method === 'DELETE' && ['/view-as','/session'].includes(matched.path))) {
-            throw forbidden('Viewing an account is read-only. Return to your account before making changes.');
+          ctx.previewId = session.previewId;
+          // Fail closed for every normal workspace route, including new GETs and upgrades.
+          const sessionRoute = matched.path === '/session' && ['GET', 'DELETE'].includes(req.method);
+          if (session.viewer && (matched.live || (matched.auth !== 'preview' && !sessionRoute))) {
+            throw forbidden('Return to your account to use the workspace.');
           }
         }
+        if (matched.auth === 'preview' && !ctx.viewer) throw forbidden('Start an Owner preview first.');
         const user = ctx.user;
         if (matched.auth === 'owner' && !user.canKillSwitch) throw forbidden('Owner only.');
         if (matched.auth === 'admin' && !user.canAdmin) throw forbidden('Admins only.');
@@ -120,6 +124,7 @@ export function createHandler(app: App, routes: Route[]) {
       const res = out instanceof Response ? out : json(out);
       for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
       if (ctx.setCookie) res.headers.append('set-cookie', ctx.setCookie);
+      if (ctx.viewer || ctx.setCookie || matched.path === '/session') res.headers.set('cache-control', 'private, no-store');
       return res;
     } catch (e) {
       const res = errorResponse(e);

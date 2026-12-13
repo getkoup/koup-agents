@@ -3,7 +3,6 @@ import { db } from '../db.ts';
 import { audit } from '../audit.ts';
 import { bad, forbidden, isUuid, notFound } from '../util.ts';
 import type { Route } from './router.ts';
-import { sessionCookie, signSession } from './http.ts';
 
 async function grantTarget(userId: string, isOwner: boolean) {
   if (!isUuid(userId)) throw notFound();
@@ -13,20 +12,6 @@ async function grantTarget(userId: string, isOwner: boolean) {
 }
 
 export const personalRoutes: Route[] = [
-  { method:'POST', path:'/view-as', auth:'owner', async handler(c, app) {
-    const {userId} = await c.body(z.object({ userId:z.string().uuid() }).strict());
-    const [target] = await db()`select id from app.app_user where id=${userId} and active and not can_kill_switch and role <> 'system'`;
-    if (!target) throw notFound('Choose an active teammate.');
-    await audit(db(), { actorKind:'user', actorUserId:c.user.id, action:'view_as_start', targetType:'user', targetId:userId, outcome:'allowed' });
-    c.setCookie = sessionCookie(signSession(app.cfg.sessionSecret, c.user.id+':'+userId));
-    return {ok:true};
-  }},
-  { method:'DELETE', path:'/view-as', auth:'user', async handler(c, app) {
-    if (!c.viewer?.canKillSwitch) throw forbidden();
-    await audit(db(), {actorKind:'user', actorUserId:c.viewer.id, action:'view_as_end', targetType:'user', targetId:c.user.id, outcome:'allowed'});
-    c.setCookie = sessionCookie(signSession(app.cfg.sessionSecret, c.viewer.id));
-    return {ok:true};
-  }},
   { method:'PATCH', path:'/persona', auth:'user', async handler(c) {
     const body = await c.body(z.object({name:z.string().trim().min(1).max(40),style:z.enum(['Balanced','Detailed','Concise']),instructions:z.string().trim().max(4000)}).strict());
     await db()`update app.app_user set persona_name=${body.name},persona_style=${body.style},persona_instructions=${body.instructions} where id=${c.user.id}`;

@@ -151,7 +151,11 @@ try {
     await call(me,'/view-as','POST',{userId:manager},403);
     const preview=await call(boss,'/view-as','POST',{userId:me});
     assert(preview.cookie);
-    assert((await call(preview.cookie,'/session')).data.viewingAs);
+    const viewing = (await call(preview.cookie,'/session')).data.viewingAs as {previewId:string};
+    assert(viewing.previewId);
+    await call(preview.cookie,'/view-as');
+    await call(preview.cookie,'/conversations','GET',undefined,403);
+    await call(preview.cookie,'/cards','GET',undefined,403);
     await call(preview.cookie,'/conversations','POST',{},403);
     await call(preview.cookie,'/session','POST',{userId:boss},403);
     await call(preview.cookie,'/persona','PATCH',{},403);
@@ -206,7 +210,8 @@ try {
     await call(restricted,boardPath,'GET',undefined,404);
     assert(JSON.stringify((await call(me,'/dashboards')).data).includes(String(board.data.id)));
     await call(me,boardPath,'DELETE',undefined,404);
-    const restored=await call(preview.cookie,'/view-as','DELETE');
+    const restored=await call(preview.cookie,'/view-as','DELETE',{previewId:viewing.previewId});
+    await call(preview.cookie,'/session','GET',undefined,401);
     assert(restored.cookie);
     await call(restored.cookie,'/studio/overview');
     const persona={name:'Alba',style:'Concise' as const,instructions:'Focus on new bookings'};

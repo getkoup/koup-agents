@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import type { AccessLevel, AccessGroup, User } from '@koup-agents/contracts';
+import type { AccessLevel, User } from '@koup-agents/contracts';
 import { ZodError, type ZodTypeAny, type z } from 'zod';
-import { agentLevels, loadUser, userClientIds, allClientIds } from '../access.ts';
+import { agentLevels, loadUser, userClientIds } from '../access.ts';
 import { livePort } from './live.ts';
 import type { Config } from '../config.ts';
 import { db } from '../db.ts';
@@ -52,6 +52,7 @@ export interface Ctx {
   user: User;
   /** The authenticated owner, only while viewing another person's account. */
   viewer?: User;
+  previewId?: string;
   setCookie: string | null;
   body<S extends ZodTypeAny>(schema: S): Promise<z.infer<S>>;
 }
@@ -77,22 +78,30 @@ export async function readBody<S extends ZodTypeAny>(req: Request, schema: S): P
   return schema.parse(raw);
 }
 
-export async function identity(req: Request, cfg: Config): Promise<{user: User; viewer?: User} | null> {
+type Principal = Pick<Ctx, 'user' | 'viewer' | 'previewId'>;
+
+export async function identity(req: Request, cfg: Config): Promise<Principal | null> {
   const cookie = readCookie(req, COOKIE);
   const signed = cookie && verifySession(cfg.sessionSecret, cookie);
   if (!signed) return null;
   return loadPrincipal(signed);
 }
 
-async function loadPrincipal(signed: string): Promise<{user: User; viewer?: User} | null> {
-  const [principalId, targetId] = signed.split(':');
+async function loadPrincipal(signed: string): Promise<Principal | null> {
+  const parts = signed.split(':');
+  const [principalId, targetId, previewId] = parts;
   if (!isUuid(principalId)) return null;
   const principal = await loadUser(db(), principalId);
   if (!principal?.active || principal.role === 'system') return null;
-  if (!targetId) return { user: principal };
-  if (!principal.canKillSwitch || !isUuid(targetId)) return null;
+  if (parts.length === 1) return { user: principal };
+  // Older owner:target cookies have no revocable server-side preview.
+  if (parts.length !== 3 || !principal.canKillSwitch || !isUuid(targetId) || !isUuid(previewId)) return null;
+  const [current] = await db()`select 1 from app.support_preview
+    where owner_id=${principal.id} and user_id=${targetId} and id=${previewId}`;
+  if (!current) return null;
   const target = await loadUser(db(), targetId);
-  return target?.active && target.role !== 'system' ? { user: target, viewer: principal } : null;
+  return target?.active && !target.canKillSwitch && target.role !== 'system' && target.role !== 'owner'
+    ? { user: target, viewer: principal, previewId } : null;
 }
 
 export async function adminCanAssign(q: import('../db.ts').Q): Promise<boolean> {
@@ -100,18 +109,17 @@ export async function adminCanAssign(q: import('../db.ts').Q): Promise<boolean> 
   return o?.admin_can_assign === true;
 }
 
-export async function sessionInfo(cfg: Config, user: User, viewer?: User) {
+export async function sessionInfo(cfg: Config, user: User, previewId?: string) {
   const q = db();
-  const [p] = await q`select persona_name as name, persona_instructions as instructions, persona_style as style from app.app_user where id=${user.id}`;
+  const [p] = previewId ? [] : await q`select persona_name as name, persona_instructions as instructions, persona_style as style from app.app_user where id=${user.id}`;
   const levels = await agentLevels(q, user.id);
   levels.front = Math.max(levels.front,1) as AccessLevel;
   const [group] = await q`select app_private.tool_allowed(${user.id}, 'client_liaison', 'read_client_group') as can_read,
     app_private.tool_allowed(${user.id}, 'client_liaison', 'post_to_client_group') as can_post`;
   levels.liaison = !group?.can_read ? 0 : group.can_post ? 2 : 1;
-  if (viewer && p) p.instructions = '';
-  return { user, livePort: livePort(cfg), agentLevels: levels, clientIds: await userClientIds(q, user.id), persona: p,
+  return { user, livePort: previewId ? undefined : livePort(cfg), agentLevels: levels, clientIds: await userClientIds(q, user.id), persona: p,
     adminCanAssign: user.canAdmin && await adminCanAssign(q),
-    ...(viewer ? { viewingAs: { id: user.id, displayName: user.displayName } } : {}) };
+    ...(previewId ? { viewingAs: { id: user.id, displayName: user.displayName, previewId } } : {}) };
 }
 
 /** Client ids the user may see in lists and detail views under the effective account. */
@@ -157,17 +165,16 @@ function trackStream(req: Request, close: () => void) {
 
 export type StreamSetup = (sink: SseSink) => Promise<() => void> | (() => void);
 
-/** Check the original principal even while a viewer receives another person's stream.
- * The signed cookie is only used to establish the identity and expiry at upgrade time. */
+/** Only a regular session may subscribe. Recheck the principal during the stream. */
 export function authenticatedStream(ctx: Ctx, setup: StreamSetup): StreamSetup {
   const cookie = readCookie(ctx.req, COOKIE) ?? '';
   const signed = verifySession(ctx.cfg.sessionSecret, cookie);
   if (!signed) throw new HttpError('unauthenticated', 'Please sign in.');
   const issued = Number(Buffer.from(cookie.split('.')[0]!, 'base64url').toString().split('.')[1]);
-  const expected = ctx.user.id, viewer = ctx.viewer?.id;
+  if (ctx.viewer) throw new HttpError('forbidden', 'Live updates are unavailable in preview.');
   return guardSubscription(setup, issued + MAX_AGE * 1000, async () => {
     const current = await loadPrincipal(signed);
-    return current?.user.id === expected && current.viewer?.id === viewer;
+    return current?.user.id === ctx.user.id && !current.viewer;
   });
 }
 

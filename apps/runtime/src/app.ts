@@ -5,6 +5,7 @@ import { createHandler, type App } from './api/router.ts';
 import { cardRoutes } from './api/routes-cards.ts';
 import { chatRoutes } from './api/routes-chat.ts';
 import { coreRoutes } from './api/routes-core.ts';
+import { supportRoutes } from './api/routes-support.ts';
 import { personalRoutes } from './api/routes-personal.ts';
 import { connectionRoutes } from './connections.ts';
 import { studioRoutes } from './studio.ts';
@@ -17,6 +18,6 @@ export function createApp(cfg: Config, runner: Runner): App & { handle: ReturnTy
   const gate = new SafetyGate(cfg);
   const dispatcher = new Dispatcher(cfg, runner, gate);
   const app: App = { cfg, dispatcher, gate };
-  const handle = createHandler(app, [...personalRoutes, ...connectionRoutes, ...studioRoutes, ...briefRoutes, ...dashboardRoutes, ...coreRoutes, ...chatRoutes, ...cardRoutes, ...groupRoutes]);
+  const handle = createHandler(app, [...supportRoutes, ...personalRoutes, ...connectionRoutes, ...studioRoutes, ...briefRoutes, ...dashboardRoutes, ...coreRoutes, ...chatRoutes, ...cardRoutes, ...groupRoutes]);
   return { ...app, handle };
 }
