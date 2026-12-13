@@ -14,7 +14,8 @@ export function reportFixture() {
 
   beforeAll(async () => {
     for (const path of ['migrations/0001_init','migrations/0002_personal','migrations/0003_studio',
-      'migrations/0005_connections','migrations/0008_artifacts','migrations/0010_optional_sources','repeatable/15_permissions','repeatable/20_private']) {
+      'migrations/0005_connections','migrations/0008_artifacts','migrations/0010_optional_sources',
+      'migrations/0015_artifact_pins','repeatable/15_permissions','repeatable/20_private']) {
       await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
     }
     await pg.exec(`create role koup_agents_api; create role koup_ai_runtime;

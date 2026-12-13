@@ -6,8 +6,18 @@ export interface ArtifactView {
   messageId: string;  // This view's assistant message
   action: ArtifactAction;
   pinned: boolean;
+  pinnedMessageId?: string; // The authorized revision the library opens
   createdAt: string;
   reportSeqs: number[];
+}
+
+export interface ArtifactPin {
+  conversationId: string;
+  conversationTitle: string;
+  messageId: string;
+  title: string;
+  agentId: string;
+  createdAt: string;
 }
 
 // A successful routing run can end with a standard access refusal.

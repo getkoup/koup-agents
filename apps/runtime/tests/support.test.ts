@@ -84,7 +84,7 @@ async function start(userId = member) {
 
 async function deniedRoutes(as: string) {
   const conversation = '/conversations/' + chat;
-  for (const path of ['/conversations?limit=100', conversation, conversation + '/tasks', conversation + '/artifacts?messageId=board',
+  for (const path of ['/artifacts/pinned', '/conversations?limit=100', conversation, conversation + '/tasks', conversation + '/artifacts?messageId=board',
     conversation + '/reports/1', conversation + '/creatives/1', '/cards?live=1&mine=1', '/cards/' + card, '/client-groups',
     '/client-groups/' + client + '/messages', '/approvals', '/change-requests', '/daily-runs', '/briefs', '/dashboards',
     '/studio/work', '/studio/directory', '/agent-capabilities', '/access', '/audit', '/users/sign-in']) {

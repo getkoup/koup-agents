@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from 'bun:test';
 import { artifactBoard, artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../src/artifacts';
+import { pinnedArtifacts } from '../src/pinned-artifacts';
 import { reportHistory, resolvedPeriod } from '../src/report-events';
 import { reportFixture } from './report-fixture';
 
@@ -8,6 +9,7 @@ const { pg, q, user, other, client, different, second } = reportFixture();
 // A large timeline from another case must not affect visible rows or query costs.
 let chat: string;
 beforeEach(async () => {
+  if (chat) await q`update app.conversation set archived_at=now() where id=${chat}`;
   chat = crypto.randomUUID();
   await q`insert into app.conversation(id,user_id,title) values (${chat},${user},'Artifact test')`;
 });
@@ -108,6 +110,75 @@ test('a saved payment report can be refreshed but never authorizes booking or ad
   expect(await saveArtifact(q,user,chat,wrong)).toBe(false);
 });
 
+test('the library opens the pinned revision across private chats and keeps it through refresh failures and successes',async () => {
+  const root = await answer('/artifact bookings',{report:'ok',reply:'# Original'});
+  await saveArtifact(q,user,chat,root);
+  const revision = await answer('Add KPIs to this artifact',{source:root,report:'ok',reply:'## **Bookings**\nPrivate body'});
+  await saveArtifact(q,user,chat,revision);
+  await pinArtifact(q,user,chat,root,true,revision);
+  const wrong = await answer('Refresh this artifact',{source:revision,report:'wrong dates'});
+  expect(await saveArtifact(q,user,chat,wrong)).toBe(false);
+  const fresh = await answer('Refresh this artifact',{source:revision,report:'ok',reply:'Newer numbers'});
+  expect(await saveArtifact(q,user,chat,fresh)).toBe(true);
+  const sourceChat = chat;
+  chat = different;
+  try {
+    const note = await answer('Draft an outline',{reply:'A plain snapshot'});
+    await saveArtifact(q,user,chat,note,true);
+    await pinArtifact(q,user,chat,note,true);
+    await expect(pinArtifact(q,user,chat,note,true,revision)).rejects.toThrow();
+    await expect(pinArtifact(q,user,sourceChat,root,true,note)).rejects.toThrow();
+    expect(await pinnedArtifacts(q,user)).toEqual({more:false,pins:[
+      {conversationId:different,conversationTitle:'Another',agentId:'account_analyst',
+        title:'A plain snapshot',messageId:note,createdAt:expect.any(String)},
+      {conversationId:sourceChat,conversationTitle:'Artifact test',agentId:'account_analyst',
+        title:'Bookings',messageId:revision,createdAt:expect.any(String)},
+    ]});
+    expect(await pinnedArtifacts(q,other)).toEqual({pins:[],more:false});
+    await expect(pinArtifact(q,other,sourceChat,root,false,revision)).rejects.toThrow();
+    await q`update app.conversation set archived_at=now() where id=${different}`;
+    expect((await pinnedArtifacts(q,user)).pins.map(p=>p.messageId)).toEqual([revision]);
+    await pinArtifact(q,user,sourceChat,root,true,fresh,revision);
+    await expect(pinArtifact(q,user,sourceChat,root,false,revision)).rejects.toThrow();
+    await expect(pinArtifact(q,user,sourceChat,root,true,root,revision)).rejects.toThrow();
+    expect((await pinnedArtifacts(q,user)).pins.map(p=>p.messageId)).toEqual([fresh]);
+    await pinArtifact(q,user,sourceChat,root,false,fresh);
+    expect((await pinnedArtifacts(q,user)).pins).toEqual([]);
+  } finally {
+    await q`update app.conversation set archived_at=null where id=${different}`;
+    await q`update app.artifact_view set pinned=false,pinned_message_id=null where conversation_id=${different}`;
+    chat = sourceChat;
+  }
+});
+
+test('a denied pin reveals neither title nor ID and cannot be overwritten via its still-visible original', async () => {
+  const root = await answer('/artifact bookings',{report:'ok'});
+  await saveArtifact(q,user,chat,root);
+  const id = await answer('Add KPIs to this artifact',{source:root,report:'ok',reportName:'ad_breakdown',reply:'Private title'});
+  await saveArtifact(q,user,chat,id);
+  await pinArtifact(q,user,chat,root,true,id);
+  expect((await pinnedArtifacts(q,user)).pins[0]?.messageId).toBe(id);
+  await q`insert into app.source_account_access(account_id,enabled,updated_by)
+    select id,false,${user} from app_private.connection_inventory where client_id=${client} and platform='meta'`;
+  try {
+    expect(await pinnedArtifacts(q,user)).toEqual({pins:[],more:false});
+    const board = await artifactBoard(q,user,chat,id);
+    expect(board.previewId).toBeUndefined();
+    expect(board.views.map(v=>[v.messageId,v.pinned,v.pinnedMessageId])).toEqual([[root,false,undefined]]);
+    await expect(pinArtifact(q,user,chat,root,true)).rejects.toThrow();
+    await expect(pinArtifact(q,user,chat,root,false,id)).rejects.toThrow();
+    await expect(artifactRequest(q,user,chat,{content:'Refresh this artifact',artifactSourceId:id})).rejects.toThrow();
+    await q`delete from app.source_account_access where updated_by=${user}`;
+    expect((await pinnedArtifacts(q,user)).pins.map(p=>p.messageId)).toEqual([id]);
+    await q`update app.source_connection set enabled=false where platform='ghl'`;
+    expect((await pinnedArtifacts(q,user)).pins).toEqual([]);
+    expect(await artifactViews(q,user,chat,id)).toEqual([]);
+  } finally {
+    await q`delete from app.source_account_access where updated_by=${user}`;
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+  }
+});
+
 test('multiple successful routed answers share a single artifact for the exact question',async () => {
   const id = await answer('/artifact summary');
   const second = crypto.randomUUID(), card = crypto.randomUUID(), run = crypto.randomUUID();
@@ -130,9 +201,12 @@ test('revocation denies existing report references, writes and refresh, includin
   const id = await answer('/artifact bookings',{report:'ok'});
   const legacy = await answer('Show bookings',{report:'ok'});
   expect(await saveArtifact(q,user,chat,id)).toBe(true);
+  await pinArtifact(q,user,chat,id,true);
+  expect((await pinnedArtifacts(q,user)).pins).toHaveLength(1);
   await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
   try {
     expect(await artifactViews(q,user,chat,id)).toEqual([]);
+    expect((await pinnedArtifacts(q,user)).pins).toEqual([]);
     for (const link of [id,legacy]) expect((await artifactBoard(q,user,chat,link)).previewId).toBeUndefined();
     await expect(artifactRequest(q,user,chat,{content:'Refresh this artifact',artifactSourceId:id})).rejects.toThrow();
     await expect(pinArtifact(q,user,chat,id,true)).rejects.toThrow();
@@ -142,6 +216,7 @@ test('revocation denies existing report references, writes and refresh, includin
   await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
   try {
     expect(await artifactViews(q,user,chat)).toEqual([]);
+    expect((await pinnedArtifacts(q,user)).pins).toEqual([]);
     expect(await saveArtifact(q,user,chat,id,true)).toBe(false);
     await expect(pinArtifact(q,user,chat,id,true)).rejects.toThrow();
   } finally {
