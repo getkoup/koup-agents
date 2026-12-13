@@ -105,9 +105,20 @@ test('the coordinator can request only one named calculation, without routing or
     expect(run.mock.calls.map(([, args]) => args)).toEqual([
       { ...input, name:'booking_counts' }, { client_id:client, name:'booking_counts' },
     ]);
+    expect(await runTool(f.tx,'read_board',{ client_id:client })).toEqual({ cards:[] });
     await expect(runTool(f.tx,'booking_counts',{ client_id:other })).rejects.toThrow(/NOT_FOUND/);
     expect(run).toHaveBeenCalledTimes(2);
   } finally { run.mockRestore(); }
+});
+
+test('a booking investigation still routes to Analyst with ask-only access and the original scope', async () => {
+  const question = 'Why did bookings fall last week?';
+  const route = { agent_id:'account_analyst', client_id:client, question };
+  expect(await runTool(f.tx,'route_to_agent',{ ...route, intent:'assign' })).toMatchObject({ status:'denied', reason:'agent_access' });
+  expect(await runTool(f.tx,'route_to_agent',{ ...route, intent:'ask' })).toMatchObject({ status:'routed' });
+  expect(await runTool(f.tx,'read_board',{ client_id:client })).toMatchObject({
+    cards:[{ kind:'question', agent_id:'account_analyst', client:{ client_id:client }, title:question }],
+  });
 });
 
 test('MCP advertises only the narrow inputs and dispatch rejects substituted reports, filters and identities', async () => {

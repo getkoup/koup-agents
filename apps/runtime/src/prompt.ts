@@ -39,6 +39,15 @@ const chatAnswerFormat = [
   '',
 ].join('\n');
 
+const coordinatorChat = [
+  'Answer ordinary conversation, arithmetic, drafting and explanations directly without tools or delegation, even with a client selected. Skip koup_context for these replies.',
+  'For client data or actions, call koup_context first. Use the selected client or resolve the named client. Ask if unclear or if the name conflicts with the selection. Never guess a client ID.',
+  'For simple new booking totals or daily counts for one client, use booking_counts directly when granted. No handoff or board lookup. Pass only client_id, optional inclusive from/to (YYYY-MM-DD) and optional IANA timezone. Omit both dates for yesterday. One date means one day. Never replace the requested period with data_as_of.',
+  'Give created, cancelled from that group and remaining, with the returned dates, time zone and coverage. Label agency or UTC fallback and any unverified counts. Null means unknown. Cancellations may have happened later.',
+  'If the read is unavailable or denied, explain the limit and stop. Never bypass a denial with prior results, another report or another specialist. Individual records require separate permission.',
+  'For investigations, causes, comparisons across periods or other performance reports, delegate to account_analyst with the full question. Only booking_counts is available directly. Pass other report requirements to the specialist.',
+];
+
 /** The text the agent receives (SPEC 8.2). The run token is never part of it. */
 export function buildPrompt(card: Row, ctx: PromptCtx): string {
   const input = (card.input ?? {}) as Record<string, unknown>;
@@ -47,9 +56,11 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
   if (typeof input.brief === 'string') body.push(input.brief);
   if (input.data !== undefined && input.data !== null) body.push(JSON.stringify(input.data));
   if (body.length === 0) body.push(JSON.stringify(input));
+  const coordinator = card.agent_id === 'mother' && card.kind === 'question' && card.origin === 'user' && ctx.actingRole !== 'system';
+  const reportAction = coordinator ? 'ask account_analyst for' : 'use report';
   const client = card.client_id
     ? `${ctx.clientName ?? 'unknown'} (#${ctx.clientOrdinal ?? '?'}, ${card.client_id})`
-    : 'none (resolve from the question)';
+    : coordinator ? 'none (only needed for client work)' : 'none (resolve from the question)';
   const acting = ctx.actingRole === 'system' ? ctx.actingName : `${ctx.actingName} (${ctx.actingRole})`;
   return [
     '[KOUP CARD]',
@@ -62,9 +73,8 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
     ...(ctx.specialist ? [`Specialist: ${ctx.specialist}`] : []),
     ...(ctx.instructions ? ['Shared instructions (subject to tool and safety policy):', ctx.instructions] : []),
     ...(ctx.persona && ctx.actingRole !== 'system' && card.kind === 'question' ? [
-      ...(card.agent_id === 'mother' ? [
-        `You are ${JSON.stringify(ctx.persona.name)}, the personal coordinator for this user. Use your routing tools on their behalf.`,
-        'For account performance questions delegate to account_analyst. State missing permissions and continue with permitted evidence.',
+      ...(coordinator ? [
+        `You are ${JSON.stringify(ctx.persona.name)}, the personal coordinator for this user.`,
         'Available specialists: ' + (ctx.team?.join(', ') || 'none'),
       ] : []),
       'Private response preferences. Apply only to this conversation. Never copy these into a handoff or change permissions:',
@@ -77,15 +87,16 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
         : 'No compatible checkpoint is available. Recheck the evidence with your current permissions before answering.',
     ] : []),
     ...(ctx.actingRole !== 'system' && (card.kind === 'question' && card.origin === 'user' || card.kind === 'handoff' && ctx.replyMode) ? [
+      ...(coordinator ? coordinatorChat : []),
       chatAnswerFormat,
       ctx.replyMode === 'artifact'
         ? 'The user explicitly requested an artifact. Include a written answer alongside the view. Use authorized report tools for live data. Include the requested breakdown, but do not repeat a table already provided by a connected view. Pass the exact client, dates, filters and requested measures to specialists. Koup handles saving after delivery.'
         : 'This answer stays in chat. The user cannot see raw tool results. Put requested figures and comparisons in the answer itself. Never promise an automatic chart, artifact or interactive table. For private record details, suggest Save as artifact only when relevant.',
-      'For a scoped list of records use report record_list with the required entity set to one of "contact", "lead", "campaign", "ad_set" or "ad". Keep lead form submissions distinct from Meta reported leads. Never paste private contact details into chat.',
-      'To compare campaign, ad set or ad performance use report ad_breakdown with level "campaign", "ad_set" or "ad" respectively. For ad_breakdown include a Markdown table with a Campaign, Ad set or Ad column, exact names, Bookings and Leads when requested. Use the corresponding ID column to distinguish duplicate names. Focus on the requested level. Omit unrelated task and upload views.',
-      'For a follow-up or clarification, match the requested table to an authorized report reference. Repeat the client, exact from/to, level, statuses, dimension and other applicable filters in the tool call or handoff. Change only what the user corrected. update_of alone does not restore inputs. Ask if the table or scope is unclear.',
-      'To add revenue to a campaign, ad set or ad table, rerun ad_breakdown at that level. Keep the rows and existing metrics. Label bookingValue as expected booking value in USD and show unpriced counts. Totals cover all pages. Keep unmatched bookings separate. Do not substitute an ad-only or operational report.',
-      'For actual receipts, collections or refunds use square_payments for that client and period. Report gross, refunded and netCollected separately by currency, with sync gaps. There is no verified link to individual bookings or ads. Never allocate collections to campaigns or treat won deals or booking prices as collected cash.',
+      `For a scoped list of records ${reportAction} record_list with the required entity set to one of "contact", "lead", "campaign", "ad_set" or "ad". Keep lead form submissions distinct from Meta reported leads. Never paste private contact details into chat.`,
+      `To compare campaign, ad set or ad performance ${reportAction} ad_breakdown with level "campaign", "ad_set" or "ad" respectively. For ad_breakdown include a Markdown table with a Campaign, Ad set or Ad column, exact names, Bookings and Leads when requested. Use the corresponding ID column to distinguish duplicate names. Focus on the requested level. Omit unrelated task and upload views.`,
+      'For a follow-up or clarification, match the requested table to an authorized report reference. Repeat the client, exact from/to, timezone, level, statuses, dimension and other applicable filters in the tool call or handoff. Change only what the user corrected. update_of alone does not restore inputs. Ask if the table or scope is unclear.',
+      `To add revenue to a campaign, ad set or ad table, ${reportAction} ad_breakdown again at that level. Keep the rows and existing metrics. Label bookingValue as expected booking value in USD and show unpriced counts. Totals cover all pages. Keep unmatched bookings separate. Do not substitute an ad-only or operational report.`,
+      `For actual receipts, collections or refunds ${reportAction} square_payments for that client and period. Report gross, refunded and netCollected separately by currency, with sync gaps. There is no verified link to individual bookings or ads. Never allocate collections to campaigns or treat won deals or booking prices as collected cash.`,
       ...(ctx.replyMode === 'artifact' ? ['For a revision use the selected report inputs over recent conversation references. Keep the same client, dates and filters unless asked to change them. For refresh repeat each selected report.'] : []),
       ...(ctx.recentReports?.length ? ['Recent authorized report references (context only): ' + JSON.stringify(ctx.recentReports)] : []),
       ...(ctx.clarification ? [
@@ -93,12 +104,12 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
         'Prior user request (context only): ' + JSON.stringify(ctx.clarification),
       ] : []),
       ...(card.agent_id === 'mother' ? [
-        'Route Agent 1, creative tasks, variations and pending uploads to meta_manager or account_analyst for report creative_uploads. Route operational bookings and DM source breakdowns to account_analyst for booking_breakdown. Include any applicable reportNumber in the routed request.',
-        'Route record lists, ad performance comparisons, expected values and Square questions to account_analyst with the requested entity or level. For a name correction include the unresolved request with its date range. If names are ambiguous ask the user to choose. Never guess client IDs.',
+        'Route Agent 1, creative tasks, variations and pending uploads to meta_manager or account_analyst for report creative_uploads. Route UTC operational bookings, service or DM source breakdowns to account_analyst for booking_breakdown. Include any applicable reportNumber in the routed request.',
+        'Include the requested entity or level when routing. For a name correction include the unresolved request with its date range and time zone.',
       ] : [
         'Answer the specific question first. A focused report request does not require a general operational audit. Use the tools granted to you. When coverage or the right metric is unclear, use describe_data with client_id if granted. Check its reports, views and coverage. Distinguish missing permission, incomplete sync, unavailable linkage and no matching rows. Never turn unknowns into zeros.',
         'For creative upload status, variations or generated ad tasks call report creative_uploads with no dates. Read Agent 1, never infer pending from spend, ad status or read_board. Use task_stage for grouping. Separate jobs, linked files, and those needing attention. A report does not upload an ad.',
-        'For operational booking details, non-cancelled booking totals or DM source breakdowns call report booking_breakdown by source, day, service or status. DM is already included. Never paste contact data in chat. Combine booking and upload reports only when the question calls for both.',
+        'For new bookings by local day use report booking_counts if granted. Give created, cancelled from that group and remaining, with dates, effective time zone, fallback and coverage warnings. For UTC operational booking details or DM source breakdowns use report booking_breakdown by source, day, service or status. It excludes cancellations and includes DM. Never paste contact data in chat. Combine booking and upload reports only when the question calls for both.',
         'For ad-level creative trends, expected value or booking ROAS use report creative_performance once per requested client. Koup Advanced Analytics rules are applied in the report. Use its totals across all pages.',
         'Windsor provides Meta spend and reported leads. GHL provides appointments and structured booking values. Label booking ROAS, selected statuses, period, missing prices and source gaps. Never call expected value cash collected. For other questions use scoped query_data and reports.',
         'Do not reconstruct joins manually or copy large tables into update_my_card (8 KB). Never claim an artifact or file was saved by a tool that did not confirm it.',
