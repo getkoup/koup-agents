@@ -57,9 +57,22 @@ export async function resolveCorrection(q: Q, user: string, chat: string, body: 
   if (!id && !separatesDmLeads(body.content)) return;
   if (body.artifactSourceId || !body.content.trim() || body.content.length > 1000) throw bad('Use a correction of 1 to 1,000 characters.');
   if (!id) {
-    const [last] = await q`select id from app.message where conversation_id=${chat} and role='assistant'
-      order by created_at desc,id desc limit 1`;
+    const [last] = await q`select m.id,coalesce(c.root_card_id,c.id) as root,
+        exists(select from app.run_event e where e.run_id=m.run_id and e.type='route') as routed
+      from app.message m left join app.card c on c.id=m.card_id
+      where m.conversation_id=${chat} and m.role='assistant'
+      order by m.created_at desc,m.id desc limit 1`;
     id = last?.id;
+    // Parent and specialist can finish in either order. Never skip a refusal
+    // or fall back to an unrelated turn when this route has no answer yet.
+    if (last?.routed) {
+      const [reply] = await q`select m.id from app.message m join app.card c on c.id=m.card_id
+        where m.conversation_id=${chat} and m.role='assistant' and c.root_card_id=${last.root}
+          and not exists(select from app.run_event e where e.run_id=m.run_id and e.type='route')
+        order by m.created_at desc,m.id desc limit 1`;
+      if (!reply) throw unavailable();
+      id = reply.id;
+    }
   }
   // An opening preference has no prior answer to revise. Keep it in this
   // chat only, with the same scope as a regular first message.
@@ -71,23 +84,27 @@ export async function resolveCorrection(q: Q, user: string, chat: string, body: 
   return { id, agentId:source.agentId, clientId:source.clientId, scope:source.scope, questionId:source.questionId };
 }
 
-async function revisionFor(q: Q, card: Row, id: string, preference: string) {
+async function revisionFor(q: Q, card: Row, id: string) {
   const source = await coachingSource(q, card.acting_user_id, card.conversation_id, id);
   if (source.clientId !== card.client_id || source.scope?.some(client => !card.client_scope?.includes(client))) {
     throw unavailable();
   }
-  return { preference, revise: { question:source.question, reports:source.reports } };
+  return { question:source.question, reports:source.reports };
 }
+
+type Coaching = { correctionId: string; preference: string; revise?: Awaited<ReturnType<typeof revisionFor>> };
 
 // Route the current correction with the question. Only completed corrections
 // for exactly this conversation and scope may carry forward to later turns.
-export async function chatCoaching(q: Q, card: Row) {
+export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefined> {
   if (!card.interactive || card.kind !== 'question' || card.origin !== 'user' || !card.conversation_id ||
       card.input?.intent === 'assign') return;
   const id = card.input?.correctionOf;
-  if (isUuid(id) && !card.parent_card_id) return revisionFor(q, card, id, card.input.text);
-  const [prior] = await q<{ correction: string; answer: string | null }[]>`
-    select left(c.input->>'text',1000) as correction,
+  if (!card.parent_card_id && (isUuid(id) || id === null)) {
+    return { correctionId:card.id, preference:card.input.text, revise:id ? await revisionFor(q, card, id) : undefined };
+  }
+  const [prior] = await q<{ id: string; correction: string; answer: string | null }[]>`
+    select c.id, left(c.input->>'text',1000) as correction,
       case when c.id=root.id then c.input->>'correctionOf' end as answer
     from app.card c
     join app.card root on root.id=${card.root_card_id ?? card.id} and root.acting_user_id=c.acting_user_id
@@ -95,12 +112,21 @@ export async function chatCoaching(q: Q, card: Row) {
     where c.conversation_id=${card.conversation_id} and c.acting_user_id=${card.acting_user_id}
       and c.kind='question' and c.origin='user' and c.interactive and c.parent_card_id is null
       and c.input ? 'correctionOf' and (
-        (c.created_at<root.created_at and c.status='done') or
+        (c.created_at<root.created_at and c.status in ('waiting_child','done') and exists (
+          select from app.card d join app.run r on r.card_id=d.id and r.agent_id=d.agent_id and r.status='succeeded'
+          join app.message m on m.run_id=r.id and m.card_id=d.id and m.conversation_id=d.conversation_id
+            and m.agent_id=r.agent_id and m.role='assistant'
+          where (d.id=c.id or d.root_card_id=c.id) and d.acting_user_id=c.acting_user_id
+            and d.conversation_id=c.conversation_id and d.status='done' and app_private.card_access_ok(d)
+            and coalesce(d.client_id,c.client_id) is not distinct from c.client_id
+            and coalesce(d.client_scope,c.client_scope) is not distinct from c.client_scope
+            and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')
+        )) or
         (c.id=root.id and c.id<>${card.id} and c.status in ('running','waiting_child','done')))
       and c.client_id is not distinct from ${card.client_id ?? null}::uuid
       and c.client_scope is not distinct from ${card.client_scope ?? null}::uuid[]
       and app_private.conversation_visible(c.acting_user_id,c.conversation_id) and app_private.card_access_ok(c)
     order by c.created_at desc,c.id desc limit 1`;
-  if (prior?.answer) return revisionFor(q, card, prior.answer, prior.correction);
-  return prior && { preference:prior.correction, revise:undefined };
+  if (!prior) return;
+  return { correctionId:prior.id, preference:prior.correction, revise:prior.answer ? await revisionFor(q, card, prior.answer) : undefined };
 }

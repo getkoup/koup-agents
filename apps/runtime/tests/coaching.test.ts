@@ -64,7 +64,7 @@ async function delivered(cardId: string, report = false, conversation: string = 
   const run = crypto.randomUUID(), answer = crypto.randomUUID();
   await q`update app.card set status='done' where id=${cardId}`;
   await q`insert into app.run(id,card_id,agent_id,hermes_profile,model,status)
-    values (${run},${cardId},'account_analyst','fixture','fixture','succeeded')`;
+    select ${run},id,agent_id,'fixture','fixture','succeeded' from app.card where id=${cardId}`;
   if (report) {
     const input = {name:'lead_sources',client_id:client,from:'2026-11-12',to:'2026-11-14'};
     await q`insert into app.run_event(run_id,conversation_id,type,data) values
@@ -72,7 +72,8 @@ async function delivered(cardId: string, report = false, conversation: string = 
       (${run},${conversation},'tool.completed','{"name":"report","isError":false,"outputPreview":"DO NOT COPY"}')`;
   }
   await q`insert into app.message(id,conversation_id,role,agent_id,card_id,run_id,content,created_at)
-    values (${answer},${conversation},'assistant','account_analyst',${cardId},${run},'Original response',clock_timestamp())`;
+    select ${answer},${conversation},'assistant',agent_id,id,${run},'Original response',clock_timestamp()
+    from app.card where id=${cardId}`;
   return { run, answer };
 }
 
@@ -84,7 +85,7 @@ test('an opening DM preference stays in its own conversation and requires no pre
   await delivered(initial.cardId, false, different);
   const next = await send('How many leads today?');
   const [followUp] = await q`select * from app.card where id=${next.cardId}`;
-  expect(await chatCoaching(q,followUp!)).toEqual({preference:correction,revise:undefined});
+  expect(await chatCoaching(q,followUp!)).toEqual({correctionId:initial.cardId,preference:correction,revise:undefined});
   expect(await call(user, '/persona/history')).toEqual(before);
   await delivered(next.cardId, false, different);
 });
@@ -108,12 +109,53 @@ test('typed correction queues a new scoped question with only the delivered sour
   await delivered(cardId);
   const next = await ask('Now yesterday');
   const [followUp] = await q`select * from app.card where id=${next.cardId}`;
-  expect(await chatCoaching(q,followUp!)).toEqual({preference:correction,revise:undefined});
+  expect(await chatCoaching(q,followUp!)).toEqual({correctionId:cardId,preference:correction,revise:undefined});
+  expect(coaching?.correctionId).toBe(cardId);
   for (const override of [{conversation_id:different},{acting_user_id:other},{client_id:second},{client_scope:[client,second]},{kind:'daily_run'}]) {
     expect(await chatCoaching(q,{...followUp,...override})).toBeUndefined();
   }
   const [previous] = await q`select * from app.card where id=${original.cardId}`;
   expect(await chatCoaching(q,previous!)).toBeUndefined();
+});
+
+test('a late routing notice targets its delivered child and only successful replies carry a correction forward', async () => {
+  const conversation = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Routed')`;
+  const path = '/conversations/' + conversation + '/messages';
+  const send = (content: string) => call<{cardId:string}>(user, path, 'POST', {content,agentId:'mother',clientId:client}, 202);
+  async function route(root: string) {
+    const [child] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_id,client_scope,
+      conversation_id,interactive,input,parent_card_id,root_card_id)
+      values ('question','account_analyst','Test','user',${user},${client},array[${client}::uuid],${conversation},true,
+      '{"text":"Check the report","intent":"ask"}',${root},${root}) returning *`;
+    return child!;
+  }
+  async function notice(root: string) {
+    const { run } = await delivered(root,false,conversation);
+    await q`insert into app.run_event(run_id,conversation_id,type,data) values (${run},${conversation},'route','{}')`;
+  }
+  const original = await send('How many leads?');
+  const specialist = await route(original.cardId);
+  const source = await delivered(specialist.id,true,conversation);
+  await notice(original.cardId);
+  const turn = await send(correction);
+  const [root] = await q`select * from app.card where id=${turn.cardId}`;
+  expect(root?.input.correctionOf).toBe(source.answer);
+  const reply = await route(turn.cardId);
+  await notice(turn.cardId);
+  await call(user,path,'POST',{content:correction,clientId:client},404);
+  await q`update app.card set status='waiting_child' where id=${turn.cardId}`;
+  expect(await chatCoaching(q,reply)).toMatchObject({correctionId:turn.cardId,revise:{question:'How many leads?'}});
+  const next = await send('What about yesterday?');
+  const [followUp] = await q`select * from app.card where id=${next.cardId}`;
+  expect(await chatCoaching(q,followUp!)).toBeUndefined();
+  const result = await delivered(reply.id,true,conversation);
+  expect(await chatCoaching(q,followUp!)).toMatchObject({correctionId:turn.cardId,preference:correction});
+  await q`update app.card set status='done' where id=${turn.cardId}`;
+  await q`update app.run set status='failed' where id=${result.run}`;
+  expect(await chatCoaching(q,followUp!)).toBeUndefined();
+  await q`update app.card set status='cancelled' where id=${reply.id}`;
+  expect(await chatCoaching(q,followUp!)).toBeUndefined();
 });
 
 test('answer action checks the exact run, chat, person, client and report grants again at dispatch', async () => {

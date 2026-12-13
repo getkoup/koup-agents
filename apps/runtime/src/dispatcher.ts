@@ -187,9 +187,10 @@ export class Dispatcher {
       await this.failOrRetry(card, error.message, true);
       return;
     }
-    // An older answer can have different filters from the latest session.
+    // Start fresh for the selected answer, then keep that session for its
+    // follow-ups. A different correction or client needs a different session.
     const fingerprint = String(u!.fingerprint) + (preference ? ':preference:' + preference.version : '')
-      + (coaching?.revise ? ':correction:' + card.id : '');
+      + (coaching ? ':correction:' + coaching.correctionId : '');
     const pendingKey = 'retry:' + card.id + ':' + fingerprint;
     // AI handoffs run in the background pool but still answer in this chat.
     const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
