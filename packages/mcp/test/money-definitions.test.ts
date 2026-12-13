@@ -61,10 +61,12 @@ test('booking_breakdown defines expected USD booking value on UTC days without a
   expect(Object.keys(out).slice(-2)).toEqual(['basis','definitions']);
   const m = measures(out);
   expect(Object.keys(m)).toEqual(['bookingValue']);
-  expect(m.bookingValue).toMatchObject({ label:'Booking value', currency:'USD', fields:['amount','groups[].amount','dmValue'],
+  expect(m.bookingValue).toMatchObject({ label:'Booking value', currency:'USD', fields:['amount','groups[].amount','dmValue','groups[].dmValue'],
     clock:expect.stringContaining('UTC'), status:'Non-deleted, excluding cancelled.', attribution:expect.stringMatching(/^None\./) });
   expect(m.bookingValue!.source).toContain('analytics_price_cents');
   expect(m.bookingValue!.note).toMatch(/Not collected money.*not verified/);
+  expect(m.bookingValue!.missing).toContain('DM count: dmMissing and groups[].dmMissing.');
+  expect(out.basis).toContain('dm, dmValue and dmMissing are full-period totals');
 });
 
 test('ad_breakdown separates exact and unmatched booking value from spend and ROAS', async () => {
@@ -77,7 +79,8 @@ test('ad_breakdown separates exact and unmatched booking value from spend and RO
   expect(Object.keys(m)).toEqual(['bookingValue','unmatchedBookingValue','spend','bookingRoas']);
   expect(m.bookingValue).toMatchObject({ currency:'USD', clock:expect.stringContaining('Agency-timezone'),
     status:expect.stringContaining('including cancelled'), attribution:expect.stringMatching(/^exact: .*No inferred DM credit/) });
-  expect(m.unmatchedBookingValue).toMatchObject({ fields:['unmatched.bookingValue'], attribution:expect.stringMatching(/^unmatched: /) });
+  expect(m.unmatchedBookingValue).toMatchObject({ fields:['unmatched.bookingValue'], attribution:expect.stringMatching(/^unmatched: /),
+    missing:expect.stringContaining('Null when attribution is unavailable') });
   expect(m.spend!.fields).toContain('totals.cac');
   expect(m.spend!.clock).toContain('Meta ad-account reporting days');
   expect(m.bookingRoas).toMatchObject({ attribution:'exact only.', currency:expect.stringContaining('USD') });

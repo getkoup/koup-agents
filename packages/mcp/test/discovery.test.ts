@@ -64,6 +64,7 @@ test('discovery separates the client calendar, agency attribution and ad cutoff 
   expect(catalog.reportGuide).toContain('both from and to');
   expect(catalog.reports.booking_counts).toContain('local day');
   expect(catalog.reports.booking_breakdown).toContain('UTC');
+  expect(catalog.reports.booking_breakdown).toContain('each groups[] UTC day carries its own. Absent days are unobserved');
   expect(catalog.sources.ghl).toContain('cannot establish first-time');
   expect(catalog.sources.koup).toContain('unknown');
   expect(await report('booking_counts','2025-03-09')).toMatchObject({totals:{created:1,cancelled:0},coverage:{status:'unverified'}});

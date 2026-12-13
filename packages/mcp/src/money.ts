@@ -15,7 +15,7 @@ const price = 'GHL appointment price stored by Platform (analytics_price_cents) 
 const expected = 'Expected value from prices. Not collected money or total revenue. Never add to Square collected.';
 const unpriced = 'Bookings without a structured price add no value and are counted separately.';
 const unverified = 'Agents read rules. Parity with Platform reporting is not verified.';
-const meta = 'GHL creation time on Agency-timezone days (timezone).';
+const ghlAgencyDay = 'GHL creation time on Agency-timezone days (timezone).';
 const chosen = 'Non-deleted, statuses listed in statuses (default all six, including cancelled).';
 const spend: Measure = {
   version: 1, label: 'Meta spend', fields: [], source: 'Windsor facebook connector Meta ad spend.',
@@ -29,10 +29,10 @@ function defs(measures: Record<string, Measure>) {
 
 export const bookingBreakdownMoney = defs({
   bookingValue: {
-    version: 1, label: 'Booking value', fields: ['amount', 'groups[].amount', 'dmValue'], source: price, currency: 'USD',
+    version: 1, label: 'Booking value', fields: ['amount', 'groups[].amount', 'dmValue', 'groups[].dmValue'], source: price, currency: 'USD',
     clock: 'GHL creation time on UTC days.', status: 'Non-deleted, excluding cancelled.',
     attribution: 'None. Groups use GHL source labels. dmValue uses only DM, DM lead or direct message labels, not ad matches.',
-    missing: unpriced + ' Count: missing.', note: expected + ' ' + unverified,
+    missing: unpriced + ' Count: missing. DM count: dmMissing and groups[].dmMissing.', note: expected + ' ' + unverified,
   },
 });
 
@@ -44,15 +44,15 @@ export function adMoney(kind: 'ad_breakdown' | 'creative_performance') {
   return defs({
     bookingValue: {
       version: 1, label: 'Booking value', fields: ['totals.bookingValue', 'rows[].bookingValue'], source: price, currency: 'USD',
-      clock: meta, status: chosen, attribution: exact, missing: unpriced + ' Count: unpriced. Null when attribution coverage is incomplete.',
+      clock: ghlAgencyDay, status: chosen, attribution: exact, missing: unpriced + ' Count: unpriced. Null when attribution coverage is incomplete.',
       note: expected + ' ' + unverified,
     },
     ...(ad ? {} : {
       unmatchedBookingValue: {
         version: 1, label: 'Booking value, unmatched', fields: ['unmatched.bookingValue'], source: price, currency: 'USD',
-        clock: meta, status: chosen,
+        clock: ghlAgencyDay, status: chosen,
         attribution: 'unmatched: selected bookings with no exact match at level, including other channels. Never part of attributed totals.',
-        missing: unpriced + ' Count: unmatched.unpriced.', note: expected,
+        missing: unpriced + ' Count: unmatched.unpriced. Null when attribution is unavailable.', note: expected,
       },
     }),
     spend: ad
@@ -62,7 +62,7 @@ export function adMoney(kind: 'ad_breakdown' | 'creative_performance') {
     bookingRoas: {
       version: 1, label: 'Booking ROAS', fields: ['totals.bookingRoas', 'rows[].bookingRoas'],
       source: 'Booking value divided by Meta spend.', currency: 'Ratio. Requires USD spend.',
-      clock: meta + ' Spend on Meta reporting days.', status: chosen, attribution: 'exact only.',
+      clock: ghlAgencyDay + ' Spend on Meta reporting days.', status: chosen, attribution: 'exact only.',
       missing: 'Null unless spend is positive, USD and complete and attribution is available.', note: 'Uses expected value, not collections.',
     },
   });
