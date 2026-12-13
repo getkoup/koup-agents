@@ -6,6 +6,7 @@ import { performanceReview } from './performance-review';
 import { callFn, type Tx } from './db';
 import { squarePayments } from './square';
 import { adBreakdown } from './ad-breakdown';
+import { calculationReport } from './calculation';
 import { ToolError } from './errors';
 import { adMoney, adPricing, bookingBreakdownMoney, bookingPricing } from './money';
 
@@ -63,8 +64,21 @@ function bookingChanges(current: BookingCountsReport, baseline: BookingCountsRep
   return {created:change('created'), cancelled:change('cancelled'), remaining:change('remaining'), deleted:change('deleted')};
 }
 
+const CALCULATION_KEYS = ['name','client_id','from','to','calculation_name','calculation_source','calculation_version'];
+
 export async function runReport(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
+  const pinned = a.calculation_name !== undefined || a.calculation_source !== undefined || a.calculation_version !== undefined;
+  if (a.name === 'calculation') {
+    if (Object.keys(a).some(key => !CALCULATION_KEYS.includes(key)) || !a.from || !a.to ||
+        !a.calculation_name || !a.calculation_source || !a.calculation_version) {
+      throw new ToolError('INVALID', 'Pass client_id, explicit from and to, and the exact calculation_name, calculation_source and calculation_version only.');
+    }
+    const period = checkedPeriod(a.from, a.to);
+    return calculationReport(tx, { ...period, client_id: a.client_id, calculation_name: a.calculation_name,
+      calculation_source: a.calculation_source, calculation_version: a.calculation_version });
+  }
+  if (pinned) throw new ToolError('INVALID', 'Only the calculation report accepts a calculation reference.');
   if (a.name === 'booking_counts') {
     const {name, ...args} = a;
     if (!bookingReportSchema.safeParse(args).success) throw new ToolError('INVALID', 'Use client_id, optional dates, an IANA timezone and an optional comparison only.');

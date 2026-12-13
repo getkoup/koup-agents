@@ -60,16 +60,21 @@ create or replace view koup_data.ad_daily with (security_barrier) as
 select sa.client_id, p.date, p.currency, p.campaign_id, p.ad_group_id as ad_set_id, p.ad_id, p.spend, p.impressions, p.reach, p.clicks,
        p.link_clicks, p.conversions, p.leads, p.messaging_conversations, p.meta_lead_forms, p.cpc, p.ctr,
        p.source_account_id,
-       -- Koup Platform Advanced Analytics, server/metaLeads.ts. Never add both counters.
-       case when coalesce(c.name,'') ~* '(^|[^a-z])dm([^a-z]|$)' then coalesce(p.messaging_conversations,0)
-            when coalesce(g.destination_type='WEBSITE' or (g.destination_type='UNDEFINED'
-                    and coalesce(c.objective,'') in ('OUTCOME_LEADS','LEAD_GENERATION') and coalesce(p.meta_lead_forms,0)=0),
-                    coalesce(c.name,'') ~* '(landing|website|(^|[^a-z])lp([^a-z]|$))') then coalesce(p.leads,0)
-            else coalesce(p.meta_lead_forms,0) end as reported_leads
+       -- Koup Platform Advanced Analytics, server/metaLeads.ts. One shared selector
+       -- picks exactly one counter per row. Never add counters or infer by count.
+       case b.source when 'dm' then coalesce(p.messaging_conversations,0)
+            when 'website' then coalesce(p.leads,0) else coalesce(p.meta_lead_forms,0) end as reported_leads,
+       b.source as reported_lead_source
 from src.agency_ad_performance_daily p
 join src.agency_source_account sa on sa.id = p.source_account_id
 left join src.agency_campaign c on c.id = p.campaign_id and c.source_account_id = p.source_account_id
 left join src.agency_ad_group g on g.campaign_id=c.id and g.id=p.ad_group_id
+cross join lateral (select
+       case when coalesce(c.name,'') ~* '(^|[^a-z])dm([^a-z]|$)' then 'dm'
+            when coalesce(g.destination_type='WEBSITE' or (g.destination_type='UNDEFINED'
+                    and coalesce(c.objective,'') in ('OUTCOME_LEADS','LEAD_GENERATION') and coalesce(p.meta_lead_forms,0)=0),
+                    coalesce(c.name,'') ~* '(landing|website|(^|[^a-z])lp([^a-z]|$))') then 'website'
+            else 'form' end as source) b
 where p.source_account_id = any ({{S_ACCOUNTS}});
 
 -- Location comes from the lead-form answers (owner-only src_pii table). Only two derived values leave it:

@@ -3,6 +3,7 @@ import type {
   ChangeRequest, ChangeStatus, Client, ClientGroupMessage, Conversation, DailyRun, DailyRunSettings, ErrorCode, HardLimits, Health, KillSwitch,
   Lane, Message, ReportingRuleApproval, ReportingRuleDraft, ReportingRuleHistory, ReportingRulePreview, SessionInfo, Settings, User, UserRole, Uuid, WatchdogCheck, ApprovalStatus,
   WorkflowApproval, WorkflowDraft, WorkflowHistory, WorkflowList, WorkflowPreview, WorkflowSelection,
+  CalculationApproval, CalculationDecline, CalculationDraft, CalculationHistory, CalculationList, CalculationPreview, CalculationSelection, CalculationSuggestion,
 } from '@koup-agents/contracts';
 
 /** Empty = same-origin /api (served by our proxy or mock). Set NEXT_PUBLIC_RUNTIME_URL to call the runtime directly. */
@@ -128,6 +129,15 @@ export const api = {
   chatWorkflowHistory: (selection: WorkflowSelection) => post<WorkflowHistory>('/chat-workflows/history', selection),
   previewChatWorkflow: (draft: WorkflowDraft) => post<WorkflowPreview>('/chat-workflows/preview', draft),
   publishChatWorkflow: (approval: WorkflowApproval) => post<WorkflowHistory>('/chat-workflows/publish', approval),
+
+  // Named calculations. Names and rules travel only in POST bodies, never in URLs. Never send the chat note.
+  // Owner only, except proposeCalculation, which any active team member may use for a permitted scope.
+  calculationRules: (expectedUserId: Uuid, scope: 'agency' | Uuid) => get<CalculationList>('/calculation-rules', { expectedUserId, scope }),
+  calculationHistory: (selection: CalculationSelection) => post<CalculationHistory>('/calculation-rules/history', selection),
+  previewCalculation: (draft: CalculationDraft) => post<CalculationPreview>('/calculation-rules/preview', draft),
+  publishCalculation: (approval: CalculationApproval) => post<CalculationHistory>('/calculation-rules/publish', approval),
+  proposeCalculation: (suggestion: CalculationSuggestion) => post<{ id: string }>('/calculation-rules/propose', suggestion),
+  declineCalculation: (decline: CalculationDecline) => post<{ declined: true }>('/calculation-rules/decline', decline),
 };
 
 export function errorMessage(e: unknown): string {

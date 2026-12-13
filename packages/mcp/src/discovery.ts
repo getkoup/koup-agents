@@ -5,6 +5,7 @@ import { VIEW_BY_NAME, VIEWS } from './catalog';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
 import { squarePayments } from './square';
+import { calculationRules, usable } from './calculation';
 import type { TOOL_SPECS } from './schemas';
 
 const grants = z.object({ report:z.boolean(), query:z.boolean(), uploads:z.boolean() });
@@ -26,6 +27,7 @@ const reports = {
   stuck_opportunities: 'Open GHL deals by stale_days (default 7) at data_as_of. Deal value cannot prove collection.',
   lead_quality: 'Form area answers, city coverage and masked inbound sample. Requires complete Meta and GHL connections.',
   lead_sources: 'Contact creations and non-cancelled bookings by contact source, distinct from the booking label.',
+  calculation: 'Approved named calculations listed in calculations. Only on explicit request. Pass client_id, explicit from/to and the exact name, source and version. A changed revision is refused. Official metrics stay in the standard reports.',
 } satisfies Record<typeof TOOL_SPECS.report.schema.shape.name.options[number],string>;
 
 async function sourceCoverage(tx: Tx, client_id: string, report: boolean) {
@@ -59,6 +61,7 @@ async function permittedReports(tx: Tx, access: Access, coverage?: Coverage) {
     ...(meta ? ['lead (UTC daily form submissions)','campaign','ad_set','ad'] : []),
   ];
   const permitted = Object.entries(reports).filter(([name]) => {
+    if (name === 'calculation') return false; // offered with its discovered names only
     if (name === 'creative_uploads') return access.uploads;
     if (name === 'record_list') return access.query && entities.length > 0;
     if (name === 'square_payments') return !coverage || coverage.square?.status === 'assigned' || coverage.square?.status === 'partial';
@@ -77,6 +80,17 @@ async function permittedReports(tx: Tx, access: Access, coverage?: Coverage) {
   }
   if (offered.record_list) offered.record_list += ' ' + entities.join(', ') + '.';
   return offered;
+}
+
+// Names, scope and version of approved effective calculations whose source
+// this client can currently read. Never the rule, author or history.
+async function discoverCalculations(tx: Tx, coverage: Coverage) {
+  const square = coverage.square?.status === 'assigned' || coverage.square?.status === 'partial';
+  const meta = coverage.visibleMetaAccounts > 0;
+  return usable(await calculationRules(tx,coverage.client_id)).filter(({rule}) =>
+    rule.metric === 'collections' ? square : rule.metric === 'booking_value' ? coverage.ghlComplete
+      : 'statuses' in rule ? meta && coverage.ghlComplete : meta,
+  ).map(({name,source,version}) => ({name,source,version}));
 }
 
 // Only inspect scoped connection metadata. Raw ad views include connectors
@@ -113,11 +127,15 @@ export async function describeData(tx: Tx, args: {client_id?: string; view?: str
   if (args.view) return {access, client_id:args.client_id, ...query};
 
   const coverage = args.client_id ? await sourceCoverage(tx,args.client_id,access.report) : undefined;
+  const offered: Record<string,string> = await permittedReports(tx,access,coverage);
+  const calculations = access.report && coverage ? await discoverCalculations(tx,coverage) : [];
+  if (calculations.length) offered.calculation = reports.calculation;
   return {
     access,
     scope:coverage ? 'Use only this client. Recheck access for every follow-up.'
       : 'Potential options only. Resolve an authorized client_id from context or resolve_client if granted. Clarify ambiguous names and repeat describe_data with client_id.',
-    reports:await permittedReports(tx,access,coverage),
+    reports:offered,
+    ...(calculations.length ? {calculations} : {}),
     ...(access.report ? {reportGuide:'Prefer an enabled report. Supply name and client_id. For a requested period pass both from and to (inclusive YYYY-MM-DD, 1–92 days). Most dated reports default to 7 days ending data_as_of or UTC yesterday if absent. Never silently substitute that cutoff for yesterday. Compare like dates, clocks and statuses. Changes alone cannot establish cause.'} : {}),
     coverage,
     sources:{

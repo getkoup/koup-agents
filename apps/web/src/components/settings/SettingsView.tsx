@@ -15,6 +15,8 @@ import { Connections } from './Connections';
 import { ReportingRulesEditor } from './ReportingRulesEditor';
 import { canManageReportingRules } from './reportingRules';
 import { ChatWorkflowsEditor } from './ChatWorkflowsEditor';
+import { CalculationRulesEditor } from './CalculationRulesEditor';
+import { calculationRole } from './calculationRules';
 import { canManageWorkflows } from './chatWorkflows';
 import { AgentDirectory } from '../studio/AgentDirectory';
 import { groups, searchSections, visibleSections, type SectionId } from './navigation';
@@ -116,6 +118,11 @@ function SectionBody({ id }: { id: SectionId }) {
       <Head title="Reporting rules" sub="Chat and creative reports use the same Advanced Analytics definitions. Change the dates and booking statuses inside a report." />
       {canManageReportingRules(session) && <Section title="Report layout defaults" description="Choose what chat reports show first for the agency or one client. A client override replaces the agency default. Every change is reviewed on a synthetic example before it is published.">
         <ReportingRulesEditor />
+      </Section>}
+      {calculationRole(session) && <Section title="Named calculations" description={calculationRole(session) === 'owner'
+        ? 'Name one fixed measure, such as cost per booking for confirmed and showed bookings, for the agency or one client. Every change is checked on a signed synthetic before and after and published only after you confirm. Official measures stay unchanged.'
+        : 'Propose a named measure for the agency or one of your clients. The Owner reviews it. Nothing changes until they publish it.'}>
+        <CalculationRulesEditor />
       </Section>}
       <Section title="Creative performance">
         <dl className="divide-y divide-line">

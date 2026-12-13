@@ -1,4 +1,4 @@
-import { isTimeZone, BOOKING_STATUSES, UPLOAD_DIMENSIONS, BOOKING_DIMENSIONS } from '@koup-agents/contracts';
+import { isTimeZone, BOOKING_STATUSES, UPLOAD_DIMENSIONS, BOOKING_DIMENSIONS, CALCULATION_NAME_MAX } from '@koup-agents/contracts';
 import { z } from 'zod/v4';
 
 const uuid = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, 'must be a uuid');
@@ -20,6 +20,13 @@ export const bookingCountsSchema = z.object({
 export const bookingReportSchema = bookingCountsSchema.extend({
   compare: z.union([z.literal('previous_period'), z.object({from:z.iso.date(), to:z.iso.date()}).strict()]).optional(),
 });
+
+const calculationPin = z.object({
+  calculation_name: z.string().min(2).max(CALCULATION_NAME_MAX),
+  calculation_source: z.enum(['agency','client']),
+  calculation_version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+});
+const calculationReportSchema = bookingCountsSchema.omit({timezone:true}).required().extend(calculationPin.shape);
 
 const changeStep = z.object({
   action: z.enum(['pause_ad', 'resume_ad', 'pause_ad_set', 'resume_ad_set', 'set_daily_budget', 'move_budget', 'update_location_targeting']),
@@ -60,20 +67,26 @@ export const TOOL_SPECS = {
     }).strict(),
   },
   report: {
-    description: 'If granted, use describe_data with client_id for access and coverage. Use booking_counts for GHL created, cancelled within that group and remaining by local day. Pass client_id, optional from/to and an optional IANA timezone. Only for requested booking comparisons add compare as "previous_period" for equal adjacent calendar days or {from,to} for a specific baseline on the same clock. One primary date selects that day. Omit both for yesterday. State the returned dates, zone, fallback and coverage warning. Use booking_breakdown for operational UTC bookings excluding cancellations by source, day, service or status. By day, each group carries dm, dmValue and dmMissing. Use ad_breakdown by campaign, ad_set or ad for spend, leads, bookings, bookingValue (expected USD), unpriced and bookingRoas. creative_performance is ad-only. Both take statuses (default all) and nextOffset as offset. Revisions require explicit dates and statuses, including all six for unfiltered requests, plus level for ad_breakdown. For collected amounts use square_payments by client and dates only, never by ad. Use creative_uploads for the Agent 1 snapshot without dates, record_list with entity for daily contact or form counts and named ad entities, client_summary for daily operations. Only for a requested overview in chat of how a client did over 1–7 local days, use performance_review with client_id, optional from/to and timezone (omit both for yesterday, one date selects that day). It returns bookings, Meta spend and leads, and sales follow-up against the equal preceding period on labelled clocks. It is one bounded call. Offer a deeper investigation only if the person asks. Periods are inclusive, up to 92 days. Repeat prior filters on follow-ups. update_of references a report number and does not restore filters.',
+    description: 'If granted, use describe_data with client_id for access and coverage. Use booking_counts for GHL created, cancelled within that group and remaining by local day. Pass client_id, optional from/to and an optional IANA timezone. Only for requested booking comparisons add compare as "previous_period" for equal adjacent calendar days or {from,to} for a specific baseline on the same clock. One primary date selects that day. Omit both for yesterday. State the returned dates, zone, fallback and coverage warning. Use booking_breakdown for operational UTC bookings excluding cancellations by source, day, service or status. By day, each group carries dm, dmValue and dmMissing. Use ad_breakdown by campaign, ad_set or ad for spend, leads, bookings, bookingValue (expected USD), unpriced and bookingRoas. creative_performance is ad-only. Both take statuses (default all) and nextOffset as offset. Revisions require explicit dates and statuses, including all six for unfiltered requests, plus level for ad_breakdown. For collected amounts use square_payments by client and dates only, never by ad. Use creative_uploads for the Agent 1 snapshot without dates, record_list with entity for daily contact or form counts and named ad entities, client_summary for daily operations. Only for a requested overview in chat of how a client did over 1–7 local days, use performance_review with client_id, optional from/to and timezone (omit both for yesterday, one date selects that day). It returns bookings, Meta spend and leads, and sales follow-up against the equal preceding period on labelled clocks. It is one bounded call. Offer a deeper investigation only if the person asks. Only when the user names an approved calculation, use calculation with client_id, explicit from/to and the exact calculation_name, calculation_source and calculation_version from describe_data. Never pass a rule or formula. Periods are inclusive, up to 92 days unless a shorter limit applies. Repeat prior filters on follow-ups. update_of references a report number and does not restore filters.',
     schema: z.object({
       dimension: z.enum([...UPLOAD_DIMENSIONS, ...BOOKING_DIMENSIONS]).optional(),
       task_stage: z.enum(['in_queue','need_attention','uploaded','production','untracked','all']).optional(),
       update_of: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       entity: z.enum(['lead','contact','campaign','ad_set','ad']).optional(),
-      name: z.enum(['square_payments','record_list','creative_uploads','booking_counts','booking_breakdown','creative_performance', 'client_summary', 'performance_review', 'ad_breakdown', 'speed_to_lead', 'appointment_outcomes', 'stuck_opportunities', 'lead_quality', 'lead_sources']),
+      name: z.enum(['calculation','square_payments','record_list','creative_uploads','booking_counts','booking_breakdown','creative_performance', 'client_summary', 'performance_review', 'ad_breakdown', 'speed_to_lead', 'appointment_outcomes', 'stuck_opportunities', 'lead_quality', 'lead_sources']),
       ...bookingReportSchema.shape, level: z.enum(['ad', 'ad_set', 'campaign']).optional(),
       offset: z.number().int().min(0).max(1000000).optional(), statuses: z.array(z.enum(BOOKING_STATUSES)).min(1).max(6).optional(),
       limit: z.number().int().min(1).max(50).optional(), stale_days: z.number().int().min(1).max(365).optional(),
+      ...calculationPin.partial().shape,
     }).strict().refine(({name, ...args}) => name === 'booking_counts' ? bookingReportSchema.safeParse(args).success
       : name === 'performance_review' ? bookingCountsSchema.safeParse(args).success
       : args.timezone === undefined && args.compare === undefined,
-    'Only booking_counts and performance_review accept timezone. booking_counts accepts client_id, from, to, timezone and compare only. performance_review accepts client_id, from, to and timezone only.'),
+    'Only booking_counts and performance_review accept timezone. booking_counts accepts client_id, from, to, timezone and compare only. performance_review accepts client_id, from, to and timezone only.')
+    .refine(({name, ...args}) => name !== 'calculation' || calculationReportSchema.safeParse(args).success,
+      'Pass client_id, explicit from and to, and the exact calculation_name, calculation_source and calculation_version only.')
+    .refine(args => args.name === 'calculation' || (args.calculation_name === undefined &&
+      args.calculation_source === undefined && args.calculation_version === undefined),
+      'Only the calculation report accepts a calculation reference.'),
   },
   read_board: {
     description: 'Read cards on the board for the clients in scope.',
