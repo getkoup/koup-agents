@@ -278,3 +278,45 @@ describe('settings directory', () => {
     ] });
   });
 });
+
+describe('personal feedback', () => {
+  const user = { id: '00000000-0000-4000-8000-000000000003' };
+  const history = studioRoutes.find((r) => r.path === '/agent-suggestions' && r.method === 'GET')!;
+  const ctx = { user, url: new URL('http://x/agent-suggestions?userId=' + owner.id + '&limit=900') };
+
+  test('view-as cannot read the other account’s suggestions', async () => {
+    let reads = 0;
+    setDbForTests((async () => { reads++; return []; }) as unknown as Sql);
+    await expect(history.handler({ ...ctx, viewer: owner } as never, {} as never)).rejects.toThrow('private while viewing');
+    expect(reads).toBe(0);
+  });
+
+  test('history scopes a bounded list to the session and reports the reviewed version and note', async () => {
+    setDbForTests((async (_sql: TemplateStringsArray, ...values: unknown[]) => {
+      expect(values).toContain(user.id);
+      expect(values).not.toContain(owner.id);
+      expect(values.at(-1)).toBe(50);
+      return [{
+        id: 'proposal', agent_id: 'account_analyst', agent_name: 'Analyst', status: 'accepted',
+        created_at: new Date(), reviewed_at: new Date(), review_note: 'Applied to summaries.', revision_version: '3',
+      }];
+    }) as unknown as Sql);
+    expect(await history.handler(ctx as never, {} as never)).toMatchObject({
+      suggestions: [{ agentName: 'Analyst', status: 'accepted', version: 3, reviewNote: 'Applied to summaries.' }],
+    });
+  });
+
+  test('review decisions only accept instruction edits and cannot approve additional access', () => {
+    const accept = { decision: 'accept', version: 2, instructions: 'Show totals.', confirm: true };
+    for (const field of [{ tools: ['query_data'] }, { toolsApproved: true }, { handoffs: ['sales_manager'] }, { level: 2 }]) {
+      expect(reviewSchema.safeParse({ ...accept, ...field }).success).toBe(false);
+    }
+    expect(reviewSchema.safeParse({ decision: 'decline', instructions: 'Show totals.' }).success).toBe(false);
+  });
+
+  test('invisible control characters do not meet the minimum proposal length', async () => {
+    const submit = studioRoutes.find((r) => r.path === '/agent-suggestions' && r.method === 'POST')!;
+    const body = () => suggestionSchema.parse({ agentId: 'account_analyst', text: 'Hi!\u0000\u0001' });
+    await expect(submit.handler({ user, body } as never, {} as never)).rejects.toThrow('at least 5 characters');
+  });
+});

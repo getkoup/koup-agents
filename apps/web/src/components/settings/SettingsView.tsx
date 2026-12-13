@@ -97,7 +97,7 @@ function SectionBody({ id }: { id: SectionId }) {
     case 'account': return <><Head title="Account" /><AccountSection /></>;
     case 'personal': return (
       <>
-        <Head title="My agent" sub="Give your personal agent instructions it can use in future conversations." />
+        <Head title="My agent" sub="Choose how agents answer your questions or suggest a change for the team. Neither changes anyone’s access." />
         <Suspense fallback={<Skeleton className="h-64" />}><PersonalAgent /></Suspense>
       </>
     );

@@ -21,7 +21,7 @@ test('admins find connections and schedules while audit stays owner-only', () =>
 
 test('search distinguishes shared rules from personal instructions and data status', () => {
   const visible = visibleSections(true, true);
-  for (const [query, expected] of [['shared instructions', 'agents'], ['personal instructions', 'personal'], ['data freshness', 'about'], ['client permissions', 'people']]) {
+  for (const [query, expected] of [['shared instructions', 'agents'], ['personal instructions', 'personal'], ['team suggestion history', 'personal'], ['data freshness', 'about'], ['client permissions', 'people']]) {
     deepStrictEqual(searchSections(visible, query).map((s) => s.id), [expected]);
   }
 });

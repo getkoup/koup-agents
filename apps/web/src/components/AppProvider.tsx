@@ -1,7 +1,7 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import type { Agent, AgentId, Client, Conversation, Health, KillSwitch, SessionInfo, Settings, User } from '@koup-agents/contracts';
+import type { Agent, AgentId, Client, Conversation, Health, KillSwitch, Persona, SessionInfo, Settings, User } from '@koup-agents/contracts';
 import { api, request, ApiRequestError, isAuthError } from '@/lib/api';
 import { openStream } from '@/lib/sse';
 import { publishBoardEvent } from '@/lib/hooks';
@@ -11,6 +11,7 @@ import { KoupMark } from './icons';
 
 interface AppState {
   session: SessionInfo;
+  setPersona: (persona: Persona) => void;
   agents: Agent[];
   clients: Client[];
   settings: Settings | null;
@@ -133,6 +134,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AppState | null>(() => session && ({
     session, agents, clients, settings, health, conversations, conversationsLoaded, pendingApprovals, killSwitch, live,
+    setPersona: (persona) => setSession((current) => current === session && !current.viewingAs ? { ...current, persona } : current),
     mock: health?.hermes.bin === 'mock',
     isAdmin: session.user.canAdmin,
     agentById: (id) => agents.find((a) => a.id === id),
