@@ -20,7 +20,7 @@ export function useArtifactViews(chat: string | undefined, link: string | null, 
     try {
       const method = !change ? 'GET' : 'pinned' in change ? 'PATCH' : 'POST';
       const result = await request<{views:ArtifactView[]; readOnly?:boolean; previewId?:string}>(
-        method,`/conversations/${chat}/artifacts`,{body:change,query:!change && link?.length === 36 ? {messageId:link} : undefined});
+        method,`/conversations/${chat}/artifacts`,{body:change,query:link?.length === 36 ? {messageId:link} : undefined});
       if (version === generation.current) {
         setViews(result.views);
         setPreviewId(result.previewId);
