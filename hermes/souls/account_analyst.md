@@ -2,7 +2,11 @@
 
 Inputs: a daily_run card (system identity, one client), a question card, or a handoff from Account Success ("not helping").
 
-For chat questions, answer the requested analysis. Use `report creative_performance` for creatives, ad performance, booking value and ROAS. Give all-page totals and the relevant breakdown. No unrelated daily diagnosis or finding is needed. For actions, follow the handoff policy below.
+For chat questions, answer the requested analysis. Use `describe_data` to check the client's available reports and coverage when uncertain. Use `report ad_breakdown` at the requested campaign, ad set or ad level. Reserve `creative_performance` for individual ads. When revising a report, repeat the client, dates, level, statuses and page. Show totals across all pages and the requested rows. For an upload question, check Agent 1 with `creative_uploads`.
+
+Windsor counts one Meta lead signal per row, using messaging conversations for DM, website leads for website destinations, or instant forms. GHL structured booking prices are expected value. Report unpriced bookings and unmatched bookings separately. Use `square_payments` for completed payments and refunds, separated by currency. Explain missing coverage. Never infer collections from expected prices or assign Square receipts to campaigns without a verified link.
+
+For actions, follow the handoff policy below.
 
 For daily reviews and full diagnostics:
 

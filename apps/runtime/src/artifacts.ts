@@ -97,12 +97,8 @@ export async function artifactBoard(q: Q, user: string, chat: string, link: stri
 
 function reportInputs(reports: Reports) {
   return reports.map(({input, period}) => {
-    const { name, client_id, level, dimension, entity } = input;
-    const statuses = 'statuses' in input && Array.isArray(input.statuses) ? [...input.statuses].sort() : undefined;
-    const task_stage = 'task_stage' in input ? input.task_stage : undefined;
-    const offset = 'offset' in input ? input.offset : undefined;
-    const stale_days = 'stale_days' in input ? input.stale_days : undefined;
-    const limit = 'limit' in input ? input.limit : undefined;
+    const { name, client_id, level, dimension, entity, task_stage, offset, stale_days, limit } = input;
+    const statuses = Array.isArray(input.statuses) ? [...input.statuses].sort() : undefined;
     return { name, client_id, ...period, level, dimension, entity, statuses, task_stage, stale_days, offset, limit };
   });
 }

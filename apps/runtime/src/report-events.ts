@@ -7,6 +7,7 @@ const statusFilter = z.array(z.enum(BOOKING_STATUSES)).min(1).max(6);
 type ReportInput = {
   entity?: string; level?: string; statuses?: unknown; dimension?: string; update_of?: number;
   name?: string; client_id?: string; from?: string; to?: string; stale_days?: number;
+  task_stage?: string; limit?: number; offset?: number;
 };
 // Aggregate reports can be repeated without becoming keys to other record endpoints.
 const summaryReports = new Set(['square_payments','speed_to_lead','appointment_outcomes','stuck_opportunities']);
@@ -73,7 +74,12 @@ export function completedReports(events: Event[], forContext = false) {
     const result = event.data.reportPeriod;
     const snapshot = input.name === 'creative_uploads' || input.name === 'stuck_opportunities';
     const period = snapshot ? undefined : validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? '') ?? validated(input.from, input.to);
-    reports.push({ seq: Number(start.seq), input, period });
+    // The model must repeat default filters too. A revision with just update_of
+    // has no implicit access to the earlier query or its resolved defaults.
+    const effective = forContext && ['ad_breakdown','creative_performance'].includes(input.name)
+      ? { ...input, level:input.level ?? 'ad', statuses:input.statuses ?? [...BOOKING_STATUSES] }
+      : input;
+    reports.push({ seq: Number(start.seq), input:effective, period });
   }
   return reports;
 }

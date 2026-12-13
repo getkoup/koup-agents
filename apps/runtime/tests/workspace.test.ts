@@ -1,4 +1,5 @@
 import { test, expect } from 'bun:test';
+import { BOOKING_STATUSES } from '@koup-agents/contracts';
 import { workspaceRequest } from '../src/workspace';
 import { completedReports, resolvedPeriod } from '../src/report-events';
 import { buildPrompt } from '../src/prompt';
@@ -19,6 +20,9 @@ test('follow-ups retain paid campaign filters and dates while payments never gra
   const refs=await recentReports(query,card);
   expect(refs).toMatchObject([{name:'square_payments',...period},{level:'campaign',statuses:['showed'],...period}]);
   expect(await recentReports(query,{...card,client_scope:[]})).toEqual([]);
+  const unfiltered = {...start,data:{input:{client_id,name:'ad_breakdown',offset:20,limit:10}}};
+  const page = (async()=>[unfiltered,end]) as unknown as Q;
+  expect(await recentReports(page,card)).toMatchObject([{...period,level:'ad',statuses:[...BOOKING_STATUSES],limit:10,offset:20}]);
   expect(completedReports([{...start,data:{input:{...start.data.input,statuses:['irrelevant']}}},end])).toHaveLength(0);
 });
 

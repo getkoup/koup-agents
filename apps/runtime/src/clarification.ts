@@ -47,5 +47,8 @@ export async function recentReports(q: Q, card: Row) {
     ...(input.entity ? {entity:input.entity} : {}), ...(input.level ? {level:input.level} : {}),
     ...(input.statuses ? {statuses:input.statuses} : {}),
     ...(input.stale_days ? {stale_days:input.stale_days} : {}),
+    ...(input.task_stage ? {task_stage:input.task_stage} : {}),
+    ...(input.limit !== undefined ? {limit:input.limit} : {}),
+    ...(input.offset !== undefined ? {offset:input.offset} : {}),
   }));
 }
