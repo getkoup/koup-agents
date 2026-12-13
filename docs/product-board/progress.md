@@ -2,6 +2,14 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Daily analysis
+
+**13 December 2026 · [v0.3.6](../RELEASES.md#version-record).** Independent Opus review passed. Private GitHub `main` and annotated tag `v0.3.6` (tag object `350b124447177465fae029aede1d4717c1c9a01a`) were verified at `2743caab3ab5f5ffd1ef7461c3acea06dd6fa42c`. The full local bundle at `.run/releases/v0.3.6-VBH3vo/v0.3.6.bundle` was verified and recovery matched all 360 tracked files.
+
+The [Mango fixture](../../packages/mcp/test/daily-analysis.test.ts) showed one more creation and one fewer remaining booking on the client’s calendar. UTC remaining bookings were unchanged. The [chat instructions](../../apps/runtime/tests/daily-analysis-prompt.test.ts) distinguish those clocks, require evidence for figures and keep automated reviews separate. All 506 isolated tests passed (214 runtime, 184 web, 104 MCP, 4 release and installer), plus five typechecks, offline Next.js production and in-memory MCP builds and 444 local links. No live source or model checks, activation or deployment accompanied this release.
+
+**Open in [#4](https://github.com/getkoup/koup-agents/issues/4).** An explicit range ending on an unfinished UTC day can still show partial-day cost per booking when spend and bookings are available. Treat that figure as provisional. The [summary checks](../../packages/mcp/test/reports.test.ts) cover suppression of booking changes on unfinished dates. Platform parity remains open.
+
 ## Daily DM bookings
 
 **13 December 2026 · [v0.3.5](../RELEASES.md#version-record).** Private GitHub `main` and the annotated tag were verified at `1b1d0d4d51c19feb89a95118899c00a3b165b9fb`. Independent review passed. The local Git bundle was verified and inspection matched all 358 tracked files and modes.

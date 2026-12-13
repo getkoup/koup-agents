@@ -4,7 +4,7 @@
 
 ## Product intent
 
-**13 December 2026 · [v0.3.5 released](progress.md#daily-dm-bookings).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) includes permission-aware `describe_data`, [opt-in booking comparisons](progress.md#booking-comparisons) and daily DM counts. [#4 definitions and parity](https://github.com/getkoup/koup-agents/issues/4) has [synthetic reconciliation evidence](progress.md#analyst-evidence). Verification against Platform remains open. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [v0.3.6 released](progress.md#daily-analysis).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) includes permission-aware `describe_data`, [opt-in booking comparisons](progress.md#booking-comparisons), daily DM counts and daily analysis guidance. [#4 definitions and parity](https://github.com/getkoup/koup-agents/issues/4) has [synthetic reconciliation evidence](progress.md#analyst-evidence). Verification against Platform remains open. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
 ## First acceptance scenario
 
@@ -21,7 +21,7 @@
 
 ### Analyst discovery checklist
 
-For [#3](https://github.com/getkoup/koup-agents/issues/3), checked items cover offline tools and prompt inputs for the [first scenario](#first-acceptance-scenario). Both #3 and #4 remain open. Live answers, cancellation of a longer investigation and Platform parity remain unverified.
+For [#3](https://github.com/getkoup/koup-agents/issues/3), checked items cover offline tools, runtime fixtures and prompt inputs for the [first scenario](#first-acceptance-scenario). Both #3 and #4 remain open. Live answers, real provider cancellation and Platform parity remain unverified.
 
 - [x] **[Query only](../../packages/mcp/test/discovery.test.ts).** Revoke `report` but allow `query_data`. Keep permitted views. Do not read the report-only booking clock or expose its time zone or derived “yesterday”.
 - [x] **[Reports only](../../packages/mcp/test/daily-analysis.test.ts).** Disable `query_data`. Keep eligible `booking_counts` available. Deny view schemas, flexible queries and record lists.
@@ -29,6 +29,7 @@ For [#3](https://github.com/getkoup/koup-agents/issues/3), checked items cover o
 - [x] **[Coverage](../../packages/mcp/test/reports.test.ts).** Check source freshness and requested dates separately. A missing or deleted-only UTC creation day is unknown. An all-cancelled cohort has zero remaining. [Chat guidance](../../apps/runtime/tests/daily-analysis-prompt.test.ts) calls for explicit dates and disclosure of gaps.
 - [x] **[Daily DM](progress.md#daily-dm-bookings).** Request one `booking_breakdown` grouped by UTC day over the whole inclusive range. Follow `nextOffset` as needed. Missing days are unobserved. A label or “new” status cannot prove a first-ever booking without reliable identity and complete prior history.
 - [x] **[“Which campaigns?”](../../apps/runtime/tests/followups.test.ts)** Recheck grants and carry Mango, 9–11 December 2026, daily `America/Denver` grouping and the DM and non-cancelled filters. Flag unsupported filters or clocks before answering. Meta leads use account days. Exact campaign bookings use agency days and require a [verified match](../../packages/mcp/test/daily-analysis.test.ts). A DM label alone gives no campaign credit.
+- [x] **[Stop the current investigation](../../apps/runtime/tests/stop-turn.test.ts).** Preserve earlier replies and unrelated queued questions. With a [controlled runner](../../apps/runtime/tests/stop-delivery.test.ts), cancellation before delivery prevents the late answer and keeps the interrupted session out of the next question.
 
 ## Issue keys
 

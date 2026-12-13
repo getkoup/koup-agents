@@ -6,11 +6,13 @@
 
 Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
 
-**13 December 2026 · [#3](https://github.com/getkoup/koup-agents/issues/3#issuecomment-7666233742) remained open · Building.** Next, use the [first acceptance scenario](product-board/program.md#first-acceptance-scenario) to compare bookings with the previous period and check follow-ups.
+**13 December 2026 · [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) · Building.** The [Mango scenario](product-board/program.md#first-acceptance-scenario) covers booking comparisons and fresh campaign reads. Check that Stop cancels the current investigation while later questions and earlier answers remain usable.
 
-**#4 · Backlog at handoff.** Compare those answers with Platform using the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf) from `94c094b`.
+**[#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) · Building.** Check [partial-day cost per booking](product-board/progress.md#daily-analysis) and reconcile with Platform using the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf) from `94c094b`.
 
 ## Released source
+
+**13 December 2026 · [v0.3.6](product-board/progress.md#daily-analysis) · `2743caa`.** Private GitHub `main` and the annotated tag were verified. Daily analysis guidance and booking coverage passed independent review and isolated checks. No deployment or live validation accompanied the release. See the [version record](RELEASES.md#version-record) for the intervening releases.
 
 **13 December 2026 · [v0.3.1](product-board/progress.md#analyst-discovery) · `6147dcb`.** Analyst discovery now respects report and query permissions. The guidance favors eligible standard reports before flexible queries. Independent review passed for this backend patch.
 
