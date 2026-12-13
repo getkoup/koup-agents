@@ -1,56 +1,9 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { PGlite } from '@electric-sql/pglite';
+import { expect, test } from 'bun:test';
 import { artifactBoard, artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../src/artifacts';
 import { reportHistory } from '../src/report-events';
-import type { Q } from '../src/db';
+import { reportFixture } from './report-fixture';
 
-// In-memory PostgreSQL only. Use the actual schema, grants and visibility functions.
-const pg = new PGlite();
-const q = (async (strings: TemplateStringsArray, ...args: unknown[]) => {
-  const sql = strings.reduce((text, part, i) => text + '$' + i + part);
-  return (await pg.query(sql, args)).rows;
-}) as unknown as Q;
-const user = crypto.randomUUID(), other = crypto.randomUUID(), client = crypto.randomUUID();
-const chat = crypto.randomUUID(), different = crypto.randomUUID(), second = crypto.randomUUID();
-
-beforeAll(async () => {
-  for (const path of ['migrations/0001_init','migrations/0002_personal','migrations/0003_studio',
-    'migrations/0005_connections','migrations/0008_artifacts','repeatable/15_permissions','repeatable/20_private']) {
-    await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
-  }
-  await pg.exec(`create role koup_agents_api; create role koup_ai_runtime;
-    create table src.client(id uuid,status text);
-    create table src.agent_client_settings(client_id uuid,hidden boolean);
-    create table src.agency_source_account(id uuid,client_id uuid,platform text,external_account_name text,status text);
-    create table src.agency_integration_mapping(id uuid,client_id uuid,provider text,external_location_id text);`);
-  await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/25_connections.sql', import.meta.url)).text());
-  // Use the real access predicate without installing foreign tables in the test engine.
-  const uploads = await Bun.file(new URL('../../../packages/db/repeatable/35_uploads.sql', import.meta.url)).text();
-  await pg.exec(uploads.slice(uploads.indexOf('create or replace function app_private.upload_allowed'),
-    uploads.indexOf('create or replace function app_private.upload_rows')));
-  await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/36_artifact_access.sql', import.meta.url)).text());
-  await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/90_grants.sql', import.meta.url)).text());
-  await q`insert into app.app_user(id,handle,display_name,role) values
-    (${user},'member','Member','account_manager'),(${other},'other','Other','account_manager')`;
-  await q`insert into app.client_roster(ordinal,client_id,name) values (1,${client},'Test'),(2,${second},'Second')`;
-  await q`insert into src.client values (${client},'active')`;
-  await q`insert into src.agent_client_settings values (${client},false)`;
-  await q`insert into src.agency_source_account values (gen_random_uuid(),${client},'facebook','Forms','active')`;
-  await q`insert into src.agency_integration_mapping values
-    (gen_random_uuid(),${client},'ghl','one'),(gen_random_uuid(),${second},'ghl','two')`;
-  await q`insert into app.agent(id,name,kind,access_group,description,sort)
-    values ('account_analyst','Analyst','ai','analyst','',1),('mother','Coordinator','ai','front','',2),
-    ('meta_manager','Meta','ai','meta','',3),('creative_head','Creative','ai','creative','',4)`;
-  await q`insert into app.handoff_rule values ('mother','account_analyst')`;
-  await q`insert into app.agent_tool values ('account_analyst','report'),('account_analyst','query_data'),
-    ('meta_manager','report'),('creative_head','report')`;
-  await q`insert into app.user_agent_access values (${user},'analyst',1),(${other},'analyst',1),(${user},'meta',1),(${user},'creative',1)`;
-  await q`insert into app.user_client_access values (${user},${client}),(${other},${client}),(${user},${second})`;
-  await q`insert into app.conversation(id,user_id,title) values (${chat},${user},'Chat'),(${different},${user},'Another')`;
-  await pg.exec('set role koup_agents_api');
-}, 20000);
-
-afterAll(async () => { await pg.close(); });
+const { pg, q, user, other, client, chat, different, second } = reportFixture();
 
 const period = {from:'2026-01-01',to:'2026-01-07'};
 async function answer(content: string, opts: {source?: string; failed?: boolean; routed?: boolean;

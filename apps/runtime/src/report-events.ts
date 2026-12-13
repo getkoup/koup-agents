@@ -1,4 +1,4 @@
-import { BOOKING_STATUSES, matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
+import { BOOKING_STATUSES, GHL_REPORTS, matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
 import { z } from 'zod';
 import type { Q } from './db.ts';
 
@@ -82,6 +82,28 @@ export function completedReports(events: Event[], forContext = false) {
     reports.push({ seq: Number(start.seq), input:effective, period });
   }
   return reports;
+}
+
+// Report grants can change independently of conversation access. Check all
+// references together, including the additional grants used by connected reads.
+export async function permittedReports(q: Q, user: string, chat: string, seqs: number[]) {
+  const allowed = new Map<number,string>();
+  if (!seqs.length) return allowed;
+  const rows = await q<{seq:string;run_id:string}[]>`
+    select e.seq,e.run_id from app.run_event e join app.run r on r.id=e.run_id
+    join app.user_client_access u on u.user_id=${user} and u.client_id::text=e.data->'input'->>'client_id'
+    where e.seq=any(${seqs}::bigint[]) and e.conversation_id=${chat} and e.type='tool.started'
+      and e.data->>'name'='report' and app_private.tool_allowed(${user},r.agent_id,'report')
+      and (e.data->'input'->>'name'<>'lead_quality' or app_private.connection_complete(u.client_id,'meta'))
+      and case
+        when e.data->'input'->>'name'='record_list' then app_private.tool_allowed(${user},r.agent_id,'query_data')
+          and app_private.connection_complete(u.client_id,
+            case when e.data->'input'->>'entity'='contact' then 'ghl' else 'meta' end)
+        when e.data->'input'->>'name'=any(${GHL_REPORTS}::text[]) then app_private.connection_complete(u.client_id,'ghl')
+        when e.data->'input'->>'name'='creative_uploads' then app_private.artifact_upload_allowed(${user},r.agent_id,u.client_id)
+        else true end`;
+  for (const row of rows) allowed.set(Number(row.seq),row.run_id);
+  return allowed;
 }
 
 export const REPORT_RUN_LIMIT = 12;
