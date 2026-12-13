@@ -169,7 +169,7 @@ export const coreRoutes: Route[] = [
       const ord = await q`select cr.ordinal from app.user_client_access uca join app.client_roster cr on cr.client_id = uca.client_id where uca.user_id = ${u.id} order by cr.ordinal`;
       rows.push({ user: mapUser(u), agentLevels: await agentLevels(q, u.id), clientOrdinals: ord.map((o: Row) => Number(o.ordinal)) });
     }
-    return { rows };
+    return { rows, adminCanAssign: await adminCanAssign(q) };
   } },
   { method: 'PUT', path: '/access/users/:userId', auth: 'admin', async handler(c) {
     const level = z.union([z.literal(0), z.literal(1), z.literal(2)]);

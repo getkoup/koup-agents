@@ -1,0 +1,117 @@
+'use client';
+import { useState } from 'react';
+import type { EffectiveAccess } from '@koup-agents/contracts';
+import { request } from '@/lib/api';
+import { LEVEL_LABEL } from '@/lib/format';
+import { useAsync } from '@/lib/hooks';
+import { useApp } from '../AppProvider';
+import { Icon } from '../icons';
+import { Button, Disclosure, ErrorState, Facts, LoadingBlock, Notice, Select, Tag } from '../ui';
+import { clientAccess, hasSkill, POWER_LABEL } from './effectiveAccess';
+
+const bookingHelp = {
+  client: 'Choose a permitted client.',
+  analyst: 'Requires the Account Analyst’s report skill.',
+  skill: 'The direct booking skill is unavailable. Ask the Account Analyst instead.',
+  unknown: 'The client’s GHL coverage could not be verified.',
+  ghl: 'Requires every mapped GHL location to be enabled.',
+};
+const sourceLabel = {
+  complete: 'All mappings enabled',
+  incomplete: 'Missing or disabled mapping',
+  disabled: 'Source disabled in Koup',
+};
+const names = (agents: { name: string }[]) => agents.length > 3
+  ? `${agents.length} specialists listed below` : agents.map(a => a.name).join(', ');
+
+export function AccessSummary({ userId }: { userId: string }) {
+  const { session, killSwitch } = useApp();
+  const path = `/access/effective/${encodeURIComponent(userId)}`;
+  const { data, error, loading, reload } = useAsync(() => request<EffectiveAccess>('GET', path), path);
+  const [selected, setSelected] = useState<number>();
+  if (loading) return <LoadingBlock rows={4} />;
+  if (error || !data) return <ErrorState compact error={error} onRetry={() => void reload()} />;
+
+  const { clients, specialists } = data;
+  const { client, reports, queries, directBlocker, bookings, leadQuality, contacts, adRecords } =
+    clientAccess(data, selected ?? clients[0]?.ordinal);
+  const coverage = client?.coverage;
+  const personalAgent = session.user.id === userId ? session.persona?.name || 'Mira' : 'Personal agent';
+  const inspect = session.user.canAdmin ? 'Check Connections' : 'Ask the Owner to check Connections';
+  return (
+    <div className="space-y-4 text-[13px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-medium">{clients.length} permitted {clients.length === 1 ? 'client' : 'clients'}</h3>
+        <Button variant="ghost" size="sm" onClick={() => void reload()}><Icon name="refresh" size={14} />Check again</Button>
+      </div>
+      {!data.active ? <Notice tone="lock">This account is inactive. Its saved assignments cannot be used.</Notice> : <>
+        {data.manageClients && <Notice icon="info">
+          Can manage other teammates’ clients{data.assignGroups ? ' and assign agent groups' : '. Assigning agent groups needs separate Owner permission'}.
+          {' '}Managing a client gives no access to its records.
+        </Notice>}
+        {killSwitch?.enabled && <Notice tone="warn">Agent runs and approvals are paused by the kill switch. The permissions below still apply when work resumes.</Notice>}
+        {clients.length === 0 ? <Notice tone="lock">Client reports, record queries and approvals require an assigned client. An Admin or the Owner can add one.</Notice> :
+          <Select aria-label="Check access for client" value={client?.ordinal ?? ''} onChange={e => setSelected(Number(e.target.value))}>
+            {!client && <option value="">Choose a permitted client</option>}
+            {clients.map(c => <option key={c.ordinal} value={c.ordinal}>#{c.ordinal} · {c.name}</option>)}
+          </Select>}
+        {client && <>
+          <Facts rows={[
+            [<span className="break-words" key="bookings">{personalAgent} · bookings</span>, directBlocker ? bookingHelp[directBlocker] : 'Can count new bookings directly for this client.'],
+            ['Standard reports', !reports.length ? 'No specialist has the report skill.' :
+              <>{names(reports)}<div className="mt-1 text-[12.5px] text-muted">
+                {bookings ? 'GHL booking and follow-up reports allowed.' : 'GHL booking and follow-up reports blocked.'}
+                {leadQuality && ' Lead quality is also available.'}
+                {coverage?.metaSpend && ' Meta spend can be checked for the requested dates.'}
+              </div></>],
+            ['Flexible queries', queries.length ? names(queries) : 'Off for all specialists. Standard reports have separate permissions.'],
+            ['Record details', contacts.length || adRecords.length ? <>
+              <div>GHL contacts and bookings · {names(contacts) || 'Blocked'}</div>
+              <div>Meta ads and leads · {names(adRecords) || 'Blocked'}</div>
+            </> : 'Blocked. The original specialist needs both report and query skills, and the source must have all mappings enabled.'],
+            ['Approval rights', POWER_LABEL[data.approvalPower]],
+          ]} />
+          {reports.length || queries.length ? <div className="rounded-xl border border-line bg-surface px-3.5 py-3">
+            <h4 className="mb-1 break-words font-medium">Synced sources for {client.name}</h4>
+            {coverage ? <>
+              <p>GHL · {sourceLabel[coverage.ghl]}</p>
+              <p>Meta · {sourceLabel[coverage.meta]}{!coverage.metaSpend && coverage.meta !== 'disabled' && ' · No enabled spend account'}</p>
+            </> : <p>Source coverage unavailable.</p>}
+            <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
+              {(!coverage || coverage.ghl !== 'complete' || coverage.meta !== 'complete' || !coverage.metaSpend) && `${inspect} for missing accounts or locations. `}
+              Mapping alone cannot confirm freshness. Check coverage for the dates in each report.
+            </p>
+          </div> : <Notice tone="lock">Ask the Owner to review specialist assignments and skills. No report or query skill is available to check sources.</Notice>}
+        </>}
+        <div>
+          <h3 className="mb-2 font-medium">Specialists and skills</h3>
+          <ul className="divide-y divide-line border-y border-line">
+            {specialists.map(a => (
+              <li key={a.id} className="py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="min-w-0 break-words font-medium">{a.name}</span>
+                  <Tag>{a.kind === 'human' ? 'Assign work' : LEVEL_LABEL[a.level]}</Tag>
+                </div>
+                {a.kind === 'ai' && <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
+                  <span>Reports {hasSkill(a, 'report') ? 'on' : 'off'} · Queries {hasSkill(a, 'query_data') ? 'on' : 'off'}</span>
+                  {a.skills.length > 0 && <Disclosure label="Allowed skills" meta={String(a.skills.length)}>
+                    <p className="break-words leading-relaxed">{a.skills.map(s => s.label).join(' · ')}</p>
+                  </Disclosure>}
+                </div>}
+              </li>
+            ))}
+            {!specialists.length && <li className="py-3 text-muted">No usable specialists. Ask the Owner to check assignments.</li>}
+          </ul>
+        </div>
+        <Disclosure label="Limits and what happens if access changes">
+          <ul className="list-disc space-y-1.5 pl-4 leading-relaxed text-muted">
+            <li>Queries read one permitted dataset at a time, up to 500 rows per page. Messages are masked and require one client and a date range spanning at most 92 days.</li>
+            <li>Details require both skills on the original specialist and a supported report. Agent 1 tasks have a separate rule for Meta Manager or Creative Head reporting access and an active, visible client.</li>
+            <li>Losing a client or specialist can hide a whole chat, cancel work and block pending changes. Removing a skill can block new reads while earlier written answers remain.</li>
+            <li>Losing the client or Account Analyst report skill pauses affected briefs. Resume them manually after restoring access.</li>
+          </ul>
+        </Disclosure>
+      </>}
+    </div>
+  );
+}

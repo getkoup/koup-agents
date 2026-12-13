@@ -139,6 +139,10 @@ test('Admin client management is independent of delegation, individual limits an
   const path = '/access/users/' + user;
   const levels = { front: 1, analyst: 2, meta: 0, creative: 0, sales: 0, liaison: 0, success: 0 };
   const change = { clientOrdinals: [1], agentLevels: levels };
+  expect(await call(admin, '/access')).toMatchObject({ adminCanAssign: false });
+  expect(await call(admin, '/user-agents/' + user)).toMatchObject({ agents: [
+    { id: 'account_analyst', enabled: true, defaultLevel: 1, level: 1 }, { id: 'sales_manager', defaultLevel: 0 },
+  ] });
   await call(admin, path, 403, 'PUT', change);
   await call(admin, path, 403, 'PUT', { clientOrdinals: [1], canAdmin: true });
   await call(admin, path, 200, 'PUT', { clientOrdinals: [] });
@@ -146,6 +150,7 @@ test('Admin client management is independent of delegation, individual limits an
   await call(owner, '/admin-assign', 200, 'PUT', { enabled: true });
   try {
     expect((await access(admin)).assignGroups).toBe(true);
+    expect(await call(admin, '/access')).toMatchObject({ adminCanAssign: true });
     for (const id of [owner, legacyOwner, admin]) await call(admin, '/access/users/' + id, 403, 'PUT', change);
     await call(admin, '/user-agents/' + user, 403, 'PUT', { agentId: 'account_analyst', level: 2, disabledTools: [] });
     await call(admin, path, 200, 'PUT', change);
@@ -167,4 +172,21 @@ test('an unreadable source preserves local grants without reporting a usable map
   } finally {
     await pg.exec('set session authorization postgres; grant select on koup_data.clients to koup_agents_api; set session authorization koup_agents_api');
   }
+});
+
+test('client removal hides the whole chat, cancels invalid work and leaves briefs paused after restoration', async () => {
+  const chat = crypto.randomUUID(), card = crypto.randomUUID(), brief = crypto.randomUUID();
+  await sql`insert into app.conversation(id,user_id,title) values (${chat},${user},'PRIVATE title')`;
+  await sql`insert into app.card(id,kind,agent_id,title,origin,acting_user_id,client_scope,conversation_id)
+    values (${card},'question','account_analyst','PRIVATE title','user',${user},array[${client}::uuid],${chat})`;
+  await sql`insert into app.brief(id,user_id,client_id,days,local_time,timezone,next_run_at)
+    values (${brief},${user},${client},'daily','09:00','UTC',now() + interval '1 day')`;
+  const state = () => sql`select app_private.conversation_visible(${user},${chat}) as visible,
+    c.status as job, b.status as schedule from app.card c cross join app.brief b where c.id=${card} and b.id=${brief}`;
+  expect(await state()).toEqual([{ visible: true, job: 'queued', schedule: 'active' }]);
+  const path = '/access/users/' + user;
+  await call(admin, path, 200, 'PUT', { clientOrdinals: [] });
+  expect(await state()).toEqual([{ visible: false, job: 'cancelled', schedule: 'paused' }]);
+  await call(admin, path, 200, 'PUT', { clientOrdinals: [1] });
+  expect(await state()).toEqual([{ visible: true, job: 'cancelled', schedule: 'paused' }]);
 });

@@ -32,10 +32,12 @@ export const personalRoutes: Route[] = [
   { method:'GET', path:'/user-agents/:userId', auth:'admin', async handler(c) {
     const id = c.params.userId!;
     await grantTarget(id, c.user.canKillSwitch);
-    const agents = await db()`select a.id,a.name, app_private.agent_level(${id},a.id) as level,
+    const agents = await db()`select a.id,a.name,a.enabled, app_private.agent_level(${id},a.id) as level,
+      case when left(a.id,7)='custom_' then 0 else coalesce(g.level,0) end as "defaultLevel",
       x.level as "configuredLevel", x.level is null as inherited, coalesce(x.disabled_tools,'{}') as "disabledTools",
       array(select tool from app.agent_tool where agent_id=a.id order by tool) as tools
       from app.agent a left join app.specialist_access x on x.agent_id=a.id and x.user_id=${id}
+      left join app.user_agent_access g on g.access_group=a.access_group and g.user_id=${id}
       where a.access_group is not null and a.id <> 'mother' order by a.sort`;
     return {agents};
   }},
