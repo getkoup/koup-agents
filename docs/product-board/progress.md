@@ -2,6 +2,14 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Daily DM bookings
+
+**13 December 2026 · [v0.3.5](../RELEASES.md#version-record).** Private GitHub `main` and the annotated tag were verified at `1b1d0d4d51c19feb89a95118899c00a3b165b9fb`. Independent review passed. The local Git bundle was verified and inspection matched all 358 tracked files and modes.
+
+The [synthetic week](../../packages/mcp/test/daily-dm.test.ts) returned five observed UTC days in one `booking_breakdown` request. Daily rows reconciled to five DM-labelled bookings, $15 in expected USD value and two missing prices. Two absent days stayed unobserved. Pagination preserved the period totals.
+
+All 491 isolated tests passed (208 runtime, 184 web, 95 MCP, 4 release and installer), plus five workspace typechecks, the offline Next.js production build, the in-memory MCP build and 431 local links. No activation, deployment or live model or source verification accompanied this release.
+
 ## Answer evidence
 
 **13 December 2026 · [v0.3.4](../RELEASES.md#version-record).** Private GitHub `main` and the annotated tag were verified at `70cb1ec38e20646d489fac85ab7d07aadca4c4b5`. Independent Opus review passed and recovery was verified. Both frozen trees matched all 357 tracked files and modes.

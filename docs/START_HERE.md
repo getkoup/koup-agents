@@ -1,8 +1,8 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` and the annotated [v0.3.4 tag](RELEASES.md#version-record) were verified at `70cb1ec`. The release covers follow-ups about sources and confidence. No activation or deployment accompanied it.
+**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` and the annotated [v0.3.5 tag](RELEASES.md#version-record) were verified at `1b1d0d4`. The release adds [daily DM booking counts and expected value](product-board/progress.md#daily-dm-bookings). No activation or deployment accompanied it.
 
-**Resume #3 and #4 · Building.** Check [daily DM bookings](product-board/program.md#analyst-discovery-checklist) over a week. Reconcile observed UTC days with the period’s labelled count, expected USD value and unpriced bookings. See the [release evidence](product-board/progress.md#answer-evidence) and [live project](https://github.com/orgs/getkoup/projects/3).
+**Resume #3 and #4 · Building.** Check the [Mango daily analysis and campaign follow-up](product-board/program.md#first-acceptance-scenario). Separate the client’s calendar from UTC booking days and Meta account days. Platform parity remains open. See the [live project](https://github.com/orgs/getkoup/projects/3).
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ These commands read local Git state without contacting GitHub.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD main 'v0.3.4^{}' origin/main
+git rev-parse HEAD main 'v0.3.5^{}' origin/main
 git rev-list --left-right --count main...HEAD
 git tag --list 'v*' --sort=-version:refname
 ```

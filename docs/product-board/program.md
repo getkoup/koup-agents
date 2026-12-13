@@ -4,7 +4,7 @@
 
 ## Product intent
 
-**13 December 2026 · [Batch B released locally as v0.3.0](../RELEASES.md#batch-b-release-notes).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) began locally after release with permission-aware `describe_data` for the Analyst. Period comparisons are still planned. [#4 definitions and parity](https://github.com/getkoup/koup-agents/issues/4) will check the same answers against Platform. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [v0.3.5 released](progress.md#daily-dm-bookings).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) includes permission-aware `describe_data`, [opt-in booking comparisons](progress.md#booking-comparisons) and daily DM counts. [#4 definitions and parity](https://github.com/getkoup/koup-agents/issues/4) has [synthetic reconciliation evidence](progress.md#analyst-evidence). Verification against Platform remains open. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
 ## First acceptance scenario
 
@@ -21,14 +21,14 @@
 
 ### Analyst discovery checklist
 
-For [#3](https://github.com/getkoup/koup-agents/issues/3), use synthetic Mango data in the [first scenario](#first-acceptance-scenario). Check what `describe_data` can offer. End-to-end period comparisons and #4 Platform parity come later.
+For [#3](https://github.com/getkoup/koup-agents/issues/3), checked items cover offline tools and prompt inputs for the [first scenario](#first-acceptance-scenario). Both #3 and #4 remain open. Live answers, cancellation of a longer investigation and Platform parity remain unverified.
 
-- [ ] **Query only.** Revoke `report` but allow `query_data`. Keep permitted views. Do not read the report-only booking clock or expose its time zone or derived “yesterday”.
-- [ ] **Reports only.** Disable `query_data`. Keep eligible `booking_counts` available. Deny view schemas, flexible queries and record lists.
-- [ ] **Meta and GHL off.** With report access and a saved daily goal of 5, offer `client_summary` for the goal alone. Actuals stay unknown. Remove the goal and the summary must disappear.
-- [ ] **Coverage.** List only permitted sources. Check sync freshness and requested dates separately. If a connected source cannot confirm yesterday, say so. Never substitute an older day or turn missing coverage into zero.
-- [ ] **Daily DM.** Request one `booking_breakdown` grouped by UTC day over the whole inclusive range. Follow `nextOffset` as needed. Two DM-labelled bookings on Tuesday and one on Wednesday give daily counts of 2 and 1. Missing days are unobserved. A label or “new” status cannot prove a first-ever booking without reliable identity and complete prior history.
-- [ ] **“Which campaigns?”** Recheck grants and carry Mango, 9–11 December 2026, daily `America/Denver` grouping and the DM and non-cancelled filters. Flag unsupported filters or clocks before answering. Meta leads use account days. Exact campaign bookings use agency days and require a verified match. A DM label alone gives no campaign credit.
+- [x] **[Query only](../../packages/mcp/test/discovery.test.ts).** Revoke `report` but allow `query_data`. Keep permitted views. Do not read the report-only booking clock or expose its time zone or derived “yesterday”.
+- [x] **[Reports only](../../packages/mcp/test/daily-analysis.test.ts).** Disable `query_data`. Keep eligible `booking_counts` available. Deny view schemas, flexible queries and record lists.
+- [x] **[Meta and GHL off](../../packages/mcp/test/reports.test.ts).** With report access and a saved daily goal of 5, offer `client_summary` for the goal alone. Actuals stay unknown. Remove the goal and the summary must disappear.
+- [x] **[Coverage](../../packages/mcp/test/reports.test.ts).** Check source freshness and requested dates separately. A missing or deleted-only UTC creation day is unknown. An all-cancelled cohort has zero remaining. [Chat guidance](../../apps/runtime/tests/daily-analysis-prompt.test.ts) calls for explicit dates and disclosure of gaps.
+- [x] **[Daily DM](progress.md#daily-dm-bookings).** Request one `booking_breakdown` grouped by UTC day over the whole inclusive range. Follow `nextOffset` as needed. Missing days are unobserved. A label or “new” status cannot prove a first-ever booking without reliable identity and complete prior history.
+- [x] **[“Which campaigns?”](../../apps/runtime/tests/followups.test.ts)** Recheck grants and carry Mango, 9–11 December 2026, daily `America/Denver` grouping and the DM and non-cancelled filters. Flag unsupported filters or clocks before answering. Meta leads use account days. Exact campaign bookings use agency days and require a [verified match](../../packages/mcp/test/daily-analysis.test.ts). A DM label alone gives no campaign credit.
 
 ## Issue keys
 
