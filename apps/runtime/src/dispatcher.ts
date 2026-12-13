@@ -1,3 +1,4 @@
+import { saveArtifact } from './artifacts.ts';
 import { resolvedPeriod } from './report-events.ts';
 import { repeatable } from './chat-tasks.ts';
 import { clarification, recentReports } from './clarification.ts';
@@ -203,7 +204,7 @@ export class Dispatcher {
     const ctxIds = { runId, cardId: card.id as string, conversationId: (card.conversation_id ?? null) as string | null };
 
     const [root] = card.root_card_id && chatSession && !card.input?.messageId
-      ? await q`select input->>'messageId' as message_id from app.card where id=${card.root_card_id}
+      ? await q`select input->>'messageId' as message_id, input ? 'artifact' as artifact from app.card where id=${card.root_card_id}
           and conversation_id=${card.conversation_id} and acting_user_id=${card.acting_user_id}` : [];
     // The provider can fail before its first system frame. Register the run
     // before starting it so the terminal event always has an Activity entry.
@@ -335,10 +336,10 @@ export class Dispatcher {
       }
     }
 
-    await this.finish(card, agent, runId, ctxIds.conversationId, result, act);
+    await this.finish(card, agent, runId, ctxIds.conversationId, result, act, !!(card.input?.artifact || root?.artifact));
   }
 
-  private async finish(card: Row, agent: Row, runId: string, conversationId: string | null, result: RunnerResult, act: Active): Promise<void> {
+  private async finish(card: Row, agent: Row, runId: string, conversationId: string | null, result: RunnerResult, act: Active, artifact: boolean): Promise<void> {
     const q = db();
     const ctx = { runId, cardId: card.id as string, conversationId };
 
@@ -350,6 +351,14 @@ export class Dispatcher {
                             values (${conversationId}, 'assistant', ${agent.id}, ${runId}, ${card.id}, ${text || '(no answer)'},clock_timestamp()) returning *`;
         await q`update app.conversation set updated_at = now() where id = ${conversationId}`;
         messageId = m!.id;
+        if (artifact && !act.cancelReason) {
+          try {
+            await saveArtifact(q,card.acting_user_id,conversationId,m!.id);
+          } catch (error) {
+            // A save failure must never retry the agent or strand the delivered answer.
+            log('artifacts', 'Could not save answer', { messageId, error: error instanceof Error ? error.name : 'unknown' });
+          }
+        }
         const { mapMessage } = await import('./mappers.ts');
         await emitRunEvent(q, { type: 'message.created', message: mapMessage(m!) }, ctx);
       }
