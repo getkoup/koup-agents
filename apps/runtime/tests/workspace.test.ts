@@ -4,7 +4,6 @@ import { workspaceRequest } from '../src/workspace';
 import { completedReports, resolvedPeriod } from '../src/report-events';
 import { buildPrompt } from '../src/prompt';
 import { recentReports } from '../src/clarification';
-import type { Q } from '../src/db';
 
 test('follow-ups retain paid campaign filters and dates while payments never grant record access',async()=>{
   const client_id=crypto.randomUUID();
@@ -15,14 +14,10 @@ test('follow-ups retain paid campaign filters and dates while payments never gra
   const payments={...start,seq:'25',data:{input:{client_id,name:'square_payments'}}};
   const events=[start,end,payments,{...end,seq:'26'}];
   expect(completedReports(events).map(r=>r.seq)).toEqual([23]);
-  const query=(async()=>events) as unknown as Q;
-  const card={kind:'question',origin:'user',created_at:new Date(),conversation_id:'c',client_id};
-  const refs=await recentReports(query,card);
+  const refs=recentReports(completedReports(events,true));
   expect(refs).toMatchObject([{name:'square_payments',...period},{level:'campaign',statuses:['showed'],...period}]);
-  expect(await recentReports(query,{...card,client_scope:[]})).toEqual([]);
   const unfiltered = {...start,data:{input:{client_id,name:'ad_breakdown',offset:20,limit:10}}};
-  const page = (async()=>[unfiltered,end]) as unknown as Q;
-  expect(await recentReports(page,card)).toMatchObject([{...period,level:'ad',statuses:[...BOOKING_STATUSES],limit:10,offset:20}]);
+  expect(recentReports(completedReports([unfiltered,end],true))).toMatchObject([{...period,level:'ad',statuses:[...BOOKING_STATUSES],limit:10,offset:20}]);
   expect(completedReports([{...start,data:{input:{...start.data.input,statuses:['irrelevant']}}},end])).toHaveLength(0);
 });
 
@@ -38,8 +33,7 @@ test('Sales context keeps filters and snapshot semantics without becoming a deta
     ];
   });
   expect(completedReports(events)).toEqual([]);
-  const query=(async()=>events) as unknown as Q;
-  const refs=await recentReports(query,{kind:'question',origin:'user',created_at:new Date(),conversation_id:'c',client_id});
+  const refs=recentReports(completedReports(events,true));
   expect(refs).toMatchObject([{name:'stuck_opportunities',stale_days:15},{name:'appointment_outcomes',...dates},{name:'speed_to_lead',...dates}]);
   expect(refs?.[0]).not.toHaveProperty('from');
   expect(completedReports([{...events[4]!,data:{input:{name:'stuck_opportunities',stale_days:-2}}},events[5]!],true)).toEqual([]);

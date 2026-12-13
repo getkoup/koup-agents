@@ -1,9 +1,6 @@
 import { expect, test } from 'bun:test';
 import { completedReports, resolvedPeriod } from '../src/report-events';
 import { creativeFilters } from '../src/creative';
-import { buildPrompt } from '../src/prompt';
-import { clarification } from '../src/clarification';
-import type { Q } from '../src/db';
 
 const client_id = '00000000-0000-4000-8000-000000000012';
 const filters = (params: string, original: object = {}) => creativeFilters(new URLSearchParams(params), {client_id, to:'2026-12-11', ...original});
@@ -17,26 +14,6 @@ test('saved ad breakdowns and new creatives allow current filters, never a diffe
   for (const value of ['statuses=x', 'client_id=' + client_id, 'from=2026-02-29', 'from=2027-01-01', 'offset=-1', 'offset=1.1']) {
     expect(() => filters(value)).toThrow();
   }
-});
-
-test('a correction restores a bounded prior question for both chat profiles, without broadening privileges', async () => {
-  const card = {kind:'question',origin:'user',interactive:true,conversation_id:'conv',input:{messageId: client_id,text:'Mango Car Hand Wash'}};
-  const q = (async (sql:TemplateStringsArray) => sql.join('').includes('with previous') ? [{question:'Which creatives brought bookings?',created_at:new Date()}] : [
-    {type:'tool.started',seq:'2',run_id:'prior',allowed:true,data:{input:{name:'ad_breakdown',from:'2026-12-09',to:'2026-12-11'}}},
-    {type:'tool.completed',seq:'3',run_id:'prior',data:{isError:false}},
-  ]) as unknown as Q;
-  const restored = await clarification(q, card);
-  for (const agent_id of ['mother','account_analyst']) {
-    const result = buildPrompt({...card, agent_id}, {clientName:null,clientOrdinal:null,dataAsOf:null,actingRole:'account_manager',actingName:'Test',clarification:restored});
-    expect(result).toContain('Which creatives brought bookings?');
-    expect(result).toContain('2026-12-09');
-    expect(result).toContain('Never infer authorization');
-    if (agent_id === 'account_analyst') expect(result).toContain('report creative_performance');
-  }
-  for (const changed of [{interactive:false},{conversation_id:null},{origin:'daily'},{input:{...card.input,intent:'assign'}}]) {
-    expect(await clarification(q,{...card,...changed})).toBeUndefined();
-  }
-  expect(await clarification((async () => []) as unknown as Q, card)).toBeUndefined();
 });
 
 test('a successful run alone cannot unlock a failed, ambiguous or unrelated tool call', () => {

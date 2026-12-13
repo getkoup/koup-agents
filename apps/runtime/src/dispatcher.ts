@@ -1,7 +1,7 @@
 import { saveArtifact } from './artifacts.ts';
 import { resolvedPeriod } from './report-events.ts';
 import { repeatable } from './chat-tasks.ts';
-import { clarification, recentReports } from './clarification.ts';
+import { followupContext } from './clarification.ts';
 // Card dispatcher (SPEC 8.3): claim with leases, two concurrency pools, heartbeat, sweep, kill switch.
 import { hostname } from 'node:os';
 import { matchingToolCalls, type StreamEvent } from '@koup-agents/contracts';
@@ -218,7 +218,7 @@ export class Dispatcher {
     const prompt = buildPrompt(card, { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
       replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
       recovery: retry ? { resumed: !!resume, tools: prior.reverse().map(r => String(r.name).slice(0,64)) } : undefined,
-      instructions: agent.instructions, specialist: agent.name, clarification: await clarification(q, card), recentReports: await recentReports(q,card),
+      instructions: agent.instructions, specialist: agent.name, ...await followupContext(q,card),
       persona: { name: u!.persona_name, style: u!.persona_style, instructions: u!.persona_instructions },
       team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
     });

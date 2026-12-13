@@ -86,7 +86,7 @@ export function completedReports(events: Event[], forContext = false) {
 
 // Report grants can change independently of conversation access. Check all
 // references together, including the additional grants used by connected reads.
-export async function permittedReports(q: Q, user: string, chat: string, seqs: number[]) {
+export async function permittedReports(q: Q, user: string, chat: string, seqs: number[], recipient?: string) {
   const allowed = new Map<number,string>();
   if (!seqs.length) return allowed;
   const rows = await q<{seq:string;run_id:string}[]>`
@@ -94,8 +94,20 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
     join app.user_client_access u on u.user_id=${user} and u.client_id::text=e.data->'input'->>'client_id'
     where e.seq=any(${seqs}::bigint[]) and e.conversation_id=${chat} and e.type='tool.started'
       and e.data->>'name'='report' and app_private.tool_allowed(${user},r.agent_id,'report')
+      and (${recipient ?? null}::text is null or case
+        when ${recipient ?? null}::text='mother' then app_private.tool_allowed(${user},'mother','route_to_agent')
+        else app_private.tool_allowed(${user},${recipient ?? null},'report') and
+          (e.data->'input'->>'name'<>'record_list' or app_private.tool_allowed(${user},${recipient ?? null},'query_data')) end)
       and (e.data->'input'->>'name'<>'lead_quality' or app_private.connection_complete(u.client_id,'meta'))
       and case
+        -- These calculations allow partial coverage. A missing sync is not a
+        -- revocation, but an explicit source or account switch is.
+        when ${recipient ?? null}::text is not null and e.data->'input'->>'name' in ('ad_breakdown','creative_performance','client_summary') then
+          not exists(select from app.source_connection where platform in ('meta','ghl') and not enabled)
+          and not exists(select from app_private.connection_inventory i where i.client_id=u.client_id
+            and i.platform in ('meta','ghl') and not i.linked)
+        when e.data->'input'->>'name'='square_payments' and ${recipient ?? null}::text is not null then
+          exists(select from app.optional_source_connection where platform='square' and enabled)
         when e.data->'input'->>'name'='record_list' then app_private.tool_allowed(${user},r.agent_id,'query_data')
           and app_private.connection_complete(u.client_id,
             case when e.data->'input'->>'entity'='contact' then 'ghl' else 'meta' end)
@@ -107,35 +119,33 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
 }
 
 export const REPORT_RUN_LIMIT = 12;
-type HistorySelection = {seq:number; forArtifact?:true} | {before:Date} | {runs:string[]; forArtifact:true};
+type HistorySelection = {seq:number; forArtifact?:true} | {runs:string[]};
 // Read one report run, a board batch, or recent runs for a clarification.
 // Never correlate calls across runs, cards or conversations.
 export async function reportHistory(q: Q, user: string, conversation: string, selection: HistorySelection) {
   const seq = 'seq' in selection ? selection.seq : null;
-  const before = 'before' in selection ? selection.before : null;
   const runs = 'runs' in selection ? selection.runs : [];
   // Each accepted answer contains at most 1,000 report calls. Keep the board
   // batch bounded without letting a large answer displace a sibling's events.
   const eventLimit = 2000 * Math.max(1, Math.min(runs.length, REPORT_RUN_LIMIT));
   const events = await q<Event[]>`
     with candidates as (
-      select r.id, k.client_id, k.client_scope
+      select r.id, k.id as card_id, k.client_id, k.client_scope
       from app.run r join app.card k on k.id=r.card_id and k.agent_id=r.agent_id
       where k.conversation_id=${conversation} and k.acting_user_id=${user}
         and app_private.conversation_visible(${user},k.conversation_id)
         and app_private.tool_allowed(${user},r.agent_id,'report')
         and r.status='succeeded' and ((${seq}::bigint is not null and r.id=(
             select run_id from app.run_event where seq=${seq} and conversation_id=${conversation}))
-          or (${before}::timestamptz is not null and r.started_at<${before})
           or r.id=any(${runs}::uuid[]))
-      order by r.started_at desc limit ${REPORT_RUN_LIMIT}
+      order by r.started_at desc,r.id desc limit ${REPORT_RUN_LIMIT}
     )
     select e.seq,e.type,e.run_id,e.data,
       ((k.client_id is null or k.client_id::text=e.data->'input'->>'client_id')
        and (k.client_scope is null or e.data->'input'->>'client_id'=any(k.client_scope::text[]))) as allowed
     from candidates k join app.run_event e on e.run_id=k.id
     where e.conversation_id=${conversation} and e.type in ('tool.started','tool.completed')
-      and e.data->>'name'='report' and (${before}::timestamptz is null or e.created_at<${before})
+      and e.data->>'name'='report' and (e.card_id is null or e.card_id=k.card_id)
     order by e.seq limit ${eventLimit}`;
-  return completedReports(events, 'before' in selection || selection.forArtifact === true);
+  return completedReports(events, 'runs' in selection || selection.forArtifact === true);
 }
