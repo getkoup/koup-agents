@@ -223,6 +223,90 @@ test('current and completed all-client corrections match reordered sets but neve
   expect(await chatCoaching(q,{...followup,client_scope:[second,second]})).toBeUndefined();
 });
 
+test('an unselected singleton corrected by an explicitly scoped specialist carries forward only for that client', async () => {
+  const conversation = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'One visible client')`;
+  const send = (content:string, body:object = {}) => call<{cardId:string}>(user,
+    '/conversations/' + conversation + '/messages','POST',{content,agentId:'mother',...body},202);
+  const original = await send('Compare last week');
+  // The first question captured one available client with no explicit selection.
+  await q`update app.card set client_scope=array[${client}::uuid] where id=${original.cardId}`;
+  const {answer} = await delivered(original.cardId,false,conversation);
+  const current = await send('Show totals',{correctionOf:answer});
+  const [root] = await q`update app.card set status='running' where id=${current.cardId} returning *`;
+  expect(root).toMatchObject({client_id:null,client_scope:[client]});
+  const [spawned] = await q`select app_private.spawn_card(${current.cardId},'account_analyst','question',${client},
+    'Check totals','{"text":"Check totals","intent":"ask"}','user',array[${client}::uuid],true,${conversation},
+    null,'agent','mother') as id`;
+  const [child] = await q`select * from app.card where id=${spawned!.id}`;
+  expect(await chatCoaching(q,child!)).toMatchObject({correctionId:current.cardId,revise:{question:'Compare last week'}});
+  await delivered(child!.id,false,conversation);
+  const next = await send('And this week?',{clientId:client});
+  const [followup] = await q`select * from app.card where id=${next.cardId}`;
+  const preference = {correctionId:current.cardId,preference:'Show totals'};
+  expect(await chatCoaching(q,followup!)).toEqual(preference);
+  expect(await chatCoaching(q,{...followup,client_id:null})).toEqual(preference);
+  for (const change of [{client_id:second},{client_scope:[second]},{client_scope:[client,second]},
+    {client_id:null,client_scope:null},{client_id:second,client_scope:[second]}]) {
+    expect(await chatCoaching(q,{...followup,...change})).toBeUndefined();
+  }
+  await q`update app.card set client_id=${second} where id=${child!.id}`;
+  expect(await chatCoaching(q,followup!)).toBeUndefined();
+});
+
+test('a chat AI handoff rechecks the current correction and never inherits a historical preference', async () => {
+  const conversation = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'AI handoff')`;
+  const send = (content:string, correctionOf?:string) => call<{cardId:string}>(user,
+    '/conversations/' + conversation + '/messages','POST',{content,clientId:client,agentId:'account_analyst',correctionOf},202);
+  const handoff = async (root:string) => {
+    await q`update app.card set status='running' where id=${root}`;
+    const [spawned] = await q`select app_private.spawn_card(${root},'meta_manager','handoff',${client},'Check sources',
+      '{"brief":"Check again"}','handoff',array[${client}::uuid],false,${conversation},null,'agent','account_analyst') as id`;
+    return (await q`select * from app.card where id=${spawned!.id}`)[0]!;
+  };
+  await q`insert into app.agent_tool values ('account_analyst','handoff')`;
+  await q`insert into app.handoff_rule values ('account_analyst','meta_manager')`;
+  try {
+    const original = await send('How many leads?');
+    const {answer} = await delivered(original.cardId,true,conversation);
+    const current = await send('List source totals',answer);
+    const child = await handoff(current.cardId);
+    expect(child).toMatchObject({interactive:false,kind:'handoff',origin:'handoff'});
+    const coaching = await chatCoaching(q,child);
+    expect(coaching).toMatchObject({correctionId:current.cardId,preference:'List source totals',
+      revise:{question:'How many leads?',reports:[{name:'lead_sources',client_id:client}]}});
+    expect(await clientPreference(q,child)).toBeUndefined();
+    await expect(chatCoaching(q,{...child,client_scope:[client,second]})).rejects.toThrow('unavailable');
+    expect(await chatCoaching(q,{...child,conversation_id:null})).toBeUndefined();
+    expect(await chatCoaching(q,{...child,kind:'human_task'})).toBeUndefined();
+    for (const [agent,tool] of [['account_analyst','handoff'],['account_analyst','report'],['meta_manager','report']] as const) {
+      await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},${agent},array[${tool}]::text[])`;
+      try {
+        await expect(chatCoaching(q,child)).rejects.toThrow('unavailable');
+      } finally {
+        await q`delete from app.specialist_access where user_id=${user} and agent_id=${agent}`;
+      }
+    }
+    await q`update app.source_connection set enabled=false where platform='ghl'`;
+    try {
+      await expect(chatCoaching(q,child)).rejects.toThrow('unavailable');
+    } finally {
+      await q`update app.source_connection set enabled=true where platform='ghl'`;
+    }
+    await delivered(child.id,true,conversation);
+    const next = await send('Compare yesterday');
+    const [followup] = await q`select * from app.card where id=${next.cardId}`;
+    expect(await chatCoaching(q,followup!)).toEqual({correctionId:current.cardId,preference:'List source totals'});
+    expect(await chatCoaching(q,await handoff(next.cardId))).toBeUndefined();
+    await q`delete from app.handoff_rule where from_agent='account_analyst' and to_agent='meta_manager'`;
+    await expect(chatCoaching(q,child)).rejects.toThrow('unavailable');
+  } finally {
+    await q`delete from app.handoff_rule where from_agent='account_analyst' and to_agent='meta_manager'`;
+    await q`delete from app.agent_tool where agent_id='account_analyst' and tool='handoff'`;
+  }
+});
+
 test('a confirmed switch can create an artifact or repeat, never edit a saved view or correct an answer', async () => {
   const conversation = crypto.randomUUID();
   await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Switch')`;

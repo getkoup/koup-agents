@@ -110,8 +110,9 @@ type Coaching = { correctionId: string; preference: string; revise?: Awaited<Ret
 // Route the current correction with the question. Only completed corrections
 // for exactly this conversation and scope may carry forward to later turns.
 export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefined> {
-  if (!card.interactive || card.kind !== 'question' || card.origin !== 'user' || !card.conversation_id ||
-      card.input?.intent === 'assign') return;
+  const question = card.interactive && card.kind === 'question' && card.origin === 'user';
+  const handoff = !card.interactive && card.kind === 'handoff' && card.origin === 'handoff' && !!card.parent_card_id;
+  if ((!question && !handoff) || !card.conversation_id || card.input?.intent === 'assign') return;
   // Resolve the current turn before looking for a historical preference. An
   // incompatible route must fail, never fall back to an older correction.
   let current = card;
@@ -119,9 +120,13 @@ export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefine
     const [root] = await q`select c.id,c.input,c.client_id,c.client_scope,
         c.status in ('running','waiting_child','done') and app_private.card_access_ok(c)
         and app_private.conversation_visible(c.acting_user_id,c.conversation_id)
-        and app_private.tool_allowed(c.acting_user_id,p.agent_id,'route_to_agent') as allowed
+        and p.status not in ('failed','cancelled') and coalesce(p.input->>'intent','ask')='ask'
+        and d.status not in ('failed','cancelled') and app_private.card_access_ok(p) and app_private.card_access_ok(d)
+        and app_private.tool_allowed(c.acting_user_id,p.agent_id,${handoff ? 'handoff' : 'route_to_agent'}) as allowed
       from app.card c join app.card p on p.id=${card.parent_card_id}
         and coalesce(p.root_card_id,p.id)=c.id and p.acting_user_id=c.acting_user_id and p.conversation_id=c.conversation_id
+      join app.card d on d.id=${card.id} and d.parent_card_id=p.id and d.root_card_id=c.id
+        and d.acting_user_id=c.acting_user_id and d.conversation_id=c.conversation_id and d.agent_id=${card.agent_id}
       where c.id=${card.root_card_id} and c.conversation_id=${card.conversation_id}
         and c.acting_user_id=${card.acting_user_id} and c.kind='question' and c.origin='user'
         and c.interactive and c.parent_card_id is null`;
@@ -129,11 +134,15 @@ export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefine
     current = root;
   }
   const id = current.input?.correctionOf;
+  // A chat handoff can revise the current answer, never inherit preferences.
+  if (handoff && id == null) return;
   if (id !== undefined) {
     if ((id !== null && !isUuid(id)) || (card.parent_card_id && !current.allowed) ||
         !matchesClientScope(current,card.client_scope) || !matchesClientScope(card,current.client_scope)) throw unavailable();
     return { correctionId:current.id, preference:current.input.text, revise:id ? await revisionFor(q, card, id) : undefined };
   }
+  // An explicit client must represent the entire captured set on each card.
+  if (!matchesClientScope(card,card.client_scope)) return;
   const [prior] = await q<{ id: string; correction: string }[]>`
     select c.id, left(c.input->>'text',1000) as correction
     from app.card c
@@ -148,12 +157,12 @@ export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefine
             and m.agent_id=r.agent_id and m.role='assistant'
           where (d.id=c.id or d.root_card_id=c.id) and d.acting_user_id=c.acting_user_id
             and d.conversation_id=c.conversation_id and d.status='done' and app_private.card_access_ok(d)
-            and coalesce(d.client_id,c.client_id) is not distinct from c.client_id
+            and (d.client_id is null or d.client_scope <@ array[d.client_id])
             and ((d.client_scope is null and c.client_scope is null)
               or (d.client_scope @> c.client_scope and d.client_scope <@ c.client_scope))
             and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')
         )
-      and c.client_id is not distinct from ${card.client_id ?? current.client_id ?? null}::uuid
+      and (c.client_id is null or c.client_scope <@ array[c.client_id])
       and ((c.client_scope is null and ${card.client_scope ?? null}::uuid[] is null)
         or (c.client_scope @> ${card.client_scope ?? null}::uuid[] and c.client_scope <@ ${card.client_scope ?? null}::uuid[]))
       and app_private.conversation_visible(c.acting_user_id,c.conversation_id) and app_private.card_access_ok(c)
