@@ -14,6 +14,7 @@ import { publish, subscribe, TOPIC } from './hub.ts';
 import { buildPrompt } from './prompt.ts';
 import { clientPreference } from './preferences.ts';
 import { chatCoaching } from './coaching.ts';
+import { chatReportingRule } from './chat-reporting-rules.ts';
 import type { HermesEvent, Runner, RunnerHandle, RunnerResult } from './runner/types.ts';
 import { getDataAsOf, isKillSwitchOn } from './settings.ts';
 import { HttpError, log, scrub, type Row } from './util.ts';
@@ -191,9 +192,20 @@ export class Dispatcher {
       await this.failOrRetry(card, error instanceof HttpError ? error.message : 'Cannot verify the chat preferences or selected answer. Try again.', true);
       return;
     }
+    const artifact = !!(card.input?.artifact || root?.input?.artifact);
+    // Approved reporting defaults are part of the session identity. If they
+    // cannot be read, retry later instead of answering or resuming without them.
+    let reporting;
+    try {
+      reporting = await chatReportingRule(q, card, artifact);
+    } catch (error) {
+      log('dispatcher','Could not verify reporting defaults', {cardId:card.id, error:error instanceof Error ? error.name : 'unknown'});
+      await this.failOrRetry(card, 'Cannot verify the reporting defaults. Try again.');
+      return;
+    }
     const { user:u, fingerprint, pendingKey, chatSession, followup, recovery, resume } = await sessionForRun(
       q, card, agent.config_version, {
-        preferenceVersion: preference?.version, correctionId: coaching?.correctionId, revise: !!coaching?.revise,
+        preferenceVersion: preference?.version, correctionId: coaching?.correctionId, revise: !!coaching?.revise, reporting,
       });
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
@@ -220,11 +232,10 @@ export class Dispatcher {
       resuming:recovery?.resumed ?? false,agentId:agent.id,agentName:agent.name,model:agent.model },ctxIds);
 
     // Prompt context.
-    const artifact = !!(card.input?.artifact || root?.input?.artifact);
     const [cl] = card.client_id ? await q`select name, ordinal from app.client_roster where client_id = ${card.client_id}` : [null];
     const prompt = buildPrompt(card, { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
       replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
-      recovery,
+      recovery, reporting,
       instructions: agent.instructions, specialist: agent.name, coaching, ...followup,
       persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions, clientInstructions: preference?.instructions },
       team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
