@@ -15,6 +15,7 @@ describe('chat answer format', () => {
     const prompt = buildPrompt(selected, { ...ctx, clientName:'Sample', clientOrdinal:3, dataAsOf:'2025-03-01' });
     expect(prompt).toContain('Sample (#3, selected)');
     expect(prompt).toContain('booking_counts directly');
+    expect(prompt).toContain('Route source-filtered counts, such as DM, to account_analyst');
     expect(prompt).toContain('Date, Created, Cancelled and Remaining');
     expect(prompt).toContain('recent changes may be missing');
     expect(prompt).toContain('saved GHL booking data');
@@ -74,7 +75,11 @@ describe('chat answer format', () => {
     expect(prompt).toContain('exact from/to, timezone, level, statuses, dimension');
     expect(prompt).toContain('same source definitions on follow-ups and recheck coverage');
     expect(prompt).toContain('"reportNumber":7');
-    expect(prompt).toContain('equal from and to for one UTC day');
+    expect(prompt).not.toContain('equal from and to for one UTC day');
+    expect(prompt).toContain('booking_breakdown with dimension "day" and the inclusive from/to once');
+    expect(prompt).toMatch(/dm, dmValue and dmMissing are full-period totals\. Each groups\[\]\.key is a UTC day with its own dm, dmValue and dmMissing\. Absent days are unobserved/);
+    expect(prompt).toContain('dmMissing counts DM-labelled bookings without one');
+    expect(prompt).toContain('say so instead of relabelling UTC days');
     expect(prompt).toContain('Neither a DM label nor new status proves a first-ever booking');
     expect(prompt).toContain('reliable identity and complete history');
   });
