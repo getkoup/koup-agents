@@ -55,6 +55,8 @@ const app = createApp(cfg, runner);
 const dispatcher = app.dispatcher as unknown as Record<string, unknown> & typeof app.dispatcher;
 
 // Nested SQL fragments, as used by the event writer and message ordering.
+let beforeReplyCommit: (() => Promise<void>) | undefined;
+let afterClaim: (() => Promise<void>) | undefined;
 function query(conn: Transaction | typeof pg) {
   return Object.assign((parts: TemplateStringsArray, ...args: unknown[]) => {
     const render = (params: unknown[]): string => parts.reduce((sql, part, i) => {
@@ -63,7 +65,22 @@ function query(conn: Transaction | typeof pg) {
         ? v.render(params) : '$' + params.push(v);
       return sql + slot + part;
     });
-    const run = () => { const params: unknown[] = []; return conn.query(render(params), params).then(r => r.rows); };
+    const run = async () => {
+      const params: unknown[] = [];
+      const sql = render(params);
+      const { rows } = await conn.query(sql, params);
+      if (afterClaim && sql.includes('insert into app.card_event') && params.includes('claimed')) {
+        const stop = afterClaim;
+        afterClaim = undefined;
+        await stop();
+      }
+      if (beforeReplyCommit && sql.includes('insert into app.message') && sql.includes("'assistant'")) {
+        const stop = beforeReplyCommit;
+        beforeReplyCommit = undefined;
+        await stop();
+      }
+      return rows;
+    };
     return { render,
       then: (ok?: (rows: unknown[]) => unknown, fail?: (err: unknown) => unknown) => run().then(ok, fail),
       catch: (fail: (err: unknown) => unknown) => run().catch(fail) };
@@ -224,6 +241,74 @@ test('Stop while the runner is still being started: the pending run is cancelled
   honoured.honour();
   await settled(other, 'cancelled');
   expect(await outcome(other)).toMatchObject(STOPPED);
+});
+
+test('Stop before the reply commits also prevents successful session promotion and artifact delivery', async () => {
+  const c = await chat();
+  const card = await c.ask('/artifact Show my booking analysis', 'account_analyst');
+  const run = await started(runner.calls.length + 1);
+  expect(run.input.prompt).toContain('explicitly requested an artifact');
+  // The insert has executed but the reply is not committed or visible yet.
+  beforeReplyCommit = () => app.dispatcher.cancelCard(card);
+  run.succeed('LATE artifact reply');
+  await until('delivery decision', async () => !active().has(card));
+  expect(run.cancelled).toBe('user');
+  const stopped = await outcome(card);
+  expect(stopped).toMatchObject(STOPPED);
+  expect(stopped.events).not.toContain('message.created');
+  expect(stopped.events).not.toContain('run.completed');
+  expect(await promoted(c.id, 'account_analyst')).toBe(false);
+  expect(await q`select message_id from app.artifact_view where conversation_id=${c.id}`).toHaveLength(0);
+});
+
+test('Stop after a claim but before local registration leaves the queued successor in place', async () => {
+  const c = await chat();
+  const card = await c.ask('Stop me during the claim', 'account_analyst');
+  const keep = await c.ask('Keep the second question', 'account_analyst');
+  const index = runner.calls.length;
+  afterClaim = async () => { await c.stop(); };
+  const next = await started(index + 1);
+  next.succeed('Answer to the second question');
+  await until('first claim released', async () => !active().has(card));
+  expect(next.input.prompt).toContain('Keep the second question');
+  await settled(keep, 'done');
+  expect(await outcome(card)).toMatchObject({...STOPPED,runs:[]});
+  expect((await outcome(keep)).answers).toEqual(['Answer to the second question']);
+});
+
+test('a late local result respects Stop already recorded by the no-handle path', async () => {
+  const c = await chat();
+  const card = await c.ask('Stale booking investigation', 'account_analyst');
+  const run = await started(runner.calls.length + 1);
+  // Same fixture, separate dispatcher with no local handle for this card.
+  await createApp(cfg, runner).dispatcher.cancelCard(card);
+  expect(await status(card)).toBe('cancelled');
+  run.succeed('LATE answer for an already cancelled card');
+  await until('late exit', async () => !active().has(card));
+  expect(await outcome(card)).toMatchObject(STOPPED);
+  expect(await promoted(c.id, 'account_analyst')).toBe(false);
+  expect(await q`select id from app.card_event where card_id=${card} and type='status' and data->>'to'='cancelled'`).toHaveLength(1);
+});
+
+test('Stop cancels a still-running coordinator and its queued child without completing the parent', async () => {
+  const c = await chat();
+  const parent = await c.ask('Investigate these bookings');
+  const mother = await started(runner.calls.length + 1);
+  await pg.exec('reset role');
+  const [child] = await q`select app_private.spawn_card(${parent}::uuid,'account_analyst','question',${client}::uuid,'Routed report',
+    '{"text":"Explain bookings","intent":"ask"}'::jsonb,'user',array[${client}::uuid],true,${c.id}::uuid,null,'agent','mother') as id`;
+  await pg.exec('set role koup_agents_api');
+  const keep = await c.ask('Unrelated question');
+  await c.stop();
+  mother.succeed('LATE coordinator reply');
+  await until('coordinator exit', async () => !active().has(parent));
+  await app.dispatcher.settleWaiting();
+  const next = await until('unrelated question', async () => runner.calls.find(r => r.input.prompt.includes('Unrelated question')));
+  next.succeed('Kept answer');
+  await settled(keep, 'done');
+  expect((await outcome(keep)).answers).toEqual(['Kept answer']);
+  expect(await status(child!.id)).toBe('cancelled');
+  expect(await outcome(parent)).toMatchObject(STOPPED);
 });
 
 test('routed specialist: Stop suppresses its late answer, keeps the delivered handoff reply and the next question', async () => {

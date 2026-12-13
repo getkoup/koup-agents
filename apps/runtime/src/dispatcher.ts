@@ -7,7 +7,7 @@ import { hostname } from 'node:os';
 import { matchingToolCalls, type StreamEvent } from '@koup-agents/contracts';
 import { cardEvent, descendantsSettled, loadCard } from './cards.ts';
 import type { Config } from './config.ts';
-import { db, issueRunToken, revokeRunToken } from './db.ts';
+import { db, issueRunToken, revokeRunToken, type Q, type Tx } from './db.ts';
 import { emitRunEvent } from './events.ts';
 import { SafetyGate } from './gate/gate.ts';
 import { publish, subscribe, TOPIC } from './hub.ts';
@@ -197,16 +197,20 @@ export class Dispatcher {
       });
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
-    const saveSession = async (id: string, key: string) => {
-      await q`insert into app.agent_session (conversation_id,agent_id,hermes_session_id,access_fingerprint)
+    const saveSession = async (id: string, key: string, sql: Q = q) => {
+      await sql`insert into app.agent_session (conversation_id,agent_id,hermes_session_id,access_fingerprint)
         select ${card.conversation_id},${card.agent_id},${id},${key} from app.card
         where id=${card.id} and lease_owner=${OWNER} and attempts=${card.attempts}
         on conflict (conversation_id,agent_id) do update set hermes_session_id=excluded.hermes_session_id,
           access_fingerprint=excluded.access_fingerprint,updated_at=now()`;
     };
     const timeoutMs = Number(agent.timeout_ms) || this.cfg.runTimeoutMs;
+    // Stop can cancel the claimed card before launch registers a local handle.
     const [run] = await q`insert into app.run (card_id, agent_id, hermes_profile, model, reasoning_effort, resumed, status, started_at)
-                          values (${card.id}, ${agent.id}, ${agent.hermes_profile}, ${agent.model}, ${agent.reasoning_effort}, ${resume !== null}, 'starting',clock_timestamp()) returning id`;
+      select ${card.id}, ${agent.id}, ${agent.hermes_profile}, ${agent.model}, ${agent.reasoning_effort}, ${resume !== null}, 'starting',clock_timestamp()
+      where not ${chatSession} or exists (select from app.card where id=${card.id} and status='running'
+        and lease_owner=${OWNER} and attempts=${card.attempts}) returning id`;
+    if (!run) return;
     const runId: string = run!.id;
     const ctxIds = { runId, cardId: card.id as string, conversationId: (card.conversation_id ?? null) as string | null };
 
@@ -329,31 +333,52 @@ export class Dispatcher {
     }
     flushText();
     await chain;
-    // Stop wins over a chat run that still exits successfully: no answer,
-    // no reusable session and no completion for the stopped turn.
-    if (result.status === 'succeeded' && act.cancelReason === 'user' && chatSession) {
-      result = { ...result, status: 'cancelled', error: 'cancelled (user)' };
-    }
     if (result.sessionId) sessionId = result.sessionId;
 
-    // Close the run, always revoke the token.
-    const runStatus = result.status;
-    await q`update app.run set status = ${runStatus}, exit_code = ${result.exitCode}, tokens = ${result.tokens ? q.json(result.tokens as never) : null},
-                   duration_ms = ${Math.round(result.durationMs)}, error = ${result.error ? scrub(result.error).slice(0, 1000) : null}, hermes_session_id = ${sessionId}, finished_at = now() where id = ${runId}`;
+    // Revoke independently so a rolled-back reply cannot revive the token.
     await q.begin((tx) => revokeRunToken(tx, runId)).catch((e) => log('runner', `revoke failed: ${(e as Error).message}`));
-    if (chatSession && sessionId) {
+    const closeRun = async (sql: Q) => {
+      await sql`update app.run set status = ${result.status}, exit_code = ${result.exitCode}, tokens = ${result.tokens ? sql.json(result.tokens as never) : null},
+        duration_ms = ${Math.round(result.durationMs)}, error = ${result.error ? scrub(result.error).slice(0, 1000) : null}, hermes_session_id = ${sessionId}, finished_at = now() where id = ${runId}`;
+      if (!chatSession || !sessionId) return;
       if (result.status === 'failed' && resume && /session.{0,60}(?:not found|does not exist|unknown|invalid)|(?:unknown|invalid|no such) session/i.test(result.error ?? '')) {
-        await q`delete from app.agent_session where conversation_id=${card.conversation_id} and agent_id=${card.agent_id}
+        await sql`delete from app.agent_session where conversation_id=${card.conversation_id} and agent_id=${card.agent_id}
           and hermes_session_id=${resume} and access_fingerprint in (${fingerprint},${pendingKey})`;
       } else if (result.status === 'succeeded' || !started && result.sessionId) {
-        await saveSession(sessionId, result.status === 'succeeded' ? fingerprint : pendingKey);
+        await saveSession(sessionId, result.status === 'succeeded' ? fingerprint : pendingKey, sql);
       }
+    };
+
+    // Commit a successful chat run, reusable session and reply together. A
+    // user Stop during any of those writes rolls all three back before events.
+    if (chatSession && result.status === 'succeeded' && !['review', 'change_proposal'].includes(card.kind)) {
+      if (act.cancelReason !== 'user') {
+        const stopped = new Error('Chat stopped before delivery');
+        try {
+          await this.finish(card, agent, runId, ctxIds.conversationId, result, act, artifact, async tx => {
+            // Stop without a local handle records cancellation on the card.
+            const [current] = await tx`select status from app.card where id=${card.id} for no key update`;
+            if (current?.status === 'cancelled') {
+              act.cancelReason = 'user';
+              throw stopped;
+            }
+            await closeRun(tx);
+            if (act.cancelReason === 'user') throw stopped;
+          });
+          return;
+        } catch (error) {
+          if (error !== stopped) throw error;
+        }
+      }
+      result = { ...result, status: 'cancelled', error: 'cancelled (user)' };
     }
 
+    await closeRun(q);
     await this.finish(card, agent, runId, ctxIds.conversationId, result, act, artifact);
   }
 
-  private async finish(card: Row, agent: Row, runId: string, conversationId: string | null, result: RunnerResult, act: Active, artifact: boolean): Promise<void> {
+  private async finish(card: Row, agent: Row, runId: string, conversationId: string | null, result: RunnerResult, act: Active, artifact: boolean,
+    commitChatRun?: (tx: Tx) => Promise<void>): Promise<void> {
     const q = db();
     const ctx = { runId, cardId: card.id as string, conversationId };
 
@@ -365,9 +390,11 @@ export class Dispatcher {
         const [m] = await q.begin(async tx => {
           // Take the same row lock as chat submissions before choosing the reply time.
           await tx`update app.conversation set updated_at = now() where id = ${conversationId}`;
-          return tx`insert into app.message (conversation_id, role, agent_id, run_id, card_id, content, created_at)
+          const rows = await tx`insert into app.message (conversation_id, role, agent_id, run_id, card_id, content, created_at)
             values (${conversationId}, 'assistant', ${agent.id}, ${runId}, ${card.id}, ${text || '(no answer)'},
               ${nextMessageTime(tx,conversationId)}) returning *`;
+          await commitChatRun?.(tx);
+          return rows;
         });
         messageId = m!.id;
         if (artifact && !act.cancelReason) {
@@ -400,6 +427,17 @@ export class Dispatcher {
     await emitRunEvent(q, { type: 'run.failed', runId, error: scrub(err).slice(0, 500) }, ctx);
 
     if ((act.cancelReason as string | null) === 'lease_lost') return; // someone else owns the card now
+    // Stop targets the entire chat turn, including a coordinator that is
+    // still running after routing. Never settle that parent as a success.
+    const stoppedChat = result.status === 'cancelled' && act.cancelReason === 'user' &&
+      !!conversationId && (card.interactive || card.kind === 'handoff');
+    if (stoppedChat) {
+      const [cancelled] = await q`update app.card set status='cancelled',lease_owner=null,lease_expires_at=null,
+        finished_at=now(),progress=null,updated_at=now()
+        where id=${card.id} and status in ('running','waiting_child') and lease_owner=${OWNER} and attempts=${card.attempts} returning id`;
+      if (cancelled) await cardEvent(q, card.id, 'status', 'user', null, { to: 'cancelled' });
+      publish(TOPIC.card); return;
+    }
     // A handoff may already have moved the parent out of 'running'. Never
     // reissue that handoff or leave a stale lease blocking later questions.
     const [handedOff] = await q`update app.card set lease_owner=null,lease_expires_at=null,updated_at=now()
