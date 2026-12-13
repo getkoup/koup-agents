@@ -84,7 +84,10 @@ export async function identity(req: Request, cfg: Config): Promise<Principal | n
   const cookie = readCookie(req, COOKIE);
   const signed = cookie && verifySession(cfg.sessionSecret, cookie);
   if (!signed) return null;
-  return loadPrincipal(signed);
+  const principal = await loadPrincipal(signed);
+  // A revoked preview must not fall through to anonymous profile selection.
+  if (!principal && signed.includes(':')) throw new HttpError('unauthenticated', 'This preview has ended.');
+  return principal;
 }
 
 async function loadPrincipal(signed: string): Promise<Principal | null> {

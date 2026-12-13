@@ -43,6 +43,8 @@ export interface SessionInfo {
 export interface SupportRead { id: Uuid; expiresAt: Iso }
 export interface SupportPreview {
   previewId: Uuid;
+  user: User;
+  canReadGroups: boolean;
   clients: string[];
   specialists: { name: string; level: AccessLevel; enabled: boolean; reports: boolean; queries: boolean }[];
   activity: { running: number; waiting: number };

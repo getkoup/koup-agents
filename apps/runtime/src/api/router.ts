@@ -9,7 +9,7 @@ import { audit } from '../audit.ts';
 import { db } from '../db.ts';
 import type { Server } from 'bun';
 import { LiveStream, livePort } from './live.ts';
-import { authenticatedStream, sse, corsHeaders, identity, errorResponse, json, readBody, type Ctx } from './http.ts';
+import { authenticatedStream, clearCookie, COOKIE, readCookie, sse, corsHeaders, identity, errorResponse, json, readBody, type Ctx } from './http.ts';
 import type { ZodTypeAny } from 'zod';
 
 export type Auth = 'public' | 'user' | 'admin' | 'kill' | 'owner' | 'preview' | 'cron';
@@ -128,6 +128,9 @@ export function createHandler(app: App, routes: Route[]) {
       return res;
     } catch (e) {
       const res = errorResponse(e);
+      if (res.status === 401 && req.method === 'GET' && /^\/api\/session\/?$/.test(url.pathname) && readCookie(req, COOKIE)) {
+        res.headers.append('set-cookie', clearCookie());
+      }
       for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
       return res;
     }

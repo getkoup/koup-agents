@@ -82,14 +82,15 @@ async function permissions(c: Ctx): Promise<SupportPreview> {
   const specialists = await q`select name, enabled, app_private.agent_level(${p.user}, id) as level,
     app_private.tool_allowed(${p.user}, id, 'report') as reports, app_private.tool_allowed(${p.user}, id, 'query_data') as queries
     from app.agent where access_group is not null order by sort, name limit 100`;
-  const [counts] = await q`select count(*) filter (where status='running')::int as running,
+  const [counts] = await q`select app_private.tool_allowed(${p.user}, 'client_liaison', 'read_client_group') as groups,
+    count(*) filter (where status='running')::int as running,
     count(*) filter (where status<>'running')::int as waiting from app.card c
     where acting_user_id=${p.user} and status in ('running','queued','waiting_child','waiting_human')
       and app_private.card_visible(${p.user},c)
       and (conversation_id is null or app_private.conversation_visible(${p.user},conversation_id))`;
   const active = await q.begin(tx => currentRead(tx, p));
   return {
-    previewId: p.id,
+    previewId: p.id, user: c.user, canReadGroups: counts!.groups,
     clients: clients.map(r => r.name),
     specialists: specialists.map(r => ({ name: r.name, level: r.level, enabled: r.enabled, reports: r.reports, queries: r.queries })),
     activity: { running: Number(counts!.running), waiting: Number(counts!.waiting) },
