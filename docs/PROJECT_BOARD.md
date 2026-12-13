@@ -1,5 +1,9 @@
 # Koup Agents project board
 
+**Product discovery** · [Interactive board](product-board/index.html) · [Guide and founder decisions](product-board/README.md) · [Proposed work and acceptance cases](product-board/roadmap.md)
+
+The linked guide documents the local system at `e5e8514`. Its interactive examples use sample data. The delivery record below tracks implementation separately.
+
 Use this board to see what changed, what comes next and how each change was checked. The integration owner updates this file. Each feature branch records its own findings in the linked notes as they become available. Keep customer records, credentials and chat transcripts out of these notes.
 
 ## Parallel work in T3 Code
