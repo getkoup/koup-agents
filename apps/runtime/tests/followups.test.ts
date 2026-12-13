@@ -478,6 +478,8 @@ test('short evidence and confidence follow-ups carry only authorized report refe
   }});
   const as = (text:string) => ({...latest,input:{...latest.input,text}});
   for (const text of ['What is a primary source?', 'How sure are you about the weather?', 'Who created Python?',
+    'How sure are you about where the weather forecast came from?', 'Agent, how sure are you about where the weather forecast came from?',
+    'How sure are you about where the data came from in a history textbook?',
     'What is 2 + 2?', 'Sources of vitamin D?', 'How was Python created?', 'Where did you get your shoes?',
     'How was pi calculated?', 'Are you sure about Paris being the capital?', 'Source? What is a primary source?']) {
     const context = await followupContext(spy,as(text));
@@ -487,13 +489,14 @@ test('short evidence and confidence follow-ups carry only authorized report refe
     expect(prompt).not.toContain('Recent authorized report references');
   }
   expect(inventoryReads).toBe(0);
-  const followups = ['Source?', 'Sources?', 'What is your source?', 'Evidence?', 'How sure are you?', 'Are you sure?',
+  const originQuestions = ['How sure are you about where the data came from?', 'Agent, how sure are you about where the data came from?'];
+  const followups = [...originQuestions, 'Source?', 'Sources?', 'What is your source?', 'Evidence?', 'How sure are you?', 'Are you sure?',
     'How confident are you?', 'Where did you get the figure?', 'Where did those numbers come from?',
     'How was it calculated?', 'How was the total calculated?', 'How did you calculate the figure?', 'How did you count?',
     'How sure are you? Where did you get the figure?'];
   for (const text of followups) {
     const context = await followupContext(spy,as(text));
-    expect(context.recentReports).toEqual(expected);
+    expect(context.recentReports, text).toEqual(expected);
     const prompt = buildPrompt(as(text),{...base,...context});
     expect(prompt).toContain(guidance);
     expect(prompt).toContain(JSON.stringify(context.recentReports));
@@ -506,7 +509,7 @@ test('short evidence and confidence follow-ups carry only authorized report refe
   expect(routed.recentReports).toEqual(expected);
   expect(buildPrompt(analyst,{...base,...routed})).toContain(guidance);
   async function checkRevoked() {
-    for (const card of [latest,analyst]) {
+    for (const card of [latest,analyst,...originQuestions.map(as)]) {
       const context = await followupContext(q,card);
       expect(context.recentReports ?? []).toEqual([]);
       const prompt = buildPrompt(card,{...base,...context});

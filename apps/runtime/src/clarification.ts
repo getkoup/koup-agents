@@ -214,6 +214,7 @@ const FIGURE = '(?:(?:the|your|that|this|those|these) )?(?:figures?|numbers?|tot
 const EVIDENCE = [
   /^(?:(?:what(?:['’]s| is| was| are) )?(?:the |your )?)?(?:sources?|evidence|proof|citations?)$/i,
   /^(?:how (?:sure|confident|certain) are you|are you (?:sure|certain|confident))$/i,
+  /^(?:agent,\s+)?how sure are you about where the data came from$/i,
   new RegExp(`^(?:where did you (?:get|find|pull) ${FIGURE}|where (?:did|does|do) ${FIGURE} come from)$`,'i'),
   new RegExp(`^how (?:(?:was|were|is|are) ${FIGURE} |did you )(?:calculated?|computed?|derived?|counted|count|worked out|work (?:it|that|this|them) out)(?: ${FIGURE})?$`,'i'),
 ];
