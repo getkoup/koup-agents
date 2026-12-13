@@ -1,7 +1,7 @@
 // Agent studio: the owner's dashboard, shared instructions, custom specialists, improvement history and team proposals.
 // Every edit is checked here against a fixed ceiling, so no request can give an agent a reserved function or a special role.
 import { randomBytes } from 'node:crypto';
-import type { AccessGroup, AgentKind, User } from '@koup-agents/contracts';
+import type { AccessGroup, AccessLevel, AgentKind, User } from '@koup-agents/contracts';
 import { z } from 'zod';
 import { AGENT_TOOLS, HANDOFF_RULES } from '@koup-agents/db/seed-data';
 import { audit } from './audit.ts';
@@ -520,6 +520,46 @@ async function activityDays(q: Q, tz: string, agentId: string | null = null) {
   return days.map((r: Row) => ({ day: r.day as string, cards: N(r.cards), runs: N(r.runs) }));
 }
 
+// The admin directory includes shared setup. The personal list only exposes usable AI agents and skills.
+// The same database checks used when running a tool include individual limits and ask-only access.
+async function directory(c: Ctx, setup: boolean) {
+  const userId = c.user.id;
+  const team = setup && c.user.canKillSwitch && !c.viewer;
+  const rows = await db()`
+    select a.id, a.name, a.description, a.kind, a.access_group, a.enabled, a.model, a.reasoning_effort, a.max_turns,
+      a.instructions, a.config_version, a.updated_at, t.name as template_name, app_private.agent_level(${userId}, a.id) as level,
+      array(select tool from app.agent_tool x where x.agent_id = a.id order by tool) as tools,
+      array(select tool from app.agent_tool x where x.agent_id = a.id and app_private.tool_allowed(${userId}, a.id, x.tool)) as allowed,
+      array(select to_agent from app.handoff_rule where from_agent = a.id) as recipients,
+      (select count(*) from app.run r join app.card w on w.id = r.card_id
+       where r.agent_id = a.id and r.status in ('starting', 'running')
+       and (${team} or (w.acting_user_id = ${userId} and app_private.card_visible(${userId}, w)))) as running
+    from app.agent a left join app.agent t on t.id = a.template_agent_id order by a.sort, a.name`;
+  const assigned = (r: Row) => r.enabled && r.kind === 'ai' && N(r.level) > 0;
+  return { agents: rows.filter((r) => setup || assigned(r)).map((r) => {
+    const allowed = new Set<string>(assigned(r) ? r.allowed : []);
+    const targets = rows.filter((b) => r.recipients.includes(b.id));
+    // The coordinator routes questions dynamically. A human handoff creates an assignment.
+    const myHandoffs = r.id === 'mother' && allowed.has('route_to_agent')
+      ? rows.filter((b) => b.id !== 'mother' && assigned(b))
+      : allowed.has('handoff') ? targets.filter((b) => b.enabled && N(b.level) >= (b.kind === 'human' ? 2 : 1)) : [];
+    return {
+      id: r.id as string, name: r.name as string, description: r.description as string, kind: r.kind as AgentKind,
+      accessGroup: r.access_group as AccessGroup | null, enabled: r.enabled as boolean, custom: isCustom(r.id),
+      myLevel: N(r.level) as AccessLevel, counts: { running: N(r.running) },
+      tools: (r.tools as string[]).filter((t) => setup || allowed.has(t)).map((t) => ({
+        ...toolInfo(t), reserved: RESERVED_TOOLS.has(t), allowed: allowed.has(t),
+      })),
+      myHandoffs: myHandoffs.map((b) => b.name as string),
+      ...(setup && {
+        templateName: r.template_name as string | null, model: r.model as string | null, reasoningEffort: r.reasoning_effort as string | null,
+        maxTurns: N(r.max_turns), instructions: r.instructions as string, version: N(r.config_version), updatedAt: iso(r.updated_at),
+        handsTo: targets.map((b) => b.name as string),
+      }),
+    };
+  }) };
+}
+
 export const studioRoutes: Route[] = [
   owner('GET', '/studio/overview', async (c) => {
     const q = db();
@@ -642,21 +682,8 @@ export const studioRoutes: Route[] = [
     });
   }),
 
-  // Read-only configurations for admins. No activity, history or proposals.
-  { method: 'GET', path: '/studio/directory', auth: 'admin', async handler() {
-    const q = db();
-    const rows = await q`
-      select a.*, t.name as template_name,
-        array(select tool from app.agent_tool x where x.agent_id = a.id order by tool) as tools,
-        array(select b.name from app.handoff_rule h join app.agent b on b.id = h.to_agent where h.from_agent = a.id order by b.sort) as hands_to
-      from app.agent a left join app.agent t on t.id = a.template_agent_id order by a.sort, a.name`;
-    return { agents: rows.map((r: Row) => ({
-      id: r.id as string, name: r.name as string, description: r.description as string, kind: r.kind as AgentKind, accessGroup: (r.access_group ?? null) as AccessGroup | null, enabled: r.enabled as boolean,
-      custom: isCustom(r.id), templateName: (r.template_name ?? null) as string | null, model: (r.model ?? null) as string | null, reasoningEffort: (r.reasoning_effort ?? null) as string | null,
-      maxTurns: N(r.max_turns), instructions: r.instructions as string, version: N(r.config_version), updatedAt: iso(r.updated_at),
-      tools: (r.tools as string[]).map((t) => ({ ...toolInfo(t), reserved: RESERVED_TOOLS.has(t) })), handsTo: r.hands_to as string[],
-    })) };
-  } },
+  { method: 'GET', path: '/studio/directory', auth: 'admin', handler: (c) => directory(c, true) },
+  { method: 'GET', path: '/agent-capabilities', auth: 'user', handler: (c) => directory(c, false) },
 
   // Anyone who can use an agent can propose a shared improvement. The author always comes from the session.
   { method: 'GET', path: '/agent-suggestions', auth: 'user', async handler(c) {

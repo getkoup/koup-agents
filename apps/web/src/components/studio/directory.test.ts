@@ -48,3 +48,10 @@ test('success rate distinguishes an empty period from all failed attempts', () =
   strictEqual(successRate({ succeededWeek: 3, unsuccessfulWeek: 1 }), '75%');
   strictEqual(successRate({ succeededWeek: 5, unsuccessfulWeek: 0 }), '100%');
 });
+
+test('a skill search matches the labels in this account’s directory, including multi-word searches', () => {
+  const agent = { ...analyst, tools: [{ label: 'Run standard reports' }] };
+  strictEqual(matchesAgent(agent, 'reports analyst'), true);
+  strictEqual(matchesAgent(agent, 'query data'), false);
+  strictEqual(matchesAgent({ ...agent, tools: [] }, 'reports'), false);
+});

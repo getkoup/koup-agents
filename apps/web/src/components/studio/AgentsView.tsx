@@ -20,13 +20,13 @@ function AgentsRoute() {
   const owner = useOwner();
   const params = useSearchParams();
   if (!owner) return <OwnerOnly />;
-  return <Agents id={params.get('id')} setup={params.get('section') === 'setup'} view={params.get('view') === 'proposals' ? 'proposals' : 'agents'} />;
+  return <Agents id={params.get('id')} section={params.get('section')} view={params.get('view') === 'proposals' ? 'proposals' : 'agents'} />;
 }
 
 const KINDS: { id: AgentType; label: string }[] = [{ id: 'ai', label: 'AI agents' }, { id: 'system', label: 'System agents' }, { id: 'custom', label: 'Custom agents' }, { id: 'human', label: 'People' }, { id: 'code', label: 'Automatic checks' }];
 const STATES: LiveState[] = ['working', 'queued', 'waiting', 'idle', 'paused', 'off'];
 
-function Agents({ id, setup, view }: { id: string | null; setup: boolean; view: 'agents' | 'proposals' }) {
+function Agents({ id, section, view }: { id: string | null; section: string | null; view: 'agents' | 'proposals' }) {
   const { refreshAgents } = useApp();
   const router = useRouter();
   const toast = useToast();
@@ -38,7 +38,7 @@ function Agents({ id, setup, view }: { id: string | null; setup: boolean; view: 
   const [state, setState] = useState<LiveState | ''>('');
   const [creating, setCreating] = useState(false);
 
-  if (id) return <AgentDetailView key={id} id={id} openSetup={setup} onBack={() => router.push('/agents', { scroll: false })} onChanged={() => void reload()} />;
+  if (id) return <AgentDetailView key={id} id={id} section={section} onBack={() => router.push('/agents', { scroll: false })} onChanged={() => void reload()} />;
 
   const all = data?.agents ?? [];
   const totals = agentTotals(all);

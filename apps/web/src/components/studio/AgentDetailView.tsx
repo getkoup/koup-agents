@@ -18,13 +18,13 @@ type Tab = 'overview' | 'setup' | 'skills' | 'general' | 'history' | 'proposals'
 const same = (a: unknown, b: unknown) => (Array.isArray(a) && Array.isArray(b) ? [...a].sort().join() === [...b].sort().join() : a === b);
 const EFFORT_LABEL: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Highest' };
 
-export function AgentDetailView({ id, openSetup, onBack, onChanged }: { id: string; openSetup: boolean; onBack: () => void; onChanged: () => void }) {
+export function AgentDetailView({ id, section, onBack, onChanged }: { id: string; section: string | null; onBack: () => void; onChanged: () => void }) {
   const { refreshAgents } = useApp();
   const toast = useToast();
   const now = useNow(1000);
   const { data, error, loading, reload } = useAsync(() => studioApi.agent(id), id);
   useLiveReload(reload);
-  const [tab, setTab] = useState<Tab>(openSetup ? 'setup' : 'overview');
+  const [tab, setTab] = useState<Tab>(section === 'setup' || section === 'history' ? section : 'overview');
   const [draft, setDraft] = useState<ConfigPatch>({});
   const [reviewing, setReviewing] = useState(false);
   const [restore, setRestore] = useState<Revision | null>(null);
@@ -91,7 +91,7 @@ export function AgentDetailView({ id, openSetup, onBack, onChanged }: { id: stri
           {tab === 'skills' && <Skills data={data} config={config} set={set} />}
           {tab === 'general' && <General data={data} config={config} set={set} />}
           {tab === 'history' && (
-            <Block title="Version history" sub="Every saved change. Restoring adds a new version, so nothing is lost." className="!mt-6">
+            <Block title="Version history" sub="Up to 30 recent versions. Restoring adds a new version and keeps the earlier ones." className="!mt-6">
               {!data.revisions.length && <p className="border-y border-line py-8 text-center text-[13px] text-faint">{policy.reason ?? 'No changes yet. Your first edit starts the history.'}</p>}
               <ul className="divide-y divide-line border-y border-line empty:hidden">
                 {data.revisions.map((r) => <RevisionRow key={r.id} r={r} now={now} current={r.version === data.version} canRestore={policy.instructions && !dirty} onRestore={() => setRestore(r)} />)}

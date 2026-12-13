@@ -89,7 +89,7 @@ function Head({ title, sub, right }: { title: string; sub?: ReactNode; right?: R
 }
 
 function SectionBody({ id }: { id: SectionId }) {
-  const { session, isAdmin, settings, killSwitch } = useApp();
+  const { session, isAdmin, settings, killSwitch, mock } = useApp();
   const owner = session.user.canKillSwitch;
   const edit = owner && !session.viewingAs;
   const readOnly = !edit && <Tag tone="lock"><Icon name="lock" size={12} />View only</Tag>;
@@ -134,14 +134,14 @@ function SectionBody({ id }: { id: SectionId }) {
     case 'connections': return <><Head title="Connections" sub="Apps and client accounts that supply data to Koup." right={readOnly} /><Connections /></>;
     case 'agents': return (
       <>
-        <Head title={isAdmin || owner ? 'Agents & skills' : 'My specialists'} sub={edit ? 'Open an agent to change shared instructions, skills and handoffs for future runs.' : 'Review specialist roles and permissions.'} right={readOnly} />
+        <Head title={isAdmin || owner ? 'Agents & skills' : 'My specialists'} sub={edit ? 'Open an agent to review its rules, skills and handoffs. Set individual limits in People & access.' : isAdmin ? 'Review the team setup and see which skills you can use. Only the Owner can change shared settings.' : 'Open an agent to see which skills and handoffs you can use. Client access and approval rules still apply.'} right={readOnly} />
         {edit && (
           <div className="mb-6 grid gap-3 @lg:grid-cols-2">
-            <SettingsLink href="/agents" icon="bot" title="Manage agents" description="Edit rules, skills and handoffs" />
+            <SettingsLink href="/agents" icon="bot" title="Manage agents" description="Create a specialist or edit shared rules" />
             <SettingsLink href="/activity" icon="chart" title="Activity" description="Inspect runs and current workloads" />
           </div>
         )}
-        {isAdmin || owner ? <AgentDirectory /> : (
+        {!mock ? <AgentDirectory /> : (
           <Section title="Your specialists" className="!pt-0"><AgentsList /></Section>
         )}
       </>
