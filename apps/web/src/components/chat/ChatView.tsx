@@ -25,7 +25,7 @@ import { ArtifactPanel } from './ArtifactPanel';
 import { uploadSummary } from './artifactProse';
 import { artifactNavigation, artifactPanelState, closedArtifactHref, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
-import { stageCoaching } from './coachingDraft';
+import { revisedAnswers, stageCoaching } from './coachingDraft';
 import type { Panel } from './commands';
 import { resolveTurn } from './turnScope';
 import { useClientConfirmation } from './ClientConfirmation';
@@ -267,6 +267,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
 
   const activeTasks = tasks.some(t => t.status === 'queued' || t.status === 'running');
   const items = useMemo(() => timeline(chat,tasks,replaying,retrying),[chat,tasks,replaying,retrying]);
+  const revised = useMemo(() => revisedAnswers(chat.messages, tasks), [chat.messages, tasks]);
   const live = items.some(i => i.kind === 'run');
   const running = live || waiting || activeTasks || !!retrying;
   const disabledReason = readOnly ? 'View only. Return to your account to send messages.' : killSwitch?.enabled ? 'Sending is paused while the kill switch is on.' : null;
@@ -599,7 +600,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                     const saved = answers.get(m.id)?.view ? answers.get(m.id) : undefined;
                     return <MessageBlock key={m.id} message={m} run={runByMessage.get(m.id)} routed={!!m.cardId && routedTo.has(m.cardId)}
                       selectedClient={clientId} question={questions.get(runByMessage.get(m.id)?.userMessageId ?? '')}
-                      showActions={m.id === lastAssistantId} artifact={saved} historicalUpload={oldUploads.has(m.id)}
+                      revised={revised.has(m.id)} showActions={m.id === lastAssistantId || revised.has(m.id)} artifact={saved} historicalUpload={oldUploads.has(m.id)}
                       minimized={visible} current={visible && !board && currentTabs.active === m.id}
                       onPromote={!saved && ready && !disabledReason && !saving && canPromote(m,runByMessage.get(m.id))
                         ? button => void promote(m.id,button) : undefined}
@@ -761,9 +762,9 @@ function isHandoff(message: Message, run?: RunView) {
   return (message.agentId ?? run?.agentId) === MOTHER && !!run?.routes.length;
 }
 
-function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, historicalUpload, minimized, current, selectedClient, question }: {
+function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, historicalUpload, minimized, current, selectedClient, question, revised }: {
   message: Message; run?: RunView; routed: boolean; showActions: boolean; artifact?: Artifact;
-  selectedClient: string; question?: string;
+  selectedClient: string; question?: string; revised: boolean;
   historicalUpload: boolean;
   onPromote?: (button: HTMLButtonElement) => void;
   minimized: boolean; current: boolean; onOpen?: (button: HTMLButtonElement) => void;
@@ -808,7 +809,7 @@ function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, ar
           {onPromote && <button type="button" onClick={e => onPromote(e.currentTarget)}
             className="rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">Save as artifact</button>}
           <Copy text={text} />
-          {!session.viewingAs && <AnswerCoaching message={message} preview={text} selectedClient={selectedClient} question={question} />}
+          {!session.viewingAs && <AnswerCoaching message={message} preview={text} selectedClient={selectedClient} question={question} revised={revised} />}
         </div>
       </div>
     </div>
