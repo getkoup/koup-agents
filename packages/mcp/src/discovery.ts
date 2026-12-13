@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { metaReportScope } from '@koup-agents/db';
 import { VIEWS } from './catalog';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
@@ -6,9 +7,7 @@ import { squarePayments } from './square';
 import type { TOOL_SPECS } from './schemas';
 
 const grants = z.object({ report:z.boolean(), query:z.boolean(), uploads:z.boolean() });
-type Scope = {
-  timezone: string; metaComplete: boolean; ghlComplete: boolean; attributionAvailable: boolean; oldestMetaSync: Date | null;
-};
+type Scope = NonNullable<Awaited<ReturnType<typeof metaReportScope>>>['sources'];
 
 const reports = {
   ad_breakdown: 'Meta campaign, ad_set or ad. Spend, reported leads, exact bookings, expected bookingValue USD, unpriced, unmatched, bookingRoas. All statuses by default.',
@@ -30,28 +29,24 @@ export async function describeData(tx: Tx, args: {client_id?: string; view?: str
   if (args.view && !access.query) throw new ToolError('ACCESS_DENIED','Query access required for view schemas.');
   const views = access.query ? VIEWS.filter(v => !args.view || v.name === args.view) : [];
   if (args.view && !views.length) throw new ToolError('INVALID','Unknown view.');
-  let coverage: (Scope & {square?: Awaited<ReturnType<typeof squarePayments>>}) | undefined;
+  let coverage: (Scope & {timezone:string; warning?:string; square?: Awaited<ReturnType<typeof squarePayments>>}) | undefined;
   if (args.client_id && (access.query || access.report)) {
-    const [scope] = await tx<Scope[]>`select c.reporting_timezone as timezone,c.meta_complete as "metaComplete",
-      c.ghl_complete as "ghlComplete",c.attribution_available as "attributionAvailable",
-      (select min(last_synced_at) from koup_data.source_accounts a where a.client_id=c.client_id
-        and lower(a.platform) in ('facebook','meta') having bool_and(last_synced_at is not null)) as "oldestMetaSync"
-      from koup_data.clients c where c.client_id=${args.client_id}`;
+    const scope = await metaReportScope(tx,args.client_id);
     if (!scope) throw new ToolError('NOT_FOUND','Client unavailable.');
     coverage = {
-      ...scope,
+      timezone:scope.timezone, ...scope.sources, warning:scope.warning,
       ...(access.report && !args.view ? {square:await squarePayments(tx,args.client_id)} : {}),
     };
   }
   const permitted = access.report ? Object.entries(reports).filter(([name]) => {
     if (name === 'creative_uploads') return access.uploads;
-    if (name === 'record_list') return access.query && (!coverage || coverage.metaComplete || coverage.ghlComplete);
+    if (name === 'record_list') return access.query && (!coverage || coverage.metaConnectionsComplete || coverage.ghlComplete);
     if (name === 'booking_breakdown') return !coverage || coverage.ghlComplete;
     return true;
   }) : [];
   return {
     sources: access.query || access.report ? {
-      windsor:'Meta spend and reported_leads on ad-account days. Incomplete sources cover only enabled accounts.',
+      windsor:'Meta spend and reported_leads on ad-account days. metaSync reflects spend accounts only. Use a dated report to check end-day coverage.',
       ghl:'GHL appointments and structured prices. Won deals and expected prices are separate from payments.',
       koup:'Agency-local booking creation dates and exact Meta attribution. Missing coverage is unknown.',
       ...(access.uploads ? {agent1:'Agent 1 tasks, variations, files and upload status.'} : {}),

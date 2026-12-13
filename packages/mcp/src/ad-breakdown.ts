@@ -1,4 +1,5 @@
 import { BOOKING_STATUSES, type BookingStatus } from '@koup-agents/contracts';
+import { metaReportScope, metaSpendCurrency } from '@koup-agents/db';
 import type { Tx } from './db';
 import { ToolError } from './errors';
 
@@ -15,19 +16,21 @@ type BookingAmounts = { bookings: number; unpriced: number; cents: string };
 type Metrics = BookingAmounts & { spend: number; leads: number; clicks: number; impressions: number };
 type Entity = Metrics & { id: string; external_id: string; name: string; status: string | null;
   last_spend_date: string | null; parent_id: string; daily_budget: number | null };
-type Result = { n: number; accounts: number; currencies: string[] | null; totals: Metrics; unmatched: BookingAmounts; rows: Entity[] };
+type Result = { n: number; currencies: string[] | null; totals: Metrics; unmatched: BookingAmounts; rows: Entity[] };
 
 function bookingAmounts(b: BookingAmounts) {
   return { bookings: b.bookings, unpriced: b.unpriced, bookingValue: Number(b.cents) / 100 };
 }
 
-function metrics({ cents, bookings, unpriced, spend, leads, ...rest }: Metrics, available: boolean, currency: string) {
+function metrics({ cents, bookings, unpriced, spend, leads, clicks, impressions, ...rest }: Metrics, available: boolean, currency: string, complete: boolean) {
   const ratio = (n: number) => n ? Math.round(spend / n * 10_000) / 10_000 : null;
   const spent = BigInt(Math.round(spend * 100));
   return {
-    ...rest, spend, leads, cpl: ratio(leads), cac: available ? ratio(bookings) : null,
+    ...rest, spend: complete || spend ? spend : null, leads: complete || leads ? leads : null,
+    clicks: complete || clicks ? clicks : null, impressions: complete || impressions ? impressions : null,
+    cpl: complete ? ratio(leads) : null, cac: complete && available ? ratio(bookings) : null,
     ...(available ? bookingAmounts({ cents, bookings, unpriced }) : { bookings: null, unpriced: null, bookingValue: null }),
-    bookingRoas: available && currency === 'USD' && spent > 0n
+    bookingRoas: complete && available && currency === 'USD' && spent > 0n
       ? Number(BigInt(cents) * 1_000_000n / spent) / 1_000_000 : null,
   };
 }
@@ -38,18 +41,15 @@ export async function adBreakdown(tx: Tx, args: {
   const { client_id: client, from, to, level = 'ad', offset = 0, limit = 20 } = args;
   const group = groups[level];
   const statuses = BOOKING_STATUSES.filter(s => !args.statuses || args.statuses.includes(s));
-  const [scope] = await tx`select reporting_timezone, currency, meta_complete, ghl_complete, attribution_available
-    from koup_data.clients where client_id=${client}`;
+  const scope = await metaReportScope(tx,client,to);
   if (!scope) throw new ToolError('NOT_FOUND', 'Client unavailable.');
-  const available = scope.attribution_available && scope.meta_complete && scope.ghl_complete;
+  const {attributionAvailable:available, metaComplete:complete} = scope.sources;
   // Static level fragments only. Aggregate performance separately, then assign each booking
   // once at the requested level. A campaign match does not need a child ad or ad set.
   const [r] = await tx.unsafe<Result[]>(`
-    with accounts as materialized (
-      select id from koup_data.source_accounts where client_id=$1 and lower(platform) in ('facebook','meta')
-    ), campaigns as materialized (
+    with campaigns as materialized (
       select c.id,c.source_account_id from koup_data.campaigns c
-      join accounts s on s.id=c.source_account_id where c.client_id=$1
+      join koup_data.meta_spend_accounts s on s.id=c.source_account_id and s.client_id=c.client_id where c.client_id=$1
     ), owned as materialized (
       select e.*,c.source_account_id as account,c.id as campaign from koup_data.${group.entity} e
       join campaigns c on c.id=${group.campaign} where e.client_id=$1
@@ -89,22 +89,18 @@ export async function adBreakdown(tx: Tx, args: {
     select count(*)::int as n, jsonb_build_object('spend',coalesce(sum(spend),0),'leads',coalesce(sum(leads),0),
       'impressions',coalesce(sum(impressions),0),'clicks',coalesce(sum(clicks),0),'bookings',coalesce(sum(bookings),0),
       'unpriced',coalesce(sum(unpriced),0),'cents',coalesce(sum(cents::numeric),0)::text) as totals,
-      (select count(*)::int from accounts) as accounts,
-      (select array_agg(distinct upper(btrim(currency))) from performance where currency is not null) as currencies,
+      (select array_agg(distinct coalesce(upper(btrim(currency)),'')) from performance where spend<>0) as currencies,
       (select jsonb_build_object('bookings',coalesce(sum(bookings),0),'unpriced',coalesce(sum(unpriced),0),
          'cents',coalesce(sum(cents),0)::text) from booked where entity is null) as unmatched,
       coalesce((select jsonb_agg(p order by p.spend desc,p.id) from page p),'[]') as rows
-    from results`, [client, from, to, scope.reporting_timezone, statuses.join(','), available, limit, offset]);
-  if ((r.currencies?.length ?? 0) > 1) throw new ToolError('INVALID', 'Cannot combine spend across currencies.');
-  const currency = r.currencies?.[0] ?? scope.currency;
+    from results`, [client, from, to, scope.timezone, statuses.join(','), available, limit, offset]);
+  const currency = metaSpendCurrency(r.currencies,scope.currency);
   return {
-    level, from, to, currency, timezone: scope.reporting_timezone, statuses, bookingCurrency: 'USD',
-    sources: { visibleMetaAccounts: r.accounts, metaComplete: scope.meta_complete, ghlComplete: scope.ghl_complete, attributionAvailable: available },
+    level, from, to, currency, timezone: scope.timezone, statuses, bookingCurrency: 'USD',
+    sources: scope.sources, warning: scope.warning,
     basis: 'Meta reporting days and reported leads. GHL creation day in Agency timezone, exact owned Meta matches only. No inferred DM credit. bookingValue sums structured USD prices, excludes missing prices (unpriced) and measures expected value only. unmatched covers all other selected GHL bookings. Totals span all pages.',
-    ...(!r.accounts ? { warning: 'No enabled Meta accounts for this client. Performance and attributed bookings are unknown.' }
-      : !available ? { warning: 'Incomplete connections. Spend and leads cover visible accounts only. Booking metrics are unknown.' } : {}),
     totalRows: r.n, offset, nextOffset: offset + r.rows.length < r.n ? offset + r.rows.length : null,
-    totals: r.accounts ? metrics(r.totals, available, currency) : null, unmatched: available ? bookingAmounts(r.unmatched) : null,
-    rows: r.rows.map(row => metrics(row, available, currency)),
+    totals: scope.sources.visibleMetaAccounts ? metrics(r.totals, available, currency, complete) : null, unmatched: available ? bookingAmounts(r.unmatched) : null,
+    rows: r.rows.map(row => metrics(row, available, currency, complete)),
   };
 }

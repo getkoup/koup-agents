@@ -101,10 +101,14 @@ export async function runReport(tx: Tx, a: ReportArgs) {
         clientId: a.client_id, from, to, statuses: a.statuses, offset: a.offset ?? 0, limit: Math.min(a.limit ?? 10, 25),
       });
       if (!result) throw new ToolError('NOT_FOUND', 'Client unavailable.');
+      // The detail viewer has numeric display fields. Chat must not turn a
+      // missing period into observed zero activity when a source is behind.
+      const observed = <T extends {spend:number; leads:number}>(row:T) =>
+        ({...row,spend:row.spend || null,leads:row.leads || null});
       return {
         ...result, offset: a.offset ?? 0,
+        ...(result.sources.metaComplete ? {} : {totals:observed(result.totals),rows:result.rows.map(observed)}),
         basis: 'Advanced Analytics Meta ads with spend, leads or attributed bookings. Windsor DM conversations, website leads or instant forms. Exact GHL ad matches by booking creation day. bookingValue sums structured prices in USD, not collections. Unpriced bookings add no value. Totals cover every page.',
-        ...(result.sources.attributionAvailable ? {} : { warning: 'Attribution unavailable. Check ad accounts and GHL locations. Missing metrics are unknown.' }),
       };
     }
     case 'client_summary': return clientSummary(ctx);
