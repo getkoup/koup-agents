@@ -104,7 +104,7 @@ function SectionBody({ id }: { id: SectionId }) {
     case 'briefs': return <Link href="/briefs" className="text-accent underline">Open briefs &amp; schedules</Link>;
     case 'people': return (
       <>
-        <Head title={owner || isAdmin ? 'People & access' : 'My access'} sub={owner ? 'Assign clients, specialists and approval rights. View as opens another person’s workspace in read-only mode.' : isAdmin ? 'Review agent access and manage which clients each teammate can work with.' : 'Your current client and specialist access.'} />
+        <Head title={owner || isAdmin ? 'People & access' : 'My access'} sub={owner ? 'Assign clients, specialists and approval rights. View as shows permissions. Reading a chat requires a separate logged action.' : isAdmin ? 'Review agent access and manage which clients each teammate can work with.' : 'Your current client and specialist access.'} />
         <PeopleAccess admin={owner || isAdmin} />
       </>
     );

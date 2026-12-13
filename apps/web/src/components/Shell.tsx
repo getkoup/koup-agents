@@ -1,11 +1,12 @@
 'use client';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Conversation, User } from '@koup-agents/contracts';
 import { api, errorMessage, request } from '@/lib/api';
 import { agentName, ROLE_LABEL } from '@/lib/format';
-import { useApp } from './AppProvider';
+import { notifySessionChange, useApp } from './AppProvider';
 import { usePrefs } from './Prefs';
 import {
   Avatar, cx, IconButton, MenuItem, MenuLabel, MenuPanel, MenuSeparator, Segmented, Spinner, Tag, isMac, modKey, plainName, usePopover, useToast,
@@ -16,6 +17,8 @@ import { LiveWork } from './chat/LiveWork';
 import { CardDrawerHost } from './cards/CardDrawer';
 
 export { Avatar } from './ui';
+
+const SupportView = dynamic(() => import('./SupportView').then(m => m.SupportView));
 
 const NAV = [
   { href: '/chats', label: 'Chats', icon: 'chats', match: (p: string) => p.startsWith('/chats') },
@@ -34,11 +37,18 @@ const TITLES: [RegExp, string][] = [[/^\/agents/, 'Agents'], [/^\/activity/, 'Ac
 export function Shell({ children }: { children: ReactNode }) {
   const { killSwitch, session } = useApp();
   const toast = useToast();
+  const [exiting, setExiting] = useState(false);
   async function endPreview() {
-    try { await request('DELETE', '/view-as'); window.location.replace('/settings/people'); }
-    catch (e) { toast('danger', errorMessage(e)); }
+    if (!session.viewingAs || exiting) return;
+    setExiting(true);
+    try {
+      await request('DELETE', '/view-as', { body: { previewId: session.viewingAs.previewId } });
+      notifySessionChange();
+      window.location.replace('/settings/people');
+    } catch (e) { setExiting(false); toast('danger', errorMessage(e)); }
   }
-  const { sidebarCollapsed, setSidebarCollapsed } = usePrefs();
+  const { sidebarCollapsed: collapsed, setSidebarCollapsed } = usePrefs();
+  const sidebarCollapsed = !session.viewingAs && collapsed;
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -53,6 +63,10 @@ export function Shell({ children }: { children: ReactNode }) {
   // Global shortcuts. Listed in Settings > Keyboard.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (session.viewingAs) {
+        if (e.key === 'Escape') setMobileOpen(false);
+        return;
+      }
       const mod = isMac() ? e.metaKey : e.ctrlKey;
       const k = e.key.toLowerCase();
       if (mod && e.shiftKey && k === 'o') { e.preventDefault(); newChat(); return; }
@@ -67,9 +81,9 @@ export function Shell({ children }: { children: ReactNode }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [newChat, toggleSidebar, router, mobileOpen]);
+  }, [newChat, toggleSidebar, router, mobileOpen, session.viewingAs]);
 
-  const title = TITLES.find(([re]) => re.test(pathname))?.[1] ?? '';
+  const title = session.viewingAs ? 'Workspace preview' : TITLES.find(([re]) => re.test(pathname))?.[1] ?? '';
 
   return (
     <div className="flex h-dvh overflow-hidden bg-bg text-fg">
@@ -94,12 +108,12 @@ export function Shell({ children }: { children: ReactNode }) {
         <header className="flex h-12 shrink-0 items-center gap-1 px-2 md:hidden">
           <IconButton label="Open sidebar" aria-expanded={mobileOpen} aria-controls="sidebar" onClick={() => setMobileOpen(true)}><Icon name="menu" size={18} /></IconButton>
           <span className="min-w-0 flex-1 truncate text-center text-[14px] font-medium">{title || <span className="inline-flex items-center gap-1.5"><KoupMark size={15} className="text-accent" />Koup Agents</span>}</span>
-          <IconButton label="New chat" onClick={newChat}><Icon name="edit" size={17} /></IconButton>
+          {!session.viewingAs && <IconButton label="New chat" onClick={newChat}><Icon name="edit" size={17} /></IconButton>}
         </header>
         {session.viewingAs && (
           <div role="status" className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-accent-soft px-4 py-2 text-[13px] text-fg">
             <span className="min-w-0 truncate">Viewing as <strong>{plainName(session.user.displayName)}</strong> · Read only</span>
-            <button className="shrink-0 font-medium text-accent underline underline-offset-2" onClick={() => void endPreview()}>Return to Owner</button>
+            <button className="shrink-0 font-medium text-accent underline underline-offset-2" disabled={exiting} onClick={() => void endPreview()}>Return to Owner</button>
           </div>
         )}
         {killSwitch?.enabled && (
@@ -109,11 +123,16 @@ export function Shell({ children }: { children: ReactNode }) {
             <Link href="/settings/safety" className="shrink-0 font-medium underline underline-offset-2">Details</Link>
           </div>
         )}
-        <main id="main" tabIndex={-1} className="relative min-h-0 flex-1 outline-none">{children}
-          {pathname !== '/' && !pathname.startsWith('/c/') && <Suspense fallback={null}><LiveWork /></Suspense>}
+        <main id="main" tabIndex={-1} className="relative min-h-0 flex-1 outline-none">
+          {session.viewingAs ? (
+            !exiting && <SupportView key={pathname} previewId={session.viewingAs.previewId} />
+          ) : <>
+            {children}
+            {pathname !== '/' && !pathname.startsWith('/c/') && <Suspense fallback={null}><LiveWork /></Suspense>}
+          </>}
         </main>
       </div>
-      <Suspense fallback={null}><CardDrawerHost /></Suspense>
+      {!session.viewingAs && <Suspense fallback={null}><CardDrawerHost /></Suspense>}
     </div>
   );
 }
@@ -134,6 +153,22 @@ function Sidebar({ onToggle, onNewChat, mobile }: { onToggle: () => void; onNewC
   const pathname = usePathname();
   const liaisonLocked = session.agentLevels.liaison < 1;
   const close = mobile ? onToggle : undefined;
+  if (session.viewingAs) return <>
+    <div className="flex h-12 shrink-0 items-center gap-2 pl-4 pr-2 text-[15px] font-semibold">
+      <KoupMark size={18} className="text-accent" />Koup Agents
+      {mobile && <IconButton className="ml-auto" label="Close sidebar" onClick={close}><Icon name="x" size={17} /></IconButton>}
+    </div>
+    <ul aria-label="Workspace layout" className="space-y-1 px-5 py-2 text-[13.5px] text-muted">
+      {NAV.map(n => <li key={n.href} className="flex h-8 items-center gap-2.5">
+        <Icon name={n.icon} size={16} />{n.label}
+        {n.href === '/client-groups' && liaisonLocked && <Icon name="lock" size={13} aria-label="No liaison access" />}
+      </li>)}
+    </ul>
+    <p className="flex-1 border-t border-line px-5 py-4 text-[13px] text-muted">Recent chats are private.</p>
+    <div className="flex items-center gap-2 border-t border-line px-4 py-3 text-[13px]">
+      <Avatar name={session.user.displayName} size={26} /><span className="truncate">{plainName(session.user.displayName)}</span>
+    </div>
+  </>;
   return (
     <>
       <div className="flex h-12 shrink-0 items-center gap-2 pl-4 pr-2">
