@@ -26,7 +26,9 @@ import { uploadSummary } from './artifactProse';
 import { artifactNavigation, artifactPanelState, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
 import { stageCoaching } from './coachingDraft';
-import { parseCommand, type Panel } from './commands';
+import type { Panel } from './commands';
+import { resolveTurn } from './turnScope';
+import { useClientConfirmation } from './ClientConfirmation';
 import { useAgentLabels } from './useAgentLabels';
 import { useMyWork } from './LiveWork';
 import { rememberConvAgent } from './convMeta';
@@ -248,52 +250,55 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     return () => clearInterval(timer);
   }, [running, syncTasks]);
 
-  const send = useCallback(async (content: string, terminal = false): Promise<boolean> => {
+  const { confirm, dialog } = useClientConfirmation(session.user.id, !!disabledReason || !!loadError || loading);
+  const send = useCallback(async (content: string, terminal = false, onPost?: () => void): Promise<boolean> => {
     if (disabledReason || sending) return false;
     setSendError(null);
-    const action = parseCommand(content, { agentId, clients, clientId }, terminal);
-    let artifactSourceId: string | undefined;
-    if (action && 'artifact' in action) {
-      content = action.content;
-      if (action.artifact !== 'create') {
-        if (panel !== 'artifacts' || !tabs.active || !views.some(v => v.messageId === tabs.active)) {
-          setSendError('Open the saved artifact you want to update first.');
-          return false;
-        }
-        artifactSourceId = tabs.active;
-      }
-    } else if (action) {
-      if ('error' in action) { setSendError(action.error); return false; }
-      if ('href' in action) {
-        const suffix = action.coaching ? '&draft=' + stageCoaching(session.user.id, action.coaching) : '';
-        router.push(action.href + suffix);
-      }
-      else { setBriefClient(action.client); setPanel(action.panel); }
-      return true;
-    }
-    if (unavailable || !agents.some(a => a.id === agentId && a.kind === 'ai' && a.accessGroup && usableAgent(a))) {
-      setSendError('Choose an available agent before sending.');
-      return false;
-    }
-    if (clientId && !clients.some(c => c.id === clientId)) {
-      setSendError('Your access changed. Choose a different client.');
-      return false;
-    }
     setSending(true);
-    const tmp = tmpMessage(content, conversationId ?? 'new', session.user.id);
-    if (conversationId) dispatch({ t: 'addMessages', msgs: [tmp] });
-    stick.current = true;
+    let artifactSourceId: string | undefined;
+    let tmp: Message | undefined;
     try {
+      const turn = await resolveTurn(content, { agentId, clients, clientId }, terminal, confirm);
+      if (!turn) return false;
+      const { action } = turn;
+      if (action && 'artifact' in action) {
+        content = action.content;
+        if (action.artifact !== 'create') {
+          if (panel !== 'artifacts' || !tabs.active || !views.some(v => v.messageId === tabs.active)) {
+            setSendError('Open the saved artifact you want to update first.');
+            return false;
+          }
+          artifactSourceId = tabs.active;
+        }
+      } else if (action) {
+        if ('error' in action) { setSendError(action.error); return false; }
+        setClientId(turn.clientId);
+        if ('href' in action) {
+          const suffix = action.coaching ? '&draft=' + stageCoaching(session.user.id, action.coaching) : '';
+          router.push(action.href + suffix);
+        }
+        else { setBriefClient(action.client); setPanel(action.panel); }
+        return true;
+      }
+      if (unavailable || !agents.some(a => a.id === agentId && a.kind === 'ai' && a.accessGroup && usableAgent(a))) {
+        setSendError('Choose an available agent before sending.');
+        return false;
+      }
+      onPost?.();
+      tmp = tmpMessage(content, conversationId ?? 'new', session.user.id);
+      if (conversationId) dispatch({ t: 'addMessages', msgs: [tmp] });
+      stick.current = true;
       const fresh = !conversationId;
       const conv = fresh ? await api.createConversation(agentId === MOTHER ? {} : { pinnedAgentId: agentId }) : conversation;
       if (!conv) throw new Error('Wait for this conversation to finish loading.');
       const id = conv.id;
-      const res = await api.sendMessage(id, { content, agentId, artifactSourceId, ...(clientId ? { clientId } : {}) });
+      const res = await api.sendMessage(id, { content, agentId, artifactSourceId, ...(turn.clientId ? { clientId: turn.clientId } : {}) });
+      if (res.cardId) setClientId(turn.clientId);
       const msgs = 'assistantMessage' in res ? [res.userMessage, res.assistantMessage] : [res.userMessage];
       const pendingArtifact = action && res.cardId ? res.userMessage.id : undefined;
       if (fresh) {
         const state = reducer(emptyChat, { t: 'addMessages', msgs });
-        handoff = { id, pendingArtifact, owner: session.user.id, conversation: conv, state, waitingCard: res.cardId, agentId, clientId };
+        handoff = { id, pendingArtifact, owner: session.user.id, conversation: conv, state, waitingCard: res.cardId, agentId, clientId: res.cardId ? turn.clientId : clientId };
         setConversations((list) => [{ ...conv, title: content.slice(0, 60) }, ...list.filter((c) => c.id !== id)]);
         void refreshConversations();
         router.push('/c/' + id);
@@ -306,7 +311,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       void refreshConversations();
       return true;
     } catch (e) {
-      dispatch({ t: 'removeMessage', id: tmp.id });
+      if (tmp) dispatch({ t: 'removeMessage', id: tmp.id });
       if (artifactSourceId && e instanceof ApiRequestError && accessLost(e.status)) {
         invalidateArtifacts();
         void syncArtifacts();
@@ -316,7 +321,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       setSendError(msg);
       return false;
     } finally { setSending(false); }
-  }, [disabledReason, sending, panel, tabs.active, views, syncArtifacts, invalidateArtifacts, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
+  }, [disabledReason, sending, confirm, panel, tabs.active, views, syncArtifacts, invalidateArtifacts, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
 
   const stop = useCallback(async () => {
     if (!conversationId || readOnly) return;
@@ -507,7 +512,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
               </Notice>}
               {sendError && <Notice tone="danger" className="mb-3">{sendError}</Notice>}
               {composerEl}
-              {!disabledReason && <Suggestions agentId={agentId} clientId={clientId} onPick={text => composer.current?.setText(text)} />}
+              {!disabledReason && !sending && <Suggestions agentId={agentId} clientId={clientId} onPick={text => composer.current?.setText(text)} />}
             </div>
           </div>
         ) : (
@@ -574,6 +579,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
           setTabs(previous => closeTab(previous,id));
           recheckTabs();
         }} />
+      {dialog}
       <ChatPanel narrow={narrow} panel={toolPanel} work={work} chat={chat} conversationId={conversationId} client={briefClient}
         pinned={pinned} busy={sending || loading} close={close} onAgent={id => { chooseAgent(id); composer.current?.focus(); }} />
     </div>

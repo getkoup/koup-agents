@@ -6,7 +6,7 @@ import { useAgentLabels } from './useAgentLabels';
 import { COMMANDS } from './commands';
 import { Icon } from '../icons';
 import { cx, MenuLabel, MenuPanel, MenuSeparator, Spinner, usePlacementSpace, usePopover } from '../ui';
-import { FOCUS_COMPOSER, readDraft, writeDraft } from './convMeta';
+import { FOCUS_COMPOSER, pendingDraft, readDraft, writeDraft } from './convMeta';
 
 export const MOTHER = 'mother' as AgentId;
 
@@ -142,10 +142,11 @@ export interface ComposerHandle { focus: () => void; setText: (t: string) => voi
 export const Composer = forwardRef<ComposerHandle, {
   draftKey: string; pinned: boolean;
   agents: Agent[]; clients: Client[]; agentId: AgentId; onAgent: (id: AgentId) => void; clientId: Uuid | ''; onClient: (id: Uuid | '') => void;
-  onSend: (text: string, terminal: boolean) => Promise<boolean>; onStop: () => void; busy: boolean; running: boolean;
+  onSend: (text: string, terminal: boolean, onPost: () => void) => Promise<boolean>; onStop: () => void; busy: boolean; running: boolean;
   disabledReason?: string | null; autoFocus?: boolean; placeholder?: string;
 }>(function Composer({ draftKey, pinned, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder }, ref) {
   const [text, setText] = useState('');
+  const posting = useRef<{ original: string; next: string } | null>(null);
   const [terminal, setTerminal] = useState(false);
   const [menu, setMenu] = useState(false);
   const [highlight, setHighlight] = useState(0);
@@ -158,7 +159,8 @@ export const Composer = forwardRef<ComposerHandle, {
 
   const update = (value: string, offerCommands = false) => {
     setText(value);
-    writeDraft(draftKey, value);
+    if (posting.current) posting.current.next = value;
+    writeDraft(draftKey, posting.current ? pendingDraft(posting.current.original, value) : value);
     setMenu(offerCommands && (/^\/\w*$/.test(value) || terminal && /^\w+$/.test(value)));
     setHighlight(0);
   };
@@ -194,11 +196,20 @@ export const Composer = forwardRef<ComposerHandle, {
 
   const submit = async (value: string) => {
     if (!value.trim() || busy || disabledReason) return;
-    update('');
-    const ok = await onSend(value.trim(), terminal);
-    if (!ok && ta.current) {
-      const followUp = ta.current.value;
-      update(followUp ? value + '\n' + followUp : value);
+    setMenu(false);
+    const ok = await onSend(value.trim(), terminal, () => {
+      posting.current = { original: value, next: '' };
+      setText('');
+    });
+    const post = posting.current;
+    posting.current = null;
+    if (ok) {
+      // Don't clear a newer draft written by another tab.
+      const stored = readDraft(draftKey);
+      if (stored === (post ? pendingDraft(post.original, post.next) : text)) writeDraft(draftKey, post?.next ?? '');
+      if (!post) setText('');
+    } else if (post) {
+      setText(pendingDraft(post.original, post.next));
     }
     ta.current?.focus();
   };
@@ -230,7 +241,7 @@ export const Composer = forwardRef<ComposerHandle, {
       {terminal && <div className="flex items-center justify-between px-4 pt-3 font-mono text-xs">
         <span className="text-accent">koup ›</span><span className="text-muted">Koup commands only</span>
       </div>}
-      <textarea ref={ta} rows={1} value={text} maxLength={8000} aria-label={terminal ? 'Koup terminal command' : 'Message'} disabled={!!disabledReason} readOnly={busy && draftKey.includes(':new:')}
+      <textarea ref={ta} rows={1} value={text} maxLength={8000} aria-label={terminal ? 'Koup terminal command' : 'Message'} disabled={!!disabledReason} readOnly={busy && (!posting.current || draftKey.includes(':new:'))}
         aria-autocomplete="list" aria-controls={showMenu ? menuId : undefined} aria-activedescendant={showMenu ? menuId + '-' + highlight : undefined}
         placeholder={disabledReason ?? (terminal ? 'Type / for commands' : running ? 'Queue a follow-up or type /' : placeholder)}
         onChange={e => update(e.target.value, true)}

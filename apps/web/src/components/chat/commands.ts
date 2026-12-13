@@ -1,3 +1,4 @@
+import { exactClients, mentionedClients, unquoted } from './clientMatches';
 import { isZone } from '../briefs/format';
 import { artifactIntent, type ArtifactAction, type AgentId, type Client } from '@koup-agents/contracts';
 
@@ -15,23 +16,11 @@ export const COMMANDS = [
 ] as const;
 
 export type Panel = 'brief' | 'status' | 'agents';
-type CommandResult = { artifact: ArtifactAction; content: string } | { panel: Panel; client?: string } | { href: string; coaching?: string } | { error: string };
+export type CommandResult = { artifact: ArtifactAction; content: string } | { panel: Panel; client?: string } | { href: string; coaching?: string } | { error: string; choices?: Client[] };
 type Scope = { clients: Client[]; clientId: string; agentId: AgentId };
 
-function exactClient(text: string, clients: Client[]) {
-  const normalized = text.trim().replace(/^["']|["']$/g, '').toLowerCase();
-  return clients.find(c => c.name.toLowerCase() === normalized || c.id === normalized || String(c.ordinal) === normalized.replace(/^#/, ''));
-}
-
-function mentionedClient(input: string, clients: Client[]) {
-  const text = input.toLowerCase();
-  const number = text.match(/#\d+\b/)?.[0];
-  if (number) return exactClient(number, clients);
-  return [...clients].sort((a, b) => b.name.length - a.name.length).find(c => {
-    const name = c.name.toLowerCase();
-    const start = text.indexOf(name);
-    return start >= 0 && !/\w/.test(text[start - 1] ?? '') && !/\w/.test(text[start + name.length] ?? '');
-  });
+function ambiguous(choices: Client[]): CommandResult {
+  return { error: 'Choose one client by number.', choices };
 }
 
 const routine = /\b(?:daily|every\s+(?:day|morning|evening|weekday|monday)|weekdays?|mondays?)\b/i;
@@ -42,7 +31,7 @@ const unknownClient = 'Choose a client you can access, or use /schedule to pick 
 function schedule(input: string, scope: Scope, explicit: boolean): CommandResult {
   const query = new URLSearchParams({ new: '1' });
   const selected = scope.clients.find(c => c.id === scope.clientId);
-  let client = mentionedClient(input, scope.clients);
+  let choices: Client[];
   if (explicit) {
     if (/--(?!time\b|tz\b|period\b|repeat\b)\w/i.test(input) ||
         /--(?:repeat|period)\b(?!\s+(?:daily|weekdays?|mondays?)\b)/i.test(input)) {
@@ -50,13 +39,17 @@ function schedule(input: string, scope: Scope, explicit: boolean): CommandResult
     }
     const title = input.split(/\s*--(?:time|tz|repeat|period)\b/i)[0].trim();
     const short = title.split(routine)[0].split(/\bat\s+\d|@\d/i)[0].trim();
-    client = exactClient(title, scope.clients) ?? (short ? exactClient(short, scope.clients) : selected);
-    if (short && !client) return { error: unknownClient };
+    choices = exactClients(title, scope.clients);
+    if (!choices.length && short) choices = exactClients(short, scope.clients);
+    if (short && !choices.length) return { error: unknownClient };
+    if (!choices.length && selected) choices = [selected];
   } else {
-    if (!client && /#\d+\b/.test(input)) return { error: unknownClient };
-    if (!client && /\b(?:this|that|it|my client|me)\b/i.test(input)) client = selected;
+    choices = mentionedClients(input, scope.clients);
+    if (!choices.length && /#\d+\b/.test(unquoted(input))) return { error: unknownClient };
+    if (!choices.length && /\b(?:this|that|it|my client|me)\b/i.test(input) && selected) choices = [selected];
   }
-  if (client) query.set('client', client.id);
+  if (choices.length > 1) return ambiguous(choices);
+  if (choices.length) query.set('client', choices[0].id);
   query.set('days', /\bmondays?\b/i.test(input) ? 'monday' : /\bweekdays?\b/i.test(input) ? 'weekdays' : 'daily');
   const at = input.match(clock) ?? input.match(/\b(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b/i);
   if (at) {
@@ -77,20 +70,12 @@ function schedule(input: string, scope: Scope, explicit: boolean): CommandResult
 
 const dashboardHelp = 'Use /dashboard with one accessible client name or number, optionally --period 1, 7, 14 or 30 and --focus bookings, ads, sales or overview.';
 
-function dashboardClients(title: string, clients: Client[]) {
-  const literal = title.toLowerCase();
-  const exact = clients.filter(c => c.name.toLowerCase() === literal);
-  if (exact.length) return exact;
-  const value = literal.match(/^(["'])(.+)\1$/)?.[2] ?? literal;
-  return clients.filter(c => c.name.toLowerCase() === value || c.id === value || String(c.ordinal) === value.replace(/^#/, ''));
-}
-
 function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
   let days: string | undefined;
   let title = input.trim();
   // A period or exclamation mark may be part of a client's actual name.
   // Prefer the longest match before peeling off sentence punctuation.
-  while (/[.?!]$/.test(title) && !dashboardClients(title,scope.clients).length) {
+  while (/[.?!]$/.test(title) && !exactClients(title,scope.clients).length) {
     title = title.slice(0,-1).trimEnd();
   }
   if (input.trim() && !title) return { error: dashboardHelp };
@@ -99,7 +84,7 @@ function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
   const period = /(?:^|\s)(?:--period[= ]|period=|(?:for )?(?:the )?(?:last |past )?)(1|7|14|30)(?: days?)?$/i;
   const subject = /(?:^|\s)(?:--focus[= ]|focus=|focus(?:ed|ing)? on |for |on )(bookings|ads|sales|overview)$/i;
   for (let i=0; i<2; i++) {
-    if (dashboardClients(title,scope.clients).length) break;
+    if (exactClients(title,scope.clients).length) break;
     const p = title.match(period);
     const f = title.match(subject);
     if (p && !days && /period| days?$/i.test(p[0])) days = p[1];
@@ -109,8 +94,9 @@ function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
   }
   const params = new URLSearchParams({new:'1'});
   if (title || scope.clientId) {
-    const matches = title ? dashboardClients(title,scope.clients) : scope.clients.filter(c => c.id === scope.clientId);
-    if (matches.length !== 1) return { error: dashboardHelp };
+    const matches = title ? exactClients(title,scope.clients) : scope.clients.filter(c => c.id === scope.clientId);
+    if (matches.length > 1) return ambiguous(matches);
+    if (!matches.length) return { error: dashboardHelp };
     params.set('client',matches[0].id);
   }
   if (days) params.set('period',days);
@@ -135,7 +121,7 @@ export function parseCommand(text: string, scope: Scope, terminal = false): Comm
     const recurring = routine.test(input);
     const timed = clock.test(input);
     const brief = requestedBrief && (wantsDelivery || timed) && (recurring || /\bschedule\b/i.test(input) && timed);
-    const followUp = recurring && timed && (mentionedClient(input, scope.clients) ||
+    const followUp = recurring && timed && (mentionedClients(input, scope.clients).length ||
       /\b(?:this|that|it|me)\b|^schedule\s+(?:daily|every)\b/i.test(input));
     return scheduleIntent.test(input) && (brief || followUp) ? schedule(input, scope, false) : null;
   }
@@ -144,11 +130,12 @@ export function parseCommand(text: string, scope: Scope, terminal = false): Comm
     case 'artifact': return rest ? { artifact: 'create', content: '/artifact ' + rest } : { error: 'Describe what to create after /artifact.' };
     case 'dashboard': return dashboard(rest, scope);
     case 'brief': {
-      const client = rest ? exactClient(rest, scope.clients) : scope.clients.find(c => c.id === scope.clientId);
-      if (rest && !client) {
+      const choices = rest ? exactClients(rest, scope.clients) : scope.clients.filter(c => c.id === scope.clientId);
+      if (choices.length > 1) return ambiguous(choices);
+      if (rest && !choices.length) {
         return { error: 'Choose an accessible client by name or number, or use /brief.' };
       }
-      return { panel: 'brief', client: client?.id };
+      return { panel: 'brief', client: choices[0]?.id };
     }
     case 'schedule': return schedule(rest, scope, true);
     case 'teach': case 'suggest': {
