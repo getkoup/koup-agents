@@ -131,7 +131,8 @@ test('a late routing notice targets its delivered child and only successful repl
     const [child] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_id,client_scope,
       conversation_id,interactive,input,parent_card_id,root_card_id)
       values ('question','account_analyst','Test','user',${user},${client},array[${client}::uuid],${conversation},true,
-      '{"text":"Check the report","intent":"ask"}',${root},${root}) returning *`;
+      '{"text":"Check the report","intent":"ask"}'::jsonb || jsonb_build_object('messageId',
+        (select input->'messageId' from app.card where id=${root})),${root},${root}) returning *`;
     return child!;
   }
   async function notice(root: string) {
@@ -176,7 +177,8 @@ test('a routed correction follows the inherited singleton scope and fails closed
   const [child] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_scope,
     conversation_id,interactive,input,parent_card_id,root_card_id)
     select 'question','meta_manager','Test','user',acting_user_id,client_scope,conversation_id,true,
-      '{"text":"Check again","intent":"ask"}',id,id from app.card where id=${current.cardId} returning *`;
+      '{"text":"Check again","intent":"ask"}'::jsonb || jsonb_build_object('messageId',input->'messageId'),
+      id,id from app.card where id=${current.cardId} returning *`;
   expect(child).toMatchObject({client_id:null,client_scope:[client]});
   expect(await chatCoaching(q,child!)).toMatchObject({correctionId:current.cardId,preference:'Use short labels',
     revise:{question:'Compare lead sources',reports:[{name:'lead_sources',client_id:client}]}});
@@ -212,7 +214,8 @@ test('current and completed all-client corrections match reordered sets but neve
   const [child] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_scope,
     conversation_id,interactive,input,parent_card_id,root_card_id)
     values ('question','account_analyst','Test','user',${user},${[second,client]}::uuid[],${conversation},true,
-      '{"text":"Check all","intent":"ask"}',${current.cardId},${current.cardId}) returning *`;
+      ${JSON.stringify({text:'Check all',intent:'ask',messageId:root!.input.messageId})}::jsonb,
+      ${current.cardId},${current.cardId}) returning *`;
   expect(await chatCoaching(q,child!)).toMatchObject({correctionId:current.cardId,revise:{question:'Compare all clients'}});
   await expect(chatCoaching(q,{...child,client_scope:[client]})).rejects.toThrow('unavailable');
   await delivered(child!.id,false,conversation);
@@ -236,7 +239,8 @@ test('an unselected singleton corrected by an explicitly scoped specialist carri
   const [root] = await q`update app.card set status='running' where id=${current.cardId} returning *`;
   expect(root).toMatchObject({client_id:null,client_scope:[client]});
   const [spawned] = await q`select app_private.spawn_card(${current.cardId},'account_analyst','question',${client},
-    'Check totals','{"text":"Check totals","intent":"ask"}','user',array[${client}::uuid],true,${conversation},
+    'Check totals',${JSON.stringify({text:'Check totals',intent:'ask',messageId:root!.input.messageId})}::jsonb,
+    'user',array[${client}::uuid],true,${conversation},
     null,'agent','mother') as id`;
   const [child] = await q`select * from app.card where id=${spawned!.id}`;
   expect(await chatCoaching(q,child!)).toMatchObject({correctionId:current.cardId,revise:{question:'Compare last week'}});
@@ -306,6 +310,96 @@ test('a chat AI handoff rechecks the current correction and never inherits a his
     await q`delete from app.agent_tool where agent_id='account_analyst' and tool='handoff'`;
   }
 });
+
+for (const viaMother of [false,true]) {
+  test('every correction transfer stays authorized through ' +
+      (viaMother ? 'Mother → Analyst → Meta → Creative' : 'Analyst → Meta → Creative'), async () => {
+    const conversation = crypto.randomUUID();
+    await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Chained transfers')`;
+    const path = '/conversations/' + conversation;
+    const send = (content:string, agentId:string, correctionOf?:string, status=202) =>
+      call<{cardId:string}>(user,path + '/messages','POST',{content,agentId,clientId:client,correctionOf},status);
+    async function transfer(parent:string, target:string) {
+      const [sender] = await q`update app.card set status='running' where id=${parent} returning *`;
+      const route = sender!.agent_id === 'mother';
+      const input = route ? {intent:'ask',text:'Check totals',messageId:sender!.input.messageId,
+        source_card_id:parent,routed_from:'mother'} : {brief:'Check totals'};
+      const [created] = await q`select app_private.spawn_card(${parent},${target},${route ? 'question' : 'handoff'},
+        ${client},'Review',${JSON.stringify(input)}::jsonb,${route ? 'user' : 'handoff'},array[${client}::uuid],
+        ${route},${conversation},null,'agent',${sender!.agent_id}) as id`;
+      return (await q`select * from app.card where id=${created!.id}`)[0]!;
+    }
+    const first = viaMother ? 'mother' : 'account_analyst';
+    const disable = () => q`insert into app.specialist_access(user_id,agent_id,disabled_tools)
+      values (${user},${first},${viaMother ? ['route_to_agent'] : ['handoff']}::text[])`;
+    const restore = () => q`delete from app.specialist_access where user_id=${user} and agent_id=${first}`;
+    await q`insert into app.agent_tool values ('account_analyst','handoff'),('meta_manager','handoff')`;
+    await q`insert into app.handoff_rule values ('account_analyst','meta_manager'),('meta_manager','creative_head')`;
+    try {
+      const original = await send('How many leads?','account_analyst');
+      const source = await delivered(original.cardId,true,conversation);
+      const current = await send('Group by source',first,source.answer);
+      const analyst = viaMother ? (await transfer(current.cardId,'account_analyst')).id : current.cardId;
+      const meta = await transfer(analyst,'meta_manager');
+      const creative = await transfer(meta.id,'creative_head');
+      const verify = () => chatCoaching(q,creative);
+      expect(creative.status).toBe('queued');
+      expect(await verify()).toMatchObject({correctionId:current.cardId,preference:'Group by source',
+        revise:{question:'How many leads?',reports:[{name:'lead_sources',client_id:client}]}});
+      await disable();
+      // The last edge, its rule and the recipient's report access still pass.
+      const [lastEdge] = await q`select app_private.card_access_ok(c) as card,
+        app_private.tool_allowed(${user},'meta_manager','handoff') as transfer,
+        app_private.tool_allowed(${user},'creative_head','report') as report
+        from app.card c where id=${creative.id}`;
+      expect(lastEdge).toEqual({card:true,transfer:true,report:true});
+      await expect(verify()).rejects.toThrow('unavailable');
+      await restore();
+      for (const override of [{parent_card_id:analyst},{root_card_id:original.cardId},{agent_id:'meta_manager'},
+        {parent_card_id:null,root_card_id:null},{acting_user_id:other},{conversation_id:different}]) {
+        await expect(chatCoaching(q,{...creative,...override})).rejects.toThrow('unavailable');
+      }
+      for (const parent of [null,creative.id,original.cardId]) {
+        await q`update app.card set parent_card_id=${parent} where id=${meta.id}`;
+        await expect(verify()).rejects.toThrow('unavailable');
+      }
+      await q`update app.card set parent_card_id=${analyst} where id=${meta.id}`;
+      if (viaMother) {
+        await q`update app.card set input=jsonb_set(input,'{messageId}',to_jsonb(${source.answer}::text)) where id=${analyst}`;
+        await expect(verify()).rejects.toThrow('unavailable');
+        await q`update app.card set input=jsonb_set(input,'{messageId}',(select input->'messageId' from app.card
+          where id=${current.cardId})) where id=${analyst}`;
+      }
+      expect((await verify())?.revise?.question).toBe('How many leads?');
+      const result = await delivered(creative.id,true,conversation);
+      const next = await send('Compare last month','account_analyst');
+      const [followup] = await q`select * from app.card where id=${next.cardId}`;
+      expect(await chatCoaching(q,followup!)).toEqual({correctionId:current.cardId,preference:'Group by source'});
+      const revise = await send('Add percentages','account_analyst',result.answer);
+      const [queued] = await q`select * from app.card where id=${revise.cardId}`;
+      expect((await chatCoaching(q,queued!))?.revise?.question).toBe('How many leads?');
+      await disable();
+      expect(await chatCoaching(q,followup!)).toBeUndefined();
+      await call(user,path + '/coaching/' + result.answer,'GET',undefined,404);
+      await send('Try again','creative_head',result.answer,404);
+      await expect(chatCoaching(q,queued!)).rejects.toThrow('unavailable');
+      // A later direct correction must not keep an inaccessible routed source
+      // alive through the history lookup either.
+      await restore();
+      await delivered(revise.cardId,true,conversation);
+      const later = await send('Compare this week','account_analyst');
+      const [laterCard] = await q`select * from app.card where id=${later.cardId}`;
+      expect((await chatCoaching(q,laterCard!))?.correctionId).toBe(revise.cardId);
+      await disable();
+      expect(await chatCoaching(q,laterCard!)).toBeUndefined();
+    } finally {
+      await restore();
+      await q`delete from app.handoff_rule where (from_agent,to_agent) in
+        (('account_analyst','meta_manager'),('meta_manager','creative_head'))`;
+      await q`delete from app.agent_tool where agent_id in ('account_analyst','meta_manager') and tool='handoff'`;
+    }
+  });
+}
 
 test('a confirmed switch can create an artifact or repeat, never edit a saved view or correct an answer', async () => {
   const conversation = crypto.randomUUID();
@@ -466,7 +560,8 @@ test('answer action checks the exact run, chat, person, client and report grants
   const [child] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_id,client_scope,
     conversation_id,interactive,input,parent_card_id,root_card_id)
     values ('question','account_analyst','Test','user',${user},${client},array[${client}::uuid],${chat},true,
-    '{"text":"Check the original period","intent":"ask"}',${root.cardId},${root.cardId}) returning *`;
+    '{"text":"Check the original period","intent":"ask"}'::jsonb || jsonb_build_object('messageId',
+      (select input->'messageId' from app.card where id=${root.cardId})),${root.cardId},${root.cardId}) returning *`;
   expect(await chatCoaching(q,child!)).toMatchObject({preference:body.content,revise:{question:'First request'}});
   expect(await chatCoaching(q,{...child,input:{intent:'assign'}})).toBeUndefined();
   await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;

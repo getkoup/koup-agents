@@ -6,15 +6,54 @@ import { bad, isUuid, matchesClientScope, notFound, type Row } from './util.ts';
 
 const unavailable = () => notFound('This answer is unavailable for correction. Ask a fresh question in this chat.');
 
+// Start at a real root, never at the last sender. A detached or cyclic branch
+// cannot be reached from a parentless question. Each edge needs both the
+// receiving card's access (including the handoff rule) and the sender's tool.
+async function authorizedRoute(q: Q, user: string, chat: string, targets: string[]) {
+  const [route] = await q`
+    with recursive family as (
+      select c.id, c.id as root, c.agent_id, c.status, c.client_scope, m.id as message_id
+      from app.card c join app.message m on m.id::text=c.input->>'messageId'
+        and m.conversation_id=c.conversation_id and m.author_user_id=c.acting_user_id and m.role='user'
+      where c.id in (select coalesce(root_card_id,id) from app.card where id=any(${targets}::uuid[]))
+        and c.conversation_id=${chat} and c.acting_user_id=${user}
+        and c.root_card_id is null and c.parent_card_id is null
+        and c.kind='question' and c.origin='user' and c.interactive and coalesce(c.input->>'intent','ask')='ask'
+        and (c.client_id is null or c.client_scope <@ array[c.client_id])
+        and c.status not in ('failed','cancelled') and app_private.card_access_ok(c)
+        and app_private.conversation_visible(${user},c.conversation_id)
+      union
+      select c.id, f.root, c.agent_id, c.status, c.client_scope, f.message_id
+      from family f join app.card c on c.parent_card_id=f.id and c.root_card_id=f.root
+      where c.conversation_id=${chat} and c.acting_user_id=${user}
+        and f.status in ('running','waiting_child','done') and c.status not in ('failed','cancelled')
+        and coalesce(c.input->>'intent','ask')='ask'
+        and ((c.kind='question' and c.origin='user' and c.interactive
+              and c.input->>'messageId'=f.message_id::text
+              and (not (c.input ? 'source_card_id') or c.input->>'source_card_id'=f.id::text)
+              and (not (c.input ? 'routed_from') or c.input->>'routed_from'=f.agent_id))
+          or (c.kind='handoff' and c.origin='handoff' and not c.interactive and c.client_id is not null))
+        and (f.client_scope is null or c.client_scope <@ f.client_scope)
+        and (c.client_id is null or c.client_scope <@ array[c.client_id])
+        and app_private.card_access_ok(c)
+        and app_private.tool_allowed(${user},f.agent_id,case when c.kind='question' then 'route_to_agent' else 'handoff' end)
+    )
+    select root.id, root.input, root.client_id, root.client_scope, d.parent_card_id, d.agent_id, d.kind,
+      d.client_scope as recipient_scope
+    from family f join app.card root on root.id=f.root join app.card d on d.id=f.id
+    where f.id=any(${targets}::uuid[]) limit 1`;
+  return route;
+}
+
 // Resolve the delivered answer, including routed answers, without trusting a
 // client, question, agent or report reference from the browser.
 export async function coachingSource(q: Q, user: string, chat: string, id: string, recipient?: string) {
   if (!isUuid(id)) throw unavailable();
   const [row] = await q<{
     agent_id: string; client_id: string | null; client_scope: string[] | null;
-    run_id: string; question: string; question_id: string; report_count: number; queried: boolean;
+    card_id: string; run_id: string; question: string; question_id: string; report_count: number; queried: boolean;
   }[]>`
-    select root.agent_id, coalesce(c.client_id, root.client_id) as client_id,
+    select c.id as card_id, root.agent_id, coalesce(c.client_id, root.client_id) as client_id,
       coalesce(c.client_scope, root.client_scope) as client_scope, r.id as run_id,
       left(question.content,8000) as question, question.id as question_id,
       exists(select from app.run_event e where e.run_id=r.id and e.type='tool.started'
@@ -37,7 +76,7 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
       and app_private.card_access_ok(c) and app_private.card_access_ok(root)
       and app_private.artifact_tools_allowed(c,r.id)
       and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')`;
-  if (!row || row.report_count > 20) throw unavailable();
+  if (!row || row.report_count > 20 || !await authorizedRoute(q,user,chat,[row.card_id])) throw unavailable();
   const target = recipient ?? row.agent_id;
   if (row.queried) {
     const [grant] = await q`select app_private.tool_allowed(${user},${target},
@@ -111,62 +150,61 @@ type Coaching = { correctionId: string; preference: string; revise?: Awaited<Ret
 // for exactly this conversation and scope may carry forward to later turns.
 export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefined> {
   const question = card.interactive && card.kind === 'question' && card.origin === 'user';
-  const handoff = !card.interactive && card.kind === 'handoff' && card.origin === 'handoff' && !!card.parent_card_id;
+  const handoff = !card.interactive && card.kind === 'handoff' && card.origin === 'handoff';
   if ((!question && !handoff) || !card.conversation_id || card.input?.intent === 'assign') return;
   // Resolve the current turn before looking for a historical preference. An
   // incompatible route must fail, never fall back to an older correction.
   let current = card;
-  if (card.parent_card_id) {
-    const [root] = await q`select c.id,c.input,c.client_id,c.client_scope,
-        c.status in ('running','waiting_child','done') and app_private.card_access_ok(c)
-        and app_private.conversation_visible(c.acting_user_id,c.conversation_id)
-        and p.status not in ('failed','cancelled') and coalesce(p.input->>'intent','ask')='ask'
-        and d.status not in ('failed','cancelled') and app_private.card_access_ok(p) and app_private.card_access_ok(d)
-        and app_private.tool_allowed(c.acting_user_id,p.agent_id,${handoff ? 'handoff' : 'route_to_agent'}) as allowed
-      from app.card c join app.card p on p.id=${card.parent_card_id}
-        and coalesce(p.root_card_id,p.id)=c.id and p.acting_user_id=c.acting_user_id and p.conversation_id=c.conversation_id
-      join app.card d on d.id=${card.id} and d.parent_card_id=p.id and d.root_card_id=c.id
-        and d.acting_user_id=c.acting_user_id and d.conversation_id=c.conversation_id and d.agent_id=${card.agent_id}
-      where c.id=${card.root_card_id} and c.conversation_id=${card.conversation_id}
-        and c.acting_user_id=${card.acting_user_id} and c.kind='question' and c.origin='user'
-        and c.interactive and c.parent_card_id is null`;
-    if (!root) throw unavailable();
+  if (handoff || card.parent_card_id || card.root_card_id || card.input?.correctionOf !== undefined) {
+    const root = await authorizedRoute(q,card.acting_user_id,card.conversation_id,[card.id]);
+    if (!root || root.id !== (card.root_card_id ?? card.id) || root.parent_card_id !== card.parent_card_id ||
+        root.agent_id !== card.agent_id || root.kind !== card.kind || !matchesClientScope(card,root.recipient_scope) ||
+        (!card.parent_card_id && root.input.correctionOf !== card.input?.correctionOf)) throw unavailable();
     current = root;
   }
   const id = current.input?.correctionOf;
   // A chat handoff can revise the current answer, never inherit preferences.
   if (handoff && id == null) return;
   if (id !== undefined) {
-    if ((id !== null && !isUuid(id)) || (card.parent_card_id && !current.allowed) ||
+    if ((id !== null && !isUuid(id)) ||
         !matchesClientScope(current,card.client_scope) || !matchesClientScope(card,current.client_scope)) throw unavailable();
     return { correctionId:current.id, preference:current.input.text, revise:id ? await revisionFor(q, card, id) : undefined };
   }
   // An explicit client must represent the entire captured set on each card.
   if (!matchesClientScope(card,card.client_scope)) return;
-  const [prior] = await q<{ id: string; correction: string }[]>`
-    select c.id, left(c.input->>'text',1000) as correction
+  const [prior] = await q<{ id: string; correction: string; delivered: string[]; answer: string | null; source: string | null }[]>`
+    select c.id, left(c.input->>'text',1000) as correction, replies.delivered,
+      c.input->>'correctionOf' as answer, source.card_id as source
     from app.card c
     join app.card root on root.id=${card.root_card_id ?? card.id} and root.acting_user_id=c.acting_user_id
-      and root.conversation_id=c.conversation_id
+      and root.conversation_id=c.conversation_id and root.parent_card_id is null and root.root_card_id is null
+    left join app.message source on source.id::text=c.input->>'correctionOf' and source.conversation_id=c.conversation_id
+      and source.role='assistant'
+    join lateral (
+      select array_agg(d.id) as delivered from app.card d
+      join app.run r on r.card_id=d.id and r.agent_id=d.agent_id and r.status='succeeded'
+      join app.message m on m.run_id=r.id and m.card_id=d.id and m.conversation_id=d.conversation_id
+        and m.agent_id=r.agent_id and m.role='assistant'
+      where (d.id=c.id or d.root_card_id=c.id) and d.acting_user_id=c.acting_user_id
+        and d.conversation_id=c.conversation_id and d.status='done' and app_private.card_access_ok(d)
+        and (d.client_id is null or d.client_scope <@ array[d.client_id])
+        and ((d.client_scope is null and c.client_scope is null)
+          or (d.client_scope @> c.client_scope and d.client_scope <@ c.client_scope))
+        and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')
+    ) replies on replies.delivered is not null
     where c.conversation_id=${card.conversation_id} and c.acting_user_id=${card.acting_user_id}
-      and c.kind='question' and c.origin='user' and c.interactive and c.parent_card_id is null
-      and c.input ? 'correctionOf' and c.created_at<root.created_at
-      and c.status in ('waiting_child','done') and exists (
-          select from app.card d join app.run r on r.card_id=d.id and r.agent_id=d.agent_id and r.status='succeeded'
-          join app.message m on m.run_id=r.id and m.card_id=d.id and m.conversation_id=d.conversation_id
-            and m.agent_id=r.agent_id and m.role='assistant'
-          where (d.id=c.id or d.root_card_id=c.id) and d.acting_user_id=c.acting_user_id
-            and d.conversation_id=c.conversation_id and d.status='done' and app_private.card_access_ok(d)
-            and (d.client_id is null or d.client_scope <@ array[d.client_id])
-            and ((d.client_scope is null and c.client_scope is null)
-              or (d.client_scope @> c.client_scope and d.client_scope <@ c.client_scope))
-            and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')
-        )
+      and c.kind='question' and c.origin='user' and c.interactive and c.parent_card_id is null and c.root_card_id is null
+      and c.input ? 'correctionOf' and c.created_at<root.created_at and c.status in ('waiting_child','done')
       and (c.client_id is null or c.client_scope <@ array[c.client_id])
       and ((c.client_scope is null and ${card.client_scope ?? null}::uuid[] is null)
         or (c.client_scope @> ${card.client_scope ?? null}::uuid[] and c.client_scope <@ ${card.client_scope ?? null}::uuid[]))
       and app_private.conversation_visible(c.acting_user_id,c.conversation_id) and app_private.card_access_ok(c)
     order by c.created_at desc,c.id desc limit 1`;
   if (!prior) return;
+  // Preferences carry no data, but neither the delivered correction nor the
+  // answer it corrected may cross a transfer that is no longer allowed.
+  const route = await authorizedRoute(q,card.acting_user_id,card.conversation_id,prior.delivered);
+  if (route?.id !== prior.id || (prior.answer && (!prior.source ||
+      !await authorizedRoute(q,card.acting_user_id,card.conversation_id,[prior.source])))) return;
   return { correctionId:prior.id, preference:prior.correction };
 }
