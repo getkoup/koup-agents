@@ -1,6 +1,6 @@
 import type { ChatTask } from '@koup-agents/contracts';
 import { cardEvent } from './cards.ts';
-import { db, type Q } from './db.ts';
+import { db, type Q, type Tx } from './db.ts';
 import { publish, TOPIC } from './hub.ts';
 import { isKillSwitchOn } from './settings.ts';
 import { conflict, HttpError, iso, notFound } from './util.ts';
@@ -29,6 +29,17 @@ export async function lockConversation(q: Q, conversationId: string, userId: str
   if (!conv) throw notFound('No such conversation.');
   if (await isKillSwitchOn(q)) throw new HttpError('kill_switch', 'The kill switch is on. Messages are paused.');
   return conv;
+}
+
+// Acquire the conversation row lock in a preceding statement so this insert
+// sees the last committed message, including replies and cardless refusals.
+// Older question cards could be timestamped after their user messages.
+export function nextMessageTime(tx: Tx, conversationId: string) {
+  return tx`greatest(clock_timestamp(), greatest(
+    (select max(created_at) from app.message where conversation_id=${conversationId}),
+    (select max(created_at) from app.card where conversation_id=${conversationId} and kind='question'
+      and parent_card_id is null and root_card_id is null)
+  ) + interval '1 microsecond')`;
 }
 
 export async function chatTasks(q: Q, conversationId: string, userId: string): Promise<ChatTask[]> {

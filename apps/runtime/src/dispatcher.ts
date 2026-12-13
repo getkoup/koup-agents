@@ -1,6 +1,6 @@
 import { artifactAtDispatch, saveArtifact } from './artifacts.ts';
 import { resolvedPeriod } from './report-events.ts';
-import { repeatable } from './chat-tasks.ts';
+import { nextMessageTime, repeatable } from './chat-tasks.ts';
 import { sessionForRun } from './chat-session.ts';
 // Card dispatcher (SPEC 8.3): claim with leases, two concurrency pools, heartbeat, sweep, kill switch.
 import { hostname } from 'node:os';
@@ -357,9 +357,13 @@ export class Dispatcher {
       let messageId: string | null = null;
       let artifactSaved: boolean | undefined;
       if (conversationId && !['review', 'change_proposal'].includes(card.kind)) {
-        const [m] = await q`insert into app.message (conversation_id, role, agent_id, run_id, card_id, content, created_at)
-                            values (${conversationId}, 'assistant', ${agent.id}, ${runId}, ${card.id}, ${text || '(no answer)'},clock_timestamp()) returning *`;
-        await q`update app.conversation set updated_at = now() where id = ${conversationId}`;
+        const [m] = await q.begin(async tx => {
+          // Take the same row lock as chat submissions before choosing the reply time.
+          await tx`update app.conversation set updated_at = now() where id = ${conversationId}`;
+          return tx`insert into app.message (conversation_id, role, agent_id, run_id, card_id, content, created_at)
+            values (${conversationId}, 'assistant', ${agent.id}, ${runId}, ${card.id}, ${text || '(no answer)'},
+              ${nextMessageTime(tx,conversationId)}) returning *`;
+        });
         messageId = m!.id;
         if (artifact && !act.cancelReason) {
           try {
