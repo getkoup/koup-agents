@@ -6,6 +6,8 @@ import { COOKIE, signSession } from '../src/api/http';
 import type { Config } from '../src/config';
 import * as database from '../src/db';
 import { clientPreference } from '../src/preferences';
+import { chatCoaching } from '../src/coaching';
+import { buildPrompt } from '../src/prompt';
 import { FakeRunner } from '../src/runner/fake';
 import { reportFixture } from './report-fixture';
 
@@ -38,6 +40,78 @@ beforeAll(async () => {
   const mock = spyOn(database, 'db').mockReturnValue(sql as unknown as database.Sql);
   restore = () => mock.mockRestore();
   await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
+});
+
+const correction = 'Always show DM leads separately.';
+const ask = (content: string, clientId: string = client) => call<{cardId:string;userMessage:{id:string}}>(
+  user, '/conversations/' + chat + '/messages', 'POST', {content, agentId:'account_analyst', clientId}, 202);
+
+async function delivered(cardId: string, report = false) {
+  const run = crypto.randomUUID(), answer = crypto.randomUUID();
+  await q`update app.card set status='done' where id=${cardId}`;
+  await q`insert into app.run(id,card_id,agent_id,hermes_profile,model,status)
+    values (${run},${cardId},'account_analyst','fixture','fixture','succeeded')`;
+  if (report) {
+    const input = {name:'lead_sources',client_id:client,from:'2026-11-12',to:'2026-11-14'};
+    await q`insert into app.run_event(run_id,conversation_id,type,data) values
+      (${run},${chat},'tool.started',${JSON.stringify({name:'report',input})}::jsonb),
+      (${run},${chat},'tool.completed','{"name":"report","isError":false,"outputPreview":"DO NOT COPY"}')`;
+  }
+  await q`insert into app.message(id,conversation_id,role,agent_id,card_id,run_id,content,created_at)
+    values (${answer},${chat},'assistant','account_analyst',${cardId},${run},'Original response',clock_timestamp())`;
+  return { run, answer };
+}
+
+test('typed correction queues a new scoped question with only the delivered source and no automatic save', async () => {
+  const before = await call(user, '/persona/history');
+  const original = await ask('Show leads for my campaign');
+  const { answer } = await delivered(original.cardId, true);
+  const { cardId } = await ask(correction);
+  const [card] = await q`select * from app.card where id=${cardId}`;
+  expect(card).toMatchObject({ status:'queued', client_scope:[client], input:{ correctionOf:answer, text:correction } });
+  const coaching = await chatCoaching(q, card!);
+  expect(coaching?.revise).toMatchObject({question:'Show leads for my campaign',
+    reports:[{name:'lead_sources',client_id:client,from:'2026-11-12',to:'2026-11-14'}]});
+  const prompt = buildPrompt(card!, {coaching,clientName:'Test',clientOrdinal:1,actingRole:'account_manager',actingName:'Member',dataAsOf:null});
+  expect(prompt).toContain('DM messaging conversations separately');
+  expect(prompt).not.toContain('DO NOT COPY');
+  expect(prompt).not.toContain('Original response');
+  expect(await call(user, '/persona/history')).toEqual(before);
+  expect(await call<unknown>(user, '/agent-suggestions')).toEqual({suggestions:[]});
+  await delivered(cardId);
+  const next = await ask('Now yesterday');
+  const [followUp] = await q`select * from app.card where id=${next.cardId}`;
+  expect(await chatCoaching(q,followUp!)).toEqual({preference:correction});
+  for (const override of [{conversation_id:different},{acting_user_id:other},{client_id:second},{client_scope:[client,second]},{kind:'daily_run'}]) {
+    expect(await chatCoaching(q,{...followUp,...override})).toBeUndefined();
+  }
+  const [previous] = await q`select * from app.card where id=${original.cardId}`;
+  expect(await chatCoaching(q,previous!)).toBeUndefined();
+});
+
+test('answer action checks the exact run, chat, person, client and report grants again at dispatch', async () => {
+  const original = await ask('First request');
+  const {answer, run} = await delivered(original.cardId, true);
+  await delivered((await ask('Newer request',second)).cardId);
+  const body = {content:'Use rows per source', correctionOf:answer};
+  const meta = '/conversations/' + chat + '/coaching/' + answer;
+  expect(await call<unknown>(user,meta)).toEqual({clientId:client});
+  const path = '/conversations/' + chat + '/messages';
+  await call(other, path, 'POST', body, 404);
+  await call(user, '/conversations/' + different + '/messages', 'POST', body, 404);
+  await call(user, path, 'POST', {...body,correctionOf:original.userMessage.id}, 404);
+  await call(user, path, 'POST', {...body,clientId:second}, 400);
+  await call(user, path, 'POST', {...body,artifactSourceId:answer}, 400);
+  const { cardId } = await call<{cardId:string}>(user, path, 'POST', body, 202);
+  const [card] = await q`select * from app.card where id=${cardId}`;
+  expect((await chatCoaching(q,card!))?.revise?.question).toBe('First request');
+  await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
+  await call(user, meta, 'GET', undefined, 404);
+  await call(user, path, 'POST', body, 404);
+  await expect(chatCoaching(q,card!)).rejects.toThrow('unavailable');
+  await q`delete from app.specialist_access where user_id=${user} and agent_id='account_analyst'`;
+  await q`update app.run set status='failed' where id=${run}`;
+  await call(user, path, 'POST', body, 404);
 });
 afterAll(() => restore?.());
 

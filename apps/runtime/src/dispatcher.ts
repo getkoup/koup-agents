@@ -13,9 +13,10 @@ import { SafetyGate } from './gate/gate.ts';
 import { publish, subscribe, TOPIC } from './hub.ts';
 import { buildPrompt } from './prompt.ts';
 import { clientPreference } from './preferences.ts';
+import { chatCoaching } from './coaching.ts';
 import type { HermesEvent, Runner, RunnerHandle, RunnerResult } from './runner/types.ts';
 import { getDataAsOf, isKillSwitchOn } from './settings.ts';
-import { log, scrub, type Row } from './util.ts';
+import { HttpError, log, scrub, type Row } from './util.ts';
 
 interface Active { cardId: string; interactive: boolean; code: boolean; handle: RunnerHandle | null; cancelReason: 'user' | 'kill_switch' | 'lease_lost' | null }
 
@@ -178,7 +179,17 @@ export class Dispatcher {
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
     let resume: string | null = null;
     const preference = await clientPreference(q, card);
-    const fingerprint = String(u!.fingerprint) + (preference ? ':preference:' + preference.version : '');
+    let coaching;
+    try {
+      coaching = await chatCoaching(q, card);
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      await this.failOrRetry(card, error.message, true);
+      return;
+    }
+    // An older answer can have different filters from the latest session.
+    const fingerprint = String(u!.fingerprint) + (preference ? ':preference:' + preference.version : '')
+      + (coaching?.revise ? ':correction:' + card.id : '');
     const pendingKey = 'retry:' + card.id + ':' + fingerprint;
     // AI handoffs run in the background pool but still answer in this chat.
     const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
@@ -220,7 +231,9 @@ export class Dispatcher {
     const prompt = buildPrompt(card, { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
       replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
       recovery: retry ? { resumed: !!resume, tools: prior.reverse().map(r => String(r.name).slice(0,64)) } : undefined,
-      instructions: agent.instructions, specialist: agent.name, clarification: await clarification(q, card), recentReports: await recentReports(q,card),
+      instructions: agent.instructions, specialist: agent.name, coaching,
+      clarification: coaching?.revise ? undefined : await clarification(q, card),
+      recentReports: coaching?.revise ? undefined : await recentReports(q,card),
       persona: { name: u!.persona_name, style: u!.persona_style, instructions: u!.persona_instructions,
         clientInstructions: preference?.instructions },
       team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),

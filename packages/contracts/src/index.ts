@@ -41,6 +41,12 @@ export interface PreferenceHistory {
   persona: Persona;
   previous: { version: number; instructions: string; createdAt: Iso }[];
 }
+
+// Only an explicit, standalone correction is a shortcut. Questions, quoted
+// text and commands use their usual paths and never imply a durable save.
+export function separatesDmLeads(text: string) {
+  return /^(?:please\s+)?always\s+(?:(?:show|list|report|count)\s+dm\s+leads\s+separately|separate\s+dm\s+leads)[.!]?$/i.test(text.trim());
+}
 export interface SessionInfo {
   livePort?: number;
   persona?: Persona;
