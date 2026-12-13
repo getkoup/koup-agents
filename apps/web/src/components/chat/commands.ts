@@ -77,16 +77,24 @@ function schedule(input: string, scope: Scope, explicit: boolean): CommandResult
 
 const dashboardHelp = 'Use /dashboard with one accessible client name or number, optionally --period 1, 7, 14 or 30 and --focus bookings, ads, sales or overview.';
 
+function dashboardClients(title: string, clients: Client[]) {
+  const literal = title.toLowerCase();
+  const exact = clients.filter(c => c.name.toLowerCase() === literal);
+  if (exact.length) return exact;
+  const value = literal.match(/^(["'])(.+)\1$/)?.[2] ?? literal;
+  return clients.filter(c => c.name.toLowerCase() === value || c.id === value || String(c.ordinal) === value.replace(/^#/, ''));
+}
+
 function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
   let days: string | undefined;
   let title = input.trim();
-  if (!exactClient(title,scope.clients)) title = title.replace(/[.?!]+$/, '');
+  if (!dashboardClients(title,scope.clients).length) title = title.replace(/[.?!]+$/, '');
   // Parse only trailing options. Never route a partial name, multiple clients or
   // an unknown client to whichever account happens to be selected in chat.
   const period = /(?:^|\s)(?:--period[= ]|period=|(?:for )?(?:the )?(?:last |past )?)(1|7|14|30)(?: days?)?$/i;
   const subject = /(?:^|\s)(?:--focus[= ]|focus=|focus(?:ed|ing)? on |for |on )(bookings|ads|sales|overview)$/i;
   for (let i=0; i<2; i++) {
-    if (exactClient(title,scope.clients)) break;
+    if (dashboardClients(title,scope.clients).length) break;
     const p = title.match(period);
     const f = title.match(subject);
     if (p && !days && /period| days?$/i.test(p[0])) days = p[1];
@@ -94,10 +102,9 @@ function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
     else break;
     title = title.slice(0,(p ?? f)!.index).trim();
   }
-  const exact = title.replace(/^["']|["']$/g,'').toLowerCase();
   const params = new URLSearchParams({new:'1'});
   if (title || scope.clientId) {
-    const matches = scope.clients.filter(c => title ? exact && exactClient(exact,[c]) : c.id === scope.clientId);
+    const matches = title ? dashboardClients(title,scope.clients) : scope.clients.filter(c => c.id === scope.clientId);
     if (matches.length !== 1) return { error: dashboardHelp };
     params.set('client',matches[0].id);
   }

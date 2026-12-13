@@ -65,18 +65,27 @@ function legacyUpload(prompt:string, links:Link[]) {
   return /\b(?:agent (?:task|tax) manager|pending (?:ad |creative )?uploads?|pending to be uploaded|waiting (?:for|to be) upload(?:ed)?|upload (?:queue|tracker|status|tasks?)|ads? (?:to upload|pending upload))\b/i.test(prompt);
 }
 
+function historicalLinks(run: RunView | undefined, summaries: Map<string,Link[]>, direct = reportLinks(run)) {
+  if (!direct.length) return dailyReformat(run,summaries);
+  for (const period of new Set(direct.filter(l=>l.name==='client_summary' && l.period.includes(' – ')).map(l=>l.period))) {
+    summaries.set(period,direct.filter(l=>l.name==='client_summary' && l.period===period));
+  }
+  return direct;
+}
+
 // Preserve the historical upload warning inline even for unsaved answers.
 // This classification is independent of the artifact board.
 export function historicalUploads(messages: Message[], runs: Map<string,RunView>) {
   const prompts = new Map<string,string>();
   const uploads = new Set<string>();
+  const summaries = new Map<string,Link[]>();
   let previous = '';
   for (const m of messages) {
     if (m.role === 'user') { previous=m.content; prompts.set(m.id,m.content); continue; }
     const run = runs.get(m.id);
     if (!run || run.status !== 'done' || run.routes.length) continue;
     const prompt = run.userMessageId ? prompts.get(run.userMessageId) ?? '' : previous;
-    if (legacyUpload(prompt,reportLinks(run))) uploads.add(m.id);
+    if (legacyUpload(prompt,historicalLinks(run,summaries))) uploads.add(m.id);
   }
   return uploads;
 }
@@ -95,10 +104,7 @@ export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string,
     if (!answer) continue;
     const run = runs.get(m.id);
     const direct = reportLinks(run);
-    const links = answer.view || direct.length ? direct : dailyReformat(run,summaries);
-    for (const period of new Set(direct.filter(l=>l.name==='client_summary' && l.period.includes(' – ')).map(l=>l.period))) {
-      summaries.set(period,direct.filter(l=>l.name==='client_summary' && l.period===period));
-    }
+    const links = answer.view ? direct : historicalLinks(run,summaries,direct);
     if (!links.length) {
       if (!answer.view && !isArtifactContent(m.content)) answers.delete(m.id);
       continue;

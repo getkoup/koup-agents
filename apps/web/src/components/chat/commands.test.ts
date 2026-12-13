@@ -117,3 +117,13 @@ test('dashboard shortcuts prefill one authorized client and bounded options', ()
     equal(parseCommand(request,{...punctuation,clients:[...punctuation.clients]}),{href:'/dashboards?new=1&client=c'});
   }
 });
+
+test('dashboard clients keep literal and unmatched apostrophes before unquoting names', () => {
+  const roster = [client('a',1,'Builders'),client('b',2,"Builders'"),client('c',3,"'Builders'")];
+  const named = (title: string) => parseCommand('/dashboard ' + title,{clients:roster,clientId:'a',agentId:'mother'});
+  equal(named("Builders'"),{href:'/dashboards?new=1&client=b'});
+  equal(named("'Builders'"),{href:'/dashboards?new=1&client=c'});
+  equal(named('"Builders"'),{href:'/dashboards?new=1&client=a'});
+  const missing = named("'Builders");
+  ok(missing && 'error' in missing);
+});
