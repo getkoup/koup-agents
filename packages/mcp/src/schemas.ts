@@ -9,6 +9,16 @@ const agentId = z.string().min(1).max(64);
 const intent = z.enum(['ask', 'assign']);
 const obj = z.record(z.string(), z.unknown());
 
+const bookingCountsSchema = z.object({
+  client_id: uuid,
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  timezone: z.string().max(64).refine(zone => {
+    if (zone !== 'UTC' && !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)+$/.test(zone)) return false;
+    try { new Intl.DateTimeFormat('en', { timeZone: zone }); return true; } catch { return false; }
+  }, 'Use an IANA time zone such as America/New_York.').optional(),
+}).strict();
+
 const changeStep = z.object({
   action: z.enum(['pause_ad', 'resume_ad', 'pause_ad_set', 'resume_ad_set', 'set_daily_budget', 'move_budget', 'update_location_targeting']),
   entityType: z.enum(['ad', 'ad_set', 'campaign']),
@@ -32,6 +42,10 @@ export const TOOL_SPECS = {
   koup_context: { description: 'Who you act for, which clients are in scope, the data date, your card and the kill switch.', schema: z.object({}).strict() },
   list_clients: { description: 'List the clients you may see.', schema: z.object({}).strict() },
   resolve_client: { description: 'Find clients by name or slug (up to 5 matches).', schema: z.object({ query: z.string().min(1).max(100) }).strict() },
+  booking_counts: {
+    description: 'Count bookings created for one client by local day, cancellations from that group and remaining bookings. Requires Analyst report access. Use inclusive YYYY-MM-DD dates and an optional IANA timezone. One date means that day. Omit both for yesterday. Quote the returned zone, coverage and warnings.',
+    schema: bookingCountsSchema,
+  },
   describe_data: { description: 'Discover current report and query permissions. Pass client_id for scoped source coverage and Square status. Pass view for one query schema.', schema: z.object({ client_id: uuid.optional(), view: z.string().max(64).optional() }).strict() },
   query_data: {
     description: 'Query a data view with filters, grouping and aggregates. count with a column counts distinct values. Omit column for row count. Most views need an eq filter on client_id; messages also need a between filter on date_added of at most 92 days. Use a stable order_by ending in a unique key to page, then pass nextOffset as offset.',
