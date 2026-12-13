@@ -1,6 +1,36 @@
-# Koup Agents · Baseline progress
+# Koup Agents · Progress
 
-See the [latest Batch 1 candidate](#batch-1-candidate-at-8a3c3b3) and [Batch 2 branches](#batch-2-branch-snapshot). The baseline and [earlier assessment](#batch-1-candidate-at-94532ad) retain their status at those revisions.
+[Release process](release-process.md) · [Batch B](#batch-b-at-handoff) · [Baseline](#baseline-at-63fc9a0) · [Earlier A checks](#batch-1-candidate-at-8a3c3b3) · [Earlier B branches](#batch-2-branch-snapshot)
+
+## Batch A at a590032
+
+**13 December 2026 · Final verdict pending.** No blocker was reported at handoff. Since `8a3c3b3`, `ea96679` adjusted four-column tables for phones and `a590032` refined booking and time zone follow-ups. Earlier results stay with the commits tested.
+
+| Stage | Status at handoff | Owner and next action |
+| --- | --- | --- |
+| Compile and build | Awaiting evidence | Integrator records build and typecheck results for `a590032`. |
+| Tests | Awaiting evidence | Integrator reports the suites run, including valid and invalid time zone follow-ups. |
+| Fable visual | Awaiting evidence | Fable checks the numeric answer and all four daily columns on desktop and phone. |
+| Fable functional | Awaiting evidence | Fable checks that “How many were cancelled?” keeps the booking dates and that unrelated arithmetic drops the booking context. |
+| Independent review | Verdict pending | The Astra release reviewer checks the exact changes, results and any objections. |
+| Merged | No | Only that reviewer may merge the approved commit into local `main` after all checks pass. |
+| Tagged | No | Tracker records any new local tag and its target. `v0.1.1` points to `9fc0f02`, the local `main` at handoff. |
+| Running | Unverified | Integrator identifies the revision actually running locally. |
+
+## Batch B at handoff
+
+The coordinator reported these individual checks. The combined candidate will need its own checks and independent verdict.
+
+| Feature | Status | Next action |
+| --- | --- | --- |
+| [B1 · Confirm client switches and keep chat fluid](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:786ed1857ef17e7c1c498ebc5de72b2af6957f7bc16753760210c8a941e22830) | `1864338` independently checked | Integrator verifies that cancelling a switch preserves the draft. |
+| [B2 · Apply corrections and choose who remembers](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:7d9fe1996526aa5801a86bb4a2211d4beeaa2cf7f0dade53abc45fc9f644c6c8) | `09ac57e` independently checked | Integrator checks that private edits stay with the right account. |
+| [B3 · Explain effective access and synced sources](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:e4586a568020eb6cba0d724ea51eda40b497e19e367d91b125c18829cbd5f0b2) | `d9330fb` independently checked | Integrator checks that a stale edit cannot undo revocation. |
+| [B4 · Private pinned artifacts across chats](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:da22907e4e810e87a637677e184cac8a0c12e3fa792a131324a4cc217a657f05) | In progress | B4 owner finishes the change and supplies the exact commit for checking. |
+
+## Baseline at 63fc9a0
+
+The checklist and earlier assessments below retain their status at those revisions.
 
 **13 December 2026 · `63fc9a0` · All 20 items have open acceptance work.** Only docs changed between the [guide](README.md) revision `e5e8514`, local tag `v0.1.0` at `b31c5a4` and this baseline. The [manifest](../../package.json) says `0.0.0`. A1–E4 are [program identifiers](program.md). See the [delivery record](../PROJECT_BOARD.md) for releases.
 
