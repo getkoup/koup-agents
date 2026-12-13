@@ -14,6 +14,7 @@ type Coverage = Awaited<ReturnType<typeof sourceCoverage>>;
 const reports = {
   booking_counts: 'Distinct non-deleted GHL creations by local day, all statuses. Remaining equals created minus those now cancelled. Deletions separate. Pass client_id, optional IANA timezone and dates. One date selects one day. Omit both for yesterday. State the returned zone and any fallback. For changes only, compare accepts "previous_period" (equal preceding days) or explicit {from,to} on the same clock.',
   client_summary: 'Pass explicit from/to, otherwise 7 days ending data_as_of. Daily goals and previous equal period. Where available, Meta spend and leads on account days, GHL creations excluding cancellations and deletions on UTC operational days, not client-local days. Null is unknown.',
+  performance_review: 'Bounded review for "how did the client do". Pass client_id, optional from/to (1–7 local days, one date selects that day, omit both for yesterday) and an optional IANA timezone. Returns the booking clock, the equal preceding period and sections bookings (booking_counts totals, baseline and changes), meta (spend and reported leads by ad account day) and sales (speed_to_lead by UTC contact day). Unavailable sections say so. Observations only, never cause. Further reports are an opt-in investigation.',
   booking_breakdown: 'UTC creations excluding cancellations and deletions. One dimension (source, day, status or service). dm, dmValue and dmMissing are period totals for DM, DM lead or direct message labels. With day, each groups[] UTC day carries its own. Absent days are unobserved. dmValue is expected USD from structured prices. dmMissing counts DM bookings without one.',
   ad_breakdown: 'Meta spend and reported leads by level (campaign, ad_set or ad, default ad). Optional booking statuses, default all six. Check attributionAvailable for exact bookings, unmatched, unpriced and expected booking ROAS. Exact is Platform\'s stored winning match. Other-channel conflict, first touch and full evidence cannot be checked.',
   creative_performance: 'Meta ad-level performance. Same days, statuses and attribution limits as ad_breakdown.',
@@ -62,7 +63,7 @@ async function permittedReports(tx: Tx, access: Access, coverage?: Coverage) {
     if (name === 'record_list') return access.query && entities.length > 0;
     if (name === 'square_payments') return !coverage || coverage.square?.status === 'assigned' || coverage.square?.status === 'partial';
     if (name === 'ad_breakdown' || name === 'creative_performance') return spend;
-    if (name === 'client_summary') return spend || ghl;
+    if (name === 'client_summary' || name === 'performance_review') return spend || ghl;
     if (name === 'lead_quality' && !meta) return false;
     return !GHL_REPORTS.includes(name) || ghl;
   });
