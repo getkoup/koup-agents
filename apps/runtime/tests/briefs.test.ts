@@ -3,8 +3,7 @@ import {
   briefRoutes, buildAds, buildBookings, buildResponse, headline, label, nextRun, periodFor, redact, zonedInstant,
   type AdRow, type BookingRow, type BriefContent,
 } from '../src/briefs.ts';
-
-import { isTimeZone } from '../src/util.ts';
+import { isTimeZone } from '@koup-agents/contracts';
 
 const at = (s: string) => new Date(s);
 const next = (days: 'daily' | 'weekdays' | 'monday', time: string, timezone: string, after: string) => nextRun({ days, time, timezone }, at(after)).toISOString();

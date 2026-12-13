@@ -194,6 +194,12 @@ export const CREATIVE_RULES = [
   ['Booking ROAS', 'Expected booking value divided by ad spend. No ratio is shown for zero spend, unavailable attribution or non-USD spend.'],
 ] as const;
 
+/** Region/City names and UTC only. Intl also accepts offsets and abbreviations, which do not follow daylight saving. */
+export function isTimeZone(tz: string): boolean {
+  if (tz !== 'UTC' && !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)+$/.test(tz)) return false;
+  try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; }
+}
+
 export function reportPeriod(from: string | undefined, to: string): { from: string; to: string } | 'invalid' | 'reversed' | 'limit' {
   const day = 86_400_000;
   const valid = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value))

@@ -1,6 +1,5 @@
-import { BOOKING_STATUSES, GHL_REPORTS, matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
+import { BOOKING_STATUSES, GHL_REPORTS, isTimeZone, matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
 import { z } from 'zod';
-import { isTimeZone } from './util.ts';
 import type { Q } from './db.ts';
 
 type Period = { from: string; to: string; timezone?: string };

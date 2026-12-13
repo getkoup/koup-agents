@@ -41,12 +41,6 @@ export function scrubDeep<T>(v: T): T {
   return v;
 }
 
-/** Region/City names and UTC only. Intl also accepts offsets and abbreviations, which do not follow daylight saving. */
-export function isTimeZone(tz: string): boolean {
-  if (tz !== 'UTC' && !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)+$/.test(tz)) return false;
-  try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; }
-}
-
 /** Calendar date (YYYY-MM-DD) of an instant in a timezone. */
 export function dateInTz(tz: string, at: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(at);

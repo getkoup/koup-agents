@@ -30,7 +30,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
   if (a.name === 'booking_counts') {
     const {name, ...args} = a;
-    if (!bookingCountsSchema.safeParse(args).success) throw new ToolError('INVALID', 'Use client_id, optional dates and an optional IANA timezone only.');
+    if (!bookingCountsSchema.safeParse(args).success) throw new ToolError('INVALID', 'Use client_id, optional YYYY-MM-DD dates and an optional IANA timezone only.');
     // Resolve yesterday on the effective clock, independently of the global ad data date.
     const end = a.to ?? a.from;
     const period = end === undefined ? undefined : checkedPeriod(a.from ?? end, end);

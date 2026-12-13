@@ -1,26 +1,19 @@
-import { BOOKING_STATUSES, UPLOAD_DIMENSIONS, BOOKING_DIMENSIONS } from '@koup-agents/contracts';
+import { isTimeZone, BOOKING_STATUSES, UPLOAD_DIMENSIONS, BOOKING_DIMENSIONS } from '@koup-agents/contracts';
 import { z } from 'zod/v4';
 
 const uuid = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, 'must be a uuid');
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD');
-export const bookingCountsSchema = z.object({
-  client_id: uuid, from: date.optional(), to: date.optional(),
-  timezone: z.string().max(64).regex(/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/i, 'use an IANA timezone such as America/Denver').optional(),
-}).strict();
 const lane = z.enum(['queued', 'running', 'waiting', 'done']);
 const cardKind = z.enum(['ticket', 'daily_run', 'question', 'client_message', 'handoff', 'change_proposal', 'review', 'follow_up', 'human_task']);
 const agentId = z.string().min(1).max(64);
 const intent = z.enum(['ask', 'assign']);
 const obj = z.record(z.string(), z.unknown());
 
-const bookingCountsSchema = z.object({
+export const bookingCountsSchema = z.object({
   client_id: uuid,
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
-  timezone: z.string().max(64).refine(zone => {
-    if (zone !== 'UTC' && !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)+$/.test(zone)) return false;
-    try { new Intl.DateTimeFormat('en', { timeZone: zone }); return true; } catch { return false; }
-  }, 'Use an IANA time zone such as America/New_York.').optional(),
+  timezone: z.string().max(64).refine(isTimeZone, 'Use an IANA time zone such as America/New_York.').optional(),
 }).strict();
 
 const changeStep = z.object({
