@@ -141,9 +141,11 @@ function ViewControls({ answer, answers, timeline, actions, onOpen }: Pick<Props
       {actions && <div className="flex flex-wrap gap-1">
         <Button size="sm" aria-pressed={view.pinned} disabled={actions.busy}
           onClick={() => actions.pin(view.artifactId,!view.pinned)}>{view.pinned ? 'Unpin' : 'Pin'}</Button>
-        <Button size="sm" disabled={actions.busy} aria-expanded={adding} onClick={() => setAdding(!adding)}>Add to artifact</Button>
-        {!!view.reportSeqs.length && <Button size="sm" disabled={actions.busy} title="Ask in chat using the same report inputs"
-          onClick={() => void actions.update('Refresh this artifact')}>Refresh</Button>}
+        {!!view.reportSeqs.length && <>
+          <Button size="sm" disabled={actions.busy} aria-expanded={adding} onClick={() => setAdding(!adding)}>Add to artifact</Button>
+          <Button size="sm" disabled={actions.busy} title="Ask in chat using the same report inputs"
+            onClick={() => void actions.update('Refresh this artifact')}>Refresh</Button>
+        </>}
       </div>}
     </div>
     {actions && adding && <form className="flex gap-2" onSubmit={async e => {

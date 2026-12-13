@@ -11,24 +11,31 @@ const q = (async (strings: TemplateStringsArray, ...args: unknown[]) => {
   return (await pg.query(sql, args)).rows;
 }) as unknown as Q;
 const user = crypto.randomUUID(), other = crypto.randomUUID(), client = crypto.randomUUID();
-const chat = crypto.randomUUID(), different = crypto.randomUUID();
+const chat = crypto.randomUUID(), different = crypto.randomUUID(), second = crypto.randomUUID();
 
 beforeAll(async () => {
   for (const path of ['migrations/0001_init','migrations/0002_personal','migrations/0003_studio',
-    'migrations/0008_artifacts','repeatable/15_permissions','repeatable/20_private']) {
+    'migrations/0005_connections','migrations/0008_artifacts','repeatable/15_permissions','repeatable/20_private']) {
     await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
   }
-  await pg.exec('create role koup_agents_api; create role koup_ai_runtime;');
+  await pg.exec(`create role koup_agents_api; create role koup_ai_runtime;
+    create table src.agency_source_account(id uuid,client_id uuid,platform text,external_account_name text,status text);
+    create table src.agency_integration_mapping(id uuid,client_id uuid,provider text,external_location_id text);`);
+  await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/25_connections.sql', import.meta.url)).text());
   await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/90_grants.sql', import.meta.url)).text());
   await q`insert into app.app_user(id,handle,display_name,role) values
     (${user},'member','Member','account_manager'),(${other},'other','Other','account_manager')`;
-  await q`insert into app.client_roster(ordinal,client_id,name) values (1,${client},'Test')`;
+  await q`insert into app.client_roster(ordinal,client_id,name) values (1,${client},'Test'),(2,${second},'Second')`;
+  await q`insert into src.agency_integration_mapping values
+    (gen_random_uuid(),${client},'ghl','one'),(gen_random_uuid(),${second},'ghl','two')`;
   await q`insert into app.agent(id,name,kind,access_group,description,sort)
-    values ('account_analyst','Analyst','ai','analyst','',1),('mother','Coordinator','ai','front','',2)`;
+    values ('account_analyst','Analyst','ai','analyst','',1),('mother','Coordinator','ai','front','',2),
+    ('meta_manager','Meta','ai','meta','',3),('creative_head','Creative','ai','creative','',4)`;
   await q`insert into app.handoff_rule values ('mother','account_analyst')`;
-  await q`insert into app.agent_tool values ('account_analyst','report')`;
-  await q`insert into app.user_agent_access values (${user},'analyst',1),(${other},'analyst',1)`;
-  await q`insert into app.user_client_access values (${user},${client}),(${other},${client})`;
+  await q`insert into app.agent_tool values ('account_analyst','report'),('account_analyst','query_data'),
+    ('meta_manager','report'),('creative_head','report')`;
+  await q`insert into app.user_agent_access values (${user},'analyst',1),(${other},'analyst',1),(${user},'meta',1),(${user},'creative',1)`;
+  await q`insert into app.user_client_access values (${user},${client}),(${other},${client}),(${user},${second})`;
   await q`insert into app.conversation(id,user_id,title) values (${chat},${user},'Chat'),(${different},${user},'Another')`;
   await pg.exec('set role koup_agents_api');
 }, 20000);
@@ -37,30 +44,35 @@ afterAll(async () => { await pg.close(); });
 
 const period = {from:'2026-01-01',to:'2026-01-07'};
 async function answer(content: string, opts: {source?: string; failed?: boolean; routed?: boolean;
-  report?: 'ok'|'square'|'failed'|'ambiguous'|'wrong dates'|'outside'; handoff?: boolean} = {}) {
+  reply?: string; multi?: boolean; reportName?: string; extra?: string;
+  report?: 'ok'|'failed'|'ambiguous'|'wrong dates'|'outside'; handoff?: boolean} = {}) {
   const request = await artifactRequest(q,user,chat,{content,artifactSourceId:opts.source});
   const question = crypto.randomUUID(), message = crypto.randomUUID(), root = crypto.randomUUID(), run = crypto.randomUUID();
   const card = opts.handoff ? crypto.randomUUID() : root;
   const agent = opts.routed || opts.handoff ? 'mother' : 'account_analyst';
   await q`insert into app.message(id,conversation_id,role,author_user_id,content) values (${question},${chat},'user',${user},${content})`;
   await q`insert into app.card(id,kind,agent_id,title,origin,acting_user_id,client_id,conversation_id,input,status)
-    values (${root},'question',${agent},'Test','user',${user},${client},${chat},
+    values (${root},'question',${agent},'Test','user',${user},${opts.multi ? null : client},${chat},
     ${JSON.stringify({messageId:question,artifact:request?.artifact})}::jsonb,'done')`;
+  if (opts.multi) await q`update app.card set client_scope=${[client,second]}::uuid[] where id=${root}`;
   if (opts.handoff) await q`insert into app.card(id,kind,agent_id,title,origin,acting_user_id,client_id,conversation_id,parent_card_id,root_card_id,status)
     values (${card},'handoff','account_analyst','Test','handoff',${user},${client},${chat},${root},${root},'running')`;
   const sender = opts.routed ? 'mother' : 'account_analyst';
   await q`insert into app.run(id,card_id,agent_id,hermes_profile,model,status) values
     (${run},${card},${sender},'fixture','fixture',${opts.failed?'failed':'succeeded'})`;
   if (opts.routed) await q`insert into app.run_event(run_id,conversation_id,type,data) values (${run},${chat},'route','{}')`;
-  if (opts.report) {
-    const input = {name:opts.report==='square'?'square_payments':'booking_breakdown',client_id:opts.report==='outside'?other:client};
+  const calls = opts.report ? [{name:opts.reportName ?? 'booking_breakdown',client_id:opts.report==='outside'?other:client}] : [];
+  if (opts.multi) calls.push({name:'booking_breakdown',client_id:second});
+  if (opts.extra) calls.push({name:opts.extra,client_id:client});
+  for (const call of calls) {
+    const input = call.name === 'record_list' ? {...call,entity:'contact'} : call;
     const reportPeriod = opts.report==='wrong dates' ? {...period,from:'2026-01-02'} : period;
     await q`insert into app.run_event(run_id,conversation_id,type,data) values
       (${run},${chat},'tool.started',${JSON.stringify({name:'report',input})}::jsonb),
       (${run},${chat},'tool.completed',${JSON.stringify({name:'report',isError:opts.report==='failed',ambiguous:opts.report==='ambiguous',reportPeriod})}::jsonb)`;
   }
   await q`insert into app.message(id,conversation_id,role,agent_id,run_id,card_id,content)
-    values (${message},${chat},'assistant',${sender},${run},${card},'| Day | Total |')`;
+    values (${message},${chat},'assistant',${sender},${run},${card},${opts.reply ?? '| Day | Total |'})`;
   return message;
 }
 
@@ -113,7 +125,7 @@ test('a handoff attaches to the originating question and follow-ups keep the pin
 });
 
 test('a saved payment report can be refreshed but never authorizes booking or advertising details',async () => {
-  const id = await answer('/artifact collections',{report:'square'});
+  const id = await answer('/artifact collections',{report:'ok',reportName:'square_payments'});
   expect(await saveArtifact(q,user,chat,id)).toBe(true);
   const [root] = await artifactViews(q,user,chat,id);
   const seq = root!.reportSeqs[0]!;
@@ -163,5 +175,74 @@ test('revocation denies existing report references, writes and refresh, includin
     await expect(pinArtifact(q,user,chat,id,true)).rejects.toThrow();
   } finally {
     await q`insert into app.user_client_access values (${user},${client})`;
+  }
+});
+
+
+test('known routing denials and partial report sets cannot become saved views',async () => {
+  for (const reply of ['No client by that name in your accounts.', "You don't have access to the Sales Manager. Ask an admin.",
+    'You don’t have access to the Analyst. Ask the Sales Manager or an admin.']) {
+    const id = await answer('/artifact totals',{reply});
+    expect(await saveArtifact(q,user,chat,id)).toBe(false);
+    expect(await saveArtifact(q,user,chat,id,true)).toBe(false);
+    expect((await artifactBoard(q,user,chat,id)).previewId).toBeUndefined();
+  }
+  const mixed = await answer('/artifact totals',{report:'ok',extra:'unknown_report'});
+  expect(await saveArtifact(q,user,chat,mixed)).toBe(false);
+  expect(await saveArtifact(q,user,chat,mixed,true)).toBe(false);
+});
+
+test('a selected text view cannot supply an unrelated client or answer for follow-ups',async () => {
+  const id = await answer('/artifact outline');
+  expect(await saveArtifact(q,user,chat,id)).toBe(true);
+  await answer('Unrelated subsequent question');
+  for (const content of ['Add detail to this artifact','Refresh this artifact']) {
+    await expect(artifactRequest(q,user,chat,{content,artifactSourceId:id,clientId:second})).rejects.toThrow(/connected report/);
+  }
+});
+
+test('all clients and reports are required for a successful refresh',async () => {
+  const id = await answer('/artifact compare',{report:'ok',multi:true});
+  expect(await saveArtifact(q,user,chat,id)).toBe(true);
+  const request = {content:'Refresh this artifact',artifactSourceId:id};
+  await expect(artifactRequest(q,user,chat,{...request,clientId:client})).rejects.toThrow(/all clients/);
+  expect((await artifactRequest(q,user,chat,request))?.scope).toEqual([client,second]);
+  const partial = await answer(request.content,{source:id,report:'ok',handoff:true});
+  expect(await saveArtifact(q,user,chat,partial)).toBe(false);
+  const full = await answer(request.content,{source:id,report:'ok',multi:true});
+  expect(await saveArtifact(q,user,chat,full)).toBe(true);
+  expect((await artifactViews(q,user,chat,full))[0]?.reportSeqs).toHaveLength(2);
+});
+
+test('source-specific revocations exclude views from previews, promotion, listing, pin and updates',async () => {
+  for (const reportName of ['record_list','creative_uploads','booking_breakdown']) {
+    const id = await answer('/artifact report',{report:'ok',reportName});
+    const legacy = await answer('Show the report',{report:'ok',reportName});
+    expect(await saveArtifact(q,user,chat,id)).toBe(true);
+    expect((await artifactBoard(q,user,chat,legacy)).previewId).toBe(legacy);
+    expect((await artifactViews(q,user,chat,id))).toHaveLength(1);
+    if (reportName === 'record_list') {
+      await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{query_data}')
+        on conflict (user_id,agent_id) do update set disabled_tools='{query_data}'`;
+    } else if (reportName === 'creative_uploads') {
+      await q`update app.user_agent_access set level=0 where user_id=${user} and access_group='meta'`;
+      expect((await artifactViews(q,user,chat,id))).toHaveLength(1);
+      await q`update app.user_agent_access set level=0 where user_id=${user} and access_group='creative'`;
+    } else {
+      await q`update app.source_connection set enabled=false where platform='ghl'`;
+    }
+    try {
+      expect((await artifactBoard(q,user,chat,legacy)).previewId).toBeUndefined();
+      expect(await saveArtifact(q,user,chat,legacy,true)).toBe(false);
+      expect(await artifactViews(q,user,chat,id)).toEqual([]);
+      await expect(pinArtifact(q,user,chat,id,true)).rejects.toThrow();
+      for (const content of ['Add KPIs to this artifact','Refresh this artifact']) {
+        await expect(artifactRequest(q,user,chat,{content,artifactSourceId:id})).rejects.toThrow();
+      }
+    } finally {
+      await q`update app.specialist_access set disabled_tools='{}' where user_id=${user}`;
+      await q`update app.user_agent_access set level=1 where user_id=${user} and access_group in ('creative','meta')`;
+      await q`update app.source_connection set enabled=true where platform='ghl'`;
+    }
   }
 });
