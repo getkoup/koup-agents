@@ -27,6 +27,7 @@ type Props = {
   answers: Map<string, Artifact>;
   tabs: ArtifactTabs;
   board: boolean;
+  checking: boolean;
   timeline: Artifact[];
   onBoard: () => void;
   visible: boolean;
@@ -38,7 +39,7 @@ type Props = {
   onClose: () => void;
 };
 
-export function ArtifactPanel({ runs, answers, actions, tabs, timeline, board, onBoard, visible, narrow, expanded, onExpand, onOpen, onRemove, onClose }: Props) {
+export function ArtifactPanel({ runs, answers, actions, tabs, timeline, board, checking, onBoard, visible, narrow, expanded, onExpand, onOpen, onRemove, onClose }: Props) {
   const { label } = useAgentLabels();
   const prefix = useId();
   const boardTitle = useRef<HTMLHeadingElement>(null);
@@ -104,13 +105,14 @@ export function ArtifactPanel({ runs, answers, actions, tabs, timeline, board, o
           <Icon name="x" size={18} />
         </IconButton>
       </header>
-      <ArtifactBoard label={label} board={board} timeline={timeline} tabs={tabs} onOpen={onOpen} />
+      {checking && <p className="p-4 text-sm text-muted" role="status">Checking access…</p>}
+      <ArtifactBoard label={label} board={board && !checking} timeline={timeline} tabs={tabs} onOpen={onOpen} />
       {/* Keep each report's view, selections and scroll position while moving between tabs. */}
       {tabs.ids.map(id => (
         <div key={id} id={prefix + '-answer-' + id} aria-labelledby={prefix + '-tab-' + id}
-          role="tabpanel" hidden={board || tabs.active !== id} tabIndex={0} className={cx(styles.page, 'scroll-y focus-ring-inset')}>
+          role="tabpanel" hidden={checking || board || tabs.active !== id} tabIndex={0} className={cx(styles.page, 'scroll-y focus-ring-inset')}>
           <ViewControls answer={answers.get(id)!} answers={answers} timeline={timeline} actions={actions} onOpen={onOpen} />
-          <AnswerContent run={runs.get(id)} visible={visible && !board && tabs.active === id} answer={answers.get(id)!} />
+          <AnswerContent run={runs.get(id)} visible={visible && !checking && !board && tabs.active === id} answer={answers.get(id)!} />
         </div>
       ))}
     </aside>

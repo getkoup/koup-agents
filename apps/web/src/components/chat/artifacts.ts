@@ -72,6 +72,14 @@ export function openTab(tabs: ArtifactTabs, id: Uuid, answers?: ReadonlyMap<stri
   return { ids: tabs.ids.includes(id) ? tabs.ids : [...tabs.ids, id], active: id };
 }
 
+// Panel visibility is always derived from the current navigation state. A late
+// access check can update data but cannot reverse a close or reopen the panel.
+export function artifactPanelState(panel: string | null, tabs: ArtifactTabs, checking: boolean) {
+  const board = panel === 'board' || (panel === 'artifacts' && !tabs.active);
+  const visible = board || panel === 'artifacts';
+  return { board, visible, checking:visible && checking };
+}
+
 export function closeTab(tabs: ArtifactTabs, id: Uuid): ArtifactTabs {
   const index = tabs.ids.indexOf(id);
   if (index === -1) return tabs;
@@ -81,7 +89,7 @@ export function closeTab(tabs: ArtifactTabs, id: Uuid): ArtifactTabs {
 }
 
 // Replay can reveal that a saved message was a routing notice rather than an answer.
-export function availableTabs(tabs: ArtifactTabs, answers: Pick<ReadonlyMap<Uuid, Artifact>, 'has'>): ArtifactTabs {
+export function availableTabs(tabs: ArtifactTabs, answers: ReadonlyMap<Uuid, Artifact>): ArtifactTabs {
   if (tabs.ids.every(id => answers.has(id))) return tabs;
   const ids = tabs.ids.filter(id => answers.has(id));
   return { ids, active: tabs.active && answers.has(tabs.active) ? tabs.active : ids.at(-1) ?? null };

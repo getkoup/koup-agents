@@ -3,7 +3,7 @@ import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { ArtifactView, Message } from '@koup-agents/contracts';
 import { artifactLibrary, canPromote } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
-import { availableTabs, closeTab, noTabs, openTab } from './artifacts';
+import { artifactPanelState, availableTabs, closeTab, noTabs, openTab } from './artifacts';
 import type { RunView } from './runs';
 
 function answer(id:string,content:string):Message {
@@ -103,8 +103,10 @@ test('a refreshed board loses access to revoked tabs and cannot reopen the old s
 
 test('closing a tab never selects a revoked sibling from the previous board', () => {
   const tabs = {ids:['old','revoked','active'],active:'active'};
-  equal(availableTabs(closeTab(tabs,'active'),new Set(['old'])),{ids:['old'],active:'old'});
-  equal(availableTabs(closeTab(tabs,'active'),new Set<string>()),noTabs);
+  const checked = artifactLibrary(messages,'chat',runs,[view('4')],null);
+  const replacement = {ids:['4',...tabs.ids],active:'active'};
+  equal(availableTabs(closeTab(replacement,'active'),checked.answers),{ids:['4'],active:'4'});
+  equal(availableTabs(closeTab(tabs,'active'),checked.answers),noTabs);
 });
 
 test('an unsaved daily reformat keeps the upload safeguard only for the same summary period', () => {
@@ -119,4 +121,24 @@ test('an unsaved daily reformat keeps the upload safeguard only for the same sum
   equal(artifactLibrary(thread,'chat',sources,[],null).timeline,[]);
   range[1] = '2026-01-08';
   equal(historicalUploads(thread,sources).size,0);
+});
+
+
+test('dismissing the panel while checking the last close keeps it dismissed after the response', () => {
+  const tabs = closeTab(openTab(noTabs,'4'),'4');
+  equal(artifactPanelState('artifacts',tabs,true),{board:true,visible:true,checking:true});
+  equal(artifactPanelState(null,tabs,true).visible,false);
+  equal(artifactPanelState(null,tabs,false),{board:false,visible:false,checking:false});
+});
+
+test('two rapid closes are applied before a replacement is authorized', () => {
+  const tabs = {ids:['4','5','6'],active:'6'};
+  const first = closeTab(tabs,'6');
+  equal(artifactPanelState('artifacts',first,true).checking,true);
+  const both = closeTab(first,'5');
+  equal(artifactPanelState('artifacts',both,true).checking,true);
+  const fresh = artifactLibrary(messages,'chat',runs,[view('4'),view('5'),view('6')],null);
+  const remaining = availableTabs(both,fresh.answers);
+  equal(remaining,{ids:['4'],active:'4'});
+  equal(artifactPanelState('artifacts',remaining,false),{board:false,visible:true,checking:false});
 });
