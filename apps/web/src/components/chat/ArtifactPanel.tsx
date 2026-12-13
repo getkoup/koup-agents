@@ -1,5 +1,6 @@
 'use client';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import type { ArtifactView } from '@koup-agents/contracts';
 import { dateTime } from '@/lib/format';
 import { Icon } from '../icons';
 import { Markdown } from '../Markdown';
@@ -18,7 +19,7 @@ type Actions = {
   busy: boolean;
   error: string | null;
   promote: (message: string, trigger: HTMLButtonElement) => void;
-  pin: (id: string, pinned: boolean) => void;
+  pin: (view: ArtifactView, pinned: boolean) => void;
   update: (content: string) => Promise<boolean>;
 };
 type Props = {
@@ -128,6 +129,7 @@ function ViewControls({ answer, answers, timeline, actions, onOpen }: Pick<Props
     {actions && <Button size="sm" disabled={actions.busy} onClick={e => actions.promote(message.id,e.currentTarget)}>Save as artifact</Button>}
   </div>;
   const history = timeline.find(item => item.view?.artifactId === view.artifactId)?.history ?? [];
+  const selectedPin = view.pinnedMessageId === message.id;
   const names = {create:'Original', add:'Added', refresh:'Refreshed'};
   return <div className="space-y-2 border-b border-line px-4 py-3 text-xs">
     <div className="flex flex-wrap items-center gap-2">
@@ -141,8 +143,9 @@ function ViewControls({ answer, answers, timeline, actions, onOpen }: Pick<Props
         </Select>
       </label>}
       {actions && <div className="flex flex-wrap gap-1">
-        <Button size="sm" aria-pressed={view.pinned} disabled={actions.busy}
-          onClick={() => actions.pin(view.artifactId,!view.pinned)}>{view.pinned ? 'Unpin' : 'Pin'}</Button>
+        <Button size="sm" aria-pressed={selectedPin} disabled={actions.busy}
+          title={selectedPin ? 'Remove from your pinned library' : 'Pin this view in your private library'}
+          onClick={() => actions.pin(view,!selectedPin)}>{selectedPin ? 'Unpin' : view.pinned ? 'Move pin here' : 'Pin'}</Button>
         {!!view.reportSeqs.length && <>
           <Button size="sm" disabled={actions.busy} aria-expanded={adding} onClick={() => setAdding(!adding)}>Add to artifact</Button>
           <Button size="sm" disabled={actions.busy} title="Ask in chat using the same report inputs"

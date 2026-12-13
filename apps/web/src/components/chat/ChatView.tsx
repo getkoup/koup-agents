@@ -17,7 +17,7 @@ import { Composer, MOTHER, usableAgent, type ComposerHandle } from './Composer';
 import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
-import { accessLost, artifactLibrary, canPromote } from './artifactLibrary';
+import { accessLost, artifactLibrary, canPromote, pinChange } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
 import { useArtifactViews } from './useArtifactViews';
 import { ArtifactPanel } from './ArtifactPanel';
@@ -550,7 +550,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       <ArtifactPanel board={board} checking={checking} timeline={catalog} onBoard={openBoard}
         actions={disabledReason ? undefined : {
           busy:saving || sending, error:sendError,
-          promote, pin:(artifactId,pinned) => void syncArtifacts({artifactId,pinned}),
+          promote, pin:(view,pinned) => void syncArtifacts(pinChange(view,pinned)),
           update:async content => {
             if (!await send(content)) return false;
             if (narrow || expanded) close();

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { ArtifactView, Message } from '@koup-agents/contracts';
-import { accessLost, afterArtifactFailure, artifactLibrary, canPromote } from './artifactLibrary';
+import { accessLost, afterArtifactFailure, artifactLibrary, canPromote, pinChange, pinnedLinks } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
 import { artifactNavigation, artifactPanelState, availableTabs, closeTab, noTabs, openTab } from './artifacts';
 import type { RunView } from './runs';
@@ -21,6 +21,20 @@ function run(id:string):RunView {
       input:{name:'booking_breakdown',client_id:'c',update_of:id==='5'?4:undefined}}]};
 }
 const runs = new Map([['4',run('4')],['5',run('5')]]);
+
+test('private search links keep the original chat and pinned message even when a newer revision exists', () => {
+  const pin = {conversationId:'chat-one',messageId:'5',conversationTitle:'Weekly numbers',title:'Bookings',
+    agentId:'account_analyst',createdAt:messages[4].createdAt};
+  const pins = [pin,{...pin,conversationId:'chat-two',messageId:'6',conversationTitle:'Ideas',title:'Notes',agentId:'mother'}];
+  const label = (id:string) => id==='mother' ? 'Mira' : 'Analyst';
+  for (const query of ['weekly',' BOOKINGS ','analyst']) {
+    equal(pinnedLinks(pins,query,label).map(p=>p.href),['/c/chat-one?artifact=5']);
+  }
+  equal(pinnedLinks(pins,'mira',label).map(p=>p.href),['/c/chat-two?artifact=6']);
+  equal(pinnedLinks(pins,'unknown',label),[]);
+  equal(pinChange({...view('6','4'),pinned:true,pinnedMessageId:'5'},true),
+    {artifactId:'4',messageId:'6',previousMessageId:'5',pinned:true});
+});
 function view(id:string, root = id):ArtifactView {
   return {artifactId:root,messageId:id,action:root===id?'create':'add',pinned:false,
     createdAt:'2026-01-01T00:0'+id+':00Z',reportSeqs:runs.has(id)?[Number(id)]:[]};
