@@ -146,7 +146,14 @@ export const chatRoutes: Route[] = [
       const request = correction ? undefined : await artifactRequest(q,c.user.id,conv.id,body);
       const clientId = body.clientId ?? correction?.clientId ?? (request?.scope?.length === 1 ? request.scope[0] : undefined);
       const repeatOf = await repeatReportSource(q,c.user.id,conv.id,body);
-      const [um] = await q`insert into app.message (conversation_id, role, author_user_id, content, created_at) values (${conv.id}, 'user', ${c.user.id}, ${body.content},clock_timestamp()) returning *`;
+      // Under the conversation lock, advance past both cardless refusals and
+      // older roots that were timestamped separately from their user messages.
+      const [um] = await q`insert into app.message (conversation_id, role, author_user_id, content, created_at)
+        values (${conv.id}, 'user', ${c.user.id}, ${body.content}, greatest(clock_timestamp(), greatest(
+          (select max(created_at) from app.message where conversation_id=${conv.id} and role='user'),
+          (select max(created_at) from app.card where conversation_id=${conv.id} and kind='question'
+            and parent_card_id is null and root_card_id is null)
+        ) + interval '1 microsecond')) returning *, created_at::text as turn_at`;
       if (locked.title === 'New chat') await q`update app.conversation set title = ${body.content.replace(/\s+/g, ' ').trim().slice(0, 60)}, updated_at = now() where id = ${conv.id}`;
       else await q`update app.conversation set updated_at = now() where id = ${conv.id}`;
       const userMessage = mapMessage(um!);
@@ -165,7 +172,7 @@ export const chatRoutes: Route[] = [
         input: { text: request?.artifact.action === 'create' ? request.text : body.content, messageId: um!.id, artifact: request?.artifact, repeatOf,
           ...(correction && {correctionOf:correction.id, correctedQuestionId:correction.questionId}) },
         origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
-        conversationId: conv.id, interactive: true, createdByUserId: c.user.id, actor: { kind: 'user', id: c.user.id },
+        conversationId: conv.id, turnCreatedAt: um!.turn_at, interactive: true, createdByUserId: c.user.id, actor: { kind: 'user', id: c.user.id },
       });
       await audit(q, { actorKind: 'user', actorUserId: c.user.id, action: 'card_create', targetType: 'card', targetId: cardId, clientId: clientId ?? null, outcome: 'allowed', details: { agentId: targetId } });
       return Response.json({ userMessage, cardId }, { status: 202 });

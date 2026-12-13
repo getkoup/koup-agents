@@ -16,6 +16,7 @@ export interface NewCard {
   parentCardId?: string | null;
   rootCardId?: string | null;
   conversationId?: string | null;
+  turnCreatedAt?: string; // Keep the user message's PostgreSQL microseconds out of JS Date.
   interactive?: boolean;
   status?: CardStatus;
   notBefore?: Date | null;
@@ -37,7 +38,7 @@ export async function createCard(q: Q, c: NewCard): Promise<string> {
     values (${c.kind}, ${c.status ?? 'queued'}, ${c.agentId}, ${c.clientId}, ${c.title.slice(0, 160)}, ${q.json((c.input ?? {}) as never)}, ${c.origin},
             ${c.actingUserId}, ${c.clientScope}, ${c.parentCardId ?? null}, ${c.rootCardId ?? null}, ${c.conversationId ?? null},
             ${c.changeRequestId ?? null}, ${c.dailyRunId ?? null}, ${interactive}, ${interactive ? 0 : 10}, ${interactive ? 1 : 3},
-            ${c.notBefore ?? null}, ${c.createdByUserId ?? null}, clock_timestamp())
+            ${c.notBefore ?? null}, ${c.createdByUserId ?? null}, coalesce(${c.turnCreatedAt ?? null}::text::timestamptz, clock_timestamp()))
     returning id`;
   const id = r!.id as string;
   await cardEvent(q, id, 'created', c.actor?.kind ?? 'system', c.actor?.id ?? null, { kind: c.kind, agentId: c.agentId, origin: c.origin, parentCardId: c.parentCardId ?? null });

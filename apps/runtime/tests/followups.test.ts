@@ -23,14 +23,19 @@ async function conversation() {
   return id;
 }
 
+// PGlite can return the same clock tick for a whole turn, including retries.
+let tick = Date.UTC(2026, 11, 12);
+const nextTime = () => new Date(tick++);
+
 async function ask(chat:string, text:string, agent='mother', scope:string[] | null=[client,second], repeatOf?:string) {
   const message = crypto.randomUUID();
+  const sent = nextTime();
   await q`insert into app.message(id,conversation_id,role,author_user_id,content,created_at)
-    values (${message},${chat},'user',${user},${text},clock_timestamp())`;
+    values (${message},${chat},'user',${user},${text},${sent})`;
   const [card] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_id,client_scope,
     conversation_id,input,interactive,created_at)
     values ('question',${agent},'Fixture','user',${user},${scope?.length===1 ? scope[0]! : null},${scope}::uuid[],
-      ${chat},${JSON.stringify({messageId:message,text,repeatOf})}::jsonb,true,clock_timestamp()) returning *`;
+      ${chat},${JSON.stringify({messageId:message,text,repeatOf})}::jsonb,true,${sent}) returning *`;
   return card!;
 }
 
@@ -47,10 +52,10 @@ async function child(parent:Row, agent:string, selected:string | null=client) {
 async function answer(card:Row, reply='Done', status:'succeeded'|'failed'|'cancelled'='succeeded') {
   const run = crypto.randomUUID();
   await q`insert into app.run(id,card_id,agent_id,hermes_profile,model,status,started_at)
-    values (${run},${card.id},${card.agent_id},'fixture','fixture',${status},clock_timestamp())`;
+    values (${run},${card.id},${card.agent_id},'fixture','fixture',${status},${nextTime()})`;
   await q`update app.card set status=${status==='succeeded'?'done':status} where id=${card.id}`;
   if (status==='succeeded' && reply) await q`insert into app.message(conversation_id,role,agent_id,run_id,card_id,content,created_at)
-    values (${card.conversation_id},'assistant',${card.agent_id},${run},${card.id},${reply},clock_timestamp())`;
+    values (${card.conversation_id},'assistant',${card.agent_id},${run},${card.id},${reply},${nextTime()})`;
   return run;
 }
 
