@@ -62,14 +62,6 @@ const pin = (calculation_name: string, calculation_source: string, calculation_v
   call('report', { name:'calculation', client_id:client, ...period, calculation_name, calculation_source, calculation_version, ...extra });
 const discovered = async () => (await call('describe_data', { client_id:client })).calculations;
 
-// The approved history table belongs to the management migration. Create the
-// same shape only when absent, so the integrated schema is used when present.
-const history = `do $$ begin if to_regclass('app.calculation_revision') is null then
-  create table app.calculation_revision (client_id uuid null, name text not null,
-  version integer not null, rule jsonb, author_id uuid not null, created_at timestamptz not null default clock_timestamp(),
-  restored_version integer null);
-  alter table app.calculation_revision owner to koup_agents_owner;
-end if; end $$`;
 const revise = (rows: [string | null, string, number, object | null][]) => f.setup(
   'insert into app.calculation_revision(client_id,name,version,rule,author_id) values ' + rows.map(([scope, name, version, rule]) =>
     `(${scope ? `'${scope}'` : 'null'},'${name}',${version},${rule ? `'${JSON.stringify(rule)}'::jsonb` : 'null'},md5('user')::uuid)`).join(','));
@@ -91,12 +83,11 @@ test('one shared selector picks exactly one counter per row, even when all count
 });
 
 test('agency, client override, reset and removal resolve to one effective revision per name', async () => {
-  await f.setup(history);
   const cpl = { metric:'cost_per_lead', sources:['website','form'] };
   await revise([
     [null,'web cpl',1,cpl], [client,'web cpl',1,{ metric:'leads', sources:['website'] }], [client,'web cpl',2,null],
     [null,'dm leads',1,{ metric:'leads', sources:['dm'] }], [client,'dm leads',1,{ metric:'leads', sources:['form'] }],
-    [null,'all leads',1,{ metric:'leads', sources:['dm','website','form'] }], [other,'all leads',3,{ metric:'spend' }],
+    [null,'all leads',1,{ metric:'leads', sources:['dm','website','form'] }], [other,'all leads',1,{ metric:'spend' }],
     [null,'total spend',1,{ metric:'spend' }],
     [null,'exact cpb',1,{ metric:'cost_per_booking', statuses:['confirmed','showed'] }],
     [null,'exact bookings',1,{ metric:'attributed_bookings', statuses:['confirmed','showed'] }],
@@ -104,8 +95,7 @@ test('agency, client override, reset and removal resolve to one effective revisi
     [null,'expected value',1,{ metric:'booking_value', statuses:['confirmed','showed'] }],
     [null,'cash',1,{ metric:'collections', currency:'USD' }],
     [null,'gone',1,{ metric:'spend' }], [null,'gone',2,null],
-    [null,'broken',1,{ metric:'spend' }], [client,'broken',1,{ metric:'leads', sources:['qualified'] }],
-    [null,'Bad Name',1,{ metric:'spend' }],
+    [null,'broken',1,{ metric:'spend' }], [client,'broken',1,{ metric:'collections', currency:'ZZZ' }],
   ]);
   const rules = await callFn(f.tx, 'calculation_rules', { client_id:client });
   for (const rule of rules) expect(Object.keys(rule).sort()).toEqual(['name','rule','source','version']);
@@ -118,8 +108,9 @@ test('agency, client override, reset and removal resolve to one effective revisi
     { name:'web cpl', source:'agency', version:1 },
   ]);
   expect((await call('describe_data', { client_id:client })).reports.calculation).toContain('explicit request');
-  // A non-canonical stored name is never discovered or usable.
-  expect(rules.map((r: { name: string }) => r.name)).toContain('Bad Name');
+  // The migration rejects non-canonical labels. A three-letter currency
+  // still has to pass the shared currency check when the reader resolves it.
+  await expect(revise([[null,'Bad Name',1,{ metric:'spend' }]])).rejects.toThrow(/check constraint/);
   expect(calculationName('Bad Name')).not.toBe('Bad Name');
   // A malformed client override never falls back to the agency definition.
   expect(parseCalculationRule(rules.find((r: { name: string }) => r.name === 'broken').rule)).toBeNull();
@@ -175,10 +166,10 @@ test('pins are exact. Stale, mismatched, foreign or freeform references are refu
   await expect(call('report', { name:'ad_breakdown', client_id:client, ...period, calculation_name:'web cpl' })).rejects.toThrow(/Only the calculation report/);
   await expect(callFn(f.tx, 'calculation_rules', { client_id:client, name:'web cpl' })).rejects.toThrow(/client_id only/);
   // Another client's override and the client outside this run's scope stay hidden.
-  await expect(pin('all leads','client',3)).rejects.toThrow(/changed/);
+  await expect(pin('all leads','client',1)).rejects.toThrow(/changed/);
   await expect(callFn(f.tx, 'calculation_rules', { client_id:other })).rejects.toThrow(/NOT_FOUND/);
   await expect(call('report', { name:'calculation', client_id:other, ...period,
-    calculation_name:'all leads', calculation_source:'client', calculation_version:3 })).rejects.toThrow(/NOT_FOUND/);
+    calculation_name:'all leads', calculation_source:'client', calculation_version:1 })).rejects.toThrow(/NOT_FOUND/);
   // A newer approved head invalidates the old pin. The old result is not relabelled.
   await revise([[null,'total spend',2,{ metric:'leads', sources:['dm'] }]]);
   await expect(pin('total spend','agency',1)).rejects.toThrow(/changed/);

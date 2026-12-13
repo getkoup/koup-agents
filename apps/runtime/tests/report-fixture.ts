@@ -18,7 +18,8 @@ export function reportFixture() {
   beforeAll(async () => {
     for (const path of ['migrations/0001_init','migrations/0002_personal','migrations/0003_studio',
       'migrations/0004_briefs','migrations/0005_connections','migrations/0008_artifacts','migrations/0010_optional_sources',
-      'migrations/0014_private_preferences','migrations/0015_artifact_pins','migrations/0016_reporting_rules','migrations/0017_chat_workflows','repeatable/15_permissions','repeatable/20_private']) {
+      'migrations/0014_private_preferences','migrations/0015_artifact_pins','migrations/0016_reporting_rules','migrations/0017_chat_workflows',
+      'migrations/0018_calculation_rules','repeatable/15_permissions','repeatable/20_private']) {
       await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
     }
     await pg.exec(`create role koup_agents_api; create role koup_ai_runtime;
@@ -44,6 +45,9 @@ export function reportFixture() {
     await q`insert into src.agency_square_location(id,client_id,connection_id) values ('sample',${client},md5('seller')::uuid)`;
     // Named calculation rechecks. Without approved history every pin is refused.
     await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/46_calculations.sql', import.meta.url)).text());
+    const [scope] = await q`select has_function_privilege('koup_ai_runtime',
+      'app_private.calculation_effective(uuid)','EXECUTE') as unrestricted`;
+    if (scope?.unrestricted) throw Error('Private revisions must be protected before the grants replay');
     await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/90_grants.sql', import.meta.url)).text());
     await q`insert into app.app_user(id,handle,display_name,role) values
       (${user},'member','Member','account_manager'),(${other},'other','Other','account_manager')`;

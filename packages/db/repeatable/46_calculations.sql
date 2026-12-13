@@ -1,20 +1,19 @@
--- Named calculations: scoped, read-only resolution of approved revisions. The
--- history table belongs to the management migration. Until it exists every
--- client has no named calculations. Never expose authors, proposals or history.
+-- Named calculations: scoped, read-only resolution of approved revisions. Only
+-- approved revisions from migration 0018 are eligible. Never expose authors, proposals or history.
 
 -- One client's effective heads: the client's latest revision overrides the
--- agency's unless it is a reset (SQL or JSON null), which inherits. A malformed
+-- agency's unless it is a reset (SQL null), which inherits. A malformed
 -- client override still wins here, so the caller fails closed instead of
 -- falling back. API callers must separately authorize the person and client.
 create or replace function app_private.calculation_effective(p_client uuid)
 returns table(calc_name text, calc_source text, calc_version integer, calc_rule jsonb)
 language plpgsql stable security definer set search_path=pg_catalog as $$
 begin
-  if p_client is null or to_regclass('app.calculation_revision') is null then return; end if;
+  if p_client is null then return; end if;
   return query
     with heads as (
       select distinct on (r.client_id is null, r.name) r.client_id is null as agency, r.name, r.version,
-        case when jsonb_typeof(r.rule) = 'null' then null else r.rule end as rule
+        r.rule
       from app.calculation_revision r
       where (r.client_id is null or r.client_id = p_client)
       order by r.client_id is null, r.name, r.version desc, r.created_at desc
@@ -70,3 +69,9 @@ begin
     and not exists (select from app_private.connection_inventory i where i.client_id = p_client and not i.linked
       and (i.platform = 'meta' or (i.platform = 'ghl' and metric not in ('leads','cost_per_lead','spend'))));
 end $$;
+
+-- Each repeatable commits separately. On upgrade the MCP role already has
+-- schema USAGE before 90_grants runs. No caller may bypass the scoped wrapper.
+revoke all on function app_private.calculation_effective(uuid) from public;
+revoke all on function app_private.calculation_reference_allowed(uuid,jsonb) from public;
+revoke all on function app_mcp.calculation_rules(jsonb) from public;

@@ -11,19 +11,11 @@ const pin = {name:'calculation',client_id:client,...period,calculation_name:'web
 const base = {clientName:'Test',clientOrdinal:1,actingName:'Member',actingRole:'account_manager',dataAsOf:null,replyMode:'chat' as const};
 const followup = 'For a follow-up about a recent calculation reference';
 
-// The approved history belongs to the management migration. Create the same
-// shape only when absent, so the integrated schema is used when present.
 beforeAll(async () => {
-  await pg.exec('reset role');
-  await pg.exec(`do $$ begin if to_regclass('app.calculation_revision') is null then
-    create table app.calculation_revision (client_id uuid null, name text not null, version integer not null, rule jsonb,
-      author_id uuid not null, created_at timestamptz not null default clock_timestamp(), restored_version integer null);
-  end if; end $$`);
   await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
     (null,'web cpl',1,${JSON.stringify({metric:'cost_per_lead',sources:['website']})}::jsonb,${user}),
     (null,'cash',1,${JSON.stringify({metric:'collections',currency:'USD'})}::jsonb,${user})`;
   await q`insert into app.agent_tool values ('mother','route_to_agent'),('mother','resolve_client')`;
-  await pg.exec('set role koup_agents_api');
 });
 
 let tick = Date.UTC(2026, 11, 12);
@@ -120,32 +112,20 @@ test('a follow-up carries only the exact pinned calculation while it stays effec
   }
   expect(await names()).toEqual(['client_summary','calculation']);
 
-  // A client override, then a reset to agency v2, each make the old pin stale.
-  // The follow-up loses only the calculation, never switching versions.
-  await pg.exec('reset role');
-  try {
-    await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
-      (${client},'web cpl',1,${JSON.stringify({metric:'cost_per_lead',sources:['website','form']})}::jsonb,${user})`;
-    await pg.exec('set role koup_agents_api');
-    expect(await names()).toEqual(['client_summary']);
-    const stale = buildPrompt(latest,{...base,...await followupContext(q,latest)});
-    expect(stale).not.toContain(followup);
-    await pg.exec('reset role');
-    await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
-      (${client},'web cpl',2,null,${user}),
-      (null,'web cpl',2,${JSON.stringify({metric:'cost_per_lead',sources:['website']})}::jsonb,${user})`;
-    await pg.exec('set role koup_agents_api');
-    expect(await names()).toEqual(['client_summary']);
-    // Restoring an inherited agency v1 head brings the exact pin back.
-    await pg.exec('reset role');
-    await q`delete from app.calculation_revision where client_id=${client} or version=2`;
-    await pg.exec('set role koup_agents_api');
-    expect(await names()).toEqual(['client_summary','calculation']);
-  } finally {
-    await pg.exec('reset role');
-    await q`delete from app.calculation_revision where client_id=${client} or version=2`;
-    await pg.exec('set role koup_agents_api');
-  }
+  // A client override makes the agency pin stale. A reset to the same
+  // agency head restores it. Rolling agency v2 back creates a *new* v3.
+  await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
+    (${client},'web cpl',1,${JSON.stringify({metric:'cost_per_lead',sources:['website','form']})}::jsonb,${user})`;
+  expect(await names()).toEqual(['client_summary']);
+  const stale = buildPrompt(latest,{...base,...await followupContext(q,latest)});
+  expect(stale).not.toContain(followup);
+  await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
+    (${client},'web cpl',2,null,${user})`;
+  expect(await names()).toEqual(['client_summary','calculation']);
+  await q`insert into app.calculation_revision(name,version,rule,author_id,restored_version) values
+    ('web cpl',2,${JSON.stringify({metric:'cost_per_lead',sources:['form']})}::jsonb,${user},null),
+    ('web cpl',3,${JSON.stringify({metric:'cost_per_lead',sources:['website']})}::jsonb,${user},1)`;
+  expect(await names()).toEqual(['client_summary']);
 });
 
 test('collection pins follow Square access and a confirmed repeat never carries a calculation', async () => {
