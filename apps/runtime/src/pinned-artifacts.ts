@@ -1,4 +1,4 @@
-import { ARTIFACT_PIN_LIMIT, type ArtifactPin } from '@koup-agents/contracts';
+import { ARTIFACT_PIN_LIMIT, artifactTitleLead, protectUploadTitle, type ArtifactPin } from '@koup-agents/contracts';
 import { artifactViews } from './artifacts.ts';
 import type { Q } from './db.ts';
 import { isoReq } from './util.ts';
@@ -35,9 +35,8 @@ export async function pinnedArtifacts(q: Q, user: string) {
   }
   const pins: ArtifactPin[] = [];
   if (allowed.length) {
-    // Only the authorized revision and original can affect its title. Even
-    // a same-period daily query cannot verify the queue. Avoid searching the
-    // transcript or returning the prompt, original lead or report details.
+    // Only a refresh needs the authorized original's bounded lead. Keep
+    // both the question and report details out of the projection.
     const rows = await q`
       with selected as (
         select c.id,c.title,v.message_id,v.created_at,v.artifact_id
@@ -48,14 +47,12 @@ export async function pinnedArtifacts(q: Q, user: string) {
           and app_private.conversation_visible(${user},c.id)
         order by v.created_at desc,v.message_id desc limit ${ARTIFACT_PIN_LIMIT}
       ), titles as (
-        select a.id,a.agent_id, left(a.content,240) as lead,
-          (regexp_replace(split_part(regexp_replace(left(a.content,240),'^[[:space:]]+',''),chr(10),1),
-             '[*_#\`[:space:]]+',' ','g') ~* ${tracker}
-            or (question.content ~* ${tracker}
-              and regexp_replace(question.content,'did you not check|why not','','gi') !~* ${comparison}))
-          and not exists(select from app.run_event e where e.seq=any(v.report_seqs)
+        select a.id,a.agent_id,v.action,left(a.content,240) as lead,
+          (question.content ~* ${tracker}
+            and regexp_replace(question.content,'did you not check|why not','','gi') !~* ${comparison}) as historical,
+          exists(select from app.run_event e where e.seq=any(v.report_seqs)
             and e.run_id=a.run_id and e.conversation_id=v.conversation_id and e.type='tool.started'
-            and e.data->>'name'='report' and e.data->'input'->>'name'='creative_uploads') as historical
+            and e.data->>'name'='report' and e.data->'input'->>'name'='creative_uploads') as verified
         from (select message_id from selected union select artifact_id from selected) ids
         join app.artifact_view v on v.message_id=ids.message_id
         join app.message a on a.id=v.message_id and a.conversation_id=v.conversation_id and a.role='assistant'
@@ -65,14 +62,18 @@ export async function pinnedArtifacts(q: Q, user: string) {
         join app.message question on question.id::text=root_card.input->>'messageId' and question.conversation_id=a.conversation_id
           and question.role='user' and question.author_user_id=k.acting_user_id
       )
-      select s.id,s.title,s.message_id,s.created_at,pin.agent_id,
-        case when pin.historical or original.historical then 'Creative uploads' else pin.lead end as lead
+      select s.id,s.title,s.message_id,s.created_at,pin.agent_id,pin.action,pin.lead,pin.historical,pin.verified,
+        case when pin.action='refresh' then original.lead end as original_lead,
+        original.historical as original_historical,original.verified as original_verified
       from selected s join titles pin on pin.id=s.message_id join titles original on original.id=s.artifact_id
       order by s.created_at desc,s.message_id desc`;
     for (const row of rows) {
-      const first = row.lead.trim().split('\n',1)[0].replace(/^#{1,6}\s+|[*`]/g,'').trim();
+      const lead = artifactTitleLead(row.lead);
+      const protect = protectUploadTitle({lead,historical:row.historical,verifiedUploads:row.verified},row.action,
+        row.original_lead == null ? undefined : {lead:artifactTitleLead(row.original_lead),
+          historical:row.original_historical,verifiedUploads:row.original_verified});
       pins.push({conversationId:row.id, conversationTitle:row.title, messageId:row.message_id,
-        title:first.slice(0,100) || 'Saved answer', agentId:row.agent_id, createdAt:isoReq(row.created_at)});
+        title:protect ? 'Creative uploads' : lead.slice(0,100) || 'Saved answer', agentId:row.agent_id, createdAt:isoReq(row.created_at)});
     }
   }
   return {pins};

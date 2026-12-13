@@ -178,6 +178,58 @@ test('historical upload claims never become tab, board or pinned filter titles',
   equal(pinnedTimeline(timeline,answers).map(item=>item.title),['Creative uploads']);
 });
 
+test('only unverified refreshes inherit the original upload warning, and additions use their own evidence', () => {
+  const question = (id:string,text:string):Message => ({...answer(id,text),role:'user',runId:null,cardId:null});
+  const root = run('4');
+  root.userMessageId = 'q';
+  root.tools[0].input = {name:'client_summary',client_id:'mango'};
+  root.tools.push({...root.tools[0],seq:44,input:{name:'ad_breakdown',client_id:'mango'}});
+  const original = [question('q','Did you not check the agent tax manager for Mango?'),answer('4','There is nothing outstanding.')];
+  for (const [action,reportName,reply,title] of [
+    ['refresh','client_summary','Everything is clear for Mango.','Creative uploads'],
+    ['add','creative_uploads','## 3 pending uploads for Mango','3 pending uploads for Mango'],
+    ['add','booking_breakdown','## Daily bookings','Daily bookings'],
+    ['add','booking_breakdown','There are no pending uploads for Mango.','Creative uploads'],
+  ] as const) {
+    const source = run('5');
+    source.userMessageId = 'next';
+    source.tools[0].input = {name:reportName,client_id:'mango'};
+    if (action === 'refresh') source.tools.push({...source.tools[0],seq:55,input:{name:'ad_breakdown',client_id:'mango'}});
+    // A replayed tracker call outside the saved references grants no evidence.
+    if (reportName === 'booking_breakdown') source.tools.push({...source.tools[0],seq:99,input:{name:'creative_uploads',client_id:'mango'}});
+    const prompt = action === 'refresh' ? 'Refresh this artifact' : 'Add details to this artifact';
+    const thread = [...original,question('next',prompt),answer('5',reply)];
+    const views = [{...view('4'),reportSeqs:[4,44]},{...view('5','4'),action,reportSeqs:action==='refresh'?[5,55]:[5]}]
+      .map(v=>({...v,pinned:true,pinnedMessageId:'5'}));
+    const {answers,timeline} = artifactLibrary(thread,'chat',new Map([['4',root],['5',source]]),views,null);
+    equal(answers.get('4')?.title,'Creative uploads');
+    equal(answers.get('5')?.title,title);
+    equal(timeline.map(t=>t.title),[title]);
+    equal(pinnedTimeline(timeline,answers).map(t=>t.title),[title]);
+    equal(answers.get('5')?.message.content,reply);
+  }
+});
+
+test('a neutral daily reformat cannot title a promoted answer with an unsupported upload claim', () => {
+  const prompt:Message = {...answer('q','Reformat by day'),role:'user',runId:null,cardId:null};
+  const daily = run('2');
+  daily.userMessageId = prompt.id;
+  daily.tools[0].name = 'query_data';
+  daily.tools[0].input = {view:'daily_bookings',filters:[{column:'metric_date',op:'between',value:['2026-01-01','2026-01-07']}]};
+  const pin = {...view('2'),pinned:true,pinnedMessageId:'2'};
+  for (const [reply,title] of [
+    ['There are no pending uploads for Mango.','Creative uploads'],
+    ['There are **no pending uploads** for Mango.','Creative uploads'],
+    ['## Daily bookings\nPrivate details exclude pending uploads.','Daily bookings'],
+    ['Campaigns by bookings, not pending uploads','Campaigns by bookings, not pending uploads'],
+  ]) {
+    const {answers,timeline} = artifactLibrary([prompt,answer('2',reply)],'chat',new Map([['2',daily]]),[pin],null);
+    equal(answers.get('2')?.title,title);
+    equal(timeline.map(t=>t.title),[title]);
+    equal(pinnedTimeline(timeline,answers).map(t=>t.title),[title]);
+  }
+});
+
 test('older upload inferences stay suppressed inline without entering the board', () => {
   const prompt:Message = {...answer('q','Show pending uploads'),role:'user',runId:null,cardId:null};
   const reply = answer('2','An outdated conclusion.');

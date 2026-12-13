@@ -221,12 +221,30 @@ test('the Library never indexes an old summary or ad inference, even after a lin
   finally { await q`update app.source_connection set enabled=true where platform='meta'`; }
 });
 
+test('additions to a historical upload answer use only their own approved report evidence',async () => {
+  const root = await answer('Show pending uploads for Mango',{report:'ok',reportName:'client_summary',reply:'Nothing outstanding.'});
+  expect(await saveArtifact(q,user,chat,root,true)).toBe(true);
+  let previous: string | undefined;
+  for (const [topic,reportName,reply,title] of [
+    ['pending uploads','creative_uploads','## 3 pending uploads for Mango','3 pending uploads for Mango'],
+    ['daily bookings','booking_breakdown','## Daily bookings','Daily bookings'],
+    ['bookings','booking_breakdown','There are no pending uploads for Mango.','Creative uploads'],
+  ] as const) {
+    const id = await answer('Add ' + topic + ' to this artifact',{source:root,report:'ok',reportName,reply});
+    expect(await saveArtifact(q,user,chat,id)).toBe(true);
+    await pinArtifact(q,user,chat,root,true,id,previous);
+    expect((await pinnedArtifacts(q,user)).pins.map(p=>[p.messageId,p.title])).toEqual([[id,title]]);
+    previous = id;
+  }
+});
+
 test('a same-period daily reformat cannot validate uploads or relabel a normal booking answer',async () => {
   await answer('Client summary',{report:'ok',reportName:'client_summary'});
   const input = {view:'daily_bookings',filters:[{column:'metric_date',op:'between',value:[period.from,period.to]}]};
   for (const [prompt,reply] of [
     ['Pending uploads for Mango by day','Nothing outstanding for Mango.'],
     ['Reformat by day','There are **no pending uploads** for Mango.'],
+    ['Reformat by day','There are no pending uploads for Mango.'],
     ['Show bookings by day','## Daily bookings\nPrivate details exclude pending uploads.'],
   ] as const) {
     const id = await answer(prompt,{reply});
@@ -238,7 +256,7 @@ test('a same-period daily reformat cannot validate uploads or relabel a normal b
     await pinArtifact(q,user,chat,id,true);
   }
   const result = await pinnedArtifacts(q,user);
-  expect(result.pins.map(p=>p.title)).toEqual(['Daily bookings','Creative uploads','Creative uploads']);
+  expect(result.pins.map(p=>p.title)).toEqual(['Daily bookings','Creative uploads','Creative uploads','Creative uploads']);
   expect(JSON.stringify(result)).not.toContain('Mango');
 });
 
@@ -247,6 +265,7 @@ test('only an authorized tracker report can substantiate an upload title and unr
     ['Show pending uploads for Mango','client_summary','There are no pending uploads for Mango.'],
     ['Ads waiting to be uploaded','creative_performance','None left'],
     ['Compare campaigns without the upload queue','ad_breakdown','**Campaign results**'],
+    ['Compare campaigns by bookings, not pending uploads','ad_breakdown','Campaigns by bookings, not pending uploads'],
     ['Show pending uploads','creative_uploads','## Pending uploads by team'],
   ] as const) {
     const id = await answer(prompt,{report:'ok',reportName,reply});
@@ -254,7 +273,7 @@ test('only an authorized tracker report can substantiate an upload title and unr
     await pinArtifact(q,user,chat,id,true);
   }
   expect((await pinnedArtifacts(q,user)).pins.map(p=>p.title)).toEqual([
-    'Pending uploads by team','Campaign results','Creative uploads','Creative uploads',
+    'Pending uploads by team','Campaigns by bookings, not pending uploads','Campaign results','Creative uploads','Creative uploads',
   ]);
 });
 

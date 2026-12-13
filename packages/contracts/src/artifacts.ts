@@ -22,6 +22,27 @@ export interface ArtifactPin {
   createdAt: string;
 }
 
+export function artifactTitleLead(content: string) {
+  return content.slice(0,240).trim().split('\n',1)[0]!.replace(/^#{1,6}\s+|[*`]/g,'').trim();
+}
+
+type TitleEvidence = { lead: string; historical: boolean; verifiedUploads: boolean };
+
+// A daily reformat can repeat a queue claim under a neutral question. Check
+// only the displayed lead. An addition stands on its own evidence, whereas
+// an unverified refresh repeats the original report.
+export function protectUploadTitle(view: TitleEvidence, action: ArtifactAction, original?: TitleEvidence) {
+  function unsupported(source: TitleEvidence) {
+    if (source.verifiedUploads) return false;
+    if (source.historical) return true;
+    const lead = source.lead.replace(/_/g,' ').replace(/\s+/g,' ')
+      .replace(/(?:\bwithout|\bexcluding|, not) pending (?:ad |creative )?uploads?\b/gi,'');
+    return /\b(?:pending (?:ad |creative )?uploads?|pending to be uploaded|waiting (?:for|to be) upload(?:ed)?)\b/i.test(lead)
+      || /\b(?:uploads? (?:(?:are|is|still) )?pending|upload queue (?:is )?(?:clear|empty)|(?:no|zero|\d+) ads? to upload)\b/i.test(lead);
+  }
+  return unsupported(view) || (!view.verifiedUploads && action === 'refresh' && !!original && unsupported(original));
+}
+
 // A successful routing run can end with a standard access refusal.
 export function isArtifactAnswer(content: string) {
   const text = content.trim();

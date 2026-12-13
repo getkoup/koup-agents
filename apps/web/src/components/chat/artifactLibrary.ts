@@ -1,4 +1,4 @@
-import { isArtifactAnswer, type ArtifactPin, type ArtifactView, type Message } from '@koup-agents/contracts';
+import { artifactTitleLead, isArtifactAnswer, protectUploadTitle, type ArtifactPin, type ArtifactView, type Message } from '@koup-agents/contracts';
 import { answerArtifacts, artifactTimeline, type Artifact } from './artifacts';
 import type { RunView } from './runs';
 import type { ChatItem } from './timeline';
@@ -95,12 +95,26 @@ export function artifactLibrary(messages: Message[], chat: string | undefined, r
     if (run) sources.set(id,{...run,tools:run.tools.filter(t => t.seq && view.reportSeqs.includes(t.seq))});
   }
   connectAnswers(answers,sources,messages);
+  // Selection links come only from successful reports in this saved view.
+  // A different revision's tracker cannot verify this answer.
+  function evidence(answer: Artifact) {
+    return {
+      lead:artifactTitleLead(answer.message.content),
+      historical:oldUploads.has(answer.message.id) || isHistoricalUpload(answer.selection),
+      verifiedUploads:!!answer.selection?.links.some(link=>link.name==='creative_uploads'),
+    };
+  }
+  const protectedTitles = new Set<string>();
   for (const [id,answer] of answers) {
-    if (isHistoricalUpload(answer.selection)) continue;
-    if (answer.kind !== 'Report' && answer.view?.pinnedMessageId !== id) continue;
-    // Match the bounded title returned for this revision by /artifacts/pinned.
-    const lead = answer.message.content.slice(0,240).trim().split('\n',1)[0].replace(/^#{1,6}\s+|[*`]/g,'').trim();
-    answer.title = savedTitle(lead.slice(0,100));
+    const view = answer.view!;
+    const original = view.action === 'refresh' ? answers.get(view.artifactId) : undefined;
+    const current = evidence(answer);
+    if (protectUploadTitle(current,view.action,original && evidence(original))) {
+      protectedTitles.add(id);
+      answer.title = 'Creative uploads';
+    } else if (answer.kind === 'Report' || view.pinnedMessageId === id) {
+      answer.title = savedTitle(current.lead.slice(0,100));
+    }
   }
   // A daily bookings query can explain an old mistake but grants no report
   // access. Keep the correction in the saved view without borrowing a link.
@@ -119,7 +133,8 @@ export function artifactLibrary(messages: Message[], chat: string | undefined, r
     groups.set(view.artifactId,group);
   }
   const timeline = Array.from(groups, ([root, group]) => ({
-    ...group[0], title: answers.get(root)!.title, history: group.map(item => item.message.id),
+    ...group[0], title: protectedTitles.has(root) ? group[0].title : answers.get(root)!.title,
+    history: group.map(item => item.message.id),
   }));
 
   // Only a direct link to a specific earlier answer can request a preview.
