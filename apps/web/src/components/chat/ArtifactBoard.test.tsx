@@ -18,3 +18,11 @@ test('even a single saved report has board search, with one latest marker on any
     equal([...html.matchAll(/>Report (\d+)</g)].map(m => m[1]), timeline.map(entry => entry.message.id));
   }
 });
+
+test('an empty board reports no saved artifacts and offers no inferred entries', () => {
+  const html = renderToStaticMarkup(<ArtifactBoard board timeline={[]} tabs={noTabs}
+    onOpen={() => { throw Error('No artifact should open'); }} label={() => 'Analyst'} />);
+  match(html,/role="status"[^>]*>No artifacts have been saved/);
+  equal(html.includes('type="search"'),false);
+  equal(html.includes('<li'),false);
+});

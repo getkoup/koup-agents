@@ -4,7 +4,7 @@
 
 Chat shows the written reply and a plain Markdown table. Text, links, inline code, alignment and total rows stay readable, including while an answer streams. A greeting, clarification or single number can stay in the conversation.
 
-Select **Artifacts** to see the current conversation’s board. It groups saved artifacts by creation date, newest first. Search by title or agent, or use **Open report** beneath an answer to go straight to it. Opening the panel reduces the inline artifacts to their summaries and buttons. **All artifacts** returns to the board and keeps open tabs available. Closing the panel restores the tables in chat.
+Use **Save as artifact** on an answer or ask for an [artifact](ARTIFACTS.md) explicitly. Select **Artifacts** to see the current conversation’s board, ordered by newest view. Search by title or agent, or use **Open report** beneath an answer to go straight to it. Opening the panel reduces the inline artifacts to their summaries and buttons. **All artifacts** returns to the board and keeps open tabs available. Closing the panel restores the tables in chat.
 
 A numeric Markdown table can draw a chart from its own cells without a new tool call. Select **Compare** or **Trend** to choose a chart and **Table** to get back to the values. Each artifact shows one chart at a time. Picking a chart for another table in that artifact returns the previous one to table view. A text-only table remains a table.
 
@@ -31,7 +31,7 @@ flowchart LR
   S --> R[Successful report call]
   R --> V[Verified report reference]
   T --> C[Chat with plain tables]
-  C --> B[Conversation artifact board]
+  C -->|Explicit request or save| B[Conversation artifact board]
   B --> P[Artifact panel]
   V --> U[Shared React components]
   U --> P
@@ -45,7 +45,7 @@ flowchart LR
 2. The specialist uses the existing report skill. The server validates the request. A completed, successful tool event in a successful run identifies the client and original dates.
 3. Koup renders trusted components for the selected report. The model can choose the report and grouping. It cannot supply SQL, HTML, JavaScript or arbitrary API routes.
 4. The report API validates conversation ownership, current tool and client access, then reads scoped data. It checks access again before returning. Each View action fetches a bounded page. Contact details stay outside the model's report result.
-5. To update a report, the specialist sends the prior report number as `update_of`. Replay applies the new component to the original artifact only in that conversation for the same client. The earlier text and evidence remain intact.
+5. Explicit add and refresh requests save a new view under the selected artifact. Each view keeps its own report references. Older preview links still replay same-client updates through `update_of`.
 
 | Request | Source | Available dimensions |
 | --- | --- | --- |

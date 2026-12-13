@@ -58,7 +58,7 @@ export function answerArtifacts(messages: Message[], conversationId?: Uuid) {
 // message in the conversation comes first. Never reorder the conversation.
 export function artifactTimeline(answers: ReadonlyMap<string, Artifact>) {
   return Array.from(answers.values()).reverse().sort((a, b) =>
-    Date.parse(b.message.createdAt) - Date.parse(a.message.createdAt));
+    Date.parse(b.view?.createdAt ?? b.message.createdAt) - Date.parse(a.view?.createdAt ?? a.message.createdAt));
 }
 
 export interface ArtifactTabs { ids: Uuid[]; active: Uuid | null }

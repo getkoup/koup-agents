@@ -1,0 +1,35 @@
+# Chat artifacts
+
+## Save and update an answer
+
+- Ask `/artifact Compare bookings by day`, “Create an artifact for bookings” or “Make a dashboard in this chat”. The request goes through normal chat, including access checks, queueing and cancellation. A successful answer opens in the existing panel.
+- Choose **Save as artifact** on a delivered answer to promote it without another agent run. Markdown, code, tables and report calls alone stay in chat.
+- **Artifacts** lists one entry per artifact in this conversation, ordered by the newest saved view. Search by title or agent, or select **Pinned** to narrow the list. Pinning applies to the whole artifact.
+- Open a view and use **Add to artifact**, or ask “Add KPIs to this artifact” with that view open. **Refresh** asks the agent to read the same connected reports again. It uses the original dates and filters. Current-snapshot reports such as creative uploads use their current data. Each action sends an ordinary chat request. Check the answer in chat if the agent cannot verify a new view.
+- The timeline lists the newest view first. Selecting an earlier view restores that answer and its report references. Each tab shows one view at a time, with a single chart selection across its tables. The original Markdown stays fixed. Connected details recheck access when read and can change as the underlying data changes.
+
+The parser favors direct creation requests. Use `/artifact` to remove ambiguity. Questions about creating a dashboard, negated requests and instructions to format a table do not create a saved item. Only a selected saved view can receive a follow-up. A report's `update_of` alone cannot modify one.
+
+## Dashboard handoff
+
+`/dashboard "Example Client" --period 7 --focus bookings` and “Create a dashboard for Example Client for the last 7 days focused on bookings” open the Dashboard creation form. The destination is `/dashboards?new=1&client=<client-id>&period=7&focus=bookings`. Period and focus are optional. Period accepts 1, 7, 14 or 30 days. Focus accepts bookings, ads, sales or overview. Match one accessible client by name, ordinal or ID. The Dashboard owner supplies the form and sharing controls.
+
+For an **existing saved view**, the private link is `/c/<conversation-id>?artifact=<message-id>`. Use the selected assistant message ID, including for an earlier revision.
+
+1. On the server call [artifactViews](../apps/runtime/src/artifacts.ts) with the effective user, conversation ID and selected message ID. Require an exact `messageId` match. The returned group can also contain the original. The `artifactId` is the original answer's message ID.
+2. Read that view's `reportSeqs`. These are successful report start event numbers in its run. Resolve them with [reportHistory](../apps/runtime/src/report-events.ts) using the same user and conversation and `{seq}`. Require a matching sequence for each selected report. An empty list supplies no dashboard data. Never take report inputs or executable code from the URL, model output or Markdown.
+3. Copy only supported layout settings and validated report parameters into the Dashboard owner's layout. Check every reader's client, feature, agent, source and tool grants on load and refresh. A private link grants no access. Keep chat text, titles, tool previews, private identifiers and prior report results out of shared layouts.
+
+## Persistence and compatibility
+
+[Migration 0008](../packages/db/migrations/0008_artifacts.sql) adds one table in the Agents application schema. Apply it through the coordinated local migration process before running this version. The existing API role receives application table grants through [the repeatable grants](../packages/db/repeatable/90_grants.sql). The MCP role has no direct access. Returning to the previous application version leaves this table unused.
+
+No historical chats are rewritten. Earlier message links open a preview with **Save as artifact**. `?artifact=board` and `?artifact=latest` show saved views only. Both show an empty board until someone saves an artifact. The board loads the most recent 400 views and their originals. A view stores references to the existing message and approved tool events, plus its action, creation time and pin state. The mock web runtime has no persistent artifact storage.
+
+[Chat routes](../apps/runtime/src/api/routes-chat.ts) expose GET, POST and PATCH at `/conversations/:id/artifacts`. POST accepts only `messageId` for promotion. PATCH accepts `artifactId` and a boolean `pinned`. A follow-up uses the existing messages endpoint with `artifactSourceId` and an explicit add or refresh request. Routing notices, failed runs and unresolved report calls cannot supply a saved report. New views never replace the original.
+
+## Verification
+
+Run `bun test tests/artifacts.test.ts` from [the runtime](../apps/runtime) for the isolated in-memory PostgreSQL fixture. It loads the application tables, permission functions, migration and API role grants without connecting to running services. Run `bun run test` from [the web app](../apps/web) for command, timeline, chart and legacy-link coverage. Use `bun run typecheck` from the repository root and `bun run build` from the web app.
+
+After integration, verify ordinary chat and saved links on desktop and mobile. Check promotion, pin and reopen, routing, add, refresh and returning to the original. Confirm that losing client access prevents reopening and that read-only previews have no write controls.

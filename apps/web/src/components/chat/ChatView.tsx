@@ -376,8 +376,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   };
   useEffect(() => {
     if (!artifactParam) { openedParam.current = null; return; }
-    if (loading || replaying || !answers.size || artifactParam === openedParam.current) return;
-    if (artifactParam === 'board') {
+    if (loading || replaying || !ready || artifactParam === openedParam.current) return;
+    if (artifactParam === 'board' || (artifactParam === 'latest' && !latest)) {
       openedParam.current = artifactParam;
       opener.current = artifactButton.current;
       setPanel('board');
@@ -389,7 +389,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     opener.current = artifactButton.current;
     setTabs(previous => openTab(previous, id, answers));
     setPanel('artifacts');
-  }, [artifactParam, answers, latest, loading, replaying]);
+  }, [artifactParam, answers, latest, loading, replaying, ready]);
   const currentTabs = availableTabs(tabs, answers);
   const board = panel === 'board';
   const visible = board || (panel === 'artifacts' && !!currentTabs.active);
