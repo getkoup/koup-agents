@@ -19,6 +19,17 @@
 
 **Preserve operations.** Keep the existing coordinator, Analyst, Meta, Sales, creative team and QC, Liaison, Safety, Account Success, cards, approvals, daily tickets, scheduled briefs, watchdog and day 3 and 7 checks. Reporting improvements cannot publish ads, change a budget, grant a skill or send an external message. Real writes require separately configured execution, authorization and receipts. Until then present simulated effects explicitly.
 
+### Analyst discovery checklist
+
+For [#3](https://github.com/getkoup/koup-agents/issues/3), use synthetic Mango data in the [first scenario](#first-acceptance-scenario). Check what `describe_data` can offer. End-to-end period comparisons and #4 Platform parity come later.
+
+- [ ] **Query only.** Revoke `report` but allow `query_data`. Keep permitted views. Do not read the report-only booking clock or expose its time zone or derived “yesterday”.
+- [ ] **Reports only.** Disable `query_data`. Keep eligible `booking_counts` available. Deny view schemas, flexible queries and record lists.
+- [ ] **Meta and GHL off.** With report access and a saved daily goal of 5, offer `client_summary` for the goal alone. Actuals stay unknown. Remove the goal and the summary must disappear.
+- [ ] **Coverage.** List only permitted sources. Check sync freshness and requested dates separately. If a connected source cannot confirm yesterday, say so. Never substitute an older day or turn missing coverage into zero.
+- [ ] **Daily DM.** Run `booking_breakdown` one UTC day at a time. Two DM-labelled bookings on Tuesday and one on Wednesday give daily counts of 2 and 1. A label or “new” status cannot prove a first-ever booking without reliable identity and complete prior history.
+- [ ] **“Which campaigns?”** Recheck grants and carry Mango, 9–11 December 2026, daily `America/Denver` grouping and the DM and non-cancelled filters. Flag unsupported filters or clocks before answering. Meta leads use account days. Exact campaign bookings use agency days and require a verified match. A DM label alone gives no campaign credit.
+
 ## Issue keys
 
 Use the existing [GitHub issue numbers](../START_HERE.md) for work and the original A1–E4 keys below for acceptance. Keep both stable if a milestone moves. One issue may cover several keys. Search before proposing another issue and link the existing evidence.

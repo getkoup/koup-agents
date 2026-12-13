@@ -2,9 +2,15 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Analyst discovery
+
+**13 December 2026 · Building.** [#3](https://github.com/getkoup/koup-agents/issues/3) was in Backlog at the earlier local release checkpoint. The [later GitHub handoff](../START_HERE.md) recorded Building. See the [live board](https://github.com/orgs/getkoup/projects/3) for current status.
+
+Initial review of unmerged `082447e` found that query-only discovery exposed the report-only booking clock and that disabling Meta and GHL hid `client_summary` even with a configured goal. Both fixes are unverified. Add regression tests for revoked report access and for both goal states, then rerun the [discovery checklist](program.md#analyst-discovery-checklist).
+
 ## Batch B at 5984e27
 
-**13 December 2026 · [Local release `v0.3.0`](../RELEASES.md#batch-b-release-notes) · `5984e271192d113b97c289a01576eb40c2125007`.** After tagging, [#3 permitted discovery](program.md#first-acceptance-scenario) began locally with Analyst `describe_data` permission checks. Period comparisons and #4 parity were still planned. At this checkpoint, the [issue snapshot](../START_HERE.md) showed #3 in Backlog. Check the [live board](https://github.com/orgs/getkoup/projects/3) for updates.
+**13 December 2026 · [Local release `v0.3.0`](../RELEASES.md#batch-b-release-notes) · `5984e271192d113b97c289a01576eb40c2125007`.** [Permitted discovery](#analyst-discovery) began after tagging.
 
 | Stage | Evidence at this revision |
 | --- | --- |
