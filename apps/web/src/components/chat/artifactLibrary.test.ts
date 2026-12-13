@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { ArtifactView, Message } from '@koup-agents/contracts';
-import { accessLost, afterArtifactFailure, artifactLibrary, canPromote, pinChange, pinnedLinks, promotionTarget } from './artifactLibrary';
+import { accessLost, afterArtifactFailure, artifactLibrary, canPromote, pinChange, pinConfirmation, pinnedLinks, promotionTarget } from './artifactLibrary';
 import { timeline } from './timeline';
 import { historicalUploads } from './workspaceModel';
 import { artifactNavigation, artifactPanelState, availableTabs, closeTab, noTabs, openTab, pinnedTimeline } from './artifacts';
@@ -56,6 +56,33 @@ test('Markdown, code, tables, completed reports and update_of alone make no arti
   const saved = artifactLibrary(messages,'chat',runs,[view('4')],null);
   equal(saved.answers.get('4')?.revision,undefined);
   equal(saved.answers.get('4')?.selection?.links.map(l=>l.seq),[4]);
+});
+
+test('the booking tab and private pin use the same authorized lead for that revision', () => {
+  const summary = 'Dec 9–11 saw 59 bookings created.';
+  const lead = summary + ' The number created doubled on the second day before easing back on the third day.';
+  const revision = answer('5','**' + lead + '**\n\n| Date | Created | Cancelled |\n| --- | --- | --- |\n| Dec 9 | 13 | 1 |');
+  const views = [view('4'),view('5','4')].map(v=>({...v,pinned:true,pinnedMessageId:'5'}));
+  const board = artifactLibrary([messages[3],revision],'chat',runs,views,null);
+  const pin = {title:lead.slice(0,100),messageId:'5',conversationId:'chat',agentId:'account_analyst',
+    conversationTitle:'Weekly totals',createdAt:views[1].createdAt};
+  const links = pinnedLinks([pin],'59 bookings',()=>'Analyst');
+  equal(links.shown[0].title,summary);
+  equal(board.answers.get('5')?.title,summary);
+  equal(pinnedTimeline(board.timeline,board.answers)[0].title,summary);
+  equal(board.answers.get('5')?.message.content,revision.content);
+  equal(pinnedLinks([pin],'Cancelled',()=>'Analyst').shown,[]);
+  equal(artifactLibrary([revision],'chat',runs,[],null).answers.size,0);
+});
+
+test('pin and unpin confirm only a verified change on the selected view', () => {
+  const plain = view('5','4'), selected = {...plain,pinned:true,pinnedMessageId:'5'};
+  equal(pinConfirmation(plain,true,[selected]),'Pinned in your private library');
+  equal(pinConfirmation(selected,false,[plain]),'Removed from your pinned library');
+  equal(pinConfirmation(plain,true,[{...selected,pinnedMessageId:'4'}]),undefined);
+  equal(pinConfirmation(selected,false,[selected]),undefined);
+  equal(pinConfirmation(selected,false,[]),undefined);
+  equal(pinConfirmation(plain,true),undefined);
 });
 
 test('only a delivered answer can be promoted and saved text survives without a tool', () => {
