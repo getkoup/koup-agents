@@ -152,6 +152,19 @@ export function ReportingRulesAction({ text, disabled, onOpen }: { text: string;
   );
 }
 
+/** The Owner workflow editor gets a copy without sending the note or changing the local draft. */
+export function ChatWorkflowAction({ text, disabled, onOpen }: { text: string; disabled: boolean; onOpen: (text: string) => void }) {
+  const note = text.trim();
+  return (
+    <button type="button" disabled={disabled || !note || note.startsWith('/')}
+      title="Make a chat workflow. Your note stays in the local chat draft." aria-label="Turn this note into a chat workflow"
+      onClick={() => onOpen(note)}
+      className="flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40">
+      <Icon name="layers" size={15} /><span className="hidden xl:inline">Workflow</span>
+    </button>
+  );
+}
+
 export interface ComposerHandle { focus: () => void; setText: (t: string) => void }
 
 export const Composer = forwardRef<ComposerHandle, {
@@ -161,7 +174,9 @@ export const Composer = forwardRef<ComposerHandle, {
   disabledReason?: string | null; autoFocus?: boolean; placeholder?: string;
   /** Owner only. Opens the reporting defaults editor with the unsent text; never sends it. */
   onReportingRules?: (text: string) => void;
-}>(function Composer({ draftKey, pinned, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder, onReportingRules }, ref) {
+  /** Owner only. Opens the chat workflow editor with the unsent text; never sends it. */
+  onChatWorkflow?: (text: string) => void;
+}>(function Composer({ draftKey, pinned, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder, onReportingRules, onChatWorkflow }, ref) {
   const [text, setText] = useState('');
   const posting = useRef<{ original: string; next: string } | null>(null);
   const [terminal, setTerminal] = useState(false);
@@ -274,6 +289,7 @@ export const Composer = forwardRef<ComposerHandle, {
         <div className="ml-auto flex shrink-0 items-center gap-1 pl-1">
           {text.length > 7000 && <span className="tabular absolute bottom-full right-3 bg-surface px-1 text-xs text-warn">{8000 - text.length} left</span>}
           {onReportingRules && !terminal && <ReportingRulesAction text={text} disabled={!!disabledReason || busy} onOpen={onReportingRules} />}
+          {onChatWorkflow && !terminal && <ChatWorkflowAction text={text} disabled={!!disabledReason || busy} onOpen={onChatWorkflow} />}
           <button type="button" title="Slash commands" aria-label="Slash commands" aria-expanded={!!showMenu} disabled={!!disabledReason || busy || !!text.trim() && text !== '/'}
             onClick={() => { if (showMenu) setMenu(false); else update('/', true); ta.current?.focus(); }}
             className="grid size-7 place-items-center rounded-lg font-mono text-sm text-muted hover:bg-hover disabled:opacity-40">/</button>
