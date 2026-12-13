@@ -2,7 +2,6 @@ import { saveArtifact } from './artifacts.ts';
 import { resolvedPeriod } from './report-events.ts';
 import { repeatable } from './chat-tasks.ts';
 import { sessionForRun } from './chat-session.ts';
-import { followupContext } from './clarification.ts';
 // Card dispatcher (SPEC 8.3): claim with leases, two concurrency pools, heartbeat, sweep, kill switch.
 import { hostname } from 'node:os';
 import { matchingToolCalls, type StreamEvent } from '@koup-agents/contracts';
@@ -167,7 +166,7 @@ export class Dispatcher {
     if (agent) agent.hermes_profile = agent.profile;
     if (!agent?.hermes_profile || !agent.model) { await this.failOrRetry(card, 'agent has no Hermes profile or model', true); return; }
 
-    const { user:u, fingerprint, pendingKey, chatSession, recovery, resume } = await sessionForRun(q,card,agent.config_version);
+    const { user:u, fingerprint, pendingKey, chatSession, followup, recovery, resume } = await sessionForRun(q,card,agent.config_version);
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
     const saveSession = async (id: string, key: string) => {
@@ -198,7 +197,7 @@ export class Dispatcher {
     const prompt = buildPrompt(card, { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
       replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
       recovery,
-      instructions: agent.instructions, specialist: agent.name, ...await followupContext(q,card),
+      instructions: agent.instructions, specialist: agent.name, ...followup,
       persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions },
       team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
     });
