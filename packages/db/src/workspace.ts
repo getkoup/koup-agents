@@ -101,19 +101,26 @@ function bookingBase(tx: Tx, a: BookingArgs, ad?: AdScope) {
       and b.created_at < ((${a.to}::date+1)::timestamp at time zone ${zone})`;
 }
 
+// One normalized label test (lower, trimmed) for DM totals and DM fields on day groups.
+const dmLabel = (tx: Tx) => tx`label in ('dm','dm lead','direct message')`;
+// count, structured USD value and unpriced count of DM-labelled bookings, in one aggregate pass.
+const dmMeasures = (tx: Tx) => tx`count(*) filter(where ${dmLabel(tx)})::int as dm,
+      (coalesce(sum(booking_value_cents) filter(where ${dmLabel(tx)}),0)/100.0)::float8 as "dmValue",
+      count(*) filter(where ${dmLabel(tx)} and booking_value_cents is null)::int as "dmMissing"`;
+
 export async function bookingOverview(tx: Tx, a: BookingArgs): Promise<BookingOverview | null> {
   const [scope] = await tx`select name from koup_data.clients where client_id=${a.clientId} and ghl_complete`;
   if (!scope) return null;
-  const [r] = await tx<(Summary & Pick<BookingOverview,'dm'|'dmValue'|'unlabeled'>)[]>`
+  const [r] = await tx<(Summary & Pick<BookingOverview,'dm'|'dmValue'|'dmMissing'|'unlabeled'>)[]>`
     with appts as materialized (${bookingBase(tx,a)}), grouped as (
       select bucket as key,count(*)::int as count,coalesce(sum(booking_value_cents),0)/100.0 as amount,
-        count(*) filter(where booking_value_cents is null)::int as missing from appts group by bucket
+        count(*) filter(where booking_value_cents is null)::int as missing
+        ${a.dimension==='day' ? tx`,${dmMeasures(tx)}` : tx``} from appts group by bucket
     ), shown as (select * from grouped order by case when ${a.dimension}::text='day' then key end,count desc,key
       limit ${a.limit} offset ${a.offset})
     select count(*)::int as total,(coalesce(sum(booking_value_cents),0)/100.0)::float8 as amount,
       count(*) filter(where booking_value_cents is null)::int as missing,
-      count(*) filter(where label in ('dm','dm lead','direct message'))::int as dm,
-      (coalesce(sum(booking_value_cents) filter(where label in ('dm','dm lead','direct message')),0)/100.0)::float8 as "dmValue",
+      ${dmMeasures(tx)},
       count(*) filter(where label='')::int as unlabeled,
       (select count(*)::int from grouped) as "groupCount",(select jsonb_agg(shown) from shown) as groups from appts`;
   if (!r) return null;
