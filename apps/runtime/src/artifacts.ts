@@ -1,4 +1,4 @@
-import { artifactIntent, isArtifactAnswer, type ArtifactView } from '@koup-agents/contracts';
+import { artifactIntent, artifactPromotion, isArtifactAnswer, type ArtifactView } from '@koup-agents/contracts';
 import { z } from 'zod';
 import type { Q } from './db.ts';
 import { permittedReports, REPORT_RUN_LIMIT, reportHistory } from './report-events.ts';
@@ -117,6 +117,8 @@ async function sourceView(q: Q, user: string, chat: string, id: string) {
 export async function artifactRequest(q: Q, user: string, chat: string, body: {
   content: string; artifactSourceId?: string; clientId?: string;
 }) {
+  // A legacy composer must not accidentally launch a new run for a shortcut.
+  if (artifactPromotion(body.content)) throw bad('Choose Save as artifact on the answer you mean.');
   const action = artifactIntent(body.content);
   if (!action || action === 'create') {
     if (body.artifactSourceId) throw bad('Choose Add or Refresh to update an artifact.');

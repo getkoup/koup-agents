@@ -1,4 +1,9 @@
-import { beforeEach, expect, test } from 'bun:test';
+import { beforeEach, expect, spyOn, test } from 'bun:test';
+import { createApp } from '../src/app';
+import { COOKIE, signSession } from '../src/api/http';
+import type { Config } from '../src/config';
+import * as database from '../src/db';
+import { FakeRunner } from '../src/runner/fake';
 import { artifactBoard, artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../src/artifacts';
 import { pinnedArtifacts } from '../src/pinned-artifacts';
 import { reportHistory, resolvedPeriod } from '../src/report-events';
@@ -64,6 +69,44 @@ test('ordinary tool use stays in chat until explicit promotion, which is scoped 
   expect(await artifactViews(q,other,chat)).toEqual([]);
   await expect(pinArtifact(q,other,chat,id,true)).rejects.toThrow();
   await expect(artifactRequest(q,user,different,{content:'Refresh this artifact',artifactSourceId:id})).rejects.toThrow();
+});
+
+test('the chat shortcut promotes and pins one delivered answer without creating a question or run',async () => {
+  const id = await answer('Explain the numbers',{reply:'## Private answer\nOriginal wording'});
+  const state = () => q`select m.id,m.content,m.run_id,m.card_id from app.message m
+    where m.conversation_id=${chat} order by m.id`;
+  const before = await state();
+  const cfg = {corsOrigins:[],sessionSecret:crypto.randomUUID()} as unknown as Config;
+  const app = createApp(cfg,new FakeRunner());
+  const mock = spyOn(database,'db').mockReturnValue(q);
+  const path = '/conversations/' + chat;
+  async function call(who:string, url:string, status:number, body?:object) {
+    const res = await app.handle(new Request('http://localhost/api' + url, {
+      method:body ? 'POST' : 'GET', headers:{cookie:COOKIE + '=' + signSession(cfg.sessionSecret,who)},
+      body:body && JSON.stringify(body),
+    }), {requestIP:()=>null, timeout(){}});
+    expect(res.status).toBe(status);
+    if (status === 200) expect(res.headers.get('cache-control')).toContain('no-store');
+    const text = await res.text();
+    if (who !== user) expect(text).not.toContain('Private');
+    return JSON.parse(text);
+  }
+  try {
+    await call(user,path + '/messages',400,{content:'Save this as an artifact.'});
+    await call(user,path + '/artifacts',400,{messageId:id,conversationId:different});
+    await call(other,path + '/artifacts',404,{messageId:id,pin:true});
+    await call(user,path + '/artifacts',200,{messageId:id,pin:true});
+    await call(user,path + '/artifacts',200,{messageId:id});
+    expect(await call(other,'/artifacts/pinned',200)).toEqual({pins:[],more:false});
+    await call(other,'/artifacts/pinned?userId=' + user,400);
+    await call(user,'/artifacts/pinned?page=-1',400);
+    expect(await call(user,'/artifacts/pinned',200)).toMatchObject({
+      pins:[{messageId:id,conversationId:chat,title:'Private answer'}],more:false,
+    });
+    expect(await state()).toEqual(before);
+    expect(await q`select id from app.card where conversation_id=${chat}`).toHaveLength(1);
+    expect(await q`select r.id from app.run r join app.card c on c.id=r.card_id where c.conversation_id=${chat}`).toHaveLength(1);
+  } finally { mock.mockRestore(); }
 });
 
 test('routing notices, unsuccessful runs, failed, unscoped or ambiguous reports never enter the board',async () => {

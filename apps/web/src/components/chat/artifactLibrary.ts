@@ -1,6 +1,7 @@
 import { isArtifactAnswer, type ArtifactPin, type ArtifactView, type Message } from '@koup-agents/contracts';
 import { answerArtifacts, artifactTimeline, type Artifact } from './artifacts';
 import type { RunView } from './runs';
+import type { ChatItem } from './timeline';
 import { connectAnswers, historicalUploads } from './workspaceModel';
 import { isHistoricalUpload, uploadSummary } from './artifactProse';
 
@@ -33,6 +34,28 @@ export function canPromote(message: Message, run?: RunView) {
   return message.role === 'assistant' && !!message.runId && !!message.cardId &&
     isArtifactAnswer(message.content) &&
     run?.status === 'done' && !run.routes.length;
+}
+
+// The displayed timeline groups delayed handoffs with their own question.
+// Stop at the most recent question even if it was denied or never answered.
+export function promotionTarget(items: ChatItem[], runs: Record<string,RunView>, open: string | null) {
+  let candidate: Message | undefined;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.kind !== 'message') return;
+    const m = item.message;
+    if (m.role === 'user') {
+      if (!candidate?.runId || (open && candidate.id !== open)) return;
+      const parent = runs[candidate.runId].userMessageId;
+      return !parent || parent === m.id ? candidate.id : undefined;
+    }
+    if (m.role !== 'assistant' || !m.runId) return;
+    const run = runs[m.runId];
+    if (!run || run.status !== 'done' || m.cardId !== run.cardId || run.messageId !== m.id) return;
+    if (run.routes.length) continue;
+    if (candidate || !canPromote(m,run)) return;
+    candidate = m;
+  }
 }
 
 // Only the server's saved IDs enter the board. Each answer retains its own

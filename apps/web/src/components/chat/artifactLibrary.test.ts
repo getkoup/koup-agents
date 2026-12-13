@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { ArtifactView, Message } from '@koup-agents/contracts';
-import { accessLost, afterArtifactFailure, artifactLibrary, canPromote, pinChange, pinnedLinks } from './artifactLibrary';
+import { accessLost, afterArtifactFailure, artifactLibrary, canPromote, pinChange, pinnedLinks, promotionTarget } from './artifactLibrary';
+import { timeline } from './timeline';
 import { historicalUploads } from './workspaceModel';
 import { artifactNavigation, artifactPanelState, availableTabs, closeTab, noTabs, openTab } from './artifacts';
 import type { RunView } from './runs';
@@ -60,6 +61,33 @@ test('only a delivered answer can be promoted and saved text survives without a 
   equal(canPromote(message,{...run('1'),routes:[{fromAgentId:'mother',toAgentId:'account_analyst',cardId:'card'}]}),false);
   equal(artifactLibrary(messages,'chat',runs,[view('1')],null).answers.get('1')?.message,message);
   equal(artifactLibrary(messages,'other',runs,[view('1')],null).timeline,[]);
+});
+
+test('save follows the last displayed question, excluding routing notices and late replies to earlier turns', () => {
+  const question = (id:string):Message => ({...answer(id,id),role:'user',cardId:null,runId:null});
+  const q1 = question('q1'), q2 = question('q2');
+  const first = {...run('1'),userMessageId:'q1'};
+  const second = {...run('2'),userMessageId:'q2'};
+  const route = {...run('3'),userMessageId:'q2',
+    routes:[{fromAgentId:'mother',toAgentId:'account_analyst',cardId:second.cardId}] as RunView['routes']};
+  const select = (messages:Message[], extra:RunView[] = [],open:string|null = null) => {
+    const attempts = [first,route,second,...extra];
+    const runs = Object.fromEntries(attempts.map(r=>[r.runId,r]));
+    return promotionTarget(timeline({messages,runs,order:Object.keys(runs)},[],false),runs,open);
+  };
+  const late = answer('1','Slow earlier reply'), reply = answer('2','Completed reply');
+  const thread = [q1,q2,answer('3','Handed off'),reply,late];
+  equal(select(thread),'2');
+  equal(select(thread,[],'2'),'2');
+  equal(select(thread,[],'1'),undefined);
+  equal(select([...thread,answer('4','Another specialist')],[{...run('4'),userMessageId:'q2'}]),undefined);
+  equal(select([q1,late,q2]),undefined);
+  equal(select([q1,late,q2,answer('3','Handed off')]),undefined);
+  equal(select([q1,late,q2,{...reply,cardId:null,runId:null}]),undefined);
+  equal(select([q1,late,q2,answer('2','No client by that name in your accounts.')]),undefined);
+  for (const status of ['failed','running','interrupted'] as const) {
+    equal(select(thread,[{...second,status}]),undefined);
+  }
 });
 
 test('one board entry and one tab per artifact retain newest-first views and original evidence', () => {

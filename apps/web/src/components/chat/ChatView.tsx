@@ -17,7 +17,7 @@ import { Composer, MOTHER, usableAgent, type ComposerHandle } from './Composer';
 import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
-import { accessLost, artifactLibrary, canPromote, pinChange } from './artifactLibrary';
+import { accessLost, artifactLibrary, canPromote, pinChange, promotionTarget } from './artifactLibrary';
 import { historicalUploads } from './workspaceModel';
 import { useArtifactViews } from './useArtifactViews';
 import { ArtifactPanel } from './ArtifactPanel';
@@ -239,10 +239,35 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     return () => clearInterval(timer);
   }, [running, syncTasks]);
 
+  const promote = useCallback(async (id: string, trigger: HTMLButtonElement | null, pin = false) => {
+    if (readOnly || saving || !ready) return false;
+    const saved = views.find(view => view.messageId === id);
+    const change = saved ? (pin ? pinChange(saved,true) : undefined) : {messageId:id, pin:pin ? true as const : undefined};
+    const result = await navigation.check(syncArtifacts(change));
+    const current = result?.views.find(view => view.messageId === id);
+    if (!current || (pin && current.pinnedMessageId !== id)) return false;
+    opener.current = trigger;
+    setTabs(previous => openTab(previous,id));
+    setPanel('artifacts');
+    setSendError(null);
+    if (pin) toast('ok','Pinned in your private library');
+    return true;
+  },[readOnly,saving,ready,views,navigation,syncArtifacts,setPanel,toast]);
+
   const send = useCallback(async (content: string, terminal = false): Promise<boolean> => {
     if (disabledReason || sending) return false;
     setSendError(null);
     const action = parseCommand(content, { agentId, clients, clientId }, terminal);
+    if (action && 'promote' in action) {
+      const id = promotionTarget(items,chat.runs,panel === 'artifacts' ? tabs.active : null);
+      if (!id || !ready || replaying || running || saving || checkingTabs) {
+        setSendError('Choose one completed reply. Use Save as artifact below it, or open the saved view and choose Pin.');
+        return false;
+      }
+      setSending(true);
+      try { return await promote(id,artifactButton.current,action.promote === 'pin'); }
+      finally { setSending(false); }
+    }
     let artifactSourceId: string | undefined;
     if (action && 'artifact' in action) {
       content = action.content;
@@ -307,7 +332,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       setSendError(msg);
       return false;
     } finally { setSending(false); }
-  }, [disabledReason, sending, panel, tabs.active, views, syncArtifacts, invalidateArtifacts, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
+  }, [items, chat.runs, ready, replaying, running, saving, checkingTabs, promote, disabledReason, sending, panel, tabs.active, views, syncArtifacts, invalidateArtifacts, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
 
   const stop = useCallback(async () => {
     if (!conversationId || readOnly) return;
@@ -378,14 +403,6 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     setTabs(previous => openTab(previous,item.messageId,answers));
     setPanel('artifacts');
   },[pendingArtifact,views,runByMessage,answers,setPanel]);
-  const promote = async (id: string, trigger: HTMLButtonElement) => {
-    if (readOnly || saving) return;
-    const result = await navigation.check(syncArtifacts({messageId:id}));
-    if (!result?.views.some(v => v.messageId === id)) return;
-    opener.current = trigger;
-    setTabs(previous => openTab(previous,id));
-    setPanel('artifacts');
-  };
   useEffect(() => {
     if (!artifactParam) { openedParam.current = null; return; }
     if (loading || replaying || !ready || artifactParam === openedParam.current) return;
