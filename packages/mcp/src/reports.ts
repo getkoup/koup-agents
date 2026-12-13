@@ -254,7 +254,8 @@ async function clientSummary(c: Ctx) {
     const leads = period.reduce((s,r)=>s+num(r.leads),0);
     return { spend:observed(spend), leads:observed(leads), bookings:booked.bookings,
       cpl:metaComplete ? div(spend,leads) : null,
-      cac:metaComplete && booked.status==='complete' ? div(spend,booked.bookings!) : null };
+      // A future sync timestamp could pass the Meta cutoff, so check each window independently.
+      cac:metaComplete && booked.finished && booked.status==='complete' ? div(spend,booked.bookings!) : null };
   }
   const current = byDay.slice(days), previous = byDay.slice(0,days);
   const now = coverage(current,rows.at(-1)!.finished), before = coverage(previous,rows[days-1]!.finished);
@@ -275,7 +276,7 @@ async function clientSummary(c: Ctx) {
       basis:'GHL creations by UTC day, excluding deleted and cancelled. A day without any non-deleted creation is unknown, never zero. ' +
         'All-cancelled days are an observed zero. A partial figure is the subtotal of observed days only. ' +
         'Change requires two finished UTC windows with every day observed. Otherwise explain missing or unfinished days. ' +
-        'CAC requires complete Meta data and every booking day observed in that window, with a positive booking total.',
+        'CAC requires complete Meta data and a finished UTC window with every booking day observed, with a positive booking total.',
     },
     by_day:current, prev:totals(previous,before),
   };
