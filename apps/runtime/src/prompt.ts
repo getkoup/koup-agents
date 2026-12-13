@@ -94,7 +94,7 @@ function namedCalculations(coordinator: boolean, pinned: boolean): string[] {
     coordinator
       ? 'Only when the user names an approved calculation, route it to account_analyst with that name, the client and explicit dates. Never compute or approximate it yourself.'
       : 'Only when the user explicitly names an approved calculation, find it in describe_data calculations for that client_id, then call report calculation with client_id, explicit from/to and the exact calculation_name, calculation_source and calculation_version. Never pass a rule or formula, or rebuild it from other reports.',
-    'Label it by name and version as an approved calculation, not an official metric. When the user asks for an official metric, use the official report. If no listed name matches, or the calculation is changed, unavailable or denied, say so and ask. Never pick another name or version.',
+    'Label the approved calculation by name, agency or client scope and version. Explain the reported formula, inputs, exclusions and date basis on request. Flag partial prices or unavailable values. When the user asks for an official metric, use the official report. If no listed name matches, or the calculation is changed, unavailable or denied, say so and ask. Never pick another name or version.',
     ...(pinned ? [`For a follow-up about a recent calculation reference, ${coordinator ? 'ask account_analyst to repeat' : 'repeat'} report calculation with its client, dates, name, source and version. If it is refused, say so and ask before using a newer version. Never relabel an earlier result or present it as current.`] : []),
   ];
 }

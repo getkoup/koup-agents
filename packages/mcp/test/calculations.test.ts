@@ -128,6 +128,10 @@ test('lead calculations use all owned Windsor spend over the selected reported l
   expect(cpl.formula).toBe('All Meta spend ÷ reported leads (website + form)');
   expect(await pin('dm leads','client',1)).toMatchObject({ value:2, inputs:{ form:2 } });
   expect(await pin('all leads','agency',1)).toMatchObject({ value:10, inputs:{ dm:5, website:3, form:2 } });
+  await revise([[client,'local leads',1,{metric:'leads',sources:['dm','form']}]]);
+  expect(await pin('local leads','client',1)).toMatchObject({
+    value:7, inputs:{dm:5,form:2}, exclusions:['Excluded lead sources: website.'],
+  });
   expect(await pin('total spend','agency',1)).toMatchObject({ value:60, unit:'USD' });
   const text = serialize(await runTool(f.tx,'report',TOOL_SPECS.report.schema.parse(
     { name:'calculation', client_id:client, ...period, calculation_name:'web cpl', calculation_source:'agency', calculation_version:1 })));
@@ -195,8 +199,40 @@ test('report access gates discovery and every read, including after revocation',
     await f.setup(`insert into app.user_client_access values (md5('user')::uuid,'${client}')`);
   }
   // Without a Square assignment, its calculation is not offered.
-  await f.setup(`delete from src.agency_square_location`);
+  await f.setup(`delete from src.agency_square_location where client_id='${client}'`);
   expect((await discovered()).map((c: { name: string }) => c.name)).not.toContain('cash');
+});
+
+test('partial account access hides affected names and makes a previously known pin unavailable', async () => {
+  const names = async () => (await discovered()).map((r:{name:string}) => r.name);
+  await f.setup(`insert into app.source_account_access(account_id,enabled,updated_by)
+    values (${id('forms')},false,${id('user')})`);
+  try {
+    const partial = await names();
+    expect(partial).toContain('expected value');
+    expect(partial).not.toContain('web cpl');
+    expect(partial).not.toContain('exact cpb');
+    expect(await pin('web cpl','agency',1)).toMatchObject({ status:'unavailable',value:null });
+  } finally {
+    await f.setup(`delete from app.source_account_access where account_id=${id('forms')}`);
+  }
+  // Cross-source attribution is unavailable even when Meta spend is accessible.
+  await f.setup(`insert into src.agency_source_account(id,client_id,platform,status)
+    values (${id('blocked')},'${client}','google','active');
+    insert into app.source_account_access(account_id,enabled,updated_by)
+    values (${id('blocked')},false,${id('user')})`);
+  try {
+    expect(await names()).toContain('web cpl');
+    expect(await names()).not.toContain('exact cpb');
+    expect(await pin('exact cpb','agency',1)).toMatchObject({ status:'unavailable',value:null });
+    const check = await f.setup(`set session authorization koup_agents_api;
+      select app_private.calculation_reference_allowed('${client}',
+        '{"calculation_name":"exact cpb","calculation_source":"agency","calculation_version":1}') as allowed`);
+    expect(check.flatMap(statement => statement.rows)).toEqual([{allowed:false}]);
+  } finally {
+    await f.setup(`delete from app.source_account_access where account_id=${id('blocked')};
+      delete from src.agency_source_account where id=${id('blocked')}`);
+  }
 });
 
 test('the API recheck accepts only the exact effective pin with its sources switched on', async () => {

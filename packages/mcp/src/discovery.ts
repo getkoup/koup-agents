@@ -85,10 +85,10 @@ async function permittedReports(tx: Tx, access: Access, coverage?: Coverage) {
 // this client can currently read. Never the rule, author or history.
 async function discoverCalculations(tx: Tx, coverage: Coverage) {
   const square = coverage.square?.status === 'assigned' || coverage.square?.status === 'partial';
-  const meta = coverage.visibleMetaAccounts > 0;
+  const meta = coverage.visibleMetaAccounts > 0 && coverage.metaConnectionsComplete;
   return usable(await calculationRules(tx,coverage.client_id)).filter(({rule}) =>
     rule.metric === 'collections' ? square : rule.metric === 'booking_value' ? coverage.ghlComplete
-      : 'statuses' in rule ? meta && coverage.ghlComplete : meta,
+      : 'statuses' in rule ? coverage.attributionAvailable : meta,
   ).map(({name,source,version}) => ({name,source,version}));
 }
 

@@ -63,11 +63,10 @@ begin
   if metric is null then return false; end if;
   if metric = 'collections' then return app_private.square_report_allowed(p_client); end if;
   if metric = 'booking_value' then return app_private.connection_complete(p_client,'ghl'); end if;
-  -- Like ad_breakdown, partial sync is allowed, but a switched-off source is not.
-  return not exists (select from app.source_connection where not enabled and (platform = 'meta'
-      or (platform = 'ghl' and metric not in ('leads','cost_per_lead','spend'))))
-    and not exists (select from app_private.connection_inventory i where i.client_id = p_client and not i.linked
-      and (i.platform = 'meta' or (i.platform = 'ghl' and metric not in ('leads','cost_per_lead','spend'))));
+  -- Check account permissions, not sync freshness. Match the scoped
+  -- clients view: an unavailable ad source also invalidates attribution.
+  return exists (select from app_private.connection_coverage c where c.client_id = p_client
+    and c.meta and (metric in ('leads','cost_per_lead','spend') or (c.ads and c.bookings)));
 end $$;
 
 -- Each repeatable commits separately. On upgrade the MCP role already has
