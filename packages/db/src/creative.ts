@@ -46,17 +46,17 @@ export async function creativeReport(tx: TransactionSql, args: {
       from performance p join owned a on p.ad_id=a.id and p.campaign_id=a.campaign_id and p.source_account_id=a.source_account_id
       group by a.id
     ), appointments as materialized (
-      select id,booking_value_cents from koup_data.appointments
+      select id,contact_id,booking_value_cents from koup_data.appointments
       where client_id=${clientId} and not deleted and status=any(${statuses}::text[])
         and created_at >= (${from}::date::timestamp at time zone ${scope.reporting_timezone})
         and created_at < ((${to}::date+1)::timestamp at time zone ${scope.reporting_timezone})
     ), matches as materialized (
-      select appointment_id, ad_id, campaign_id, ad_set_id from koup_data.attribution
-      where client_id=${clientId} and appointment_id is not null and source='meta' and match_level='exact' and ad_id is not null
+      select appointment_id, contact_id, ad_id, campaign_id, ad_set_id from koup_data.meta_booking_matches
+      where client_id=${clientId} and ad_id is not null
     ), booked as (
       select a.id, count(*)::int as bookings, count(*) filter(where b.booking_value_cents is null)::int as unpriced,
              sum(b.booking_value_cents) as value
-      from appointments b join matches x on x.appointment_id=b.id
+      from appointments b join matches x on x.appointment_id=b.id and x.contact_id=b.contact_id
       join owned a on a.id=x.ad_id and a.campaign_id=x.campaign_id and a.ad_set_id=x.ad_set_id group by a.id
     ), results as materialized (
       select a.id, left(a.name,120) as name, coalesce(p.spend,0) as spend, coalesce(p.leads,0) as leads,
@@ -66,7 +66,7 @@ export async function creativeReport(tx: TransactionSql, args: {
     ), page as (select * from results order by spend desc,id limit ${limit} offset ${offset})
     select count(*)::int as n, coalesce(sum(spend),0)::text as spend, coalesce(sum(leads),0)::int as leads,
       coalesce(sum(bookings),0)::int as bookings, coalesce(sum(value),0)::text as value, coalesce(sum(unpriced),0)::int as unpriced,
-      (select array_agg(distinct currency) from performance where currency is not null) as currencies,
+      (select array_agg(distinct upper(currency)) from performance where currency is not null) as currencies,
       coalesce((select jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'spend',p.spend::text,'leads',p.leads,
         'value',p.value::text,'bookings',p.bookings,'unpriced',p.unpriced,'headline',left(c.title,100)) order by p.spend desc,p.id)
         from page p left join (select ad_id,min(title) as title from koup_data.ad_creatives

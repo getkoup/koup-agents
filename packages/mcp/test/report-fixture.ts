@@ -37,7 +37,7 @@ export async function reportFixture() {
       select sha256(convert_to(current_setting('app.run_token'),'UTF8')),md5('run')::uuid,id,agent_id,acting_user_id,client_scope,
         now()+interval '5 minutes' from app.card;
     insert into app.setting(key,value) values ('data_as_of','"2025-03-09"');
-    insert into src.agency_setting(reporting_timezone) values ('America/New_York');
+    insert into src.agency_setting(id,reporting_timezone) values (2,'UTC'),(1,'America/New_York');
     insert into src.agency_source_account(id,client_id,platform,status)
       values (md5('meta')::uuid,'${client}','facebook','active'),(md5('other')::uuid,'${other}','facebook','active');
     insert into src.agency_integration_mapping(id,client_id,provider) values (md5('ghl')::uuid,'${client}','ghl');

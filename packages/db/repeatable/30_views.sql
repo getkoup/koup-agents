@@ -10,7 +10,7 @@
 
 create or replace view koup_data.clients with (security_barrier) as
 select r.client_id, r.ordinal, r.name, c.slug, c.status::text as status, s.daily_booking_goal, s.budget, r.currency,
-       coalesce((select reporting_timezone from src.agency_setting limit 1), 'UTC') as reporting_timezone,
+       coalesce((select reporting_timezone from src.agency_setting where id=1), 'UTC') as reporting_timezone,
        coalesce(coverage.ads and coverage.bookings, false) as attribution_available,
        coalesce(coverage.meta, false) as meta_complete, coalesce(coverage.bookings, false) as ghl_complete
 from app.client_roster r
@@ -57,10 +57,14 @@ select sa.client_id, p.date, p.currency, p.campaign_id, p.ad_group_id as ad_set_
        p.source_account_id,
        -- Koup Platform Advanced Analytics, server/metaLeads.ts. Never add both counters.
        case when coalesce(c.name,'') ~* '(^|[^a-z])dm([^a-z]|$)' then coalesce(p.messaging_conversations,0)
+            when coalesce(g.destination_type='WEBSITE' or (g.destination_type='UNDEFINED'
+                    and coalesce(c.objective,'') in ('OUTCOME_LEADS','LEAD_GENERATION') and coalesce(p.meta_lead_forms,0)=0),
+                    coalesce(c.name,'') ~* '(landing|website|(^|[^a-z])lp([^a-z]|$))') then coalesce(p.leads,0)
             else coalesce(p.meta_lead_forms,0) end as reported_leads
 from src.agency_ad_performance_daily p
 join src.agency_source_account sa on sa.id = p.source_account_id
 left join src.agency_campaign c on c.id = p.campaign_id and c.source_account_id = p.source_account_id
+left join src.agency_ad_group g on g.campaign_id=c.id and g.id=p.ad_group_id
 where p.source_account_id = any ({{S_ACCOUNTS}});
 
 -- Location comes from the lead-form answers (owner-only src_pii table). Only two derived values leave it:
@@ -124,6 +128,18 @@ create or replace view koup_data.attribution with (security_barrier) as
 select x.client_id, x.contact_id, x.appointment_id, x.source, x.match_level, x.campaign_id, x.ad_group_id as ad_set_id, x.ad_id, x.subject_at, x.attributed_at
 from src.agency_analytics_attribution x
 where x.client_id = any ({{S_ATTRIBUTION}});
+
+-- Platform enforces one attribution per appointment. Collapse duplicates defensively
+-- at each level, retaining a unique parent even if child IDs conflict or are absent.
+create or replace view koup_data.meta_booking_matches with (security_barrier) as
+select client_id,appointment_id,contact_id,min(campaign_id::text)::uuid as campaign_id,
+       case when count(distinct ad_set_id)=1 then min(ad_set_id::text)::uuid end as ad_set_id,
+       case when count(distinct ad_set_id)=1 and count(distinct ad_id)=1
+            then min(ad_id::text) filter(where ad_set_id is not null)::uuid end as ad_id
+from koup_data.attribution
+where source='meta' and match_level='exact' and appointment_id is not null and campaign_id is not null
+group by client_id,appointment_id,contact_id
+having count(distinct campaign_id)=1;
 
 create or replace view koup_data.daily_bookings with (security_barrier) as
 select f.client_id, f.metric_date, f.daily_goal, f.booking_count

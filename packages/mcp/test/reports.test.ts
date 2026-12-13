@@ -55,6 +55,7 @@ test('exact matches at each level, agency-local DST boundaries and selected stat
   expect((await report({level:'campaign',statuses:['confirmed']})).totals).toMatchObject({bookings:3,bookingValue:251,unpriced:1});
   expect((await report({level:'ad_set'})).totals).toMatchObject({bookings:2,bookingValue:251});
   expect((await report({level:'ad'})).totals).toMatchObject({bookings:1,bookingValue:125.5});
+  expect((await report({name:'creative_performance'})).totals).toMatchObject({bookings:1,bookingValue:125.5});
   await expect(report({name:'creative_performance',level:'campaign'})).rejects.toThrow(/ad_breakdown/);
   await expect(report({client_id:other})).rejects.toThrow(/NOT_FOUND/);
 });
@@ -72,4 +73,16 @@ test('partial attribution is unknown and cross-currency sums are refused', async
   } finally {
     await f.setup("update app.source_connection set enabled=true; update src.agency_ad_performance_daily set currency='USD'");
   }
+});
+
+test('Meta leads choose conversations, website leads or instant forms once per performance row', async () => {
+  await f.setup(`
+    insert into src.agency_ad_group(id,campaign_id,destination_type)
+      select md5(kind)::uuid,md5('Form')::uuid,kind from unnest(array['WEBSITE','ON_AD','UNDEFINED']) kind;
+    update src.agency_campaign set objective='OUTCOME_LEADS' where name='Form';
+    insert into src.agency_ad_performance_daily(source_account_id,campaign_id,ad_group_id,date,leads,meta_lead_forms,currency)
+      select md5('meta')::uuid,md5('Form')::uuid,md5(kind)::uuid,'2025-03-09',7,forms,'USD'
+      from (values ('WEBSITE',1),('ON_AD',2),('UNDEFINED',0),('UNDEFINED',3)) v(kind,forms)
+  `);
+  expect((await report({level:'campaign'})).totals.leads).toBe(8+7+2+7+3);
 });

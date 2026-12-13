@@ -53,7 +53,8 @@ export async function adBreakdown(tx: Tx, args: {
       select e.*,c.source_account_id as account,c.id as campaign from koup_data.${group.entity} e
       join campaigns c on c.id=${group.campaign} where e.client_id=$1
     ), performance as materialized (
-      select p.* from koup_data.ad_daily p where p.client_id=$1 and p.date between $2::date and $3::date
+      select p.source_account_id,p.campaign_id,p.ad_set_id,p.ad_id,p.date,p.spend,p.clicks,p.impressions,p.reported_leads,p.currency
+      from koup_data.ad_daily p where p.client_id=$1 and p.date between $2::date and $3::date
     ), paid as (
       select a.id, sum(p.spend) as spend, sum(p.impressions) as impressions, sum(p.clicks) as clicks,
         sum(p.reported_leads) as leads, max(p.date) filter(where p.spend>0) as last_spend_date
@@ -66,12 +67,12 @@ export async function adBreakdown(tx: Tx, args: {
         and created_at>=($2::date::timestamp at time zone $4)
         and created_at<(($3::date+1)::timestamp at time zone $4)
     ), matches as materialized (
-      select appointment_id,contact_id,campaign_id,ad_set_id,ad_id from koup_data.attribution
-      where $6::bool and client_id=$1 and source='meta' and match_level='exact' and appointment_id is not null
+      select appointment_id,contact_id,campaign_id,ad_set_id,ad_id from koup_data.meta_booking_matches
+      where $6::bool and client_id=$1
     ), assigned as (
-      select b.id,b.booking_value_cents,case when count(distinct a.id)=1 then min(a.id::text)::uuid end as entity
+      select b.booking_value_cents,a.id as entity
       from appointments b left join matches x on x.appointment_id=b.id and x.contact_id=b.contact_id
-      left join owned a on ${group.ownership} group by b.id,b.booking_value_cents
+      left join owned a on ${group.ownership}
     ), booked as materialized (
       select entity, count(*) as bookings, count(*) filter(where booking_value_cents is null) as unpriced,
         coalesce(sum(booking_value_cents),0) as cents from assigned group by entity
