@@ -11,8 +11,8 @@ const obj = z.record(z.string(), z.unknown());
 
 export const bookingCountsSchema = z.object({
   client_id: uuid,
-  from: z.iso.date().optional(),
-  to: z.iso.date().optional(),
+  from: z.iso.date('Use a valid YYYY-MM-DD date.').optional(),
+  to: z.iso.date('Use a valid YYYY-MM-DD date.').optional(),
   timezone: z.string().max(64).refine(isTimeZone, 'Use an IANA time zone such as America/New_York.').optional(),
 }).strict();
 

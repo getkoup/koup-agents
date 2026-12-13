@@ -1,8 +1,7 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { AGENT_TOOLS } from '@koup-agents/db/seed-data';
 import { z } from 'zod/v4';
 import { callFn } from '../src/db';
-import * as reports from '../src/reports';
 import { TOOL_SPECS } from '../src/schemas';
 import { runTool } from '../src/tools';
 import { client, other, reportFixture } from './report-fixture';
@@ -92,23 +91,22 @@ test.each([
 });
 
 test('the coordinator can request only one named calculation, without routing or a query grant', async () => {
-  // Keep real run-token, grant, client and source checks. Stand in for the
-  // shared calculation to observe exactly which report reaches it.
-  const target: { runReport(...args: Parameters<typeof reports.runReport>): Promise<unknown> } = reports;
-  const result = { from:'2025-03-09', to:'2025-03-09', timezone:'America/New_York',
-    totals:{ created:4, cancelled:1, remaining:3, deleted:0 }, warning:'Coverage unverified' };
-  const run = spyOn(target, 'runReport').mockResolvedValue(result);
-  try {
-    const input = { client_id:client, from:result.from, to:result.to, timezone:result.timezone };
-    expect(await runTool(f.tx, 'booking_counts', input)).toEqual(result);
-    await runTool(f.tx, 'booking_counts', { client_id:client });
-    expect(run.mock.calls.map(([, args]) => args)).toEqual([
-      { ...input, name:'booking_counts' }, { client_id:client, name:'booking_counts' },
-    ]);
-    expect(await runTool(f.tx,'read_board',{ client_id:client })).toEqual({ cards:[] });
-    await expect(runTool(f.tx,'booking_counts',{ client_id:other })).rejects.toThrow(/NOT_FOUND/);
-    expect(run).toHaveBeenCalledTimes(2);
-  } finally { run.mockRestore(); }
+  // Run the actual scoped reader across a local midnight. The later record
+  // belongs to the next UTC day but the same New York booking cohort.
+  await f.setup(`
+    insert into src.agency_ghl_appointment (id,integration_mapping_id,status,provider_created_at,deleted)
+    values (md5('kept')::uuid,md5('ghl')::uuid,'new','2025-03-09 21:00Z',false),
+           (md5('cancelled')::uuid,md5('ghl')::uuid,'cancelled','2025-03-10 03:30Z',false),
+           (md5('next')::uuid,md5('ghl')::uuid,'new','2025-03-10 04:00Z',false)
+  `);
+  const input = {client_id:client,from:'2025-03-09',timezone:'America/New_York'};
+  expect(await runTool(f.tx, 'booking_counts', input)).toMatchObject({
+    name:'booking_counts', from:input.from, to:input.from, timezone:input.timezone,
+    totals:{ created:2, cancelled:1, remaining:1, deleted:0 }, coverage:{status:'unverified'},
+  });
+  expect(await runTool(f.tx, 'booking_counts', {client_id:client})).toMatchObject({name:'booking_counts'});
+  expect(await runTool(f.tx,'read_board',{ client_id:client })).toEqual({ cards:[] });
+  await expect(runTool(f.tx,'booking_counts',{ client_id:other })).rejects.toThrow(/NOT_FOUND/);
 });
 
 test('a booking investigation still routes to Analyst with ask-only access and the original scope', async () => {
