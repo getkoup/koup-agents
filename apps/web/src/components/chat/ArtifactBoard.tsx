@@ -17,8 +17,14 @@ export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
 }) {
   const [query, setQuery] = useState('');
   const [onlyPinned,setOnlyPinned] = useState(false);
-  if (!timeline.length) return <section hidden={!board} aria-label="Artifacts in this chat" className={styles.page}>
-    <p className={cx(styles.timeline,'text-sm text-muted')} role="status">No artifacts have been saved in this conversation.</p>
+  if (!timeline.length) return <section hidden={!board} aria-label="Artifacts in this chat" className={cx(styles.page,'scroll-y')}>
+    <div className={styles.timeline}>
+      <div className="mb-4 grid size-10 place-items-center rounded-xl bg-accent-soft text-accent"><Icon name="layers" size={20}/></div>
+      <h3 className="font-display text-[23px]">Save a view from this chat</h3>
+      <p className="mt-2 max-w-md text-sm leading-relaxed text-muted" role="status">No saved artifacts yet. Choose <strong className="font-medium text-fg">Save as artifact</strong> below a reply, or start a new request with <code>/artifact</code>.</p>
+      <p className="my-5 rounded-xl border border-line bg-surface px-4 py-3 text-sm"><code className="text-accent">/artifact</code> Compare bookings by lead source for the past 7 days</p>
+      <p className="text-sm leading-relaxed text-muted">Pin a view to find it quickly. Refresh a connected report to keep a new version alongside the original.</p>
+    </div>
   </section>;
   const search = query.trim().toLocaleLowerCase();
   const groups = new Map<string, Artifact[]>();

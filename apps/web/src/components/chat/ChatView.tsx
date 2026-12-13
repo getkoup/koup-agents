@@ -450,7 +450,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       <div className="flex min-w-0 flex-1 flex-col" inert={visible && !split}>
         <ChatHeader conversation={conversation} streamState={conversationId ? streamState : 'open'} agent={label(agentId)}>
           <ChatTools work={work} panel={toolPanel} toggle={toggle} running={live}>
-            {catalog.length > 0 && <button type="button" ref={artifactButton} aria-label="Artifacts" title="Artifacts" aria-expanded={visible}
+            {conversationId && ready && !readOnly && <button type="button" ref={artifactButton} aria-label="Artifacts" title="Artifacts" aria-expanded={visible}
               onClick={e => {
                 if (board) { close(); return; }
                 opener.current = e.currentTarget;
@@ -459,7 +459,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
               className={cx('flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium', visible ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-hover hover:text-fg')}>
               <Icon name="layers" size={16} />
               <span className="hidden @lg:inline">Artifacts</span>
-              <span className="hidden rounded-md bg-sunken px-1.5 text-[11px] tabular-nums @lg:inline">{catalog.length}</span>
+              {catalog.length > 0 && <span className="hidden rounded-md bg-sunken px-1.5 text-[11px] tabular-nums @lg:inline">{catalog.length}</span>}
             </button>}
           </ChatTools>
         </ChatHeader>

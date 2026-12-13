@@ -37,10 +37,10 @@ function Directory() {
       <Stats items={[
         { label: 'System AI', value: totals.system },
         { label: 'Custom AI', value: totals.custom },
-        { label: owner ? 'Team runs now' : 'Your runs now', value: totals.instances, tone: 'accent' },
+        { label: 'Live runs', value: totals.instances, tone: 'accent' },
       ]} />
       <p className="mt-2 text-[12.5px] text-muted">
-        {totals.total} AI {totals.total === 1 ? 'agent' : 'agents'} {isAdmin ? 'in the workspace' : 'available to you'}. Each simultaneous run counts as a separate instance.
+        {totals.total} AI {totals.total === 1 ? 'agent' : 'agents'} {isAdmin ? 'in the workspace' : 'available to you'}. Each active instance counts as one run {owner ? 'across the team' : 'for your account'}.
       </p>
       <div className="mb-3 mt-5 flex flex-wrap items-center justify-between gap-2">
         <Input type="search" aria-label="Find an agent or skill" placeholder="Search agents or skills" value={search} onChange={(e) => setSearch(e.target.value)} className="sm:!w-[260px]" />
