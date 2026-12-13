@@ -5,7 +5,6 @@ import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { db, setDbForTests, type Sql } from '../src/db.ts';
 import { FakeRunner } from '../src/runner/fake.ts';
-import { signSession } from '../src/api/http.ts';
 import { buildPrompt } from '../src/prompt.ts';
 import type { ChatTask } from '@koup-agents/contracts';
 import { withActingUser } from '@koup-agents/db';
@@ -98,10 +97,10 @@ try {
     const boss = owner.id as string;
     const manager = admin.id as string;
     const client = member.client_id as string;
-    const cookie = (id:string)=>'ka_session='+signSession(cfg.sessionSecret,id);
+    const sessions = new Map<string,string>();
     async function call(as:string, path:string, method='GET', body?:object, code=200) {
       const res = await app.handle(new Request('http://127.0.0.1/api'+path, {
-        method, headers:{cookie:as.startsWith('ka_session=') ? as : cookie(as),'content-type':'application/json'},
+        method, headers:{cookie:sessions.get(as) ?? as,'content-type':'application/json'},
         body:body ? JSON.stringify(body) : undefined,
       }),{requestIP:()=>null,timeout:()=>{}});
       const data = await res.json() as Record<string, unknown>;
@@ -109,6 +108,22 @@ try {
       checks++;
       return {data, cookie:res.headers.get('set-cookie')?.split(';')[0]};
     }
+    // Use the same local sign-in flow as the web app, with a separate cookie per account.
+    const [otherMember] = await tx`select id from app.app_user where active and role <> 'system' and not can_admin
+      and not app_private.tool_allowed(id,'account_analyst','report') limit 1`;
+    assert(otherMember, 'Requires another member without reporting access.');
+    const restricted = String(otherMember.id);
+    await call('', '/session', 'GET', undefined, 401);
+    const roster = (await call('', '/users/sign-in')).data.users as {id:string}[];
+    for (const userId of [boss,manager,me,restricted]) {
+      assert(roster.some(user=>user.id===userId));
+      const signed = await call('', '/session', 'POST', {userId});
+      assert(signed.cookie && signed.cookie.startsWith('ka_session=') && signed.cookie.length > 11);
+      sessions.set(userId,signed.cookie);
+      assert.equal(((await call(userId,'/session')).data.user as {id:string}).id,userId);
+    }
+    await call(me,'/session','POST',{userId:boss},403);
+    await call(restricted,'/studio/overview','GET',undefined,403);
     for (const path of ['/agents','/access','/cards?live=1&mine=1','/connections','/studio/overview','/studio/work','/studio/agents/account_analyst','/studio/directory','/briefs','/briefs/options','/user-agents/'+me]) await call(boss,path);
     const list=await call(manager,'/access');
     assert(!JSON.stringify(list.data).includes(boss));
@@ -139,6 +154,17 @@ try {
     const messages = '/conversations/'+conv.data.id+'/messages';
     await call(me,messages,'POST',{content:'Test',agentId:'mother'},400);
     const card = await call(me,messages,'POST',{content:'Test private question',clientId:client},202);
+    for (const otherUser of [restricted,manager,boss]) {
+      await call(otherUser,'/conversations/'+conv.data.id,'GET',undefined,404);
+      await call(otherUser,messages,'POST',{content:'Cross-account message'},404);
+    }
+    const limitedChat = await call(restricted,'/conversations','POST',{});
+    const denied = await call(restricted,'/conversations/'+limitedChat.data.id+'/messages','POST',
+      {content:'Check the booking report',agentId:'account_analyst',clientId:client});
+    assert.equal(denied.data.cardId,null,'Unavailable specialist should not be queued.');
+    const signedOut = await call(restricted,'/session','DELETE');
+    assert(signedOut.cookie==='ka_session=');
+    await call(signedOut.cookie,'/conversations','GET',undefined,401);
     await call(manager,'/cards/'+card.data.cardId,'GET',undefined,404);
     await call(me,'/cards/'+card.data.cardId);
     const brief = await call(me,'/briefs','POST',{clientId:client,days:'daily',time:'05:57',timezone:'Asia/Kolkata'});
@@ -222,6 +248,13 @@ try {
       assert(runner.calls.some(c=>c.profile==='koup-analyst' && c.prompt.includes('Review bookings.') && !c.prompt.includes(persona.instructions)));
       const [completed] = await tx`select count(*)::int as done from app.card where status='done' and id in (${testMessage.data.cardId as string},${other.data.cardId as string})`;
       assert.equal(completed?.done,2);
+      const adminChat = await call(manager,'/conversations','POST',{});
+      const adminPath = '/conversations/'+adminChat.data.id;
+      const adminTurn = await call(manager,adminPath+'/messages','POST',{content:'My client summary',clientId:client},202);
+      await waitFor(String(adminTurn.data.cardId),'done');
+      const replies = (await call(manager,adminPath)).data.messages as {role:string;content:string}[];
+      assert(replies.some(message=>message.role==='assistant' && message.content==='ok'));
+      await call(me,adminPath,'GET',undefined,404);
 
       const retryChat = await call(boss,'/conversations','POST',{pinnedAgentId:'account_analyst'});
       const path='/conversations/'+retryChat.data.id;
