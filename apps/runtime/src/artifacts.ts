@@ -19,11 +19,12 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
       select * from recent union
       select a.* from app.artifact_view a join recent r on a.message_id=r.artifact_id
     ) v join app.artifact_view root on root.message_id=v.artifact_id and root.conversation_id=v.conversation_id
-    join app.message m on m.id=v.message_id and m.conversation_id=v.conversation_id
-    join app.run r on r.id=m.run_id and r.status='succeeded' and r.card_id=m.card_id
-    join app.card c on c.id=r.card_id and c.conversation_id=v.conversation_id and c.acting_user_id=${user}
+    join app.message m on m.id=v.message_id and m.conversation_id=v.conversation_id and m.role='assistant'
+    join app.run r on r.id=m.run_id and r.status='succeeded' and r.card_id=m.card_id and r.agent_id=m.agent_id
+    join app.card c on c.id=r.card_id and c.agent_id=r.agent_id and c.conversation_id=v.conversation_id and c.acting_user_id=${user}
     where (select app_private.conversation_visible(${user},${chat}))
-      and app_private.card_access_ok(c)
+      and c.status not in ('failed','cancelled') and app_private.card_access_ok(c)
+      and app_private.artifact_tools_allowed(c,r.id)
     order by v.created_at desc, v.message_id desc`;
   const allowed = await permittedReports(q,user,chat,rows.flatMap(r => r.report_seqs.map(Number)));
   // Older views may predate the period requirement. Resolve the original
@@ -80,6 +81,7 @@ export async function artifactBoard(q: Q, user: string, chat: string, link: stri
     join app.card c on c.id=r.card_id and c.conversation_id=m.conversation_id and c.acting_user_id=${user}
     where m.id=${link} and m.conversation_id=${chat} and m.role='assistant' and r.status='succeeded'
       and app_private.conversation_visible(${user},m.conversation_id) and app_private.card_access_ok(c)
+      and r.agent_id=m.agent_id and r.agent_id=c.agent_id and app_private.artifact_tools_allowed(c,r.id)
       and not exists(select from app.artifact_view where message_id=m.id)
       and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')`;
   if (!preview || !isArtifactAnswer(preview.content) || !await answerReports(q,user,chat,preview.run_id)) return { views };
@@ -153,6 +155,7 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
       and root.kind='question' and root.origin='user' and root.acting_user_id=${user} and c.acting_user_id=${user}
       and question.role='user' and question.author_user_id=${user}
       and app_private.conversation_visible(${user},m.conversation_id) and app_private.card_access_ok(c)
+      and app_private.artifact_tools_allowed(c,r.id)
       and root.status not in ('cancelled','failed')
     for update of question`;
   if (!row) return false;

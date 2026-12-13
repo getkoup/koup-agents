@@ -185,7 +185,8 @@ test('all clients and reports are required for a successful refresh',async () =>
   expect((await artifactViews(q,user,chat,full))[0]?.reportSeqs).toHaveLength(2);
 });
 
-for (const reportName of ['record_list','creative_uploads','booking_breakdown','appointment_outcomes','lead_quality']) {
+for (const reportName of ['record_list','creative_uploads','booking_breakdown','appointment_outcomes','lead_quality',
+  'square_payments','client_summary','ad_breakdown','creative_performance']) {
   test(reportName + ' revocation excludes previews, promotion, listing, pin and updates',async () => {
     const id = await answer('/artifact report',{report:'ok',reportName});
     const legacy = await answer('Show the report',{report:'ok',reportName});
@@ -199,8 +200,10 @@ for (const reportName of ['record_list','creative_uploads','booking_breakdown','
       await q`update app.user_agent_access set level=0 where user_id=${user} and access_group='meta'`;
       expect((await artifactViews(q,user,chat,id))).toHaveLength(1);
       await q`update app.user_agent_access set level=0 where user_id=${user} and access_group='creative'`;
+    } else if (reportName === 'square_payments') {
+      await q`update app.optional_source_connection set enabled=false where platform='square'`;
     } else {
-      await q`update app.source_connection set enabled=false where platform=${reportName==='lead_quality'?'meta':'ghl'}`;
+      await q`update app.source_connection set enabled=false where platform=${['lead_quality','ad_breakdown'].includes(reportName)?'meta':'ghl'}`;
     }
     try {
       expect((await artifactBoard(q,user,chat,legacy)).previewId).toBeUndefined();
@@ -214,9 +217,32 @@ for (const reportName of ['record_list','creative_uploads','booking_breakdown','
       await q`update app.specialist_access set disabled_tools='{}' where user_id=${user}`;
       await q`update app.user_agent_access set level=1 where user_id=${user} and access_group in ('creative','meta')`;
       await q`update app.source_connection set enabled=true where platform in ('ghl','meta')`;
+      await q`update app.optional_source_connection set enabled=true where platform='square'`;
     }
   });
 }
+
+test('a text answer based on a flexible query still requires its tool and connected accounts',async () => {
+  const id = await answer('List campaigns');
+  await q`insert into app.run_event(run_id,conversation_id,type,data)
+    select run_id,conversation_id,'tool.started','{"name":"query_data","input":{"view":"campaigns"}}'
+    from app.message where id=${id}`;
+  expect(await saveArtifact(q,user,chat,id,true)).toBe(true);
+  await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{query_data}')
+    on conflict (user_id,agent_id) do update set disabled_tools='{query_data}'`;
+  try {
+    expect(await artifactViews(q,user,chat,id)).toEqual([]);
+    await q`update app.specialist_access set disabled_tools='{}' where user_id=${user}`;
+    expect(await artifactViews(q,user,chat,id)).toHaveLength(1);
+    await q`insert into app.source_account_access(account_id,enabled,updated_by)
+      select id,false,${user} from app_private.connection_inventory where client_id=${client} and platform='meta'`;
+    expect(await artifactViews(q,user,chat,id)).toEqual([]);
+    expect(await saveArtifact(q,user,chat,id,true)).toBe(false);
+  } finally {
+    await q`update app.specialist_access set disabled_tools='{}' where user_id=${user}`;
+    await q`delete from app.source_account_access where updated_by=${user}`;
+  }
+});
 
 test('only snapshot reports may omit dates, including on add and refresh',async () => {
   const id = await answer('/artifact totals',{report:'missing dates'});
