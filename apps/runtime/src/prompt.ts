@@ -98,11 +98,11 @@ function answerProvenance(coordinator: boolean): string[] {
 // Supplied only after a recognized pricing follow-up with a reauthorized
 // booking, DM, campaign or creative reference. Uses current report fields.
 const pricingFollowup = (coordinator: boolean) => [
-  `For this pricing follow-up, ${coordinator ? 'ask account_analyst to read' : 'read'} the referenced granted report fresh with the same client, dates, clock, statuses, level, dimension and filters. booking_counts has no prices. For its period use booking_breakdown and label its UTC days without cancellations as a different basis.`,
-  'Coverage is priced out of counted bookings: bookings minus unpriced in ad_breakdown or creative_performance, total minus missing and dm minus dmMissing in booking_breakdown. State the unpriced count. Never estimate, average or extrapolate missing prices or describe them as $0.',
-  'A $0 value is a known zero only when priced bookings exist and their stored prices total $0. If every booking is unpriced, say there are no structured prices, not $0. Null means unknown.',
-  'bookingRoas counts priced bookings only. With any unpriced booking call it partial ROAS covering priced bookings, never full. Call it full only when unpriced is 0. Null ROAS is unavailable, not zero.',
-  `Expected booking value is never collected money. For receipts ${coordinator ? 'ask account_analyst for' : 'use'} square_payments for the same client and dates and report netCollected (gross less refunded) per currency separately. Never net, match or attribute it to bookings, campaigns or ads.`,
+  `For this pricing follow-up, ${coordinator ? 'ask account_analyst to read' : 'read'} the referenced granted report fresh with the same client, dates, clock, statuses, level, dimension and filters if it reports prices. booking_counts has no prices. Never price that cohort using booking_breakdown. Explain the gap and offer a separate UTC breakdown excluding cancellations.`,
+  'Use pricing.status and priced out of bookings. State the unpriced count. Use pricing.dm for the DM subset and pricing.unmatched separately from exact matches. Never add either to totals. Never estimate missing prices.',
+  'unavailable means the evidence is missing. no_bookings means none observed, so explain any zero return by the lack of bookings. unpriced means value and ROAS are unknown even if the fields show 0.',
+  'Check pricing.roas for bookingRoas. Null ROAS is unavailable, including with zero spend. partial means a priced subtotal and partial ROAS if reported. Only complete supports a full priced total, including a genuine $0, or full ROAS if reported.',
+  `Expected booking value is never collected money. For requested receipts only, ${coordinator ? 'ask account_analyst for' : 'use'} square_payments for the same client and dates if granted and report netCollected (gross less refunded) per currency separately. Never net, match or attribute it to bookings, campaigns or ads.`,
 ];
 
 /** The text the agent receives (SPEC 8.2). The run token is never part of it. */

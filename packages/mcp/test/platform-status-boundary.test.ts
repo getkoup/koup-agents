@@ -119,7 +119,7 @@ test('each single selected status reconciles to the Platform per-status count on
   }
 });
 
-test('reconciling item: a structured booking without a stored price is unpriced in Agents but priced at $0 by Platform', async () => {
+test('reconciling item: a structured booking lacks a price and is excluded from Advanced Analytics price review', async () => {
   // Isolated on its own day. Platform's page row shows no price, yet its unpriced (price review) count excludes it because
   // that count tests parse status only. Agents counts a missing structured price as unpriced. Neither adds value.
   const s = byName('structured without price, isolated');

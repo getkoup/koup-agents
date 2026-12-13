@@ -131,9 +131,11 @@ test('pricing follow-ups carry only reauthorized priced report references and sc
     const prompt = buildPrompt(as(text),{...base,...context});
     for (const part of [pricing, 'ask account_analyst to read the referenced granted report fresh',
       'same client, dates, clock, statuses, level, dimension and filters', 'State the unpriced count',
-      'Never estimate, average or extrapolate missing prices', 'If every booking is unpriced, say there are no structured prices',
-      'call it partial ROAS covering priced bookings, never full', 'Call it full only when unpriced is 0',
-      'known zero only when priced bookings exist and their stored prices total $0',
+      'pricing.status', 'pricing.dm', 'pricing.unmatched', 'pricing.roas',
+      'Never estimate missing prices', 'unavailable means the evidence is missing',
+      'no_bookings means none observed', 'unpriced means value and ROAS are unknown even if the fields show 0',
+      'partial means a priced subtotal and partial ROAS', 'Only complete supports a full priced total',
+      'a genuine $0', 'Null ROAS is unavailable',
       'square_payments for the same client and dates', 'netCollected (gross less refunded) per currency',
       'Never net, match or attribute it to bookings, campaigns or ads', JSON.stringify(context.recentReports), provenance]) {
       expect(prompt, text).toContain(part);
@@ -201,7 +203,10 @@ test('a direct booking count carries its clock, while a lead-speed report gets n
   const context = await followupContext(q,latest);
   expect(context).toEqual({recentReports:[{reportNumber,name:'booking_counts',client_id:client,...date}],pricingFollowup:true});
   const prompt = buildPrompt(latest,{...base,...context});
-  expect(prompt).toContain('booking_counts has no prices. For its period use booking_breakdown and label its UTC days without cancellations as a different basis.');
+  expect(prompt).toContain('booking_counts has no prices');
+  expect(prompt).toContain('Never price that cohort using booking_breakdown');
+  expect(prompt).toContain('separate UTC breakdown excluding cancellations');
+  expect(prompt).not.toContain('For its period use booking_breakdown');
   expect(prompt).toContain('"timezone":"America/Denver"');
 
   const other = await conversation();

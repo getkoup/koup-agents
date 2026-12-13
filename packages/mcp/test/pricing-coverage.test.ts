@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import type { adBreakdown } from '../src/ad-breakdown';
 import { runTool, serialize } from '../src/tools';
 import { TOOL_SPECS } from '../src/schemas';
 import { client, other, reportFixture } from './report-fixture';
 
 // Synthetic PGlite only. Each report goes through runTool and serialize, as an MCP reply does.
-// One day per case: 03-01 mixed, 03-02 genuine $0, 03-03 all unpriced, 03-04 spend without bookings.
+// 03-01 mixed, 03-02 genuine $0, 03-03 all unpriced, 03-04 spend without bookings, 03-05 no spend.
 let f: Awaited<ReturnType<typeof reportFixture>>;
 beforeAll(async () => {
   f = await reportFixture();
@@ -26,9 +27,11 @@ beforeAll(async () => {
       ${appt('m3','1','confirmed','structured',2000,'Facebook')}, ${appt('m4','1','confirmed','structured',5000,'Google')},
       ${appt('m5','1','confirmed',null,null,'Direct Message')}, ${appt('m6','1','cancelled','structured',3000,'DM')},
       ${appt('z1','2','confirmed','structured',0,'Facebook')},
-      ${appt('u1','3','confirmed','review',null,'Facebook')}, ${appt('u2','3','showed','review',4000,'Facebook')};
+      ${appt('u1','3','confirmed','review',null,'Facebook')}, ${appt('u2','3','showed','review',4000,'Facebook')},
+      ${appt('free','5','confirmed','structured',5000,'DM')};
     insert into src.agency_analytics_attribution(client_id,appointment_id,contact_id,source,match_level,campaign_id,ad_group_id,ad_id) values
-      ${exact('m1','a1')}, ${exact('m2','a1')}, ${exact('m3','a2')}, ${exact('m6','a2')}, ${exact('z1','a1')}, ${exact('u1','a1')}, ${exact('u2','a2')}
+      ${exact('m1','a1')}, ${exact('m2','a1')}, ${exact('m3','a2')}, ${exact('m6','a2')}, ${exact('z1','a1')}, ${exact('u1','a1')}, ${exact('u2','a2')},
+      ${exact('free','a1')}
   `);
 }, 30_000);
 afterAll(async () => { await f?.db.close(); });
@@ -72,7 +75,8 @@ test('mixed pricing is partial with DM as a subset and unmatched kept apart', as
   for (const name of ['ad', 'creative']) {
     const out = name === 'ad' ? await ad('1') : await creative('1');
     expect(out.pricing).toMatchObject({ ...scope('partial', 4, 1), roas: 'partial' });
-    expect(out.pricing.basis).toContain('Only complete or no_bookings is a full ROAS.');
+    expect(out.pricing.basis).toContain('Only complete means full priced ROAS');
+    expect(out.pricing.basis).toContain('unpriced means unknown ROAS');
   }
   const a = await ad('1');
   expect(a.pricing.unmatched).toEqual(scope('partial', 2, 1));
@@ -108,9 +112,16 @@ test('spend without bookings is no_bookings, not a priced zero', async () => {
   expect(b.pricing).toMatchObject({ ...scope('no_bookings', 0, 0), dm: scope('no_bookings', 0, 0) });
 });
 
+test('a priced booking with zero spend still has no ROAS', async () => {
+  for (const out of [await ad('5'), await creative('5')]) {
+    expect(out.totals).toMatchObject({ spend: 0, bookings: 1, bookingValue: 50, unpriced: 0, bookingRoas: null });
+    expect(out.pricing).toMatchObject({ ...scope('complete', 1, 0), roas: null });
+  }
+});
+
 test('pricing spans all pages at maximum and past-end paging and survives truncation', async () => {
   const range = { from: '2025-03-01', to: '2025-03-04' };
-  const pages: any[] = [];
+  const pages: Awaited<ReturnType<typeof adBreakdown>>[] = [];
   for (const offset of [0, 1, 2, 3]) pages.push(await report({ name: 'ad_breakdown', level: 'ad', ...range, limit: 1, offset }));
   pages.push(await report({ name: 'ad_breakdown', level: 'ad', ...range, limit: 50 }));
   expect(pages.map(p => p.rows.length)).toEqual([1, 1, 1, 0, 3]);
@@ -128,6 +139,8 @@ test('pricing spans all pages at maximum and past-end paging and survives trunca
   const big = JSON.parse(serialize({ ...pages[4], rows: Array.from({ length: 400 }, () => pages[4].rows[0]) }));
   expect(big.truncated).toBe(true);
   expect(big.pricing).toEqual(pages[4].pricing);
+  expect(JSON.stringify(big).length).toBeLessThanOrEqual(20_000);
+  expect(big.nextOffset).toBe(big.rows.length);
   expect(JSON.stringify(pages[4].pricing).length).toBeLessThan(900);
   expect(JSON.stringify(b.pricing).length).toBeLessThan(800);
 });

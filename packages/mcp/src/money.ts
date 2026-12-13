@@ -93,17 +93,15 @@ export function pricingScope(bookings: number | null | undefined, unpriced: numb
   return { status, bookings, priced: Math.max(bookings - unpriced, 0), unpriced };
 }
 
-const scopeRule = 'status: complete, every booking priced, a full total including a genuine $0. partial, value is the priced subtotal only. unpriced, none priced, value 0 is unknown, not $0. no_bookings, none observed. unavailable, unreadable, counts null.';
-const rowRule = (rows: string, value: string, unpriced: string, bookings: string) =>
-  ` ${rows} carry no status: a ${value} is a priced subtotal when ${unpriced} is above 0, and unknown, not $0, when ${unpriced} equals ${bookings}.`;
+const scopeRule = 'complete means all priced, including genuine $0. partial means priced subtotal only. With unpriced, none have prices and value 0 is unknown, not $0. no_bookings means none observed. unavailable means counts are null.';
 
 export function bookingPricing(o: { total: number; missing: number; dm: number; dmMissing: number }, byDay: boolean) {
   return {
     ...pricingScope(o.total, o.missing),
     // A subset of the bookings above, never added to them.
     dm: pricingScope(o.dm, o.dmMissing),
-    basis: scopeRule + ' Scopes: total with amount and missing, and dm, a subset of the same bookings, with dmValue and dmMissing.' +
-      rowRule('Groups', 'group amount', 'missing', 'count') +
+    basis: scopeRule + ' Use total with amount and missing, and dm, a subset of the same bookings, with dmValue and dmMissing.' +
+      ' Apply the same rule to missing out of count. Each group amount is a priced subtotal only when some but not all prices are missing.' +
       (byDay ? ' Day groups apply the same rule to dmValue with dmMissing and dm.' : ''),
   };
 }
@@ -117,9 +115,9 @@ export function adPricing(totals: AdTotals, unmatched?: { bookings: number; unpr
     // ROAS from priced bookings only. unpriced means 0 is not a known ROAS.
     roas: totals?.bookingRoas == null ? null : exact.status,
     ...(unmatched === undefined ? {} : { unmatched: pricingScope(unmatched?.bookings, unmatched?.unpriced) }),
-    basis: scopeRule + ' Scopes: totals, exact matches' + (unmatched === undefined ? '' : ', and unmatched, separate bookings never added to totals') +
-      '. roas is the status behind totals.bookingRoas. Only complete or no_bookings is a full ROAS.' +
-      rowRule('Rows', 'row bookingValue or bookingRoas', 'unpriced', 'bookings'),
+    basis: scopeRule + ' Totals cover exact matches.' + (unmatched === undefined ? '' : ' Unmatched bookings are separate, never added to totals.') +
+      ' roas describes totals.bookingRoas. Null means unavailable. Only complete means full priced ROAS. partial uses priced bookings only, unpriced means unknown ROAS and no_bookings means no observed bookings.' +
+      ' Apply the same rules to each row using unpriced out of bookings.',
   };
 }
 
