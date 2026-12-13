@@ -329,6 +329,11 @@ export class Dispatcher {
     }
     flushText();
     await chain;
+    // Stop wins over a chat run that still exits successfully: no answer,
+    // no reusable session and no completion for the stopped turn.
+    if (result.status === 'succeeded' && act.cancelReason === 'user' && chatSession) {
+      result = { ...result, status: 'cancelled', error: 'cancelled (user)' };
+    }
     if (result.sessionId) sessionId = result.sessionId;
 
     // Close the run, always revoke the token.
