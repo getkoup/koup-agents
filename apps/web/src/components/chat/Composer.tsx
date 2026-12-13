@@ -4,6 +4,7 @@ import type { Agent, AgentId, Client, Uuid } from '@koup-agents/contracts';
 import { GROUP_LABEL } from '@/lib/format';
 import { useAgentLabels } from './useAgentLabels';
 import { COMMANDS } from './commands';
+import { searchClients } from './clientMatches';
 import { Icon } from '../icons';
 import { cx, MenuLabel, MenuPanel, MenuSeparator, Spinner, usePlacementSpace, usePopover } from '../ui';
 import { FOCUS_COMPOSER, pendingDraft, readDraft, writeDraft } from './convMeta';
@@ -93,16 +94,15 @@ export function ClientPicker({ clients, value, onChange, disabled }: { clients: 
   const [q, setQ] = useState('');
   useEffect(() => { if (!pop.open) setQ(''); }, [pop.open]);
   const current = clients.find((c) => c.id === value);
-  const list = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return s ? clients.filter((c) => c.name.toLowerCase().includes(s) || String(c.ordinal) === s.replace('#', '')) : clients;
-  }, [clients, q]);
+  const { list, unique } = useMemo(() => searchClients(clients, q), [clients, q]);
+  const title = current && clients.some(c => c.id !== value && c.name.toLowerCase() === current.name.toLowerCase())
+    ? '#' + current.ordinal + ' · ' + current.name : current?.name;
   const pick = (id: Uuid | '') => { onChange(id); pop.close(); pop.triggerRef.current?.focus(); };
   return (
     <div className="min-w-0">
-      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} aria-label={`Client scope: ${current ? current.name : 'all my clients'}`}>
+      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} aria-label={`Client scope: ${title ?? 'all my clients'}`}>
         <Icon name="users" size={14} />
-        <span className="truncate">{current ? current.name : 'All my clients'}</span>
+        <span className="truncate">{title ?? 'All my clients'}</span>
         <Icon name="chevronDown" size={12} className="shrink-0 text-faint" />
       </Pill>
       {pop.open && (
@@ -112,7 +112,12 @@ export function ClientPicker({ clients, value, onChange, disabled }: { clients: 
             <div className="flex items-center gap-2 border-b border-line px-2.5 pb-1.5 pt-1">
               <Icon name="search" size={14} className="text-faint" />
               <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a client" aria-label="Find a client"
-                onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); (e.currentTarget.closest('[role=menu]')?.querySelector('[role=option]') as HTMLElement | null)?.focus(); } if (e.key === 'Enter' && list[0]) pick(list[0].id); }}
+                onKeyDown={e => {
+                  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  if (unique) pick(unique.id);
+                  else pop.ref.current?.querySelector<HTMLElement>('[role=option]')?.focus();
+                }}
                 className="h-7 w-full bg-transparent text-[13.5px] outline-none placeholder:text-faint" />
             </div>
           )}

@@ -1,5 +1,12 @@
 import type { Client } from '@koup-agents/contracts';
 
+export function searchClients(clients: Client[], query: string) {
+  const term = query.trim().toLowerCase();
+  const list = term ? clients.filter(c => c.name.toLowerCase().includes(term) ||
+    String(c.ordinal) === term.replace(/^#/, '')) : clients;
+  return { list, unique: term && list.length === 1 ? list[0] : undefined };
+}
+
 // A quoted argument in /brief, /schedule or /dashboard is an explicit target.
 // Try literal names first, including punctuation and unmatched apostrophes.
 export function exactClients(title: string, clients: Client[]) {

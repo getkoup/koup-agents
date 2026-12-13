@@ -3,6 +3,7 @@ import { deepStrictEqual as equal, fail, ok } from 'node:assert/strict';
 import type { Client } from '@koup-agents/contracts';
 import { resolveTurn, type ClientQuestion } from './turnScope';
 import { pendingDraft } from './convMeta';
+import { searchClients } from './clientMatches';
 
 const client = (id: string, ordinal: number, name: string): Client => ({ id, name, ordinal, currency: null, serviceAreaCities: [] });
 const mango = client('mango', 1, 'Mango');
@@ -10,6 +11,15 @@ const wash = client('wash', 2, 'The Wash');
 const duplicate = client('another', 3, 'THE WASH');
 const scope = { agentId: 'meta_manager' as const, clientId: mango.id, clients: [mango, wash, client('short', 4, 'Wash')] };
 const noPrompt = async () => fail('Unexpected switch prompt');
+
+test('keyboard search only selects a single nonempty client match', () => {
+  const list = [mango, wash, duplicate];
+  equal(searchClients(list, 'wasH'), { list: [wash, duplicate], unique: undefined });
+  equal(searchClients(list, '#3').unique, duplicate);
+  equal(searchClients(list, 'Mango').unique, mango);
+  equal(searchClients([wash], ' ').unique, undefined);
+  equal(searchClients(list, 'missing').unique, undefined);
+});
 
 test('a named client pauses an ordinary or queued turn until an explicit choice', async () => {
   const message = 'Do the same for The Wash.';
