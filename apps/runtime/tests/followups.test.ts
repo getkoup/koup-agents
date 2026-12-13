@@ -206,6 +206,17 @@ test('a queued correction follows a paraphrased specialist lookup back to its qu
   }
 });
 
+test('a no-match reply with changed punctuation or case needs an empty resolver result',async()=>{
+  const chat = await conversation();
+  for (const reply of ['No client by that name in your accounts', 'NO CLIENT BY THAT NAME IN YOUR ACCOUNTS.']) {
+    const run = await answer(await ask(chat,question),reply);
+    const correction = await ask(chat,'Mango Hand Car Wash');
+    expect(await followupContext(q,correction)).toEqual({});
+    await tool(run,{query:'Mangoo'},noMatch,'resolve_client');
+    expect((await followupContext(q,correction)).clarification?.request).toBe(question);
+  }
+});
+
 test('legacy no-match replies work for a reordered name while a new request or a different scope starts clean',async()=>{
   const chat = await conversation();
   const miss = async () => answer(await ask(chat,question,'mother',[client]),'No client by that name in your accounts.');
