@@ -55,12 +55,13 @@ Open prints a new temporary folder. Use that path for inspection. Each invocatio
 | `v0.3.11` | `b73e791` | 13 December 2026 · [Owner reporting defaults, preview and restore](product-board/progress.md#owner-teaching). Independent continuity recheck, isolated Chrome checks, private push and full recovery passed. No activation or deployment. |
 | `v0.3.12` | `d0fa9da` | 13 December 2026 · [Shared chat workflows](product-board/progress.md#shared-chat-workflows). Independent review and session recheck, private push and bundle recovery passed. No activation or deployment. |
 | `v0.3.13` | `eb40290` | 13 December 2026 · [Review a corrected answer](product-board/progress.md#correction-review). Independent review, 681 isolated tests and the same-tab reload recheck passed. Private push and full recovery verified. No activation or deployment. |
+| `v0.3.14` | `5b73ab7` | 13 December 2026 · [Daily performance review](product-board/progress.md#daily-performance-review). Independent review, signed-in scripted journey and 707 isolated tests passed. Private push and recovery verified. No activation or deployment. |
 
 **Rollout from v0.3.9 onward.** Reapply [30_views.sql](../packages/db/repeatable/30_views.sql) then [90_grants.sql](../packages/db/repeatable/90_grants.sql) before activating either runtime or MCP. Both readers need the internal `reply_key` on contacts and messages. See [verification and limits](product-board/progress.md#sales-and-booking-evidence).
 
 **Rollout for v0.3.11.** Keep the prior runtime until numbered migrations through [0016](../packages/db/migrations/0016_reporting_rules.sql) are in place. Then replay all repeatables in order, including 30 and 90, before activating either the new runtime or MCP.
 
-**Rollout for v0.3.12 and v0.3.13.** Correction review adds no migration. Keep the prior compatible build until migrations through [0017](../packages/db/migrations/0017_chat_workflows.sql) and all [repeatables](../packages/db/repeatable) have run in order, including 30 then 90. Complete this before starting either runtime or MCP. Even an ordinary question can require a workflow lookup.
+**Rollout for v0.3.12 through v0.3.14.** Correction review and daily performance review added no migration. Keep the prior compatible build until migrations through [0017](../packages/db/migrations/0017_chat_workflows.sql) and all [repeatables](../packages/db/repeatable) have run in order, including 30 then 90. Complete this before starting either runtime or MCP. Even an ordinary question can require a workflow lookup.
 
 ## Recovery and limits
 

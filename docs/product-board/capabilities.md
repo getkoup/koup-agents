@@ -2,7 +2,7 @@
 
 [Start here](../START_HERE.md) · [GitHub project](https://github.com/orgs/getkoup/projects/3) · [Dated checkpoint](../PROJECT_BOARD.md#current-work) · [Acceptance catalogue](program.md) · [Evidence](progress.md)
 
-**13 December 2026 · Start of #8.** GitHub holds live status and detailed tasks. These examples define what to prove in order. Earlier releases cover parts of these workflows.
+**13 December 2026 · Start of #9.** [Teach a calculation](#teach-a-calculation) is Building. [#10–17](#specialist-investigations) remain in the backlog. GitHub holds live status and detailed tasks.
 
 ## Daily performance review
 
@@ -10,7 +10,7 @@
 
 Use one report to compare yesterday or any 1–7 days with the preceding period of equal length. For example, 12 new bookings minus 2 cancellations leaves 10. Yesterday, 10 minus 3 leaves 7. Two fewer creations and one extra cancellation explain the drop of three. Ads and follow-up timing alone cannot establish its cause.
 
-The coordinator assigns three parallel Opus builders, tracks blockers and reports results. The integrator combines their work on `integration/performance-review` from `931da27`.
+The [v0.3.14 checks](progress.md#daily-performance-review) passed with a scripted runner. Use the following cases to check later changes.
 
 | Owner | What to prove |
 | --- | --- |
@@ -24,7 +24,9 @@ The coordinator assigns three parallel Opus builders, tracks blockers and report
 
 ### Teach a calculation
 
-**[#9](https://github.com/getkoup/koup-agents/issues/9)** · “Use spend per qualified lead for Mango.” From chat or Settings, preview the change with allowed inputs, units, clock, filters, exclusions, missing values and a zero denominator. Reject unsafe formulas and incompatible currencies. An Owner confirms the agency rule or client exception. Show its version and formula in a real report. Member proposals cannot change access. Verify saved results, Platform measures, unaffected clients, inheritance and rollback.
+**[#9](https://github.com/getkoup/koup-agents/issues/9)** · “Use spend per qualified lead for Mango.” Ask which leads count. In the synthetic example, USD 120 in spend divided by four website and two form leads gives **USD 20 per lead**. Eight DM leads are excluded. A source label alone cannot prove qualification.
+
+From chat or Settings, preview the inputs, units, clock, filters and exclusions. Check missing values and a zero denominator. Reject unsafe formulas and incompatible currencies. A member can propose a change. The Owner confirms the agency rule or client exception. Show the formula and version in an authorized report. Check access, saved results, Platform measures, unaffected clients, inheritance and rollback.
 
 ### Specialist investigations
 

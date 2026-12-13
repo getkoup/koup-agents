@@ -4,19 +4,20 @@
 
 ## Current work
 
-**13 December 2026 · Start of #8.** This is a snapshot. Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live status and the linked issues for assignments and updates.
+**13 December 2026 · Start of #9.** This is a snapshot. Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live status and the linked issues for assignments and updates.
 
-- **Building** · [#8 Daily performance review](https://github.com/getkoup/koup-agents/issues/8). Start with the [signed-in Mango investigation](product-board/capabilities.md#daily-performance-review).
-- **Ready** · [#9 Calculation rules](https://github.com/getkoup/koup-agents/issues/9). **Backlog** · [#10–17 in delivery order](product-board/capabilities.md#specialist-investigations).
+- **Building** · [#9 Calculation rules](https://github.com/getkoup/koup-agents/issues/9). See the [worked example](product-board/capabilities.md#teach-a-calculation) and [integration checkpoint](product-board/progress.md#calculation-rules).
+- **Backlog** · [#10–17 in delivery order](product-board/capabilities.md#specialist-investigations).
 - **Testing** · [#3 Permitted discovery](https://github.com/getkoup/koup-agents/issues/3) needs a real model to complete the [daily inquiry and follow-up](product-board/program.md#first-acceptance-scenario). [#4 Reporting parity](https://github.com/getkoup/koup-agents/issues/4) needs live GHL freshness, Square access and comparison with the [deployed Platform calculations](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money). [Scripted journeys](product-board/progress.md#sales-and-booking-evidence), [pricing tests](product-board/progress.md#pricing-coverage) and the [audit](../output/pdf/advanced-analytics-reporting-audit.pdf) leave these checks open.
-- **Released** · [#1 Batch B](https://github.com/getkoup/koup-agents/issues/1), [#2 Restart guide](https://github.com/getkoup/koup-agents/issues/2), [#5 Display defaults](https://github.com/getkoup/koup-agents/issues/5), [#6 Chat workflows](https://github.com/getkoup/koup-agents/issues/6) and [#7 Correction review](https://github.com/getkoup/koup-agents/issues/7).
+- **Released** · [#1 Batch B](https://github.com/getkoup/koup-agents/issues/1), [#2 Restart guide](https://github.com/getkoup/koup-agents/issues/2), [#5 Display defaults](https://github.com/getkoup/koup-agents/issues/5), [#6 Chat workflows](https://github.com/getkoup/koup-agents/issues/6), [#7 Correction review](https://github.com/getkoup/koup-agents/issues/7) and [#8 Daily performance review](https://github.com/getkoup/koup-agents/issues/8).
 
 ## Released source
 
-**13 December 2026.** The last private source release at this checkpoint was [v0.3.13](RELEASES.md#version-record). No activation or deployment accompanied that release. Verify each complete workflow separately.
+**13 December 2026.** The last private source release at this checkpoint was [v0.3.14](RELEASES.md#version-record). No activation or deployment accompanied that release.
 
 | Source | Evidence and limits |
 | --- | --- |
+| [v0.3.14](product-board/progress.md#daily-performance-review) · `5b73ab7` | One bounded investigation and fresh campaign reads for both periods. Signed-in checks used synthetic data and a scripted runner. |
 | [v0.3.13](product-board/progress.md#correction-review) · `eb40290` | [Review a revised answer](AGENT_SETTINGS.md#correct-an-answer-in-chat) and choose a private preference, named proposal or neither. Same-tab reload keeps the selected client. |
 | [v0.3.12](product-board/progress.md#shared-chat-workflows) · `d0fa9da` | [Teach, test and restore a phrase and steps](product-board/program.md#shared-chat-workflows) for the agency or one client. |
 | [v0.3.11](product-board/progress.md#owner-teaching) · `b73e791` | [Preview and restore display defaults](product-board/program.md#product-intent). Minor mobile layout and focus polish recorded on #5. |

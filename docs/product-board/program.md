@@ -4,9 +4,9 @@
 
 ## Product intent
 
-**13 December 2026 · Start of #8.** Prove the [daily performance review](capabilities.md#daily-performance-review) through a signed-in conversation. Use the [project checkpoint](../PROJECT_BOARD.md#current-work) for release context. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · Start of #9.** After the [scripted daily performance review](progress.md#daily-performance-review), the next step is to [teach a calculation](capabilities.md#teach-a-calculation). Use the [project checkpoint](../PROJECT_BOARD.md#current-work) for release context. Commercialization, voice and autonomous writes are outside this phase.
 
-**Earlier walkthroughs · #5–7 through [v0.3.13](progress.md#correction-review).** The Owner defaults below control presentation. [Calculation rules](capabilities.md#after-the-daily-review) are separate work.
+**Earlier walkthroughs · #5–7 through [v0.3.13](progress.md#correction-review).** The Owner defaults below control presentation. Calculation rules define how to compute a named measure.
 
 1. As Owner, type “Show booking value first, then Square collections separately. Break out DM bookings.” in chat and choose **Report defaults**. The note stays in the local draft. You can also start in **Settings → Reporting rules**.
 2. Select the agency or one permitted client. In chat, choose **Use these choices** to apply the suggestion to the draft. Edit the display order, whether to include permitted Square collections separately, and whether to break out DM bookings. Review the synthetic before and after, then confirm publication. Only the selected settings are shared. `/teach` stays private.
@@ -49,7 +49,7 @@ See [later capabilities](capabilities.md#after-the-daily-review) for specialist 
 
 ### Analyst discovery checklist
 
-**Historical checks through v0.3.13.** These earlier #3 results cover offline tools, synthetic runs and prompt inputs. They cannot establish [live acceptance](#first-acceptance-scenario) for #3, #4 or #8.
+**Historical checks through v0.3.13.** These earlier #3 results cover offline tools, synthetic runs and prompt inputs. The [v0.3.14 signed-in journey](progress.md#daily-performance-review) completed #8. [Live verification](#first-acceptance-scenario) remains open for #3 and #4.
 
 - [x] **[Query only](../../packages/mcp/test/discovery.test.ts).** Revoke `report` but allow `query_data`. Keep permitted views. Do not read the report-only booking clock or expose its time zone or derived “yesterday”.
 - [x] **[Reports only](../../packages/mcp/test/daily-analysis.test.ts).** Disable `query_data`. Keep eligible `booking_counts` available. Deny view schemas, flexible queries and record lists.

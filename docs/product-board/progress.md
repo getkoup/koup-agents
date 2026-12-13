@@ -2,13 +2,24 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Calculation rules
+
+**13 December 2026 · [#9](https://github.com/getkoup/koup-agents/issues/9) · Building.** Central integration started on `integration/calculation-rules` at `5b73ab7`. The separate `integration/calculation-prep` branch started at `931da27`. Its shared definitions and worked examples passed six contract tests with 87 assertions at `91ab649`. Three builders cover approval history, authorized report execution and the chat and Settings editor.
+
+**Next combined check.** Use the verified prep commit to test the [Owner’s calculation](capabilities.md#teach-a-calculation) against the original measure. Compare an agency rule with a client exception. Check the second client and saved results stay unchanged, then verify reset, restore and revocation. Exercise the 0017 to 0018 upgrade and replay the ordered repeatables twice in disposable PGlite. Combined results are pending.
+
 ## Daily performance review
 
-**13 December 2026 · [#8](https://github.com/getkoup/koup-agents/issues/8) · Building from `931da27` on `integration/performance-review`.** In the [signed-in Mango journey](../../apps/runtime/tests/performance-review-journey.test.ts), a member with flexible queries disabled asks Mira how yesterday went. Mira routes once. The Analyst reads one [performance review](../../packages/mcp/src/performance-review.ts) and suggests one action without taking it.
+**13 December 2026 · [v0.3.14](../RELEASES.md#version-record) · [#8 closed and Released](https://github.com/getkoup/koup-agents/issues/8).** At release, local and private GitHub `main` and the annotated tag (object `33a9dc6fb21db998f6e07d648f924bc7acbc881b`) resolved to `5b73ab7de1158318630c10572f03f0e27a4a654b`. Independent review passed.
+
+In the [signed-in Mango journey](../../apps/runtime/tests/performance-review-journey.test.ts), a member with flexible queries disabled asks Mira how yesterday went. Mira routes once. The Analyst reads one [performance review](../../packages/mcp/src/performance-review.ts) and suggests one action without taking it.
 
 Synthetic bookings rose from four creations to five. Cancellations rose from zero to two, leaving three bookings instead of four. Meta leads doubled on account days. All three UTC contacts had outbound activity, but only one had a staff-linked signal. The records cannot establish delivery or the reason for the cancellations.
 
-“Which campaigns?” uses [fresh access checks and both date ranges](../../apps/runtime/tests/performance-review.test.ts). The [report tests](../../packages/mcp/test/performance-review.test.ts) cover seven-day comparisons, missing sources, unfinished periods and zero baselines. The runner scripts the tool choices and wording. [#3](https://github.com/getkoup/koup-agents/issues/3) and [#4](https://github.com/getkoup/koup-agents/issues/4) remain in Testing for live checks. No new grants, migration, release or activation.
+“Which campaigns?” uses [fresh access checks and both date ranges](../../apps/runtime/tests/performance-review.test.ts). The [report tests](../../packages/mcp/test/performance-review.test.ts) cover seven-day comparisons, missing sources, unfinished periods and zero baselines. The runner scripted the tool choices and wording. [#3](https://github.com/getkoup/koup-agents/issues/3) and [#4](https://github.com/getkoup/koup-agents/issues/4) remain in Testing for live checks.
+
+- **Checks** · 707/707 isolated tests passed (321 runtime, 235 web, 147 MCP, four installer and release), plus five typechecks, both builds and 551 local links.
+- **Recovery** · The full-history bundle `.run/releases/v0.3.14-2FpVJd/v0.3.14.bundle` passed strict recovery checks and matched 412/412 tracked paths. No new grants, migration, activation or deployment.
 
 ## Correction review
 
