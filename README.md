@@ -4,6 +4,8 @@ An agency agent team that runs on local Hermes profiles. It reads a masked, read
 
 Start with the [personal agents and Owner guide](docs/PERSONAL_AGENTS.md). The [original specification](docs/SPEC.md) covers the underlying agency workflows.
 
+See the [project board](docs/PROJECT_BOARD.md) for current changes, checks and release decisions. The [dashboard and connector guide](docs/DASHBOARDS.md) explains how a saved view queries data for each reader.
+
 ## Start
 
 ```sh
