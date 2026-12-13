@@ -63,9 +63,23 @@ end $$;
 
 create or replace function app_mcp.check_tool(args jsonb) returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog as $$
-declare t app.run_token;
+declare t app.run_token; tool text; cid uuid;
 begin
-  t := app_private.require_tool(app_private.arg_text(args, 'tool', 64, true));
+  tool := app_private.arg_text(args, 'tool', 64, true);
+  t := app_private.require_tool(tool);
+  if tool = 'booking_counts' then
+    cid := app_private.arg_uuid(args, 'client_id', true);
+    perform app_private.require_client(cid);
+    if not exists (select from app.card c where c.id=t.card_id and c.agent_id=t.agent_id
+        and c.acting_user_id=t.user_id and c.kind='question' and c.origin='user'
+        and (c.client_id is null or c.client_id=cid)
+        and (c.client_scope is null or cid=any(c.client_scope))) then
+      raise exception using errcode='P0001', message='NOT_FOUND: client not found in your accounts';
+    end if;
+    if not app_private.connection_complete(cid,'ghl') then
+      raise exception using errcode='P0001', message='NOT_FOUND: Complete GHL connection required for booking counts.';
+    end if;
+  end if;
   return jsonb_build_object('ok', true);
 end $$;
 

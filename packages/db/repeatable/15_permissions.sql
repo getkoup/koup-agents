@@ -23,6 +23,13 @@ language sql stable security definer set search_path=pg_catalog as $$
    join app.app_user u on u.id=p_user and u.active
    left join app.specialist_access x on x.user_id=u.id and x.agent_id=a.id
    where a.id=p_agent and t.tool=p_tool and not (p_tool=any(coalesce(x.disabled_tools,'{}'::text[])))
+     -- Both tool discovery and each call must respect the person's current
+     -- Analyst report grant. The nested check is always for the ordinary report.
+     and case
+       when p_tool='booking_counts' then a.id='mother' and u.role<>'system'
+         and app_private.tool_allowed(p_user,'account_analyst','report')
+       when a.id='mother' and p_tool in ('report','query_data','describe_data') then false
+       else true end
      and (a.id='safety_reviewer' or app_private.agent_level(p_user,p_agent)>=
        case when p_tool in ('propose_change','post_to_client_group','confirm_change','complete_follow_up','submit_creative','submit_qc') then 2 else 1 end)
  )

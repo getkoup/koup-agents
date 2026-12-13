@@ -9,7 +9,7 @@ export interface AgentSeed {
 }
 
 export const AGENTS: AgentSeed[] = [
-  { id: 'mother', name: 'Mother', kind: 'ai', group: 'front', profile: 'koup-mother', model: 'gpt-6.2-sol', reasoning: 'medium', maxTurns: 6, description: 'The front door. Routes questions to the right agent after checking access.' },
+  { id: 'mother', name: 'Mother', kind: 'ai', group: 'front', profile: 'koup-mother', model: 'gpt-6.2-sol', reasoning: 'medium', maxTurns: 6, description: 'Answers everyday questions, checks permitted booking counts and routes specialist work.' },
   { id: 'account_analyst', name: 'Account Analyst', kind: 'ai', group: 'analyst', profile: 'koup-analyst', model: 'gpt-6.2-astra', reasoning: 'high', maxTurns: 14, description: 'Audits a client: bookings, leads, CPL and CAC. Labels the cause as marketing or sales.' },
   { id: 'meta_manager', name: 'Meta Manager', kind: 'ai', group: 'meta', profile: 'koup-meta', model: 'gpt-6.2-sol', reasoning: 'high', maxTurns: 12, description: 'Plans Meta ad changes (pause, budget, targeting) as proposals. Applying is simulated.' },
   { id: 'creative_head', name: 'Creative Head', kind: 'ai', group: 'creative', profile: 'koup-creative-head', model: 'gpt-6.2-sol', reasoning: 'medium', maxTurns: 8, description: 'Writes creative briefs for the creative team.' },
@@ -27,7 +27,7 @@ export const AGENTS: AgentSeed[] = [
 
 const READ = ['koup_context', 'list_clients', 'resolve_client', 'describe_data', 'query_data', 'report', 'read_board', 'get_card', 'update_my_card'];
 export const AGENT_TOOLS: Record<string, string[]> = {
-  mother: ['koup_context', 'list_clients', 'resolve_client', 'read_board', 'get_card', 'update_my_card', 'route_to_agent', 'check_access'],
+  mother: ['koup_context', 'list_clients', 'resolve_client', 'booking_counts', 'read_board', 'get_card', 'update_my_card', 'route_to_agent', 'check_access'],
   account_analyst: [...READ, 'record_finding', 'handoff'],
   meta_manager: [...READ, 'propose_change', 'handoff'],
   sales_manager: [...READ, 'record_finding', 'handoff'],

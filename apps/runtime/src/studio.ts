@@ -19,7 +19,7 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
 export const TEMPLATE_IDS = ['account_analyst', 'sales_manager', 'creative_head'];
 /** Functions tied to one built-in role. Never granted, moved or removed from the studio. */
 export const RESERVED_TOOLS: ReadonlySet<string> = new Set([
-  'route_to_agent', 'check_access', 'propose_change', 'submit_review', 'confirm_change', 'complete_follow_up',
+  'route_to_agent', 'check_access', 'booking_counts', 'propose_change', 'submit_review', 'confirm_change', 'complete_follow_up',
   'read_client_group', 'post_to_client_group', 'submit_creative', 'submit_qc',
 ]);
 /** Without these an agent cannot read or finish its own work. */
@@ -41,6 +41,7 @@ const TOOL_INFO: Record<string, { label: string; description: string }> = {
   describe_data: { label: 'Browse the data catalog', description: 'See which tables and columns are available.' },
   query_data: { label: 'Query client data', description: 'Run read-only questions on permitted client data.' },
   report: { label: 'Run standard reports', description: 'Client KPIs, bookings and ad performance. Agent 1 tasks also require Meta Manager or Creative Head reporting access.' },
+  booking_counts: { label: 'Check booking counts', description: 'Read daily totals with Account Analyst report access and complete GHL connections for the client.' },
   read_board: { label: 'Read the board', description: 'See cards for clients in scope.' },
   record_finding: { label: 'Record a finding', description: 'Save a labelled conclusion with evidence on its card.' },
   handoff: { label: 'Hand work to others', description: 'Pass work for one client to an approved agent.' },
