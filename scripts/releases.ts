@@ -7,11 +7,20 @@ import { join, resolve } from 'node:path';
 const version = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const usage = 'Use bun run releases [list | open VERSION | backup VERSION | diff VERSION VERSION]';
 
+function command(cwd: string, program: 'git' | 'tar', args: string[], input?: Buffer) {
+  const run = spawnSync(program, args, {cwd, input, maxBuffer:128*1024*1024});
+  if (run.error || run.status !== 0) {
+    const context = program === 'tar' ? 'Extracting source in ' + cwd : 'git ' + args[0];
+    const reason = run.error?.message ?? run.stderr?.toString().trim() ?? '';
+    const exit = run.signal ? 'signal ' + run.signal : 'exit ' + run.status;
+    throw new Error(context + ' failed (' + exit + ') ' + reason.slice(0,500), {cause:run.error});
+  }
+  return run.stdout;
+}
+
 export function releases(root: string, args: string[], scratch = tmpdir()): string {
   function git(...argv: string[]) {
-    const run = spawnSync('git', argv, {cwd:root, encoding:'utf8', maxBuffer:8 * 1024 * 1024});
-    if (run.status !== 0) throw new Error(run.stderr?.trim() || 'Unable to run git ' + argv[0]);
-    return run.stdout.trimEnd();
+    return command(root, 'git', argv).toString().trimEnd();
   }
   const [action = 'list', tag, other] = args;
   const tags = git('for-each-ref', '--sort=-v:refname', '--format=%(refname:strip=2) %(objecttype)', 'refs/tags')
@@ -44,10 +53,8 @@ export function releases(root: string, args: string[], scratch = tmpdir()): stri
     return file;
   }
   const destination = mkdtempSync(join(scratch,'koup-agents-'+tag+'-'));
-  const archive = spawnSync('git',['archive','--format=tar',sha],{cwd:root,maxBuffer:128*1024*1024});
-  if (archive.status !== 0) throw new Error('Cannot read the source archive.');
-  const unpack = spawnSync('tar',['-xf','-'],{cwd:destination,input:archive.stdout});
-  if (unpack.status !== 0) throw new Error('Could not unpack the release into ' + destination);
+  const archive = command(root,'git',['archive','--format=tar',sha]);
+  command(destination,'tar',['-xf','-'],archive);
   return destination;
 }
 

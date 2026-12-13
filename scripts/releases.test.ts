@@ -38,10 +38,25 @@ test('source inspection, extraction and verified backup leave local edits, refs 
     expect(existsSync(join(first,'.git'))).toBe(false);
     const backup = releases(root,['backup','v0.1.0']);
     expect(git('bundle','list-heads',backup)).toBe(git('rev-parse','v0.1.0')+' refs/tags/v0.1.0');
+    const recovered = join(root,'recovered');
+    git('init','-q',recovered);
+    git('-C',recovered,'fetch','--quiet',backup,'refs/tags/v0.1.0:refs/tags/v0.1.0');
+    expect(git('-C',recovered,'show','v0.1.0:'+file)).toBe('original');
     expect(git('rev-parse','HEAD')).toBe(head);
     expect(git('branch','--show-current')).toBe('main');
     expect(readFileSync(join(root,file),'utf8')).toBe('unsaved');
   } finally {
     rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test('a failed launch includes the operation and preserves the underlying error', () => {
+  try {
+    releases(join(import.meta.dir,crypto.randomUUID()),['list']);
+    throw new Error('Missing directory unexpectedly worked');
+  } catch (error) {
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('git for-each-ref failed');
+    expect((error as Error).cause).toMatchObject({code:'ENOENT'});
   }
 });
