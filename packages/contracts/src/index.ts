@@ -122,7 +122,7 @@ export type StreamEvent =
   | { type: 'run.started'; userMessageId?: Uuid; resuming?: boolean; runId: Uuid; cardId: Uuid; agentId: AgentId; agentName: string; model: string }
   | { type: 'text.delta'; runId: Uuid; text: string }
   | { type: 'tool.started'; runId: Uuid; toolCallId: string | null; name: string; input: unknown }
-  | { type: 'tool.completed'; runId: Uuid; toolCallId: string | null; name: string; isError: boolean; durationMs: number; outputPreview: string; ambiguous?: boolean; reportPeriod?: {from:string; to:string} }
+  | { type: 'tool.completed'; runId: Uuid; toolCallId: string | null; name: string; isError: boolean; durationMs: number; outputPreview: string; ambiguous?: boolean; reportPeriod?: {from:string; to:string; timezone?:string} }
   | { type: 'route'; runId: Uuid; fromAgentId: AgentId; toAgentId: AgentId; cardId: Uuid }
   | { type: 'run.completed'; artifactSaved?: boolean; runId: Uuid; messageId: Uuid | null; tokens: Run['tokens']; durationMs: number }
   | { type: 'run.failed'; runId: Uuid; error: string }

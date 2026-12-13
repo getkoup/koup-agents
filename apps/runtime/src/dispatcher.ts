@@ -257,7 +257,7 @@ export class Dispatcher {
           break;
         case 'tool_use': {
           flushText();
-          const name = e.name.replace(/^mcp__koup__/, '');
+          const name = e.name.replace(/^mcp(?:__koup__|_koup_)/, '');
           const toolCallId = e.tool_call_id || `local-${++toolNumber}`;
           pendingTools.push({ toolCallId, name, input: e.input, ambiguous: false });
           emit({ type: 'tool.started', runId, toolCallId, name, input: e.input ?? null });
@@ -265,7 +265,7 @@ export class Dispatcher {
         }
         case 'tool_result': {
           flushText();
-          const name = e.name.replace(/^mcp__koup__/, '');
+          const name = e.name.replace(/^mcp(?:__koup__|_koup_)/, '');
           const matches = matchingToolCalls(pendingTools, name, e.tool_call_id);
           // Mark the whole overlapping group unsafe, including later completions.
           if (matches.length > 1) for (const call of matches) call.ambiguous = true;
@@ -273,7 +273,10 @@ export class Dispatcher {
           if (pending) pendingTools.splice(pendingTools.indexOf(pending), 1);
           const toolCallId = pending?.toolCallId ?? e.tool_call_id ?? null;
           const out = typeof e.output === 'string' ? e.output : JSON.stringify(e.output ?? '');
-          const period = name === 'report' && !e.is_error && pending && !pending.ambiguous ? resolvedPeriod(out) : undefined;
+          const booking = name === 'booking_counts' || (name === 'report' && pending?.input &&
+            typeof pending.input === 'object' && 'name' in pending.input && pending.input.name === 'booking_counts');
+          const period = (name === 'report' || booking) && !e.is_error && pending && !pending.ambiguous
+            ? resolvedPeriod(out, !!booking) : undefined;
           emit({ type: 'tool.completed', runId, toolCallId, name, ...(period ? { reportPeriod: period } : {}),
             ...(pending?.ambiguous ? { ambiguous: true } : {}), isError: !!e.is_error, durationMs: e.duration_ms ?? 0, outputPreview: scrub(out).slice(0, 500) });
           if ((name === 'route_to_agent' || name === 'handoff') && !e.is_error && pending && !pending.ambiguous) {

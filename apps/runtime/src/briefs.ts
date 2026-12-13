@@ -10,7 +10,7 @@ import { audit } from './audit.ts';
 import { availableSources } from './connections.ts';
 import { db, withActingUser, metaReportScope, metaSpendCurrency, MetaSpendError, type Q, type Tx } from './db.ts';
 import { isKillSwitchOn, getDataAsOf } from './settings.ts';
-import { conflict, DENY_CLIENT, forbidden, HttpError, iso, isoReq, isUuid, log, notFound, type Row } from './util.ts';
+import { conflict, isTimeZone, DENY_CLIENT, forbidden, HttpError, iso, isoReq, isUuid, log, notFound, type Row } from './util.ts';
 
 // ---- Scheduling (pure) -----------------------------------------------------------------------------------------------
 
@@ -19,12 +19,6 @@ export interface Schedule { days: BriefDays; time: string; timezone: string }
 
 const DAY = 86_400_000;
 export const addDays = (date: string, n: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
-
-/** Region/City names and UTC only. Intl also accepts offsets and abbreviations, which do not follow daylight saving. */
-export function isTimeZone(tz: string): boolean {
-  if (tz !== 'UTC' && !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)+$/.test(tz)) return false;
-  try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; }
-}
 
 const wallFormats = new Map<string, Intl.DateTimeFormat>();
 /** The wall clock of an instant in a zone, expressed as if it were UTC. */

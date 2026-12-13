@@ -18,6 +18,7 @@ Open prints a new temporary folder. Use that path for inspection. Each invocatio
 | Tag | Commit | What it preserves |
 | --- | --- | --- |
 | `v0.1.0` | `b31c5a4` | Pre-program baseline, migrations through 0010, reviewed local chat, specialist workflows, saved artifacts, dashboards, settings and product decisions. No claim of live external execution. |
+| `v0.1.1` | `9fc0f02` | Release listing, isolated source copies, diff and backup. Two tests with 20 assertions, strict TypeScript and [independent review](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3Ab29f44ce-963c-402a-b66b-b783b3a9e59b) passed. |
 
 ## Recovery and limits
 

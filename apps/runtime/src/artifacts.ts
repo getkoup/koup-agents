@@ -54,7 +54,7 @@ function resolved({input,period}: Reports[number]) {
 async function answerReports(q: Q, user: string, chat: string, run: string) {
   const starts = await q<{seq:string}[]>`
     select seq from app.run_event where run_id=${run} and conversation_id=${chat}
-      and type='tool.started' and data->>'name'='report' order by seq limit 1001`;
+      and type='tool.started' and data->>'name' in ('report','booking_counts') order by seq limit 1001`;
   if (!starts.length) return [];
   if (starts.length > 1000) return;
   const seqs = starts.map(e => Number(e.seq));
@@ -124,7 +124,7 @@ export async function artifactRequest(q: Q, user: string, chat: string, body: {
   const selected = reports.filter(r => r.input.client_id && scope.includes(r.input.client_id));
   const inputs = reportInputs(selected).map((input,i) => ({reportNumber:selected[i]!.seq,...input}));
   const request = action === 'refresh'
-    ? 'Read these reports again with the same clients, filters and dates using the report tool. Return a fresh answer. Do not take other actions.'
+    ? 'Read these reports again with the same clients, filters, dates and time zones. For booking_counts use the dedicated tool when available. Otherwise use the approved report tool or route to the assigned specialist. Return a fresh answer. Do not take other actions.'
     : body.content;
   return {
     artifact: { action, sourceId:source.messageId },

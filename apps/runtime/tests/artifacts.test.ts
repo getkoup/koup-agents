@@ -1,18 +1,25 @@
-import { expect, test } from 'bun:test';
+import { beforeEach, expect, test } from 'bun:test';
 import { artifactBoard, artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../src/artifacts';
-import { reportHistory } from '../src/report-events';
+import { reportHistory, resolvedPeriod } from '../src/report-events';
 import { reportFixture } from './report-fixture';
 
-const { pg, q, user, other, client, chat, different, second } = reportFixture();
+const { pg, q, user, other, client, different, second } = reportFixture();
+
+// A large timeline from another case must not affect visible rows or query costs.
+let chat: string;
+beforeEach(async () => {
+  chat = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${chat},${user},'Artifact test')`;
+});
 
 const period = {from:'2026-01-01',to:'2026-01-07'};
 async function answer(content: string, opts: {source?: string; failed?: boolean; routed?: boolean;
-  reply?: string; multi?: boolean; reportName?: string; extra?: string;
+  direct?: boolean; timezone?: string; reply?: string; multi?: boolean; reportName?: string; extra?: string;
   report?: 'ok'|'failed'|'ambiguous'|'wrong dates'|'missing dates'|'outside'; handoff?: boolean} = {}) {
   const request = await artifactRequest(q,user,chat,{content,artifactSourceId:opts.source});
   const question = crypto.randomUUID(), message = crypto.randomUUID(), root = crypto.randomUUID(), run = crypto.randomUUID();
   const card = opts.handoff ? crypto.randomUUID() : root;
-  const agent = opts.routed || opts.handoff ? 'mother' : 'account_analyst';
+  const agent = opts.direct || opts.routed || opts.handoff ? 'mother' : 'account_analyst';
   await q`insert into app.message(id,conversation_id,role,author_user_id,content) values (${question},${chat},'user',${user},${content})`;
   await q`insert into app.card(id,kind,agent_id,title,origin,acting_user_id,client_id,conversation_id,input,status)
     values (${root},'question',${agent},'Test','user',${user},${opts.multi ? null : client},${chat},
@@ -20,7 +27,7 @@ async function answer(content: string, opts: {source?: string; failed?: boolean;
   if (opts.multi) await q`update app.card set client_scope=${[client,second]}::uuid[] where id=${root}`;
   if (opts.handoff) await q`insert into app.card(id,kind,agent_id,title,origin,acting_user_id,client_id,conversation_id,parent_card_id,root_card_id,status)
     values (${card},'handoff','account_analyst','Test','handoff',${user},${client},${chat},${root},${root},'running')`;
-  const sender = opts.routed ? 'mother' : 'account_analyst';
+  const sender = opts.direct || opts.routed ? 'mother' : 'account_analyst';
   await q`insert into app.run(id,card_id,agent_id,hermes_profile,model,status) values
     (${run},${card},${sender},'fixture','fixture',${opts.failed?'failed':'succeeded'})`;
   if (opts.routed) await q`insert into app.run_event(run_id,conversation_id,type,data) values (${run},${chat},'route','{}')`;
@@ -28,11 +35,12 @@ async function answer(content: string, opts: {source?: string; failed?: boolean;
   if (opts.multi) calls.push({name:'booking_breakdown',client_id:second});
   if (opts.extra) calls.push({name:opts.extra,client_id:client});
   for (const call of calls) {
-    const input = call.name === 'record_list' ? {...call,entity:'contact'} : call;
-    const reportPeriod = opts.report==='missing dates' ? undefined : opts.report==='wrong dates' ? {...period,from:'2026-01-02'} : period;
+    const name = opts.direct ? 'booking_counts' : 'report';
+    const input = opts.direct ? {client_id:call.client_id} : call.name === 'record_list' ? {...call,entity:'contact'} : call;
+    const reportPeriod = opts.report==='missing dates' ? undefined : opts.report==='wrong dates' ? {...period,from:'2026-01-02'} : {...period,timezone:opts.timezone};
     await q`insert into app.run_event(run_id,conversation_id,type,data) values
-      (${run},${chat},'tool.started',${JSON.stringify({name:'report',input})}::jsonb),
-      (${run},${chat},'tool.completed',${JSON.stringify({name:'report',isError:opts.report==='failed',ambiguous:opts.report==='ambiguous',reportPeriod})}::jsonb)`;
+      (${run},${chat},'tool.started',${JSON.stringify({name,input})}::jsonb),
+      (${run},${chat},'tool.completed',${JSON.stringify({name,isError:opts.report==='failed',ambiguous:opts.report==='ambiguous',reportPeriod})}::jsonb)`;
   }
   await q`insert into app.message(id,conversation_id,role,agent_id,run_id,card_id,content)
     values (${message},${chat},'assistant',${sender},${run},${card},${opts.reply ?? '| Day | Total |'})`;
@@ -177,8 +185,8 @@ test('all clients and reports are required for a successful refresh',async () =>
   expect((await artifactViews(q,user,chat,full))[0]?.reportSeqs).toHaveLength(2);
 });
 
-test('source-specific revocations exclude views from previews, promotion, listing, pin and updates',async () => {
-  for (const reportName of ['record_list','creative_uploads','booking_breakdown','appointment_outcomes','lead_quality']) {
+for (const reportName of ['record_list','creative_uploads','booking_breakdown','appointment_outcomes','lead_quality']) {
+  test(reportName + ' revocation excludes previews, promotion, listing, pin and updates',async () => {
     const id = await answer('/artifact report',{report:'ok',reportName});
     const legacy = await answer('Show the report',{report:'ok',reportName});
     expect(await saveArtifact(q,user,chat,id)).toBe(true);
@@ -207,8 +215,8 @@ test('source-specific revocations exclude views from previews, promotion, listin
       await q`update app.user_agent_access set level=1 where user_id=${user} and access_group in ('creative','meta')`;
       await q`update app.source_connection set enabled=true where platform in ('ghl','meta')`;
     }
-  }
-});
+  });
+}
 
 test('only snapshot reports may omit dates, including on add and refresh',async () => {
   const id = await answer('/artifact totals',{report:'missing dates'});
@@ -279,3 +287,47 @@ test('pinning a directly linked older revision keeps it and its original in the 
   const { views } = await artifactBoard(q,user,chat,revision);
   expect(views.filter(v => v.artifactId === root).map(v => [v.messageId,v.pinned])).toEqual([[revision,true],[root,true]]);
 }, 60000);
+
+test('direct booking reads bind the resolved zone and recheck the Analyst and GHL grants, without record access',async () => {
+  const timezone = 'America/New_York';
+  const direct = {direct:true,report:'ok' as const,timezone};
+  await q`insert into app.agent_tool values ('mother','booking_counts')`;
+  try {
+    const missing = await answer('/artifact totals',{...direct,timezone:undefined});
+    expect(await saveArtifact(q,user,chat,missing)).toBe(false);
+    const id = await answer('/artifact totals',direct);
+    expect(await saveArtifact(q,user,chat,id)).toBe(true);
+    const [root] = await artifactViews(q,user,chat,id);
+    expect(root!.reportSeqs).toHaveLength(1);
+    const seq = root!.reportSeqs[0]!;
+    expect(await reportHistory(q,user,chat,{seq})).toEqual([]);
+    const request = await artifactRequest(q,user,chat,{content:'Refresh this artifact',artifactSourceId:id});
+    expect(request?.text).toContain(timezone);
+    expect(request?.text).toContain(period.from);
+    const different = await answer('Refresh this artifact',{...direct,source:id,timezone:'UTC'});
+    expect(await saveArtifact(q,user,chat,different)).toBe(false);
+    const specialist = await answer('Refresh this artifact',{source:id,report:'ok',reportName:'booking_counts',timezone});
+    expect(await saveArtifact(q,user,chat,specialist)).toBe(true);
+    await q`update app.source_connection set enabled=false where platform='ghl'`;
+    expect(await artifactViews(q,user,chat,id)).toEqual([]);
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+    await q`update app.user_agent_access set level=0 where user_id=${user} and access_group='analyst'`;
+    expect(await artifactViews(q,user,chat,id)).toEqual([]);
+    await expect(pinArtifact(q,user,chat,id,true)).rejects.toThrow();
+  } finally {
+    await q`update app.user_agent_access set level=1 where user_id=${user} and access_group='analyst'`;
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+    await q`delete from app.agent_tool where agent_id='mother' and tool='booking_counts'`;
+  }
+});
+
+test('long booking comparisons keep their clock only from a valid top-level result', () => {
+  const header = {...period,timezone:'America/Los_Angeles'};
+  const raw = JSON.stringify({...header,rows:'x'.repeat(10000)});
+  expect(resolvedPeriod(raw,true)).toEqual(header);
+  expect(resolvedPeriod(raw.slice(0,500),true)).toEqual(header);
+  expect(resolvedPeriod(JSON.stringify({result:raw}).slice(0,500),true)).toEqual(header);
+  for (const value of [period,{...header,timezone:'GMT-7'},{...header,timezone:'Invalid/Time'},{rows:[header]}]) {
+    expect(resolvedPeriod(JSON.stringify(value),true)).toBeUndefined();
+  }
+});

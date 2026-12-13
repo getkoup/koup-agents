@@ -1,8 +1,9 @@
 import { BOOKING_STATUSES, GHL_REPORTS, matchingToolCalls, reportPeriod } from '@koup-agents/contracts';
 import { z } from 'zod';
+import { isTimeZone } from './util.ts';
 import type { Q } from './db.ts';
 
-type Period = { from: string; to: string };
+type Period = { from: string; to: string; timezone?: string };
 const statusFilter = z.array(z.enum(BOOKING_STATUSES)).min(1).max(6);
 type ReportInput = {
   entity?: string; level?: string; statuses?: unknown; dimension?: string; update_of?: number;
@@ -10,11 +11,11 @@ type ReportInput = {
   task_stage?: string; limit?: number; offset?: number;
 };
 // Aggregate reports can be repeated without becoming keys to other record endpoints.
-const summaryReports = new Set(['square_payments','speed_to_lead','appointment_outcomes','stuck_opportunities']);
+const summaryReports = new Set(['booking_counts','square_payments','speed_to_lead','appointment_outcomes','stuck_opportunities']);
 const detailReports = new Set(['lead_sources','lead_quality','record_list','creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance']);
 type Event = {
   seq: string; run_id: string; type: string; allowed: boolean;
-  data: { toolCallId?: string | null; input?: ReportInput; isError?: boolean; ambiguous?: boolean;
+  data: { name?: string; toolCallId?: string | null; input?: ReportInput; isError?: boolean; ambiguous?: boolean;
     reportPeriod?: Period; outputPreview?: string };
 };
 
@@ -24,12 +25,20 @@ function validated(from: unknown, to: unknown): Period | undefined {
   return typeof p === 'string' ? undefined : p;
 }
 
+// The same absolute dates describe different appointment cohorts across zones.
+// Require both resolved bounds and a named clock for a repeatable booking read.
+function bookingPeriod(from: unknown, to: unknown, timezone: unknown): Period | undefined {
+  if (typeof from !== 'string' || typeof timezone !== 'string' || timezone.length > 64 || !isTimeZone(timezone)) return;
+  const period = validated(from, to);
+  return period && { ...period, timezone };
+}
+
 // Capture the resolved dates before the output is reduced to a 500-character preview.
-export function resolvedPeriod(text: string): Period | undefined {
+export function resolvedPeriod(text: string, booking = false): Period | undefined {
   try {
     const outer = JSON.parse(text);
     const value = typeof outer?.result === 'string' ? JSON.parse(outer.result) : outer?.result ?? outer;
-    return validated(value?.from, value?.to);
+    return booking ? bookingPeriod(value?.from,value?.to,value?.timezone) : validated(value?.from, value?.to);
   } catch {
     // Hermes can truncate a report before it reaches the dispatcher. Decode only
     // a bounded prefix of the optional string wrapper and anchor to known headers.
@@ -38,6 +47,10 @@ export function resolvedPeriod(text: string): Period | undefined {
     if (wrapped) {
       try { prefix = JSON.parse('"' + wrapped[1]!.replace(/\\u[0-9a-f]{0,3}$/i, '') + '"'); }
       catch { return; }
+    }
+    if (booking) {
+      const clock = prefix.match(/^\s*\{\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"\s*,\s*"timezone"\s*:\s*"([^"]{1,64})"/);
+      return clock ? bookingPeriod(clock[1],clock[2],clock[3]) : undefined;
     }
     const range = prefix.match(/^\s*\{\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"/);
     if (range) return validated(range[1],range[2]);
@@ -50,21 +63,24 @@ export function completedReports(events: Event[], forContext = false) {
   const reports: { seq: number; input: ReportInput; period?: Period }[] = [];
   const active = new Map<string, { name: string; toolCallId?: string | null; event: Event; ambiguous: boolean }[]>();
   for (const event of events) {
+    const name = event.data.name ?? 'report';
+    if (name !== 'report' && name !== 'booking_counts') continue;
     const calls = active.get(event.run_id) ?? [];
     if (event.type === 'tool.started') {
-      calls.push({ name: 'report', toolCallId: event.data.toolCallId, event, ambiguous: false });
+      calls.push({ name, toolCallId: event.data.toolCallId, event, ambiguous: false });
       active.set(event.run_id, calls);
       continue;
     }
     if (event.type !== 'tool.completed') continue;
-    const matches = matchingToolCalls(calls, 'report', event.data.toolCallId);
+    const matches = matchingToolCalls(calls, name, event.data.toolCallId);
     const call = matches[0];
     if (!call) continue;
     if (matches.length > 1) for (const candidate of matches) candidate.ambiguous = true;
     calls.splice(calls.indexOf(call), 1);
     if (call.ambiguous) continue;
     const start = call.event;
-    const input = start.data.input;
+    const input = name === 'booking_counts'
+      ? { name, client_id:start.data.input?.client_id } : start.data.input;
     if (!start.allowed || event.data.isError !== false || event.data.ambiguous || !input?.name) continue;
     if (!detailReports.has(input.name) && !(forContext && summaryReports.has(input.name))) continue;
     if (input.stale_days !== undefined && (input.name !== 'stuck_opportunities' ||
@@ -72,6 +88,11 @@ export function completedReports(events: Event[], forContext = false) {
     if (input.statuses !== undefined && (!['ad_breakdown','creative_performance'].includes(input.name) ||
         !statusFilter.safeParse(input.statuses).success)) continue;
     const result = event.data.reportPeriod;
+    if (input.name === 'booking_counts') {
+      const period = bookingPeriod(result?.from,result?.to,result?.timezone) ?? resolvedPeriod(event.data.outputPreview ?? '',true);
+      if (period) reports.push({seq:Number(start.seq), input:{name:input.name,client_id:input.client_id}, period});
+      continue;
+    }
     const snapshot = input.name === 'creative_uploads' || input.name === 'stuck_opportunities';
     const period = snapshot ? undefined : validated(result?.from, result?.to) ?? resolvedPeriod(event.data.outputPreview ?? '') ?? validated(input.from, input.to);
     // The model must repeat default filters too. A revision with just update_of
@@ -93,9 +114,11 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
     select e.seq,e.run_id from app.run_event e join app.run r on r.id=e.run_id
     join app.user_client_access u on u.user_id=${user} and u.client_id::text=e.data->'input'->>'client_id'
     where e.seq=any(${seqs}::bigint[]) and e.conversation_id=${chat} and e.type='tool.started'
-      and e.data->>'name'='report' and app_private.tool_allowed(${user},r.agent_id,'report')
-      and (e.data->'input'->>'name'<>'lead_quality' or app_private.connection_complete(u.client_id,'meta'))
+      and e.data->>'name'=case when r.agent_id='mother' then 'booking_counts' else 'report' end
+      and app_private.tool_allowed(${user},r.agent_id,e.data->>'name')
+      and (r.agent_id='mother' or e.data->'input'->>'name'<>'lead_quality' or app_private.connection_complete(u.client_id,'meta'))
       and case
+        when r.agent_id='mother' then app_private.connection_complete(u.client_id,'ghl')
         when e.data->'input'->>'name'='record_list' then app_private.tool_allowed(${user},r.agent_id,'query_data')
           and app_private.connection_complete(u.client_id,
             case when e.data->'input'->>'entity'='contact' then 'ghl' else 'meta' end)
@@ -119,11 +142,11 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
   const eventLimit = 2000 * Math.max(1, Math.min(runs.length, REPORT_RUN_LIMIT));
   const events = await q<Event[]>`
     with candidates as (
-      select r.id, k.client_id, k.client_scope
+      select r.id, r.agent_id, k.client_id, k.client_scope
       from app.run r join app.card k on k.id=r.card_id and k.agent_id=r.agent_id
       where k.conversation_id=${conversation} and k.acting_user_id=${user}
         and app_private.conversation_visible(${user},k.conversation_id)
-        and app_private.tool_allowed(${user},r.agent_id,'report')
+        and app_private.tool_allowed(${user},r.agent_id,case when r.agent_id='mother' then 'booking_counts' else 'report' end)
         and r.status='succeeded' and ((${seq}::bigint is not null and r.id=(
             select run_id from app.run_event where seq=${seq} and conversation_id=${conversation}))
           or (${before}::timestamptz is not null and r.started_at<${before})
@@ -135,7 +158,7 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
        and (k.client_scope is null or e.data->'input'->>'client_id'=any(k.client_scope::text[]))) as allowed
     from candidates k join app.run_event e on e.run_id=k.id
     where e.conversation_id=${conversation} and e.type in ('tool.started','tool.completed')
-      and e.data->>'name'='report' and (${before}::timestamptz is null or e.created_at<${before})
+      and e.data->>'name'=case when k.agent_id='mother' then 'booking_counts' else 'report' end and (${before}::timestamptz is null or e.created_at<${before})
     order by e.seq limit ${eventLimit}`;
   return completedReports(events, 'before' in selection || selection.forArtifact === true);
 }
