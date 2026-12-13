@@ -1,7 +1,8 @@
 import { metaReportScope, metaSpendCurrency, entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview, bookingCounts } from '@koup-agents/db';
 import { GHL_REPORTS, previousBookingPeriod, reportPeriod, type BookingCounts, type BookingCountsReport, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
 import type { z } from 'zod/v4';
-import { bookingReportSchema, type TOOL_SPECS } from './schemas';
+import { bookingCountsSchema, bookingReportSchema, type TOOL_SPECS } from './schemas';
+import { performanceReview } from './performance-review';
 import { callFn, type Tx } from './db';
 import { squarePayments } from './square';
 import { adBreakdown } from './ad-breakdown';
@@ -19,7 +20,7 @@ const q = <T = Record<string, unknown>>(tx: Tx, sql: string, params: unknown[]) 
 
 interface Ctx { tx: Tx; cid: string; from: string; to: string; dataAsOf: string; cities: string[]; client: { client_id: string; ordinal: number; name: string }; limit: number }
 
-function checkedPeriod(from: string | undefined, to: string) {
+export function checkedPeriod(from: string | undefined, to: string) {
   const period = reportPeriod(from, to);
   if (period === 'invalid') throw new ToolError('INVALID', 'from and to must be YYYY-MM-DD dates.');
   if (period === 'reversed') throw new ToolError('INVALID', 'to must not be before from.');
@@ -27,11 +28,26 @@ function checkedPeriod(from: string | undefined, to: string) {
   return period;
 }
 
-async function readBookings(tx: Tx, client: string, zone?: string, period?: {from:string; to:string}) {
+export async function readBookings(tx: Tx, client: string, zone?: string, period?: {from:string; to:string}) {
   const result = await bookingCounts(tx,client,zone,period);
   if (!result) throw new ToolError('NOT_FOUND', 'Complete GHL connection required. Check the client locations in Settings.');
   if (result === 'invalid_timezone') throw new ToolError('INVALID', 'Use an IANA timezone such as America/Denver.');
   return result;
+}
+
+/** Baseline totals and changes on the current clock, shared by booking_counts and performance_review. */
+export async function bookingComparison(tx: Tx, client: string, result: BookingCountsReport, yesterday: string, compare: {from:string; to:string}) {
+  const prior = await readBookings(tx,client,result.timezone,compare);
+  const incomplete = result.to > yesterday || prior.to > prior.yesterday;
+  const reason = result.rows.length !== prior.rows.length ? 'Unequal calendar spans.'
+    : incomplete ? 'A window includes an unfinished or future local day.' : null;
+  return {
+    baseline:{totals:prior.totals, coverage:prior.coverage},
+    changes:reason ? null : bookingChanges(result,prior),
+    comparisonBasis:reason
+      ? reason + ' Show the observed totals with their dates separately. No delta or percentage.'
+      : 'Observed totals on the same clock. Delta is current minus baseline. Withhold changes for any metric with unknown days. Percent is unavailable for a zero baseline.',
+  };
 }
 
 function bookingChanges(current: BookingCountsReport, baseline: BookingCountsReport) {
@@ -67,22 +83,16 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     if (!a.compare) return output;
     const compare = explicit ?? previousBookingPeriod(result);
     if (!compare) throw new ToolError('INVALID','The preceding period is outside supported calendar dates.');
-    const prior = await readBookings(tx,a.client_id,result.timezone,compare);
-    const incomplete = result.to > yesterday || prior.to > prior.yesterday;
-    const reason = result.rows.length !== prior.rows.length ? 'Unequal calendar spans.'
-      : incomplete ? 'A window includes an unfinished or future local day.' : null;
+    const comparison = await bookingComparison(tx,a.client_id,result,yesterday,compare);
     // Keep both windows in the bounded event header. Only the current report
     // needs daily rows, even when each period covers the full 92 days.
     const {from,to,timezone,rows,...current} = output;
-    return {
-      from,to,timezone,compare, ...current, client:current.client.slice(0,160),
-      baseline:{totals:prior.totals, coverage:prior.coverage},
-      changes:reason ? null : bookingChanges(result,prior),
-      comparisonBasis:reason
-        ? reason + ' Show the observed totals with their dates separately. No delta or percentage.'
-        : 'Observed totals on the same clock. Delta is current minus baseline. Withhold changes for any metric with unknown days. Percent is unavailable for a zero baseline.',
-      rows,
-    };
+    return { from,to,timezone,compare, ...current, client:current.client.slice(0,160), ...comparison, rows };
+  }
+  if (a.name === 'performance_review') {
+    const {name, ...args} = a;
+    if (!bookingCountsSchema.safeParse(args).success) throw new ToolError('INVALID', 'performance_review accepts client_id, optional from, to and an IANA timezone only.');
+    return performanceReview(tx, a.client_id, args);
   }
   if (a.timezone !== undefined || a.compare !== undefined) throw new ToolError('INVALID', 'Only booking_counts accepts timezone or compare.');
   if (a.update_of && (a.name==='ad_breakdown' || a.name==='creative_performance')) {
@@ -200,6 +210,15 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   }
 }
 
+// Meta spend and reported leads by ad account day for $1 between $2 and $3,
+// visible Windsor spend accounts only. Currencies are checked by metaSpendCurrency.
+export const META_DAYS = `
+      select p.date, sum(p.spend) as spend, sum(p.reported_leads) as leads,
+        array_agg(distinct coalesce(upper(btrim(p.currency)),'')) filter(where p.spend<>0) as currencies
+      from koup_data.ad_daily p join koup_data.meta_spend_accounts s
+        on s.id=p.source_account_id and s.client_id=p.client_id
+      where p.client_id=$1 and p.date between $2::date and $3::date group by 1`;
+
 // Read each fact table once for both windows. Aggregating before joining prevents
 // one day's ad rows from multiplying its bookings. Daily operations use UTC.
 // A UTC day without any non-deleted GHL creation is unknown, not zero: a connected
@@ -211,13 +230,7 @@ async function clientSummary(c: Ctx) {
   const start = iso(Date.parse(c.from) - days * DAY);
   type Day = { date:string; finished:boolean; spend:string; leads:string; created:string; bookings:string; goal:string|null; currencies:string[]|null };
   const rows = await q<Day>(c.tx, `
-    with ads as (
-      select p.date, sum(p.spend) as spend, sum(p.reported_leads) as leads,
-        array_agg(distinct coalesce(upper(btrim(p.currency)),'')) filter(where p.spend<>0) as currencies
-      from koup_data.ad_daily p join koup_data.meta_spend_accounts s
-        on s.id=p.source_account_id and s.client_id=p.client_id
-      where p.client_id=$1 and p.date between $2::date and $3::date group by 1
-    ), appointments as (
+    with ads as (${META_DAYS}), appointments as (
       select (created_at at time zone 'UTC')::date as date,count(*) as created,
         count(*) filter(where status<>'cancelled') as n
       from koup_data.appointments where client_id=$1 and not coalesce(deleted,false)
@@ -284,9 +297,11 @@ async function clientSummary(c: Ctx) {
   };
 }
 
-async function speedToLead(c: Ctx) {
-  // Messages are read from the range start to a few days after the range end, capped at 92 days.
-  const end = iso(Math.min(Date.parse(c.to) + 3 * DAY, Date.parse(c.from) + 91 * DAY));
+// Messages are read from the range start to a few days after the range end, capped at 92 days.
+export const outboundEnd = (from: string, to: string) => iso(Math.min(Date.parse(to) + 3 * DAY, Date.parse(from) + 91 * DAY));
+
+export async function speedToLead(c: Pick<Ctx, 'tx' | 'cid' | 'from' | 'to'>) {
+  const end = outboundEnd(c.from, c.to);
   const after = (day: string) => iso(Date.parse(day) + DAY);
   const [r] = await q<Record<string, unknown>>(c.tx,
     // Both sides are fetched once (materialized): joining the two foreign-table views directly makes the planner loop
