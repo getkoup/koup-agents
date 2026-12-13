@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { PGlite } from '@electric-sql/pglite';
-import { artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../src/artifacts';
+import { artifactBoard, artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../src/artifacts';
 import type { Q } from '../src/db';
 
 // In-memory PostgreSQL only. Use the actual schema, grants and visibility functions.
@@ -66,6 +66,10 @@ async function answer(content: string, opts: {source?: string; failed?: boolean;
 test('ordinary tool use stays in chat until explicit promotion, which is scoped and idempotent',async () => {
   const id = await answer('Show me the totals',{report:'ok'});
   expect(await saveArtifact(q,user,chat,id)).toBe(false);
+  expect(await artifactBoard(q,user,chat,id)).toEqual({views:[],previewId:id});
+  for (const param of ['latest','board',null]) expect(await artifactBoard(q,user,chat,param)).toEqual({views:[]});
+  expect((await artifactBoard(q,other,chat,id)).previewId).toBeUndefined();
+  expect((await artifactBoard(q,user,different,id)).previewId).toBeUndefined();
   expect(await saveArtifact(q,user,different,id,true)).toBe(false);
   expect(await saveArtifact(q,other,chat,id,true)).toBe(false);
   expect(await saveArtifact(q,user,chat,id,true)).toBe(true);
@@ -127,10 +131,12 @@ test('multiple successful routed answers share a single artifact for the exact q
 
 test('revocation denies existing report references, writes and refresh, including for an owner of the chat',async () => {
   const id = await answer('/artifact bookings',{report:'ok'});
+  const legacy = await answer('Show bookings',{report:'ok'});
   expect(await saveArtifact(q,user,chat,id)).toBe(true);
   await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
   try {
     expect(await artifactViews(q,user,chat,id)).toEqual([]);
+    for (const link of [id,legacy]) expect((await artifactBoard(q,user,chat,link)).previewId).toBeUndefined();
     await expect(artifactRequest(q,user,chat,{content:'Refresh this artifact',artifactSourceId:id})).rejects.toThrow();
     await expect(pinArtifact(q,user,chat,id,true)).rejects.toThrow();
   } finally {
