@@ -4,8 +4,10 @@
 
 ## Analyst evidence
 
-**13 December 2026 · Building locally.** #3 continues the comparison into “Which campaigns?” with the same client, periods, time zone and filters. #4 adds [versioned money definitions](../../packages/mcp/src/money.ts) and [synthetic reconciliation tests](../../packages/mcp/test/analytics-parity.test.ts) for prices, clocks, statuses, attribution and Square collections. Platform parity remains unverified.
+**13 December 2026 · [v0.3.3](../RELEASES.md#version-record).** Private GitHub `main` and the annotated tag were verified at `305217e7241a56b13f08c4beb37a4a78d30dfb41`. Independent Opus review passed and the Git bundle was archived. Both frozen trees matched all 356 tracked files and modes.
 
+- **Scope.** #3 carries booking comparisons into “Which campaigns?” and flags unsupported clocks and filters. #4 adds [versioned money definitions](../../packages/mcp/src/money.ts) and [synthetic reconciliation tests](../../packages/mcp/test/analytics-parity.test.ts). No deployment or live verification accompanied the release. Platform parity remains unverified.
+- **Integrated checks.** All 478 isolated tests passed (204 runtime, 184 web, 86 MCP, 4 release and installer), plus five workspace typechecks, offline Next.js and in-memory MCP builds and 425 local links. The focused prompt run covering cancellation filters passed 12 tests with 116 assertions.
 - **Focused checks.** Six reconciliation tests passed with 50 assertions at `126a09c`. After the definitions landed, a text check mistook a warning about Square for a collection metric. At `cc65749` the test checks keys, measures and amounts directly. All 25 booking, reconciliation and [money definition](../../packages/mcp/test/money-definitions.test.ts) tests passed with 328 assertions.
 - **Source constraint.** Platform `22600e6` defines `agency_ghl_appointment.deleted` as non-null with a default of false. A synthetic null falls outside that contract. Production deletion handling is unchanged.
 

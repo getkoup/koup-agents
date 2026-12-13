@@ -1,8 +1,8 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` and the annotated [v0.3.2 tag](RELEASES.md#version-record) were verified at `27d6de4`. Booking comparisons are opt-in. Direct counts are unchanged. No activation or deployment accompanied the release.
+**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` and the annotated [v0.3.3 tag](RELEASES.md#version-record) were verified at `305217e`. The release covers campaign follow-ups and money definitions. No activation or deployment accompanied it.
 
-**Resume #3 and #4 · Building.** For #3, check that “Which campaigns?” carries forward the client, both periods, time zone and filters. For #4, trace each money measure to its source and reconcile booking value and Square collections separately. See the [current work](product-board/progress.md#analyst-evidence) and [live project](https://github.com/orgs/getkoup/projects/3).
+**Resume #3 and #4 · Building.** After a booking or money answer, ask “How sure are you? Where did you get the figure?” Check that the explanation uses authorized evidence, identifies gaps and keeps booking value separate from collections. See the [release evidence](product-board/progress.md#analyst-evidence) and [live project](https://github.com/orgs/getkoup/projects/3).
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ These commands read local Git state without contacting GitHub.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD main 'v0.3.2^{}' origin/main
+git rev-parse HEAD main 'v0.3.3^{}' origin/main
 git rev-list --left-right --count main...HEAD
 git tag --list 'v*' --sort=-version:refname
 ```

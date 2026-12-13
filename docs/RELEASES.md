@@ -44,6 +44,7 @@ Open prints a new temporary folder. Use that path for inspection. Each invocatio
 | `v0.3.0` | `5984e27` | [Batch B](#batch-b-release-notes) through migration `0015` and repeatable SQL `36`. Local tag and verified bundle. |
 | `v0.3.1` | `6147dcb` | 13 December 2026 · [Permitted Analyst discovery and guidance](product-board/progress.md#analyst-discovery). Private push and Git bundle verified. No UI, SOUL, schema or grant changes. |
 | `v0.3.2` | `27d6de4` | 13 December 2026 · [Opt-in booking comparisons](product-board/progress.md#booking-comparisons). Direct counts unchanged. Private push and complete-history Git bundle verified. |
+| `v0.3.3` | `305217e` | 13 December 2026 · [Campaign follow-ups and versioned money definitions](product-board/progress.md#analyst-evidence). Independent Opus review passed. Private push verified and Git bundle archived. |
 
 ## Recovery and limits
 
