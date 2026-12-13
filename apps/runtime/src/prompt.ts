@@ -62,6 +62,19 @@ const analystInvestigation = [
   'For daily DM counts, booking_breakdown gives a period-wide dm label count. Use equal from and to for one UTC day. Neither a DM label nor new status proves a first-ever booking. Clarify what first-time means and require reliable identity and complete history. Otherwise offer only the narrower observed count.',
 ];
 
+const provenanceAsk = /\b(how (sure|confident|certain|reliable|accurate)|where did (you|that|this|the|it)\b[^?]*\b(get|come|from)|what('s| is) (the|your) source|how do you know|where (is|does) (that|this|the) (figure|number|data|it) (come )?from)/i;
+
+function answerProvenance(coordinator: boolean): string[] {
+  return [
+    'The user is asking how sure you are or where a figure came from. In plain language, name the authorized report and metric or lens behind the earlier answer, its dates and clock (time zone or agency/ad account days), the statuses applied, coverage and sync gaps, and for campaign figures the match basis (verified campaign matches only, rest unmatched). Use any metric definitions the tools supplied. Say what is unknown instead of giving a confidence score.',
+    'Keep money definitions separate: expected booking value is USD from GHL booking prices with unpriced bookings counted apart; collected cash is completed production Square payments minus completed refunds, per currency. Never credit a campaign from a DM label.',
+    coordinator
+      ? 'Answer from the recent authorized report references and this conversation. If the basis is not there, ask account_analyst to restate it from a fresh authorized read with the same inputs. Do not run extra lookups otherwise.'
+      : 'Answer from the report you ran with the same inputs. Re-read only with a granted report when the basis is missing.',
+    'Never invent links or sources, show raw IDs, cite saved memory as evidence, or read restricted records to justify a figure.',
+  ];
+}
+
 /** The text the agent receives (SPEC 8.2). The run token is never part of it. */
 export function buildPrompt(card: Row, ctx: PromptCtx): string {
   const input = (card.input ?? {}) as Record<string, unknown>;
@@ -120,6 +133,8 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
           ...(typeof input.text === 'string' && separatesDmLeads(input.text) && !ctx.coaching?.revise
             ? ['Acknowledge the correction for this chat only. Ask which lead report to use if there is no prior answer.'] : []),
         ] : []),
+      ...((coordinator || analyst) && [input.text, input.brief].some(s => typeof s === 'string' && provenanceAsk.test(s))
+        ? answerProvenance(coordinator) : []),
       chatAnswerFormat,
       ctx.replyMode === 'artifact'
         ? 'The user explicitly requested an artifact. Include a written answer alongside the view. Use authorized report tools for live data. Include the requested breakdown, but do not repeat a table already provided by a connected view. Pass the exact client, dates, filters and requested measures to specialists. Koup handles saving after delivery.'
