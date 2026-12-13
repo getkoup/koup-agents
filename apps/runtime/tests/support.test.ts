@@ -30,7 +30,7 @@ let restore: () => void;
 beforeAll(async () => {
   await pg.exec('create role koup_agents_api; create role koup_ai_runtime;');
   for (const path of ['migrations/0001_init', 'migrations/0002_personal', 'migrations/0003_studio',
-    'migrations/0008_artifacts', 'migrations/0012_support_preview', 'repeatable/15_permissions',
+    'migrations/0008_artifacts', 'migrations/0012_support_preview', 'migrations/0013_support_revocation', 'repeatable/15_permissions',
     'repeatable/20_private', 'repeatable/90_grants']) {
     await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
   }
