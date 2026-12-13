@@ -1,4 +1,5 @@
 import type { ReportingSession } from './chat-reporting-rules.ts';
+import type { WorkflowSession } from './chat-workflow.ts';
 import { followupContext } from './clarification.ts';
 import type { Q } from './db.ts';
 import { log, type Row } from './util.ts';
@@ -7,7 +8,8 @@ import { log, type Row } from './util.ts';
 // artifact and a full-roster question). A session contains prior tool results,
 // so both compatible history and an in-progress checkpoint need the exact set.
 export async function sessionForRun(q: Q, card: Row, configVersion: number,
-  context: { preferenceVersion?: number; correctionId?: string; revise?: boolean; reporting?: ReportingSession } = {}) {
+  context: { preferenceVersion?: number; correctionId?: string; revise?: boolean; reporting?: ReportingSession;
+    workflow?: WorkflowSession } = {}) {
   const scope = card.client_scope == null ? null : [...new Set<string>(card.client_scope)].sort();
   const [user] = await q`select display_name, role, persona_name, persona_style, persona_instructions,
     md5(concat_ws(':', access_revision,u.role,u.active,u.can_admin,u.can_kill_switch,u.approval_power,
@@ -22,8 +24,12 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number,
     + (context.preferenceVersion ? ':preference:' + context.preferenceVersion : '')
     + (context.correctionId ? ':correction:' + context.correctionId : '')
     // A new publication, restore or inheritance change starts a fresh session.
-    + (context.reporting?.fingerprint ?? '');
-  const pendingKey = 'retry:' + card.id + ':' + fingerprint;
+    + (context.reporting?.fingerprint ?? '')
+    // A workflow turn is bound to its trigger and effective revision.
+    + (context.workflow?.fingerprint ?? '');
+  // Owner workflow turns run in a fresh session that is never resumed or
+  // saved. The conversation keeps its ordinary session for later turns.
+  const isolated = !!context.workflow;  const pendingKey = 'retry:' + card.id + ':' + fingerprint;
   // AI handoffs run in the background pool but still answer in this chat.
   const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
   const retry = chatSession && (card.attempts > 1 || card.last_error === 'kill_switch');
@@ -45,7 +51,7 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number,
   // A completed authorization check can also return no usable references.
   // Do not recover the same evidence from the agent's previous conversation.
   const canResume = followup && followup.recentReports?.length !== 0 && followup.repeatReports?.length !== 0;
-  const [saved] = canResume ? await q`select hermes_session_id from app.agent_session
+  const [saved] = canResume && !isolated ? await q`select hermes_session_id from app.agent_session
     where conversation_id=${card.conversation_id} and agent_id=${card.agent_id}
       and access_fingerprint=${retry ? pendingKey : fingerprint}
       and app_private.conversation_visible(${card.acting_user_id},conversation_id)` : [];
@@ -62,5 +68,5 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number,
     and e.type='tool.completed' and e.data->'isError'='false'::jsonb
     and coalesce(e.data->'ambiguous','false'::jsonb)='false'::jsonb order by e.seq desc limit 24` : [];
   const recovery = retry ? { resumed: !!resume, tools: prior.reverse().map(r => String(r.name).slice(0,64)) } : undefined;
-  return { user, fingerprint, pendingKey, chatSession, followup, recovery, resume };
+  return { user, fingerprint, pendingKey, chatSession, followup, recovery, resume, isolated };
 }
