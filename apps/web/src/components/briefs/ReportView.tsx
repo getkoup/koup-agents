@@ -3,16 +3,18 @@ import { useState, type ReactNode } from 'react';
 import { cx, Disclosure, Notice, Segmented } from '../ui';
 import { BriefTable, type BriefColumn } from './BriefTable';
 import { Icon } from '../icons';
-import type { AdNumbers, AdsData, BookingsData, BriefReport, Pair, ResponseData, Section, Unavailable } from './api';
+import type { AdNumbers, AdsData, BookingsData, BriefContent, BriefReport, Pair, ResponseData, Section, Unavailable } from './api';
 import { cash, count, inZone, range, ratio, shortDay, wait, weekDay } from './format';
 
 /** One saved copy. Laid out with container queries, so it fits the page and a chat side pane. */
 export function ReportView({ report, timezone }: { report: BriefReport; timezone: string }) {
-  const c = report.content;
-  if (!c) return null;
+  return report.content ? <ReportContent key={report.id} content={report.content} timezone={timezone} /> : null;
+}
+
+export function ReportContent({ content:c, timezone, dashboard=false }: { content: BriefContent; timezone:string; dashboard?:boolean }) {
   const { period } = c;
   return (
-    <article key={report.id} className="@container fade-in">
+    <article className="@container fade-in">
       <h3 className="font-display text-[22px] leading-snug text-fg @xl:text-[26px]">{c.headline}</h3>
       <p className="mt-2 text-[12.5px] text-muted">{range(period.from, period.to)}, compared with {range(period.previousFrom, period.previousTo)}</p>
       {c.unchangedData && <Notice className="mt-4" icon="clock">No newer data has arrived since your last copy. The numbers still end on {shortDay(period.to)}.</Notice>}
@@ -22,8 +24,8 @@ export function ReportView({ report, timezone }: { report: BriefReport; timezone
       <Part title="Response times" section={c.response}>{(d) => <Responses d={d} timezone={timezone} />}</Part>
 
       <footer className="mt-8 border-t border-line pt-3 text-[12px] leading-relaxed text-muted">
-        <p>Data through {shortDay(period.to)}. Days are counted in UTC. Bookings are appointments created in the period and not cancelled when this copy was made.</p>
-        <p className="mt-1 flex items-start gap-1.5"><Icon name="lock" size={12} className="mt-[3px] shrink-0" />Only you can open this copy. What it shows follows your current access.</p>
+        <p>Data through {shortDay(period.to)}. Days are counted in UTC. {c.bookings.state === 'ready' && 'Bookings count appointments created in the period, excluding cancellations.'}</p>
+        <p className="mt-1 flex items-start gap-1.5"><Icon name="lock" size={12} className="mt-[3px] shrink-0" />{dashboard ? 'Each viewer sees only the figures their account can access.' : 'Only you can open this copy. What it shows follows your current access.'}</p>
       </footer>
     </article>
   );

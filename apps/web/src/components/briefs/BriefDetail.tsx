@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { errorMessage } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import { useAsync } from '@/lib/hooks';
@@ -71,6 +72,7 @@ export function BriefDetail({ id, reportId, onChanged, onDeleted }: { id: string
               ? <Button size="sm" busy={busy === 'pause'} onClick={() => void act('pause', () => briefsApi.pause(id), 'Paused. It stays paused until someone resumes it.')}>Pause</Button>
               : <Button size="sm" busy={busy === 'resume'} disabled={!brief.access.ok} onClick={() => void act('resume', () => briefsApi.resume(id), 'Schedule resumed')}>Resume</Button>}
             <Button size="sm" onClick={() => setEditing(true)}><Icon name="edit" size={13} />Edit</Button>
+            {brief.mine && brief.access.ok && <Link className="inline-flex items-center gap-1.5 rounded-lg px-2 text-[13px] hover:bg-hover" href={`/dashboards?new=1&client=${brief.client.id}&period=${brief.periodDays}&focus=${brief.includeMeta || brief.includeSales ? 'overview' : 'bookings'}`}><Icon name="chart" size={14}/>Create dashboard</Link>}
             <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>Delete</Button>
           </div>
         )}

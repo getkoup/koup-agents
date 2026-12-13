@@ -19,6 +19,7 @@ export { Avatar } from './ui';
 
 const NAV = [
   { href: '/chats', label: 'Chats', icon: 'chats', match: (p: string) => p.startsWith('/chats') },
+  { href: '/dashboards', label: 'Dashboards', icon: 'chart', match: (p: string) => p.startsWith('/dashboards') },
   { href: '/briefs', label: 'Briefs', icon: 'calendar', match: (p: string) => p.startsWith('/briefs') },
   { href: '/board', label: 'Task board', icon: 'board', match: (p: string) => p.startsWith('/board') || p.startsWith('/cards') },
   { href: '/approvals', label: 'Approvals', icon: 'shield', match: (p: string) => p.startsWith('/approvals') },
@@ -28,7 +29,7 @@ const OWNER_NAV = [
   { href: '/agents', label: 'Agents', icon: 'bot', match: (p: string) => p.startsWith('/agents') },
   { href: '/activity', label: 'Activity', icon: 'layers', match: (p: string) => p.startsWith('/activity') },
 ];
-const TITLES: [RegExp, string][] = [[/^\/agents/, 'Agents'], [/^\/activity/, 'Activity'], [/^\/briefs/, 'Briefs'], [/^\/chats/, 'Chats'], [/^\/board/, 'Task board'], [/^\/cards/, 'Card'], [/^\/approvals/, 'Approvals'], [/^\/client-groups/, 'Client groups'], [/^\/settings/, 'Settings']];
+const TITLES: [RegExp, string][] = [[/^\/agents/, 'Agents'], [/^\/activity/, 'Activity'], [/^\/dashboards/, 'Dashboards'], [/^\/briefs/, 'Briefs'], [/^\/chats/, 'Chats'], [/^\/board/, 'Task board'], [/^\/cards/, 'Card'], [/^\/approvals/, 'Approvals'], [/^\/client-groups/, 'Client groups'], [/^\/settings/, 'Settings']];
 
 export function Shell({ children }: { children: ReactNode }) {
   const { killSwitch, session } = useApp();
