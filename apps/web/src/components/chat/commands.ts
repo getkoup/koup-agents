@@ -85,6 +85,7 @@ function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
   const period = /(?:^|\s)(?:--period[= ]|period=|(?:for )?(?:the )?(?:last |past )?)(1|7|14|30)(?: days?)?$/i;
   const subject = /(?:^|\s)(?:--focus[= ]|focus=|focus(?:ed|ing)? on |for |on )(bookings|ads|sales|overview)$/i;
   for (let i=0; i<2; i++) {
+    if (exactClient(title,scope.clients)) break;
     const p = title.match(period);
     const f = title.match(subject);
     if (p && !days && /period| days?$/i.test(p[0])) days = p[1];

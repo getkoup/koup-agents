@@ -1,4 +1,4 @@
-import { artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../artifacts.ts';
+import { artifactBoard, artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../artifacts.ts';
 import { openWorkspace } from '../workspace.ts';
 import { openCreatives } from '../creative.ts';
 import { z } from 'zod';
@@ -32,7 +32,7 @@ async function assertChatAgent(agentId: string, q: Q = db()): Promise<Row> {
 export const chatRoutes: Route[] = [
   { method: 'GET', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
-    return { views: await artifactViews(db(),c.user.id,conv.id) };
+    return artifactBoard(db(),c.user.id,conv.id,c.url.searchParams.get('messageId'));
   } },
   { method: 'POST', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);

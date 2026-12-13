@@ -90,7 +90,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const [conversation, setConversation] = useState<Conversation | null>(initial?.conversation ?? null);
   const [loading, setLoading] = useState(!!conversationId && !initial);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const {views,ready,saving,sync:syncArtifacts} = useArtifactViews(conversationId,setLoadError);
+  const {views,ready,saving,sync:syncArtifacts,preview} = useArtifactViews(conversationId,artifactParam,setLoadError);
   const [pendingArtifact,setPendingArtifact] = useState(initial?.pendingArtifact);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [replaying, setReplaying] = useState(!!conversationId);
@@ -355,8 +355,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   }, [chat]);
 
   const {answers,sources,timeline:catalog,latest} = useMemo(() =>
-    artifactLibrary(chat.messages,conversationId,runByMessage,views,ready && !replaying ? artifactParam : null),
-    [chat.messages,conversationId,runByMessage,views,ready,replaying,artifactParam]);
+    artifactLibrary(chat.messages,conversationId,runByMessage,views,ready && !replaying ? preview : null),
+    [chat.messages,conversationId,runByMessage,views,ready,replaying,preview]);
   useEffect(() => {
     if (!pendingArtifact) return;
     const item = views.find(v => runByMessage.get(v.messageId)?.userMessageId === pendingArtifact && answers.has(v.messageId));

@@ -40,6 +40,27 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
 
 type Reports = Awaited<ReturnType<typeof reportHistory>>;
 
+// A missing board entry can mean revoked access or an older saved view. Never
+// infer an unsaved preview from absence alone.
+export async function artifactBoard(q: Q, user: string, chat: string, link: string | null) {
+  const views = await artifactViews(q,user,chat);
+  if (!isUuid(link) || views.some(v => v.messageId === link)) return { views };
+  const older = await artifactViews(q,user,chat,link);
+  if (older.some(v => v.messageId === link)) {
+    const known = new Set(views.map(v => v.messageId));
+    return { views:views.concat(older.filter(v => !known.has(v.messageId))) };
+  }
+  const [preview] = await q<{id:string}[]>`
+    select m.id from app.message m join app.run r on r.id=m.run_id and r.card_id=m.card_id
+    join app.card c on c.id=r.card_id and c.conversation_id=m.conversation_id and c.acting_user_id=${user}
+    where m.id=${link} and m.conversation_id=${chat} and m.role='assistant' and r.status='succeeded'
+      and app_private.conversation_visible(${user},m.conversation_id) and app_private.card_access_ok(c)
+      and not exists(select from app.artifact_view where message_id=m.id)
+      and not exists(select from app.run_event e where e.run_id=r.id and (e.type='route' or
+        (e.type='tool.started' and e.data->>'name'='report' and not app_private.tool_allowed(${user},r.agent_id,'report'))))`;
+  return { views, previewId:preview?.id };
+}
+
 function reportInputs(reports: Reports) {
   return reports.map(({input, period}) => {
     const { name, client_id, level, dimension, entity } = input;
