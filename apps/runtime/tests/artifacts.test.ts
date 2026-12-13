@@ -79,7 +79,7 @@ test('ordinary tool use stays in chat until explicit promotion, which is scoped 
 test('routing notices, unsuccessful runs, failed, unscoped or ambiguous reports never enter the board',async () => {
   for (const opts of [{failed:true},{routed:true},{report:'failed'},{report:'ambiguous'},{report:'outside'}] as const) {
     const id = await answer('/artifact totals',opts);
-    expect(await saveArtifact(q,user,chat,id)).toBe(false);
+    expect(await saveArtifact(q,user,chat,id)).toBeFalsy();
     expect(await saveArtifact(q,user,chat,id,true)).toBe(false);
   }
 });
@@ -105,6 +105,24 @@ test('a handoff attaches to the originating question and follow-ups keep the pin
   expect(group.every(v => v.pinned && v.reportSeqs.length === 1)).toBe(true);
   await pinArtifact(q,user,chat,root,false);
   expect((await artifactViews(q,user,chat,root))[0]?.pinned).toBe(false);
+});
+
+test('multiple successful routed answers share a single artifact for the exact question',async () => {
+  const id = await answer('/artifact summary');
+  const second = crypto.randomUUID(), card = crypto.randomUUID(), run = crypto.randomUUID();
+  await q`insert into app.card(id,kind,agent_id,title,origin,acting_user_id,client_id,conversation_id,input,parent_card_id,root_card_id,status)
+    select ${card},'question',c.agent_id,'Next','user',c.acting_user_id,c.client_id,c.conversation_id,
+      jsonb_build_object('messageId',c.input->'messageId'),c.id,c.id,'running'
+    from app.card c join app.message m on m.card_id=c.id where m.id=${id}`;
+  await q`insert into app.run(id,card_id,agent_id,hermes_profile,model,status)
+    values (${run},${card},'account_analyst','fixture','fixture','succeeded')`;
+  await q`insert into app.message(id,conversation_id,role,agent_id,run_id,card_id,content)
+    values (${second},${chat},'assistant','account_analyst',${run},${card},'More')`;
+  expect(await saveArtifact(q,user,chat,id)).toBe(true);
+  expect(await saveArtifact(q,user,chat,second)).toBe(true);
+  const group = (await artifactViews(q,user,chat,second));
+  expect(group.map(v => v.artifactId)).toEqual([id,id]);
+  expect(group.map(v => v.action)).toEqual(['add','create']);
 });
 
 test('revocation denies existing report references, writes and refresh, including for an owner of the chat',async () => {

@@ -203,7 +203,8 @@ export class Dispatcher {
     const runId: string = run!.id;
     const ctxIds = { runId, cardId: card.id as string, conversationId: (card.conversation_id ?? null) as string | null };
 
-    const [root] = card.root_card_id && chatSession && !card.input?.messageId
+    // Routed questions may already carry messageId. Only the original user card owns artifact intent.
+    const [root] = card.root_card_id && chatSession
       ? await q`select input->>'messageId' as message_id, input ? 'artifact' as artifact from app.card where id=${card.root_card_id}
           and conversation_id=${card.conversation_id} and acting_user_id=${card.acting_user_id}` : [];
     // The provider can fail before its first system frame. Register the run
@@ -346,6 +347,7 @@ export class Dispatcher {
     if (result.status === 'succeeded') {
       const text = scrub(result.text ?? '').slice(0, MAX_MESSAGE);
       let messageId: string | null = null;
+      let artifactSaved: boolean | undefined;
       if (conversationId && !['review', 'change_proposal'].includes(card.kind)) {
         const [m] = await q`insert into app.message (conversation_id, role, agent_id, run_id, card_id, content, created_at)
                             values (${conversationId}, 'assistant', ${agent.id}, ${runId}, ${card.id}, ${text || '(no answer)'},clock_timestamp()) returning *`;
@@ -353,16 +355,17 @@ export class Dispatcher {
         messageId = m!.id;
         if (artifact && !act.cancelReason) {
           try {
-            await saveArtifact(q,card.acting_user_id,conversationId,m!.id);
+            artifactSaved = await q.begin(tx => saveArtifact(tx,card.acting_user_id,conversationId,m!.id));
           } catch (error) {
             // A save failure must never retry the agent or strand the delivered answer.
+            artifactSaved = false;
             log('artifacts', 'Could not save answer', { messageId, error: error instanceof Error ? error.name : 'unknown' });
           }
         }
         const { mapMessage } = await import('./mappers.ts');
         await emitRunEvent(q, { type: 'message.created', message: mapMessage(m!) }, ctx);
       }
-      await emitRunEvent(q, { type: 'run.completed', runId, messageId, tokens: result.tokens, durationMs: Math.round(result.durationMs) }, ctx);
+      await emitRunEvent(q, { type: 'run.completed', runId, messageId, artifactSaved, tokens: result.tokens, durationMs: Math.round(result.durationMs) }, ctx);
       // Persist the text. A card that handed off keeps waiting for its children.
       await q`update app.card set output = coalesce(output, '{}'::jsonb) || ${q.json({ text } as never)}, updated_at = now() where id = ${card.id}`;
       const settled = await descendantsSettled(q, card.id);

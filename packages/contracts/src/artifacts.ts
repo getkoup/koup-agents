@@ -13,6 +13,7 @@ export interface ArtifactView {
 export function artifactIntent(text: string): ArtifactAction | undefined {
   const request = text.trim();
   if (/^\/artifact\s+\S/i.test(request)) return 'create';
+  if (/^add to this artifact:\s+\S/i.test(request)) return 'add';
   const phrase = request.toLowerCase().replace(/\s+/g, ' ')
     .replace(/^(?:(?:can|could|would|will) you )?(?:please[ ,]+)?/, '').replace(/[?.!]+$/, '');
   if (/\b(?:not|never|no|without|instead|unless|if|whether|maybe|or|example|instructions?|tutorial|sql|database)\b|n['’]t\b/.test(phrase)) return;

@@ -45,7 +45,9 @@ function reportInputs(reports: Reports) {
     const { name, client_id, level, dimension, entity } = input;
     const statuses = 'statuses' in input && Array.isArray(input.statuses) ? [...input.statuses].sort() : undefined;
     const task_stage = 'task_stage' in input ? input.task_stage : undefined;
-    return { name, client_id, ...period, level, dimension, entity, statuses, task_stage };
+    const offset = 'offset' in input ? input.offset : undefined;
+    const limit = 'limit' in input ? input.limit : undefined;
+    return { name, client_id, ...period, level, dimension, entity, statuses, task_stage, offset, limit };
   });
 }
 
@@ -75,7 +77,8 @@ export async function artifactRequest(q: Q, user: string, chat: string, body: {
     throw bad('Refresh needs a connected report with a known scope.');
   }
   const scope = body.clientId ? [body.clientId] : clients;
-  const inputs = reportInputs(reports.filter(r => r.input.client_id && scope.includes(r.input.client_id)));
+  const selected = reports.filter(r => r.input.client_id && scope.includes(r.input.client_id));
+  const inputs = reportInputs(selected).map((input,i) => ({reportNumber:selected[i]!.seq,...input}));
   const request = action === 'refresh'
     ? 'Read these reports again with the same clients, filters and dates using the report tool. Return a fresh answer. Do not take other actions.'
     : body.content;
@@ -94,7 +97,8 @@ const intent = z.discriminatedUnion('action', [
 // actual root question even if other questions were queued in the meantime.
 export async function saveArtifact(q: Q, user: string, chat: string, message: string, promote = false) {
   const [row] = await q`
-    select root.input->'artifact' as intent, question.content, c.client_id,
+    select root.input->'artifact' as intent, question.id as request_id, question.content, c.client_id,
+      exists(select from app.run_event e where e.run_id=r.id and e.type='route') as routed,
       (select min(e.seq) from app.run_event e where e.run_id=r.id and e.conversation_id=m.conversation_id
         and e.type='tool.started' and e.data->>'name'='report') as first_report
     from app.message m join app.run r on r.id=m.run_id and r.card_id=m.card_id and r.agent_id=m.agent_id
@@ -106,8 +110,10 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
       and root.kind='question' and root.origin='user' and root.acting_user_id=${user} and c.acting_user_id=${user}
       and question.role='user' and question.author_user_id=${user}
       and app_private.conversation_visible(${user},m.conversation_id) and app_private.card_access_ok(c)
-      and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')`;
+      and root.status not in ('cancelled','failed')
+    for update of question`;
   if (!row) return false;
+  if (row.routed) return promote ? false : undefined;
   const request = intent.safeParse(promote ? {action:'create'} : row.intent);
   if (!request.success || (!promote && artifactIntent(row.content) !== request.data.action)) return false;
   const target = request.data;
@@ -115,6 +121,13 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
     ? (await reportHistory(q,user,chat,{seq:Number(row.first_report)})).filter(r => isUuid(r.input.client_id)) : [];
   if (row.first_report && !reports.length) return false;
   let root = message;
+  // Multiple specialists can answer one request. Serialize on its question
+  // above and attach the later successes to the first saved answer.
+  if (target.action === 'create' && !promote) {
+    const [existing] = await q`select artifact_id from app.artifact_view
+      where request_id=${row.request_id} and conversation_id=${chat}`;
+    if (existing) root = existing.artifact_id;
+  }
   if (target.action !== 'create') {
     const prior = await sourceView(q,user,chat,target.sourceId);
     root = prior.source.artifactId;
@@ -126,8 +139,10 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
       if (!required.length || JSON.stringify(keys(required)) !== JSON.stringify(keys(reports))) return false;
     }
   }
-  await q`insert into app.artifact_view (message_id, conversation_id, artifact_id, action, report_seqs)
-    values (${message},${chat},${root},${target.action},${reports.map(r => r.seq)}::bigint[])
+  const action = root !== message && target.action === 'create' ? 'add' : target.action;
+  const requestId = !promote && action === 'create' ? row.request_id : null;
+  await q`insert into app.artifact_view (message_id, conversation_id, artifact_id, action, request_id, report_seqs)
+    values (${message},${chat},${root},${action},${requestId},${reports.map(r => r.seq)}::bigint[])
     on conflict (message_id) do nothing`;
   return true;
 }

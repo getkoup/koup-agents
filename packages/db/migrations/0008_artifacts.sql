@@ -4,6 +4,7 @@ create table app.artifact_view (
   message_id uuid primary key references app.message(id) on delete cascade,
   conversation_id uuid not null references app.conversation(id) on delete cascade,
   artifact_id uuid not null,
+  request_id uuid unique references app.message(id) on delete set null,
   action text not null check (action in ('create','add','refresh')),
   pinned boolean not null default false,
   report_seqs bigint[] not null default '{}',

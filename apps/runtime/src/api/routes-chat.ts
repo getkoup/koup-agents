@@ -10,14 +10,14 @@ import { emitRunEvent } from '../events.ts';
 import { db, type Q } from '../db.ts';
 import { subscribe, TOPIC } from '../hub.ts';
 import { mapConversation, mapMessage } from '../mappers.ts';
-import { bad, conflict, notFound, type Row } from '../util.ts';
+import { bad, conflict, isUuid, notFound, type Row } from '../util.ts';
 import { LiveStream } from './live.ts';
 import type { Ctx } from './http.ts';
 import type { Route } from './router.ts';
 
 async function ownConversation(c: Ctx): Promise<Row> {
   const id = c.params.id!;
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw notFound('No such conversation.');
+  if (!isUuid(id)) throw notFound('No such conversation.');
   const [r] = await db()`select * from app.conversation where id = ${id} and app_private.conversation_visible(${c.user.id},id)`;
   if (!r) throw notFound('No such conversation.');
   return r;
