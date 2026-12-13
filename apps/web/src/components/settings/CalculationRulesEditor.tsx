@@ -51,7 +51,7 @@ export function CalculationAbout({ role }: { role: CalculationRole }) {
       <p><span className="font-medium">What it does</span> · Saves a name for one fixed measure, such as cost per booking counting only confirmed and showed bookings. {role === 'owner' ? 'You publish each version after a signed synthetic before and after.' : 'The Owner reviews your proposal. Nothing changes until they publish it.'}</p>
       <ul className="mt-1.5 list-disc pl-5 text-[12.5px] text-muted">
         <li>To use it, select the client in chat and ask Mira by name, for example “Show our cost per booking for Mango last week.” Mira reads only the published version that applies to that client and states its name, scope and version.</li>
-        <li>Official measures stay as they are. A named calculation is shown next to them, never instead of them, and never changes past reports. Ask again to use a newer version.</li>
+        <li>Official measures stay as they are. Ask for the calculation by name to use the latest approved version. Past reports stay unchanged.</li>
         <li>A client version replaces the agency one for that client only. Resetting a client returns it to the agency version.</li>
         <li>Missing data shows no value, never zero. A zero denominator shows no value. Missing booking prices give a partial value and are listed.</li>
         <li>Names use letters and spaces, up to {LIMITS.name} characters. Up to {LIMITS.scope} calculations in each scope. History shows the latest {LIMITS.history} versions.</li>

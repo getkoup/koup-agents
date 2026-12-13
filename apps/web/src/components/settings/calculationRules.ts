@@ -42,7 +42,7 @@ export const METRIC_HELP: Record<Metric, { unit: string; about: string; attribut
   leads: { unit: 'Leads', about: 'Adds the Meta-reported leads in the sources you tick. Each ad counts in one source only.', attribution: 'Meta reporting. No GHL matching.' },
   cost_per_lead: { unit: 'Account currency per lead', about: 'All Meta spend divided by the leads in the sources you tick. Spend is never split by source.', attribution: 'Meta reporting. No GHL matching.' },
   spend: { unit: 'Account currency', about: 'Total Meta spend for the client in the period.', attribution: 'Meta reporting.' },
-  attributed_bookings: { unit: 'Bookings', about: 'GHL bookings in the statuses you tick that exactly match one of the client’s own Meta campaigns.', attribution: 'Exact Meta ad, ad set and campaign match only. Unmatched bookings are counted separately and never credited.' },
+  attributed_bookings: { unit: 'Bookings', about: 'GHL bookings in the statuses you tick that exactly match one of the client’s own Meta campaigns.', attribution: 'Exact Meta campaign match only. Unmatched bookings are counted separately and never credited.' },
   cost_per_booking: { unit: 'Account currency per booking', about: 'Meta spend divided by exactly attributed bookings in the statuses you tick.', attribution: 'Exact Meta match only. Unmatched bookings are excluded and counted separately.' },
   booking_value: { unit: 'USD', about: 'Expected value from structured GHL prices on every booking in the statuses you tick.', attribution: 'All selected GHL bookings, attributed or not. Payments and won deals are separate.' },
   booking_roas: { unit: 'Ratio (×)', about: 'Expected USD value of exactly attributed bookings divided by USD Meta spend.', attribution: 'Exact Meta match only. No ratio when spend is not in USD.' },
@@ -289,7 +289,7 @@ export function revisionNote(r: CalculationRevision, scope: CalculationScope): s
 }
 
 export function scopeEffect(scope: CalculationScope, client?: Pick<Client, 'name' | 'ordinal'>): string {
-  return scope ? `Only ${client ? `#${client.ordinal} · ${client.name}` : 'this client'} changes. Other clients keep the agency version or nothing.`
+  return scope ? `Only ${client ? `#${client.ordinal} · ${client.name}` : 'this client'} changes. Other clients keep their existing rules.`
     : 'Applies to every client without its own version. Clients with their own version are unchanged.';
 }
 

@@ -276,6 +276,10 @@ export class Dispatcher {
     };
     let started = false;
     let sessionId: string | null = resume;
+    // Approval can change between turns. A mixed answer's official report may
+    // still be authorized when its named calculation is stale. Keep only the
+    // rechecked references for later turns, never the session with that result.
+    let namedCalculation = followup?.recentReports?.some(r => r.name === 'calculation') ?? false;
     const pendingTools: { toolCallId: string; name: string; input: unknown; ambiguous: boolean }[] = [];
     let toolNumber = 0;
 
@@ -299,6 +303,8 @@ export class Dispatcher {
         case 'tool_use': {
           flushText();
           const name = e.name.replace(/^mcp(?:__koup__|_koup_)/, '');
+          if (name === 'report' && e.input && typeof e.input === 'object' &&
+              'name' in e.input && e.input.name === 'calculation') namedCalculation = true;
           const toolCallId = e.tool_call_id || `local-${++toolNumber}`;
           pendingTools.push({ toolCallId, name, input: e.input, ambiguous: false });
           emit({ type: 'tool.started', runId, toolCallId, name, input: e.input ?? null });
@@ -381,7 +387,7 @@ export class Dispatcher {
         await sql`delete from app.agent_session where conversation_id=${card.conversation_id} and agent_id=${card.agent_id}
           and hermes_session_id=${resume} and access_fingerprint in (${fingerprint},${pendingKey})`;
       } else if (result.status === 'succeeded' || !started && result.sessionId) {
-        await saveSession(sessionId, result.status === 'succeeded' ? fingerprint : pendingKey, sql);
+        await saveSession(sessionId, result.status === 'succeeded' && !namedCalculation ? fingerprint : pendingKey, sql);
       }
     };
 

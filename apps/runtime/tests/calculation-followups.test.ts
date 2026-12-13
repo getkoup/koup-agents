@@ -156,6 +156,7 @@ test('chat guidance discovers a named calculation only on explicit request and r
   const analystPrompt = buildPrompt(analyst,base);
   expect(analystPrompt).toContain('Only when the user explicitly names an approved calculation, find it in describe_data calculations');
   expect(analystPrompt).toContain('When the user asks for an official metric, use the official report.');
+  expect(analystPrompt).toContain('formula, inputs, exclusions and date basis');
   expect(analystPrompt).not.toContain(followup);
   expect(buildPrompt(mother,base)).toContain('route it to account_analyst with that name, the client and explicit dates');
   expect(buildPrompt(analyst,{...base,replyMode:'artifact'})).not.toContain('approved calculation');

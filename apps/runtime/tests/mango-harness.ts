@@ -150,12 +150,14 @@ export function mangoHarness(plant: (ids: { user: string; mango: string; second:
   }, 30_000);
   afterAll(async () => { dispatcher['stopped'] = true; await close(); });
 
-  async function call<T>(path: string, body: object, status: number, actor = user) {
+  // Reuse one signed session per actor across preview and confirmation.
+  const signedAt = Date.now();
+  async function call<T>(path: string, body: object | undefined, status: number, actor = user) {
     const res = await app.handle(new Request('http://localhost/api' + path, {
-      method: 'POST', body: JSON.stringify(body),
-      headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, actor), 'content-type': 'application/json' },
+      method: body ? 'POST' : 'GET', body: JSON.stringify(body),
+      headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, actor, signedAt), 'content-type': 'application/json' },
     }), { requestIP: () => null, timeout() {} });
-    expect(res.status, 'POST ' + path).toBe(status);
+    expect(res.status, path).toBe(status);
     return await res.json() as T;
   }
   async function until<T>(what: string, read: () => Promise<T | undefined | null | false>): Promise<T> {
