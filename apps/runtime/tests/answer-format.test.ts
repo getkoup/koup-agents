@@ -50,6 +50,40 @@ describe('chat answer format', () => {
     }
   });
 
+  test('Analyst investigations resolve scope and prefer reports before a permitted single-view aggregate', () => {
+    const prompt = buildPrompt({ ...question, agent_id:'account_analyst',
+      input:{text:'How did Mango do yesterday? Why did bookings change?'} }, ctx);
+    expect(prompt).toContain('resolve the named client within scope');
+    expect(prompt).toContain('ambiguous or conflicting matches');
+    expect(prompt).toContain('describe_data with client_id if granted');
+    expect(prompt).toMatch(/Prefer permitted named reports[\s\S]*both describe_data and query_data are granted[\s\S]*typed fields with describe_data using client_id and view[\s\S]*bounded query_data aggregate on that single view/);
+    expect(prompt).toContain('yesterday on the applicable clock');
+    expect(prompt).toContain('Correlation alone cannot establish a cause');
+  });
+
+  test('Analyst chat handoffs preserve report-only access and separate daily DM labels from first-ever history', () => {
+    const prompt = buildPrompt({ ...question, agent_id:'account_analyst', kind:'handoff', origin:'handoff',
+      client_id:'selected', input:{brief:'Which days had the most first-time bookings from DM?'} },
+    { ...ctx, replyMode:'chat', recentReports:[{reportNumber:7,client_id:'selected',name:'booking_breakdown',dimension:'day'}] });
+    expect(prompt).toContain('If discovery or query access is unavailable, stay with enabled reports');
+    expect(prompt).toContain('Never bypass a denial');
+    expect(prompt).not.toContain('For other questions use scoped query_data');
+    expect(prompt).toContain('exact from/to, timezone, level, statuses, dimension');
+    expect(prompt).toContain('same source definitions on follow-ups and recheck coverage');
+    expect(prompt).toContain('"reportNumber":7');
+    expect(prompt).toContain('equal from and to for one UTC day');
+    expect(prompt).toContain('Neither a DM label nor new status proves a first-ever booking');
+    expect(prompt).toContain('reliable identity and complete history');
+  });
+
+  test('Analyst investigation steps stay out of other specialists, the coordinator and scheduled work', () => {
+    for (const card of [question, { ...question, agent_id:'meta_manager' },
+      { ...question, agent_id:'account_analyst', kind:'daily_run', origin:'daily' },
+      { ...question, agent_id:'account_analyst', kind:'handoff', origin:'handoff' }]) {
+      expect(buildPrompt(card, ctx)).not.toContain('For client investigations');
+    }
+  });
+
   test('an explicit request carries through to the specialist without treating the last chat report as its source', () => {
     const handoff = { ...question, kind:'handoff', origin:'handoff', agent_id:'account_analyst' };
     const plain = buildPrompt(handoff, {...ctx, replyMode:'chat'});
