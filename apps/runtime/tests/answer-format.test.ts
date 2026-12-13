@@ -79,6 +79,17 @@ describe('chat answer format', () => {
     expect(prompt).toContain('reliable identity and complete history');
   });
 
+  test('campaign follow-ups to booking reads only appear in chat and name what ad_breakdown cannot carry', () => {
+    const text = 'accepts no timezone, daily grouping or source filter';
+    expect(buildPrompt(question, ctx)).toContain('Ask account_analyst to run ad_breakdown');
+    const handoff = buildPrompt({ ...question, agent_id:'account_analyst', kind:'handoff', origin:'handoff' }, { ...ctx, replyMode:'chat' });
+    expect(handoff).toContain('Run ad_breakdown at that level for the same client, once per dated window');
+    expect(handoff).toContain(text);
+    for (const card of [{ ...question, agent_id:'account_analyst', kind:'daily_run', origin:'daily' },
+      { ...question, agent_id:'account_analyst', kind:'handoff', origin:'handoff' }]) expect(buildPrompt(card, ctx)).not.toContain(text);
+    expect(buildPrompt(question, { ...ctx, actingRole:'system' })).not.toContain(text);
+  });
+
   test('Analyst investigation steps stay out of other specialists, the coordinator and scheduled work', () => {
     for (const card of [question, { ...question, agent_id:'meta_manager' },
       { ...question, agent_id:'account_analyst', kind:'daily_run', origin:'daily' },

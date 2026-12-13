@@ -143,6 +143,56 @@ test('a cancellation follow-up keeps both verified booking windows through routi
   }
 });
 
+test('“Which campaigns?” carries the compared Denver windows and DM days with current grants and flags unsupported filters', async () => {
+  const chat = await conversation();
+  const first = await ask(chat,'Compare Mango DM bookings that were not cancelled, daily in Denver time, for Dec 9–11','mother',[client]);
+  const source = await child(first,'account_analyst');
+  await answer(first,'Checking with Analyst');
+  const run = await answer(source,'Mango kept 7 non-cancelled bookings, up from 5.');
+  const counts = {name:'booking_counts',client_id:client,...period,timezone:'America/Denver',compare:'previous_period'};
+  const resolved = {...period,timezone:'America/Denver',compare:{from:'2026-12-06',to:'2026-12-08'}};
+  const expected: Awaited<ReturnType<typeof refs>> = [{name:'booking_counts',client_id:client,...resolved,reportNumber:await tool(run,counts,{reportPeriod:resolved})}];
+  for (const day of ['2026-12-09','2026-12-10','2026-12-11']) {
+    const dm = {name:'booking_breakdown',client_id:client,dimension:'source' as const,from:day,to:day};
+    expected.unshift({...dm,reportNumber:await tool(run,dm,{reportPeriod:{from:day,to:day}})});
+  }
+  // An everyday message in the same chat gets no business evidence.
+  const thanks = await ask(chat,'Thanks!','mother',[client]);
+  expect(await refs(thanks)).toEqual([]);
+  await q`delete from app.card where id=${thanks.id}`;
+  await q`delete from app.message where id=${thanks.input.messageId}`;
+  const question = await ask(chat,'Which campaigns?','mother',[client]);
+  const analyst = await child(question,'account_analyst');
+  const base = {clientName:'Mango',clientOrdinal:1,actingName:'Test',actingRole:'account_manager',dataAsOf:'2026-12-12'};
+  const coordinator = buildPrompt(question,{...base,recentReports:await refs(question)});
+  expect(coordinator).toContain('Ask account_analyst to run ad_breakdown');
+  const carried = await refs(analyst);
+  expect(carried).toEqual(expected);
+  expect(await refs(question)).toEqual(expected);
+  const prompt = buildPrompt(analyst,{...base,recentReports:carried});
+  for (const text of [JSON.stringify(carried),'once per dated window','every status except "cancelled"',
+    'accepts no timezone, daily grouping or source filter','Meta spend and leads use ad account days',
+    'agency days and count only verified campaign matches','which requested clock, daily grouping or filter is unsupported',
+    'Never change a clock silently, credit a campaign from a DM label or join sources yourself']) expect(prompt).toContain(text);
+  for (const text of ['Ask account_analyst to run','Mango kept']) expect(prompt).not.toContain(text);
+  try {
+    // A partial grant keeps references only within the remaining permissions.
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{query_data,describe_data}')`;
+    await q`update app.source_connection set enabled=false where platform='meta'`;
+    for (const card of [question,analyst]) expect(await refs(card)).toEqual(expected);
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
+    // Without the route the coordinator and its routed Analyst lose the carried windows.
+    for (const card of [question,analyst]) expect(await refs(card)).toEqual([]);
+    // A revocation removes every carried window and filter.
+    await q`update app.specialist_access set disabled_tools='{report}' where user_id=${user} and agent_id='account_analyst'`;
+    await q`delete from app.specialist_access where user_id=${user} and agent_id='mother'`;
+    for (const card of [question,analyst]) expect(await refs(card)).toEqual([]);
+  } finally {
+    await q`update app.source_connection set enabled=true where platform='meta'`;
+    await q`delete from app.specialist_access where user_id=${user} and agent_id in ('mother','account_analyst')`;
+  }
+});
+
 test('queued question and its specialists inherit only the earlier completed turn, even when its handoff ran later',async()=>{
   const chat = await conversation();
   const old = await ask(chat,'Unrelated earlier report','account_analyst');
