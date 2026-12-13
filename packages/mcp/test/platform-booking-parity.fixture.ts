@@ -1,7 +1,7 @@
 // Synthetic booking texts and the outputs of the pinned Koup Platform parsers. No real data.
 //
 // Provenance
-//   Repo      /home/sachita/Desktop/koup/koup-platform, read only, revision 22600e6233ee17575c73b83b0a3eeebb3ee7cc4e
+//   Repo      koup-platform, read only, revision 22600e6233ee17575c73b83b0a3eeebb3ee7cc4e
 //   Executed  ghlBookingDescription       packages/agency/src/appointmentText.ts     blob b7249b0826ce4674bee81de89dd4616a452ffd5e
 //             parseSalesCommissionV2Description, parseSalesCommissionV2Price
 //                                         packages/agency/src/salesCommissionsV2.ts  blob d80076bc2b857b4eb48a90139333d4720dbd9e42
@@ -13,32 +13,41 @@
 //   Not run   matchSalesCommissionV2Category (analytics_category), calculateSalesCommissionV2Financials
 //             (analytics_expected/actual/missed_cents), attribution, the worker, any build or script.
 //
-// Regenerate (offline, ephemeral directory, no install):
-//   R=22600e6233ee17575c73b83b0a3eeebb3ee7cc4e; P=/home/sachita/Desktop/koup/koup-platform; D=$(mktemp -d)
-//   for f in appointmentText salesCommissionsV2 money; do git -C $P show $R:packages/agency/src/$f.ts > $D/$f.ts; done
-//   # save the script below as gen.ts outside $D, then:
-//   env -i PATH=$PATH HOME=$D bun --no-install gen.ts $D   # paste the printed lines into PLATFORM_BOOKINGS
-//
-//   const dir = process.argv[2]!;
-//   const { ghlBookingDescription } = await import(`${dir}/appointmentText.ts`);
-//   const { parseSalesCommissionV2Description, parseSalesCommissionV2Price } = await import(`${dir}/salesCommissionsV2.ts`);
-//   const t = (...lines: string[]) => lines.join('\n');
-//   const inputs: [string, string | null, string | null][] = [ /* the name, description and notes below, in order */ ];
-//   const cases = inputs.map(([name, description, notes]) => {
-//     const used = ghlBookingDescription({ description, notes });
-//     const parsed = parseSalesCommissionV2Description(used);
-//     const price = parseSalesCommissionV2Price(parsed.fields.price);
-//     return { name, description, notes, usedNotes: used !== null && used === notes && used !== description,
-//       status: parsed.status, reviewReasons: parsed.reviewReasons, duplicateFields: parsed.duplicateFields,
-//       category: parsed.fields.category, price: parsed.fields.price, priceStatus: price.status, priceCents: price.cents?.toString() ?? null,
-//       stored: {
-//         analytics_price_cents: parsed.duplicateFields.includes('price') ? null : price.cents?.toString() ?? null,
-//         analytics_service: parsed.fields.service, analytics_car: parsed.fields.car,
-//         analytics_deposit_status: parsed.fields.depositStatus, analytics_lead_source: parsed.fields.leadSource,
-//         analytics_parse_status: parsed.status,
-//       } };
-//   });
-//   console.log(cases.map((c) => '  ' + JSON.stringify(c) + ',').join('\n'));
+/* From the Agents root, set PLATFORM_REPO to a local Platform checkout. Run offline in a disposable shell.
+(
+set -e
+R=22600e6233ee17575c73b83b0a3eeebb3ee7cc4e
+F="$PWD/packages/mcp/test/platform-booking-parity.fixture.ts"
+D=$(mktemp -d)
+for f in appointmentText salesCommissionsV2 money; do
+  GIT_NO_LAZY_FETCH=1 git -C "${PLATFORM_REPO:?Set PLATFORM_REPO}" show "${R}:packages/agency/src/$f.ts" > "$D/$f.ts"
+done
+cd "$D"
+env -i PATH="$PATH" HOME="$PWD" FIXTURE="$F" bun --no-env-file --no-install - <<'TS'
+import { ghlBookingDescription } from './appointmentText.ts';
+import { parseSalesCommissionV2Description, parseSalesCommissionV2Price } from './salesCommissionsV2.ts';
+const { PLATFORM_BOOKINGS: rows } = await import(process.env.FIXTURE!);
+const cases = rows.map(({name, description, notes}) => {
+  const used = ghlBookingDescription({ description, notes });
+  const parsed = parseSalesCommissionV2Description(used);
+  const price = parseSalesCommissionV2Price(parsed.fields.price);
+  return { name, description, notes, usedNotes: used !== null && used === notes && used !== description,
+    status: parsed.status, reviewReasons: parsed.reviewReasons, duplicateFields: parsed.duplicateFields,
+    category: parsed.fields.category, price: parsed.fields.price, priceStatus: price.status, priceCents: price.cents?.toString() ?? null,
+    stored: {
+      analytics_price_cents: parsed.duplicateFields.includes('price') ? null : price.cents?.toString() ?? null,
+      analytics_service: parsed.fields.service, analytics_car: parsed.fields.car,
+      analytics_deposit_status: parsed.fields.depositStatus, analytics_lead_source: parsed.fields.leadSource,
+      analytics_parse_status: parsed.status,
+    } };
+});
+if (JSON.stringify(cases) !== JSON.stringify(rows)) {
+  console.log(cases.map(c => '  ' + JSON.stringify(c) + ',').join('\n'));
+  throw Error('Review regenerated rows above');
+}
+TS
+)
+*/
 
 export interface PlatformBooking {
   name: string; description: string | null; notes: string | null; usedNotes: boolean;

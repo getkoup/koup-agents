@@ -49,7 +49,7 @@ export const VIEWS: View[] = [
     c('id', 'uuid', 'Message id'), CID, c('contact_key', 'text', 'Hashed contact key'), c('conversation_key', 'text', 'Hashed conversation key'), c('direction', 'text', 'inbound or outbound'),
     c('message_type', 'text', 'Message type'), c('source', 'text', 'Source'), c('staff_key', 'text', 'Hashed staff key'), c('date_added', 'timestamptz', 'Sent at'),
     c('status', 'text', 'Delivery status'), c('body_masked', 'text', 'Message text with personal details masked', true)] },
-  { name: 'appointments', source: 'ghl', description: 'GHL appointments including deleted rows. Creation and scheduled start are separate events. Structured service and price only. No vehicle or model, deposit note or parse-failure detail.', requires: ['client_id'], columns: [
+  { name: 'appointments', source: 'ghl', description: 'GHL appointments including deleted rows. Creation and scheduled start are separate events. Service and category can be present without a structured price. No vehicle or model, deposit note or parse-failure detail.', requires: ['client_id'], columns: [
     c('id', 'uuid', 'Appointment id'), CID, c('contact_id', 'uuid', 'Contact id'), c('calendar_name', 'text', 'Calendar'),
     c('status', 'text', 'Current status (new, confirmed, showed, cancelled, noshow, invalid). No cancellation timestamp.'), c('starts_at', 'timestamptz', 'Scheduled start for attendance'), c('created_at', 'timestamptz', 'Booking creation instant'),
     c('created_by_source', 'text', 'Booked by'), c('deleted', 'bool', 'Deleted'), c('analytics_category', 'text', 'Category'), c('analytics_service', 'text', 'Service'),

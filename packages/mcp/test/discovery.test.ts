@@ -90,10 +90,11 @@ test('discovery separates unseen winner evidence from duplicate IDs, DM credit a
   expect(catalog.reports.creative_performance).toContain('attribution limits as ad_breakdown');
   expect(catalog.relationships.attribution).toContain('Other-channel conflict, first touch and evidence text are not exposed.');
   const ghl = String(catalog.sources.ghl);
-  expect(ghl).toContain('Structured service and prices are available');
-  expect(ghl).toContain('Vehicle or model, deposit notes and parse-failure details are not, so unpriced bookings are only counted.');
+  expect(ghl).toContain('Service may be known even when a booking is unpriced.');
+  expect(ghl).toContain('Only structured prices contribute to expected USD value. Count unpriced bookings separately');
+  expect(ghl).toContain('Vehicle or model, deposit notes and parse-failure details are unavailable.');
   const appointments = (await discover({client_id:client,view:'appointments'})).views[0];
-  expect(appointments.description).toContain('Structured service and price only. No vehicle or model, deposit note or parse-failure detail.');
+  expect(appointments.description).toContain('Service and category can be present without a structured price.');
   expect(appointments.columns.map((c: {name:string}) => c.name)).not.toContain('vehicle');
   expect(appointments.columns.find((c: {name:string}) => c.name === 'booking_value_cents').description).toContain('no parse-failure reason');
   expect((await discover({client_id:client,view:'attribution'})).views[0].description).toContain('first touch and evidence text are not included');
@@ -127,7 +128,7 @@ test('report-only discovery offers aggregates without access to the underlying a
   expect(JSON.stringify(catalog)).not.toMatch(/record_list|queryGuide|relationships|contact_id|body_masked|booking_value_cents|appointment_id|analytics_/);
   // Evidence limits stay in prose only, with no schema.
   expect(catalog.sources.attribution).toContain('cannot check that conflict, first touch or full evidence');
-  expect(catalog.sources.ghl).toContain('Vehicle or model, deposit notes and parse-failure details are not');
+  expect(catalog.sources.ghl).toContain('Vehicle or model, deposit notes and parse-failure details are unavailable.');
   await expect(discover({client_id:client,view:'appointments'})).rejects.toThrow('Query access');
   await expect(runTool(f.tx,'query_data',{view:'clients'})).rejects.toThrow('ACCESS_DENIED');
 });

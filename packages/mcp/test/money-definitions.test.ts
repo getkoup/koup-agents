@@ -127,7 +127,6 @@ test('exact ad money names its evidence limits apart from duplicate IDs and DM c
     // Three distinct limits, each named once.
     expect(attribution).toContain('Conflicting duplicate stored IDs stay unallocated.');
     expect(attribution).toContain('No inferred DM credit.');
-    expect(attribution).toContain('differs from conflicting duplicate stored IDs and from absent inferred DM credit');
     // Never asserts a conflict happened, invents credit or implies confidence.
     expect(attribution).not.toMatch(/conflict (was|occurred|found|detected)|confiden|certain|guarantee|first.touch credit|attributed to/i);
     const note = String(m.bookingValue!.note);

@@ -70,15 +70,27 @@ test('booking_breakdown counts priced and unpriced bookings, value and DM labels
   expect(services).toMatchObject({ 'Ceramic coating':[1,0,0], 'Detail':[1,0,1], 'Full tint':[2,500,1], '':[3,0,3] });
 });
 
-test('Agents cannot see vehicle, deposit, category, review reasons or Platform financial columns', async () => {
-  await f.db.exec('set session authorization postgres');
-  const { rows: cols } = await f.db.query<{ column_name: string }>(
-    `select column_name from information_schema.columns where table_schema='src' and table_name='agency_ghl_appointment'`);
-  await f.db.exec('set session authorization koup_ai_runtime');
-  const seen = cols.map(c => c.column_name);
-  for (const hidden of ['description','notes','analytics_car','analytics_deposit_status','analytics_review_reasons',
-    'analytics_category_match_status','analytics_expected_cents','analytics_actual_cents','analytics_missed_cents'])
-    expect(seen).not.toContain(hidden);
-  // Mirrored but not used by booking_breakdown: analytics_category (not generated here, needs the category catalog).
-  expect(seen).toEqual(expect.arrayContaining(['analytics_service','analytics_lead_source','analytics_parse_status','analytics_price_cents']));
+test('scoped appointments expose service independently of price and withhold raw booking details', async () => {
+  const view = 'appointments';
+  const detail = TOOL_SPECS.describe_data.schema.parse({ client_id:client, view });
+  const schema = JSON.parse(serialize(await runTool(f.tx, 'describe_data', detail)));
+  const fields = schema.views[0].columns.map((c: { name:string }) => c.name);
+  const query = (columns: string[]) => runTool(f.tx, 'query_data', TOOL_SPECS.query_data.schema.parse({
+    view, columns, filters:[{column:'client_id', op:'eq', value:client}],
+  }));
+
+  // Category is queryable. We did not run Platform category matching, so it stays null in this fixture.
+  const columns = ['analytics_service', 'analytics_category', 'booking_value_cents'];
+  expect(fields).toEqual(expect.arrayContaining(columns));
+  const result = JSON.parse(serialize(await query(columns)));
+  expect(result.rows).toContainEqual(['Ceramic tint', null, 120000]);
+  expect(result.rows).toContainEqual(['Ceramic coating', null, 0]);
+  // Detail has a stored 25000 cents but a failed parse. Only the price is withheld.
+  expect(result.rows).toContainEqual(['Detail', null, null]);
+  for (const field of ['description','notes','analytics_car','analytics_deposit_status','analytics_review_reasons',
+    'analytics_parse_status','analytics_price_cents','analytics_category_match_status','analytics_expected_cents',
+    'analytics_actual_cents','analytics_missed_cents']) {
+    expect(fields).not.toContain(field);
+    await expect(query([field])).rejects.toThrow(`Unknown column ${field}`);
+  }
 });

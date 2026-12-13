@@ -14,18 +14,29 @@ import fixture from './platform-attribution-parity.fixture.json';
  *            sha256 922f944a90d82f7cb694585b533c30fd1630eab6bdc8f818553c2f9365b6151c, no imports: closure is the file)
  *   export   resolveAnalyticsAttribution, with DEFAULT_ANALYTICS_TAG_MAPPINGS as tagMappings
  *   executed in an ephemeral scratch dir with Bun 1.3.14; no worker entrypoint, build, DB or network.
- * Regenerate (from any scratch dir, never checking in Platform source):
- *   git -C <platform> show 22600e6233ee17575c73b83b0a3eeebb3ee7cc4e:workers/agencySync/src/analyticsMatching.ts > m.ts
- *   cp <this dir>/platform-attribution-parity.fixture.json f.json
- *   cat > r.ts <<'EOF'
- *   const { resolveAnalyticsAttribution: r } = await import(process.argv[2]); const p = process.argv[3], f = await Bun.file(p).json();
- *   const d = (v: string | null) => v === null ? null : new Date(v), iso = (c: any) => c && { ...c, at: c.at.toISOString() };
- *   for (const s of f.scenarios) { const o = r({ at: d(s.input.at), contact: { ...s.input.contact, createdAt: d(s.input.contact.createdAt) },
- *     candidates: s.input.candidates.map((c: any) => ({ ...c, at: d(c.at) })), tagMappings: f.tagMappings,
- *     calendarName: null, bookingText: null, staffLeadSource: s.input.staffLeadSource }); s.output = { ...o, winner: iso(o.winner), first: iso(o.first) }; }
- *   await Bun.write(p, JSON.stringify(f, null, 1) + '\n');
- *   EOF
- *   bun r.ts ./m.ts ./f.json && cmp f.json <this dir>/platform-attribution-parity.fixture.json
+ * From the Agents root, set PLATFORM_REPO to a local Platform checkout. Run offline in a disposable shell.
+(
+set -e
+R=22600e6233ee17575c73b83b0a3eeebb3ee7cc4e
+F="$PWD/packages/mcp/test/platform-attribution-parity.fixture.json"
+D=$(mktemp -d)
+GIT_NO_LAZY_FETCH=1 git -C "${PLATFORM_REPO:?Set PLATFORM_REPO}" show "${R}:workers/agencySync/src/analyticsMatching.ts" > "$D/m.ts"
+cd "$D"
+env -i PATH="$PATH" HOME="$PWD" FIXTURE="$F" bun --no-env-file --no-install - <<'TS'
+import { resolveAnalyticsAttribution, DEFAULT_ANALYTICS_TAG_MAPPINGS } from './m.ts';
+const f = await Bun.file(process.env.FIXTURE!).json();
+f.tagMappings = DEFAULT_ANALYTICS_TAG_MAPPINGS;
+const d = (v: string | null) => v === null ? null : new Date(v), iso = (c: any) => c && { ...c, at: c.at.toISOString() };
+for (const s of f.scenarios) {
+  const o = resolveAnalyticsAttribution({ at: d(s.input.at), contact: { ...s.input.contact, createdAt: d(s.input.contact.createdAt) },
+    candidates: s.input.candidates.map((c: any) => ({ ...c, at: d(c.at) })), tagMappings: f.tagMappings,
+    calendarName: null, bookingText: null, staffLeadSource: s.input.staffLeadSource });
+  s.output = { ...o, winner: iso(o.winner), first: iso(o.first) };
+}
+await Bun.write('regenerated.json', JSON.stringify(f, null, 1) + '\n');
+TS
+cmp regenerated.json "$F"
+)
  *
  * Stored projection: static reading of workers/agencySync/src/analyticsMatchingSync.ts at the same revision
  * (blob 54596d687b7292ca93c6e6e0b16cd5eb3f4b6b73). syncAnalyticsMatches writes one agency_analytics_attribution
@@ -132,34 +143,32 @@ test('status filters apply to the same stored rows', async () => {
   expect(confirmed.unmatched.bookings).toBe(['google-beats-meta', 'tag-meta-dm', 'returning'].length);
 });
 
-test('named differences: source and level filter, unmirrored conflict, and other-client isolation', async () => {
-  const asOwner = async <T,>(sql: string) => {
-    await f.db.exec('set session authorization postgres');
-    try { return (await f.db.query<T>(sql)).rows; } finally { await f.db.exec('set session authorization koup_ai_runtime'); }
-  };
-  // Reason 1: koup_data.meta_booking_matches keeps only source='meta', match_level='exact' rows with a campaign.
-  // Google exact (gclid, iOS) and Meta tag / staff_note rows are stored by Platform but never credited.
-  const stored = await asOwner<{ source: string; match_level: string; n: number }>(
-    `select source, match_level, count(*)::int as n from src.agency_analytics_attribution where client_id = '${client}'
-     group by 1,2 order by 1,2`);
-  expect(stored).toEqual([
-    { source: 'google', match_level: 'exact', n: 2 }, { source: 'meta', match_level: 'exact', n: 3 },
-    { source: 'meta', match_level: 'staff_note', n: 1 }, { source: 'meta', match_level: 'tag', n: 1 },
-    { source: 'returning_customer', match_level: 'none', n: 1 }, { source: 'unmatched', match_level: 'none', n: 1 }]);
-  // Reason 2: Platform's conflict / conflict_sources / evidence / first_* columns are not mirrored, so the
-  // conflicted latest-meta-ad booking is credited in full with no conflict signal in ad_breakdown.
-  const columns = (await asOwner<{ column_name: string }>(`select column_name from information_schema.columns
-    where table_schema = 'src' and table_name = 'agency_analytics_attribution'`)).map(r => r.column_name);
-  expect(columns).toContain('match_level');
-  for (const unmirrored of ['conflict', 'conflict_sources', 'evidence', 'first_campaign_id', 'advertised_service']) {
-    expect(columns).not.toContain(unmirrored);
+test('scoped attribution shows the winning match but cannot rule out other signals', async () => {
+  const view = 'attribution';
+  const query = (columns: string[]) => runTool(f.tx, 'query_data', TOOL_SPECS.query_data.schema.parse({
+    view, columns, filters:[{column:'client_id', op:'eq', value:client}],
+  }));
+  // Google exact and Meta tag / staff_note rows are visible here but get no Meta booking credit.
+  const { rows } = JSON.parse(serialize(await query(['source','match_level','ad_id'])));
+  expect(rows.map(([source, level]: string[]) => [source, level]).sort()).toEqual([
+    ['google','exact'], ['google','exact'], ['meta','exact'], ['meta','exact'], ['meta','exact'],
+    ['meta','staff_note'], ['meta','tag'], ['returning_customer','none'], ['unmatched','none'],
+  ]);
+  const { output } = byKey('latest-meta-ad');
+  expect(output).toMatchObject({ conflict:true, first:{adId:entity('a1')}, winner:{adId:entity('a2')} });
+  expect(rows).toContainEqual(['meta', 'exact', entity('a2')]);
+  for (const field of ['conflict','conflict_sources','evidence','first_ad_id','first_campaign_id','advertised_service']) {
+    await expect(query([field])).rejects.toThrow(`Unknown column ${field}`);
   }
-  // Agents' own "Conflicts stay unallocated" covers several stored campaigns per booking, not Platform's flag.
+
+  // A cross-channel signal on a single winner differs from contradictory stored IDs at one level.
   const ad = await report({ level: 'ad' });
-  expect(ad.definitions.measures.bookingValue.attribution).toMatch(/Conflicts stay unallocated/);
+  const basis = ad.definitions.measures.bookingValue.attribution;
+  expect(basis).toMatch(/conflicting duplicate stored IDs stay unallocated/i);
+  expect(basis).toContain('cannot check that conflict, first touch or full evidence');
   for (const row of [ad.totals, ...ad.rows]) expect(Object.keys(row).filter(k => /conflict/i.test(k))).toEqual([]);
   expect(ad.rows.find((r: any) => r.id === entity('a2'))).toMatchObject({ bookings: 1, bookingValue: sum('latest-meta-ad') });
-  // Reason 3: the other client's exact winner is stored under its own client_id and campaign; it never reaches this client.
+  // The other client's exact winner stays outside the report scope.
   const campaign = await report({ level: 'campaign' });
   expect(campaign.rows.map((r: any) => r.name)).not.toContain('Other client campaign');
   expect(campaign.totals.bookings + campaign.unmatched.bookings).toBe(fixture.scenarios.length - 1);

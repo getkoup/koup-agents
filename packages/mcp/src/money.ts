@@ -45,7 +45,7 @@ export function adMoney(kind: 'ad_breakdown' | 'creative_performance') {
   const ad = kind === 'creative_performance';
   // Separate three limits: winner evidence Agents cannot see, duplicate stored
   // IDs it leaves unallocated, and DM credit it never infers.
-  const winner = "Exact means Platform's stored winning owned match at this level. A winner can still have a conflicting signal from another channel. Agents' current projection cannot check that conflict, first touch or full evidence. That gap differs from conflicting duplicate stored IDs and from absent inferred DM credit.";
+  const winner = "Exact means Platform's stored winning owned match at this level. A winner can still have a conflicting signal from another channel. Agents' current projection cannot check that conflict, first touch or full evidence.";
   const exact = (ad
     ? 'exact: Platform exact Meta match on the same client, appointment and contact to one owned campaign, ad set and ad. Conflicting duplicate stored IDs stay unallocated. No inferred DM credit. '
     : 'exact: Platform exact Meta match on the same client, appointment and contact to one campaign and an owned entity at level. Conflicting duplicate stored IDs stay unallocated. No inferred DM credit. ') + winner;
