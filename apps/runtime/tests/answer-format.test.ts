@@ -77,6 +77,11 @@ describe('chat answer format', () => {
     expect(prompt).toContain('"reportNumber":7');
     expect(prompt).not.toContain('equal from and to for one UTC day');
     expect(prompt).toContain('booking_breakdown with dimension "day" and the inclusive from/to once');
+    expect(prompt).toContain('For multi-day booking_counts only');
+    expect(prompt).not.toContain('For a multi-day booking breakdown');
+    expect(prompt).toContain('Show each observed UTC day and its DM-labelled count');
+    expect(prompt).toContain('include expected USD and missing prices when relevant');
+    expect(prompt).toContain('Cancellations are excluded. Never invent a cancellation split or fill in absent days');
     expect(prompt).toMatch(/dm, dmValue and dmMissing are full-period totals\. Each groups\[\]\.key is a UTC day with its own dm, dmValue and dmMissing\. Absent days are unobserved/);
     expect(prompt).toContain('dmMissing counts DM-labelled bookings without one');
     expect(prompt).toContain('say so instead of relabelling UTC days');

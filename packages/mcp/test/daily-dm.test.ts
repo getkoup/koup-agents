@@ -68,7 +68,7 @@ const counted = async <T>(run: () => Promise<T>) => {
   try { return {result: await run(), statements: n}; } finally { f.db.query = query; }
 };
 
-test('an ordinary seven-day day request returns every observed day with DM fields and full-period totals', async () => {
+test('one ordinary week request returns every observed UTC day with DM fields and full-period totals', async () => {
   const {result, statements} = await counted(() => report({dimension:'day'}));
   expect(result).toMatchObject({name:'booking_breakdown', client:'First', dimension:'day', ...week, ...totals, offset:0, nextOffset:null});
   expect(result.groups).toEqual(days);
@@ -77,7 +77,7 @@ test('an ordinary seven-day day request returns every observed day with DM field
   expect(result.groups.map(g => g.key)).not.toContain('2025-03-08');
   // Day groups reconcile exactly with the top-level totals.
   for (const k of ['count','amount','missing','dm','dmValue','dmMissing'] as const)
-    expect(days.reduce((s,g) => s+g[k],0)).toBe(k==='count' ? totals.total : totals[k]);
+    expect(result.groups.reduce((s,g) => s+g[k]!,0)).toBe(k==='count' ? result.total : result[k]);
   // One request, no per-day reads: the week costs the same statements as a single day.
   const single = await counted(() => report({dimension:'day', from:'2025-03-04', to:'2025-03-04'}));
   expect(statements).toBe(single.statements);
@@ -149,10 +149,13 @@ test('detail eligibility for a day key matches the day group', async () => {
 
 test('creative upload groups and plain outputs carry no DM fields', async () => {
   await f.setup(`insert into app.agent(id,name,kind,access_group,description,sort) values ('meta_manager','Meta','ai','analyst','Test',2);
-    insert into app.agent_tool values ('meta_manager','report')`);
+    insert into app.agent_tool values ('meta_manager','report');
+    insert into src.agent_task(id,client_id,title,stage,video_count,created_at)
+      values (md5('sample-task')::uuid,'${client}','Sample creative','done',1,'2025-03-04 12:00Z')`);
   const uploads = JSON.parse(serialize(await runTool(f.tx,'report',
     TOOL_SPECS.report.schema.parse({client_id:client, name:'creative_uploads'})))) as {groups:object[]};
   expect(uploads).not.toHaveProperty('dmMissing');
+  expect(uploads.groups).toHaveLength(1);
   for (const g of uploads.groups) expect(sorted(g)).toEqual(['amount','count','key','missing']);
 });
 

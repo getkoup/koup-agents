@@ -114,7 +114,8 @@ test('priced and unpriced bookings: only structured prices add value, and unpric
 
 test('UTC operational day and Agency-timezone day select different bookings from the same ledger', async () => {
   const ops = await report({name:'booking_breakdown', dimension:'day'});
-  expect(ops.groups).toEqual([{key:day, count:utcDay.length, amount:dollars(...priced(utcDay)), missing:unpriced(utcDay).length}]);
+  expect(ops.groups).toEqual([{key:day, count:utcDay.length, amount:dollars(...priced(utcDay)), missing:unpriced(utcDay).length,
+    dm:3, dmValue:dollars('exact-ad','utc-only','inferred'), dmMissing:0}]);
   expect(ops.basis).toMatch(/UTC/);
   // DM labels are a label count on the UTC series only, never an inferred credit.
   expect(ops.dm).toBe(utcDay.filter(k=>['dm','dm lead'].includes(ledger.find(r=>r.key===k)!.label.toLowerCase())).length);

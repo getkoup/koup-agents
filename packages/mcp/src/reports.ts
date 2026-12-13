@@ -149,7 +149,13 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     if (a.statuses || !['source','day','status','service'].includes(dimension)) throw new ToolError('INVALID','Group bookings by source, status, service or day.');
     const result = await bookingOverview(tx,{clientId:a.client_id,from,to,dimension:dimension as BookingDimension,offset:a.offset ?? 0,limit:Math.min(a.limit ?? 20,25)});
     if (!result) throw new ToolError('NOT_FOUND','Complete GHL connection required for booking details.');
-    return { ...result, basis:'GHL created UTC, non-deleted excluding cancelled. amount is expected USD from structured prices. missing counts unpriced bookings. Empty key means unlabeled. DM is included, based only on DM, DM lead or direct message source labels. dm, dmValue and dmMissing are full-period totals. By day, each groups[] UTC day carries its own and absent days are unobserved. dmMissing counts DM bookings without a structured price. Use totals and groups in chat. Users can choose Save as artifact for details.', definitions: bookingBreakdownMoney };
+    const byDay = dimension === 'day';
+    return { ...result,
+      basis: 'GHL created UTC, non-deleted excluding cancelled. amount is expected USD from structured prices. missing counts unpriced bookings. Empty key means unlabeled. DM is included, based only on DM, DM lead or direct message source labels. dm, dmValue and dmMissing are full-period totals. ' +
+        (byDay ? 'Each groups[].key is an observed UTC day with its own dm, dmValue and dmMissing. Absent days are unobserved. ' : '') +
+        'dmMissing counts DM bookings without a structured price. Use totals and groups in chat. Users can choose Save as artifact for details.',
+      definitions: bookingBreakdownMoney(byDay),
+    };
   }
   if (a.name === 'ad_breakdown') return adBreakdown(tx, { ...a, from, to });
   if (a.name !== 'creative_performance' && (a.offset !== undefined || a.statuses !== undefined)) {

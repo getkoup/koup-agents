@@ -27,14 +27,19 @@ function defs(measures: Record<string, Measure>) {
   return { manifest: MONEY_MANIFEST, measures };
 }
 
-export const bookingBreakdownMoney = defs({
-  bookingValue: {
-    version: 1, label: 'Booking value', fields: ['amount', 'groups[].amount', 'dmValue', 'groups[].dmValue'], source: price, currency: 'USD',
-    clock: 'GHL creation time on UTC days.', status: 'Non-deleted, excluding cancelled.',
-    attribution: 'None. Groups use GHL source labels. dmValue uses only DM, DM lead or direct message labels, not ad matches.',
-    missing: unpriced + ' Count: missing. DM count: dmMissing and groups[].dmMissing.', note: expected + ' ' + unverified,
-  },
-});
+export function bookingBreakdownMoney(byDay: boolean) {
+  const fields = ['amount', 'groups[].amount', 'dmValue'];
+  if (byDay) fields.push('groups[].dmValue');
+  return defs({
+    bookingValue: {
+      version: 1, label: 'Booking value', fields, source: price, currency: 'USD',
+      clock: 'GHL creation time on UTC days.', status: 'Non-deleted, excluding cancelled.',
+      attribution: 'None. dmValue uses only DM, DM lead or direct message source labels, not ad matches.',
+      missing: unpriced + ' Count: missing. Unpriced DM bookings: dmMissing' + (byDay ? ' and groups[].dmMissing.' : '.'),
+      note: expected + ' ' + unverified,
+    },
+  });
+}
 
 export function adMoney(kind: 'ad_breakdown' | 'creative_performance') {
   const ad = kind === 'creative_performance';

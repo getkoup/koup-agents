@@ -61,12 +61,31 @@ test('booking_breakdown defines expected USD booking value on UTC days without a
   expect(Object.keys(out).slice(-2)).toEqual(['basis','definitions']);
   const m = measures(out);
   expect(Object.keys(m)).toEqual(['bookingValue']);
-  expect(m.bookingValue).toMatchObject({ label:'Booking value', currency:'USD', fields:['amount','groups[].amount','dmValue','groups[].dmValue'],
+  expect(m.bookingValue).toMatchObject({ label:'Booking value', currency:'USD', fields:['amount','groups[].amount','dmValue'],
     clock:expect.stringContaining('UTC'), status:'Non-deleted, excluding cancelled.', attribution:expect.stringMatching(/^None\./) });
   expect(m.bookingValue!.source).toContain('analytics_price_cents');
   expect(m.bookingValue!.note).toMatch(/Not collected money.*not verified/);
-  expect(m.bookingValue!.missing).toContain('DM count: dmMissing and groups[].dmMissing.');
+  expect(m.bookingValue!.missing).toContain('dmMissing');
+  expect(m.bookingValue!.missing).not.toContain('groups[].dmMissing');
   expect(out.basis).toContain('dm, dmValue and dmMissing are full-period totals');
+});
+
+test('booking money definitions describe DM group fields only on UTC day rows', async () => {
+  for (const dimension of ['day','source','service','status']) {
+    const out = await report({name:'booking_breakdown', dimension});
+    const value = measures(out).bookingValue!;
+    const daily = dimension === 'day';
+    expect(out).toMatchObject({dimension, dm:0, dmValue:0, dmMissing:0});
+    expect(out.basis.includes('Absent days are unobserved')).toBe(daily);
+    expect(value.fields).toEqual(['amount','groups[].amount','dmValue',...(daily ? ['groups[].dmValue'] : [])]);
+    expect(value.missing).toContain('dmMissing');
+    expect(String(value.missing).includes('groups[].dmMissing')).toBe(daily);
+    expect(out.groups.length).toBeGreaterThan(0);
+    for (const row of out.groups) {
+      expect(Object.hasOwn(row,'dmValue')).toBe(daily);
+      expect(Object.hasOwn(row,'dmMissing')).toBe(daily);
+    }
+  }
 });
 
 test('ad_breakdown separates exact and unmatched booking value from spend and ROAS', async () => {
