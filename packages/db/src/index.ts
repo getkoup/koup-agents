@@ -98,6 +98,7 @@ export async function recordFollowUpOutcome(
 }
 
 export { creativeReport } from './creative';
+export { bookingCounts } from './booking-counts';
 export { metaReportScope, metaSpendCurrency, MetaSpendError } from './meta-report';
 
 export { bookingOverview, uploadOverview, bookingRecords, uploadRecords } from './workspace';

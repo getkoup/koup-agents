@@ -113,6 +113,16 @@ left join src_pii.agency_ghl_contact_masking pii
   and pii.integration_mapping_id = any ({{S_MAPPINGS}})
 where g.integration_mapping_id = any ({{S_MAPPINGS}});
 
+-- A client clock is reliable only when every assigned GHL location is enabled
+-- and supplies the same zone. Do not expose location identifiers or raw mappings.
+create or replace view koup_data.booking_clocks with (security_barrier) as
+select m.client_id, count(*)::int as locations,
+       case when count(m.timezone) = count(*) and count(distinct lower(btrim(m.timezone))) = 1
+            then min(btrim(m.timezone)) end as timezone
+from src.agency_integration_mapping m
+where m.provider = 'ghl' and m.id = any ({{S_MAPPINGS}}) and m.client_id = any ({{S_BOOKINGS}})
+group by m.client_id;
+
 create or replace view koup_data.appointments with (security_barrier) as
 select a.id, m.client_id, a.contact_id, cal.name as calendar_name, a.status::text as status, a.starts_at, a.provider_created_at as created_at,
        a.created_by_source, a.deleted, a.analytics_category, a.analytics_service, a.analytics_lead_source,
