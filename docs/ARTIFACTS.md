@@ -10,14 +10,25 @@
 
 The parser favors direct creation requests. Use `/artifact` to remove ambiguity. Questions about creating a dashboard, negated requests and instructions to format a table do not create a saved item. Only a selected saved view with verified report references can receive a follow-up. Text and code without connected reports can be saved and pinned. A report's `update_of` alone cannot modify one.
 
+## How a chat answer becomes a view
+
+| Request | What Koup saves | Where to change the UI |
+| --- | --- | --- |
+| “Show bookings by day” | An ordinary chat answer. Even a report with several tables stays in the conversation. | [Markdown](../apps/web/src/components/Markdown.tsx) renders plain tables for chat and streamed text. |
+| “Save as artifact” or `/artifact Show bookings by day` | A reference to the delivered answer and its verified reports, scoped to this chat. | [ArtifactPanel](../apps/web/src/components/chat/ArtifactPanel.tsx) renders the answer. [AnswerTable](../apps/web/src/components/chat/AnswerTable.tsx) supplies the chart and table controls. |
+| “Refresh this artifact” | Another view with matching report inputs. The original stays on the timeline. | [ArtifactBoard](../apps/web/src/components/chat/ArtifactBoard.tsx) lists saved views. [ReportBlock](../apps/web/src/components/chat/ReportBlock.tsx) resolves linked details. |
+| `/dashboard` | A separate layout after confirmation. Each reader loads fresh data within their access. | [Dashboards and connectors](DASHBOARDS.md) explains sharing and the brief components. |
+
+The agent supplies a written answer and requests named [reports](../packages/mcp/src/reports.ts). Koup chooses the components. A table cell can point to an authorized record only when the [row resolver](../apps/web/src/components/chat/rowTargets.ts) can identify a single scope. Never use a number in generated text as permission to retrieve a record.
+
 ## Dashboard handoff
 
 `/dashboard "Example Client" --period 7 --focus bookings` and “Create a dashboard for Example Client for the last 7 days focused on bookings” open the Dashboard creation form. The destination is `/dashboards?new=1&client=<client-id>&period=7&focus=bookings`. Period and focus are optional. Period accepts 1, 7, 14 or 30 days. Focus accepts bookings, ads, sales or overview. Match one accessible client by name, ordinal or ID. The Dashboard owner supplies the form and sharing controls.
 
-For an **existing saved view**, the private link is `/c/<conversation-id>?artifact=<message-id>`. Use the selected assistant message ID, including for an earlier revision.
+For an **existing saved view**, the private link is `/c/<conversation-id>?artifact=<message-id>`. Use the selected assistant message ID, including for an earlier revision. Dashboard creation currently starts from a chat request, the dashboard form or a scheduled brief. If you add a shortcut from an existing artifact, follow these steps.
 
 1. On the server call [artifactViews](../apps/runtime/src/artifacts.ts) with the effective user, conversation ID and selected message ID. Require an exact `messageId` match. The returned group can also contain the original. The `artifactId` is the original answer's message ID.
-2. Read that view's `reportSeqs`. These are successful report start event numbers in its run. Resolve them with [reportHistory](../apps/runtime/src/report-events.ts) using the same user and conversation and `{seq}`. Require a matching sequence for each selected report. An empty list supplies no dashboard data. Never take report inputs or executable code from the URL, model output or Markdown.
+2. Read that view's `reportSeqs`. These are successful report start event numbers in its run. Resolve them with [reportHistory](../apps/runtime/src/report-events.ts) using the same user and conversation and `{seq, forArtifact: true}`. Require a matching sequence for each selected report. Summary reports such as Square payments cannot authorize record details. An empty list supplies no dashboard data. Never take report inputs or executable code from the URL, model output or Markdown.
 3. Copy only supported layout settings and validated report parameters into the Dashboard owner's layout. Check every reader's client, feature, agent, source and tool grants on load and refresh. A private link grants no access. Keep chat text, titles, tool previews, private identifiers and prior report results out of shared layouts.
 
 ## Persistence and compatibility
