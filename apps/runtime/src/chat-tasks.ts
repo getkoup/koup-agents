@@ -8,7 +8,7 @@ import { conflict, HttpError, iso, notFound } from './util.ts';
 // Once work leaves the card, another execution could create a duplicate assignment,
 // proposal or message. Unknown tools are treated as writes, even after a timeout.
 const SAFE_TO_REPEAT = [
-  'koup_context','list_clients','resolve_client','describe_data','query_data','report',
+  'koup_context','list_clients','resolve_client','describe_data','query_data','report','booking_counts',
   'read_board','get_card','update_my_card','record_finding','check_access','read_client_group',
 ];
 
