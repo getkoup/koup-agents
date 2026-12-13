@@ -1,4 +1,5 @@
 # Koup Agents project board
+[Implementation program and release sequence](product-board/program.md) · Starting version `v0.1.0` at `b31c5a4`.
 
 **Product discovery** · [Interactive board](product-board/index.html) · [Guide and founder decisions](product-board/README.md) · [Proposed work and acceptance cases](product-board/roadmap.md)
 
