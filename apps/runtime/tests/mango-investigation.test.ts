@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import type { PGlite, Transaction } from '@electric-sql/pglite';
-import type { WorkflowHistory, WorkflowPreview } from '@koup-agents/contracts';
+import type { CalculationDraft, CalculationHistory, CalculationPreview, NamedCalculation, WorkflowHistory, WorkflowPreview } from '@koup-agents/contracts';
 import { AGENT_TOOLS } from '../../../packages/db/src/seed-data.ts';
 import { callFn, type Tx } from '../../../packages/mcp/src/db';
 import { ToolError, toToolError } from '../../../packages/mcp/src/errors';
@@ -142,12 +142,14 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { dispatcher['stopped'] = true; restore(); await f?.db.close(); });
 
-async function call<T>(path: string, body: object, status: number, actor = user) {
+// Reuse one signed session per actor across preview and confirmation.
+const signedAt = Date.now();
+async function call<T>(path: string, body: object | undefined, status: number, actor = user) {
   const res = await app.handle(new Request('http://localhost/api' + path, {
-    method: 'POST', body: JSON.stringify(body),
-    headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, actor), 'content-type': 'application/json' },
+    method: body ? 'POST' : 'GET', body: JSON.stringify(body),
+    headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, actor, signedAt), 'content-type': 'application/json' },
   }), { requestIP: () => null, timeout() {} });
-  expect(res.status, 'POST ' + path).toBe(status);
+  expect(res.status, path).toBe(status);
   return await res.json() as T;
 }
 async function until<T>(what: string, read: () => Promise<T | undefined | null | false>): Promise<T> {
@@ -398,4 +400,116 @@ test('losing access to Mango hides the investigation chat, so no follow-up can b
   expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
   mira.succeed('Asking the Analyst about campaigns.');
   await done(id);
+}, 30_000);
+
+test('signed approval changes a fresh Analyst read for one client without changing a saved report', async () => {
+  const owner = crypto.randomUUID(), name = 'cost per booking';
+  const period = { from:'2025-02-17', to:'2025-02-23' };
+  const both = ['confirmed', 'showed'];
+  // A small aggregate control, independent of the Owner's built-in preview.
+  // Each campaign has only one day of spend. Every appointment has its own contact.
+  await asPostgres(`
+    insert into app.app_user(id,handle,display_name,role,can_kill_switch)
+      values ('${owner}','calc_owner','Calculation Owner','owner',true);
+    insert into app.user_client_access values ('${owner}','${mango}'),('${owner}','${second}');
+    insert into src.agency_integration_mapping(id,client_id,provider)
+      values (md5('second ghl')::uuid,'${second}','ghl');
+    insert into src.agency_campaign(id,source_account_id,name)
+      values (md5('a camp')::uuid,md5('meta')::uuid,'A'),(md5('b camp')::uuid,md5('other')::uuid,'B');
+    insert into src.agency_ad_performance_daily(source_account_id,campaign_id,date,spend,currency)
+      select source_account_id,id,'2025-02-17',case name when 'A' then 240 else 90 end,'USD' from src.agency_campaign
+      where id in (md5('a camp')::uuid,md5('b camp')::uuid);
+    insert into src.agency_ghl_appointment(id,contact_id,integration_mapping_id,status,provider_created_at,deleted)
+      select md5('visit'||n)::uuid,md5('contact'||n)::uuid,md5(case when n<=4 then 'ghl' else 'second ghl' end)::uuid,
+        case when n in (3,4,7) then 'showed' else 'confirmed' end::src.agency_appointment_status,'2025-02-17 17:00Z',false from generate_series(1,7) n;
+    insert into src.agency_analytics_attribution(client_id,appointment_id,contact_id,source,match_level,campaign_id)
+      select m.client_id,a.id,a.contact_id,'meta','exact',md5(case when m.client_id='${mango}' then 'a camp' else 'b camp' end)::uuid
+      from src.agency_ghl_appointment a join src.agency_integration_mapping m on m.id=a.integration_mapping_id
+      where a.provider_created_at='2025-02-17 17:00Z';
+  `);
+  const endpoint = '/calculation-rules/';
+  async function approve(clientId: string | null, change: CalculationDraft['change'], expected: number) {
+    const {target, effective} = await call<CalculationHistory>(endpoint+'history', {expectedUserId:owner, clientId, name}, 200, owner);
+    const p = await call<CalculationPreview>(endpoint+'preview', {target, change}, 200, owner);
+    expect(p.synthetic).toBe(true);
+    expect(p.before.effective).toEqual(effective);
+    expect(p.after.result?.value).toBe(expected);
+    const body = { draft:p.draft, confirmation:p.confirmation, confirm:true };
+    await call(endpoint+'publish',body,403); // The member cannot use an Owner's confirmation.
+    const h = await call<CalculationHistory>(endpoint+'publish',body,200,owner);
+    expect(h.effective).toEqual(p.after.effective);
+  }
+  const analyst = async (clientId:string, question:string) => {
+    const c = await chat();
+    const id = await c.ask(question, {clientId, agentId:'account_analyst'});
+    const turn = await next();
+    expect(turn.input.profile).toBe('fixture-account_analyst');
+    return { c, turn, async finish(text:string) {
+      turn.succeed(text);
+      await done(id);
+      const [answer] = await q`select id from app.message where role='assistant' and card_id=${id}`;
+      return answer!.id as string;
+    } };
+  };
+  const official = await analyst(mango, 'Save the official campaign totals for February 17–23');
+  const original = await official.turn.tool('report',{name:'ad_breakdown',client_id:mango,level:'campaign',statuses:both,...period});
+  expect(original.json.totals).toMatchObject({bookings:4,spend:240,cac:60});
+  const messageId = await official.finish('Campaign cost per booking $' + original.json.totals.cac);
+  const savedPath = '/conversations/'+official.c.id+'/artifacts';
+  const saved = await call<{views:{pinned:boolean}[]}>(savedPath,{messageId,pin:true},200);
+  expect(saved.views[0]?.pinned).toBe(true);
+  const snapshot = async (id:string) => (await call<{messages:unknown[]}>('/conversations/'+id,undefined,200)).messages;
+  const prior = await snapshot(official.c.id);
+
+  const proposal = await call<{id:string}>(endpoint+'propose',{expectedUserId:user,clientId:null,name,
+    rule:{metric:'cost_per_booking',statuses:both}},200);
+  await approve(null,{kind:'accept',proposalId:proposal.id},30);
+  async function read(client_id:string, source:'agency' | 'client', version:number, value:number, mixed=false) {
+    const a = await analyst(client_id,'Show our approved cost per booking for February 17–23');
+    const visible = await a.turn.tool('describe_data',{client_id});
+    const r = visible.json.calculations.find((v:Pick<NamedCalculation, 'name'>) => v.name === name);
+    expect(r).toEqual({name,source,version});
+    const request = {name:'calculation',client_id,...period,calculation_name:r.name,
+      calculation_source:r.source,calculation_version:r.version};
+    // A still-authorized official report in the same answer must not
+    // let an obsolete calculation back in via a saved model session.
+    if (mixed) expect((await a.turn.tool('report',{name:'ad_breakdown',client_id,level:'campaign',...period})).isError).toBe(false);
+    const result = await a.turn.tool('report',request);
+    expect(result.json).toMatchObject({status:'ready',value,calculation:{...r,metric:'cost_per_booking'},
+      filters:{statuses:source==='client' ? ['confirmed'] : both}, timezone:'America/New_York',
+      inputs:client_id===second ? {spend:90,bookings:3} : {spend:240,bookings:240/value}});
+    if (source==='client') {
+      expect((await a.turn.tool('report',{...request,calculation_source:'agency'})).json.error.code).toBe('INVALID');
+      expect((await a.turn.tool('report',{...request,client_id:second})).json.error.code).toBe('NOT_FOUND');
+    }
+    await a.finish(name+' '+source+' v'+version+' was $'+result.json.value);
+    return a.c;
+  }
+  const originalChat = await read(mango,'agency',1,60,true);
+  const originalAnswer = await snapshot(originalChat.id);
+  expect(originalAnswer).toContainEqual(expect.objectContaining({content:'cost per booking agency v1 was $60'}));
+  await read(second,'agency',1,30);
+  await approve(mango,{kind:'publish',rule:{metric:'cost_per_booking',statuses:['confirmed']}},60);
+  await read(mango,'client',1,120);
+  await read(second,'agency',1,30);
+  expect(await snapshot(originalChat.id)).toEqual(originalAnswer);
+  await call('/conversations/'+originalChat.id,undefined,404,owner);
+  const same = await originalChat.ask('Explain that.',{clientId:mango,agentId:'account_analyst'});
+  const changed = await next();
+  expect(referencesIn(changed.input.prompt)).toEqual([expect.objectContaining({name:'ad_breakdown'})]);
+  expect(changed.input.resumeSessionId).toBeNull();
+  changed.succeed('The calculation changed. Would you like a new read?');
+  await done(same);
+  await approve(mango,{kind:'remove'},30);
+  await read(mango,'agency',1,60);
+  await approve(mango,{kind:'restore',version:1},60);
+  await read(mango,'client',3,120);
+
+  // Opening a saved answer uses its original report references. It never
+  // dispatches a replacement run or changes the result under the new rule.
+  const turns = runner.turns.length;
+  expect(await call(savedPath+'?messageId='+messageId,undefined,200)).toEqual(saved);
+  expect(await snapshot(official.c.id)).toEqual(prior);
+  expect(runner.turns).toHaveLength(turns);
+  await call(savedPath,undefined,404,owner);
 }, 30_000);
