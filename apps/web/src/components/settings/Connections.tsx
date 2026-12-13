@@ -1,23 +1,21 @@
 'use client';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { errorMessage, request } from '@/lib/api';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
 import { Button, EmptyState, ErrorState, InlineError, Input, LoadingBlock, Modal, Notice, Section, Select, Switch, Tag, useToast } from '../ui';
-import { mappingStatus, syncEvidence, type Account, type Connection } from './connectionStatus';
+import { accountStatus, displayAccounts, mappingStatus, sourceBadge, squareCoverage, statusBadges, syncEvidence, type Account, type Connection } from './connectionStatus';
+import styles from './accessControls.module.css';
 
-const labels = {
-  disabled: 'Source disabled', unavailable: 'Unavailable', unknown: 'Access unknown', readable: 'Readable',
-  unmapped: 'No mapping', off: 'All mappings disabled', partial: 'Some disabled', enabled: 'Mappings enabled',
-};
-
-function guidance(source: Connection, status: keyof typeof labels) {
+function guidance(source: Connection, status: ReturnType<typeof mappingStatus>['status']) {
   switch (status) {
     case 'disabled': return 'The Owner can enable this source. Individual choices are kept.';
-    case 'unavailable': return 'Ask the Platform team to check read access to the synced copy, then check again.';
+    case 'unavailable': return source.id === 'square'
+      ? 'Ask the Platform team for Square read access before checking payment coverage.'
+      : 'Ask the Platform team to check read access to the synced copy, then check again.';
     case 'unknown': return 'Check again or ask the Platform team to verify source access.';
-    case 'readable': return 'Square locations are assigned separately. Check location and date coverage in a payments report.';
+    case 'readable': return squareCoverage;
     case 'unmapped': return 'Ask the Platform team to verify the client mapping and sync it to the copy.';
     case 'off': case 'partial': return 'Review disabled mappings below. The Owner can enable them in Koup.';
     case 'enabled': return source.id === 'ghl' ? 'GHL freshness is unknown. Check location and date coverage with the Platform team.'
@@ -42,10 +40,11 @@ export function Connections() {
   const [client, setClient] = useState('');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const accounts = useMemo(() => displayAccounts(data?.accounts ?? []), [data?.accounts]);
   if (loading && !data) return <LoadingBlock rows={6} />;
   if (error || !data) return <ErrorState error={error} onRetry={() => void reload()} />;
 
-  const { connections, accounts } = data;
+  const { connections } = data;
   const names = new Map(connections.map((c) => [c.id, c]));
   const query = search.trim().toLowerCase();
   const filtered = accounts.filter((a) => (!client || a.clientId === client) && (!filter || a.platform === filter)
@@ -80,7 +79,7 @@ export function Connections() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className={`space-y-4 ${styles.touchTargets}`}>
       <Notice icon={editable ? 'info' : 'lock'}>
         {editable ? 'These switches control what Koup can read from the synced copy.' : 'Only the Owner can change which synced records Koup can use.'}
         {' '}Checking again reads the copy. Provider accounts and sync settings stay unchanged. The copy’s age is unknown.
@@ -89,12 +88,13 @@ export function Connections() {
         <ul className="divide-y divide-line rounded-xl border border-line bg-surface px-4">
           {connections.map(c => {
             const { status, total, enabled } = mappingStatus(c, accounts);
+            const badge = sourceBadge(c, status, checking);
             return (
               <li key={c.id} className="flex items-start gap-3 py-4">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-[14px] font-medium">{c.name}</h3>
-                    <Tag tone={status === 'disabled' ? 'neutral' : status === 'enabled' || status === 'readable' ? 'accent' : 'warn'}>{labels[status]}</Tag>
+                    <Tag tone={badge.tone} className="!whitespace-normal">{badge.label}</Tag>
                   </div>
                   <p className="mt-1 text-[13px] leading-relaxed text-muted">{c.description}</p>
                   <div className="mt-1.5 text-[12.5px] leading-relaxed">
@@ -102,7 +102,7 @@ export function Connections() {
                       onClick={() => { setFilter(c.id); setClient(''); setSearch(''); setLimit(PAGE_SIZE); }}>
                       {c.enabled ? `${enabled} of ${total} enabled` : `${total} mapped`}
                     </a>}
-                    {guidance(c, status)}
+                    {!checking && guidance(c, status)}
                   </div>
                 </div>
                 {editable && <Switch checked={c.enabled} label={`Enable ${c.name} in Koup`} onChange={() => prompt(c, 'connection')} disabled={busy || checking} />}
@@ -127,8 +127,12 @@ export function Connections() {
           {client && <ul className="mb-3 space-y-1 rounded-xl bg-sunken px-3 py-2 text-[13px]">
             {sources.filter(c => !filter || c.id === filter).map(c => {
               const { status, total, enabled } = mappingStatus(c, accounts, client);
-              return <li key={c.id}>{c.name} · {labels[status]}{total > 0 && c.enabled && ` (${enabled}/${total})`}
-                {status !== 'enabled' && <span className="block text-[12.5px] text-muted">{guidance(c, status)}</span>}
+              const badge = sourceBadge(c, status, checking);
+              return <li key={c.id}>
+                <div className="flex flex-wrap items-center gap-2">
+                  {c.name} <Tag tone={badge.tone} className="!whitespace-normal">{badge.label}</Tag>{total > 0 && c.enabled && `${enabled}/${total}`}
+                </div>
+                {!checking && status !== 'enabled' && <span className="block text-[12.5px] text-muted">{guidance(c, status)}</span>}
               </li>;
             })}
           </ul>}
@@ -141,18 +145,18 @@ export function Connections() {
             <ul className="divide-y divide-line border-y border-line">
               {filtered.slice(0, limit).map((a) => {
                 const parent = names.get(a.platform);
-                const status = !parent ? 'Unknown' : !parent.enabled ? 'Source off' : !a.enabled ? 'Disabled'
-                  : parent.accessible === false || parent.accountCount === null ? 'Unavailable' : 'Enabled';
+                const status = checking ? 'pending' : accountStatus(a, parent);
+                const badge = statusBadges[status];
                 const evidence = syncEvidence(a, parent);
                 return (
                   <li key={`${a.platform}/${a.clientId}/${a.id}`} className="flex items-center gap-2 py-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="min-w-0 break-words text-[13.5px] font-medium">{a.clientName}</p>
-                        <Tag>{status}</Tag>
+                        <Tag tone={badge.tone} className="!whitespace-normal">{badge.label}</Tag>
                       </div>
                       <p className="text-[12.5px] text-muted [overflow-wrap:anywhere]">{parent?.name ?? a.platform} · {a.name}</p>
-                      {status === 'Enabled' && <p className="text-[12.5px] text-muted">
+                      {status === 'mapped' && <p className="text-[12.5px] text-muted">
                         {a.platform === 'ghl' ? 'Location mapped' : a.lastSyncedAt !== undefined ? 'Account readable' : 'Account read access unverified'}
                         {' · '}{evidence ? `${evidence.spend ? 'Meta spend' : 'Account'} sync recorded ${evidence.at.slice(0, 16).replace('T', ' ')} UTC` : 'Freshness unknown'}
                       </p>}
