@@ -2,7 +2,7 @@ import { BOOKING_STATUSES, type BookingStatus } from '@koup-agents/contracts';
 import { metaReportScope, metaSpendCurrency } from '@koup-agents/db';
 import type { Tx } from './db';
 import { ToolError } from './errors';
-import { adMoney } from './money';
+import { adMoney, adPricing } from './money';
 
 const groups = {
   campaign: { id: 'campaign_id', entity: 'campaigns', parent: 'source_account_id', budget: 'e.daily_budget',
@@ -96,12 +96,14 @@ export async function adBreakdown(tx: Tx, args: {
       coalesce((select jsonb_agg(p order by p.spend desc,p.id) from page p),'[]') as rows
     from results`, [client, from, to, scope.timezone, statuses.join(','), available, limit, offset]);
   const currency = metaSpendCurrency(r.currencies,scope.currency);
+  const totals = scope.sources.visibleMetaAccounts ? metrics(r.totals, available, currency, complete) : null;
+  const unmatched = available ? bookingAmounts(r.unmatched) : null;
   return {
     level, from, to, currency, timezone: scope.timezone, statuses, bookingCurrency: 'USD',
     sources: scope.sources, warning: scope.warning,
     basis: 'Meta reporting days and reported leads. GHL creation day in Agency timezone, exact owned Meta matches only. No inferred DM credit. bookingValue sums structured USD prices, excludes missing prices (unpriced) and measures expected value only. unmatched covers all other selected GHL bookings. Totals span all pages.',
     totalRows: r.n, offset, nextOffset: offset + r.rows.length < r.n ? offset + r.rows.length : null,
-    totals: scope.sources.visibleMetaAccounts ? metrics(r.totals, available, currency, complete) : null, unmatched: available ? bookingAmounts(r.unmatched) : null,
+    totals, unmatched, pricing: adPricing(totals, unmatched),
     rows: r.rows.map(row => metrics(row, available, currency, complete)),
     definitions: adMoney('ad_breakdown'),
   };
