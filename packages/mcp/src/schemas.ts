@@ -3,6 +3,10 @@ import { z } from 'zod/v4';
 
 const uuid = z.string().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, 'must be a uuid');
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD');
+export const bookingCountsSchema = z.object({
+  client_id: uuid, from: date.optional(), to: date.optional(),
+  timezone: z.string().max(64).regex(/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/i, 'use an IANA timezone such as America/Denver').optional(),
+}).strict();
 const lane = z.enum(['queued', 'running', 'waiting', 'done']);
 const cardKind = z.enum(['ticket', 'daily_run', 'question', 'client_message', 'handoff', 'change_proposal', 'review', 'follow_up', 'human_task']);
 const agentId = z.string().min(1).max(64);
@@ -58,17 +62,19 @@ export const TOOL_SPECS = {
     }).strict(),
   },
   report: {
-    description: 'If granted, use describe_data with client_id for access and coverage. Use ad_breakdown by campaign, ad_set or ad for spend, leads, bookings, bookingValue (expected USD), unpriced and bookingRoas. creative_performance is ad-only. Both take statuses (default all) and nextOffset as offset. Revisions require explicit dates and statuses, including all six for unfiltered requests, plus level for ad_breakdown. For collected amounts use square_payments by client and dates only, never by ad. Use booking_breakdown for operational GHL bookings by source, day, service or status. Use creative_uploads for the Agent 1 snapshot without dates, record_list with entity for daily contact or form counts and named ad entities, client_summary for daily operations. Periods are inclusive, up to 92 days. Repeat prior filters on follow-ups. update_of references a report number and does not restore filters.',
+    description: 'If granted, use describe_data with client_id for access and coverage. Use booking_counts for GHL created, cancelled within that group and remaining by local day. Pass client_id, optional from/to and optional IANA timezone only. One date selects that day. Omit both for yesterday. State the returned dates, zone, fallback and coverage warning. Use booking_breakdown for operational UTC bookings excluding cancellations by source, day, service or status. Use ad_breakdown by campaign, ad_set or ad for spend, leads, bookings, bookingValue (expected USD), unpriced and bookingRoas. creative_performance is ad-only. Both take statuses (default all) and nextOffset as offset. Revisions require explicit dates and statuses, including all six for unfiltered requests, plus level for ad_breakdown. For collected amounts use square_payments by client and dates only, never by ad. Use creative_uploads for the Agent 1 snapshot without dates, record_list with entity for daily contact or form counts and named ad entities, client_summary for daily operations. Periods are inclusive, up to 92 days. Repeat prior filters on follow-ups. update_of references a report number and does not restore filters.',
     schema: z.object({
       dimension: z.enum([...UPLOAD_DIMENSIONS, ...BOOKING_DIMENSIONS]).optional(),
       task_stage: z.enum(['in_queue','need_attention','uploaded','production','untracked','all']).optional(),
       update_of: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       entity: z.enum(['lead','contact','campaign','ad_set','ad']).optional(),
-      name: z.enum(['square_payments','record_list','creative_uploads','booking_breakdown','creative_performance', 'client_summary', 'ad_breakdown', 'speed_to_lead', 'appointment_outcomes', 'stuck_opportunities', 'lead_quality', 'lead_sources']),
-      client_id: uuid, from: date.optional(), to: date.optional(), level: z.enum(['ad', 'ad_set', 'campaign']).optional(),
+      name: z.enum(['square_payments','record_list','creative_uploads','booking_counts','booking_breakdown','creative_performance', 'client_summary', 'ad_breakdown', 'speed_to_lead', 'appointment_outcomes', 'stuck_opportunities', 'lead_quality', 'lead_sources']),
+      ...bookingCountsSchema.shape, level: z.enum(['ad', 'ad_set', 'campaign']).optional(),
       offset: z.number().int().min(0).max(1000000).optional(), statuses: z.array(z.enum(BOOKING_STATUSES)).min(1).max(6).optional(),
       limit: z.number().int().min(1).max(50).optional(), stale_days: z.number().int().min(1).max(365).optional(),
-    }).strict(),
+    }).strict().refine(({name, ...args}) => name === 'booking_counts'
+      ? bookingCountsSchema.safeParse(args).success : args.timezone === undefined,
+    'Only booking_counts accepts timezone. It accepts client_id, from, to and timezone only.'),
   },
   read_board: {
     description: 'Read cards on the board for the clients in scope.',

@@ -14,6 +14,7 @@ const reports = {
   ad_breakdown: 'Meta campaign, ad_set or ad. Spend, reported leads, exact bookings, expected bookingValue USD, unpriced, unmatched, bookingRoas. All statuses by default.',
   creative_performance: 'Meta ad-level creative metrics and expected booking ROAS.',
   square_payments: 'Completed production Square payments, refunds and net collections by currency. Client only, location-local dates.',
+  booking_counts: 'GHL creations, current cancellations within that group and remaining by day. Deleted shown separately. Optional IANA timezone, otherwise client zone or labeled fallback. Defaults to yesterday. Sync and copy freshness unverified.',
   booking_breakdown: 'GHL created UTC excluding cancellations. Group by day, source, status or service. Requires complete GHL.',
   client_summary: 'Daily operations, goals and previous period. GHL created UTC excluding cancellations.',
   record_list: 'UTC daily counts for contacts (complete GHL) or form submissions (complete Meta). Named ad entities require complete Meta.',
