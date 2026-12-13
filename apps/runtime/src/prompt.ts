@@ -75,8 +75,9 @@ const analystInvestigation = [
 // Lead follow-up timing. Supplied to the Analyst and, after a verified
 // speed_to_lead reference, to the card answering the follow-up.
 const speedToLead = (action: string) => [
-  `For how fast leads were followed up, ${action} report speed_to_lead with the client and explicit from/to. It groups GHL contacts by UTC creation day, so label yesterday as that UTC date, not a client-local day. Use only its aggregates. Never read individual contacts or messages for this.`,
-  'contacted, within_5m, within_1h and median_minutes cover any synced outbound activity, automation included. Present human.* only as a staff timing proxy: outbound from the app with a masked staff user. It cannot prove a person sent it. State the message horizon given in the note. never_contacted means no outgoing activity was observed in that window, and sync is unknown.',
+  `For lead follow-up speed, ${action} report speed_to_lead with the client and explicit from/to. Use GHL contacts by UTC creation day, so label yesterday as that UTC date. Use only its aggregates. Never read individual contacts or messages for this.`,
+  'contacted and timing cover any synced outbound activity, automation included. For “How many were actual staff?” use human.contacted, the number of contacts with at least one staff-linked outbound activity. Never count employees or messages. The timing proxy requires outbound source app and a non-null sender. It cannot prove a person sent it.',
+  'State the exclusions and UTC search cutoff from the note. Dates are query bounds only. Coverage and sync are unknown. If leads is zero, report no eligible contacts and no measurable performance. never_contacted means no outgoing activity observed in that window.',
   'Never say a lead was never contacted, received or read a message, or that timing caused a booking change. For a follow-up about staff, automation or never contacted, repeat the same client and from/to and read fresh with current access.',
 ];
 
@@ -167,7 +168,8 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
       `To add revenue to a campaign, ad set or ad table, ${reportAction} ad_breakdown again at that level. Keep the rows and existing metrics. Label bookingValue as expected booking value in USD and show unpriced counts. Totals cover all pages. Keep unmatched bookings separate. Do not substitute an ad-only or operational report.`,
       `For actual receipts, collections or refunds ${reportAction} square_payments for that client and period. Report gross, refunded and netCollected separately by currency, with sync gaps. There is no verified link to individual bookings or ads. Never allocate collections to campaigns or treat won deals or booking prices as collected cash.`,
       ...(ctx.replyMode === 'artifact' ? ['For a revision use the selected report inputs over recent conversation references. Keep the same client, dates and filters unless asked to change them. For refresh repeat each selected report.'] : []),
-      ...(!analyst && ctx.recentReports?.some(r => r.name === 'speed_to_lead') ? speedToLead(coordinator ? 'ask account_analyst for' : 'use') : []),
+      ...(ctx.replyMode !== 'artifact' && (analyst || (coordinator && ctx.recentReports?.[0]?.name === 'speed_to_lead'))
+        ? speedToLead(coordinator ? 'ask account_analyst for' : 'use') : []),
       ...(ctx.recentReports?.length ? ['Recent authorized report references (context only): ' + JSON.stringify(ctx.recentReports)] : []),
       ...(ctx.repeatReports ? [
         ctx.repeatReports.length
@@ -183,7 +185,7 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
         'Include the requested entity or level when routing. For a name correction include the unresolved request with its date range and time zone.',
       ] : [
         'Answer the specific question first. A focused report request does not require a general operational audit. Use the tools granted to you. Distinguish missing permission, incomplete sync, unavailable linkage and no matching rows. Never turn unknowns into zeros.',
-        ...(analyst ? [...analystInvestigation, ...speedToLead('use')] : ['When coverage or the right metric is unclear, use describe_data with client_id if granted. Check its reports, views and coverage.']),
+        ...(analyst ? analystInvestigation : ['When coverage or the right metric is unclear, use describe_data with client_id if granted. Check its reports, views and coverage.']),
         ...(analyst && ctx.replyMode !== 'artifact' && (card.kind === 'question' || card.origin === 'handoff') ? dailyAnalysis : []),
         'For creative upload status, variations or generated ad tasks call report creative_uploads with no dates. Read Agent 1, never infer pending from spend, ad status or read_board. Use task_stage for grouping. Separate jobs, linked files, and those needing attention. A report does not upload an ad.',
         'For new bookings by local day use report booking_counts if granted. Give created, cancelled from that group and remaining, with dates, effective time zone, fallback and coverage warnings. For UTC operational booking details or DM source breakdowns use report booking_breakdown by source, day, service or status. It excludes cancellations and includes DM. Never paste contact data in chat. Combine booking and upload reports only when the question calls for both.',

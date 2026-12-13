@@ -82,7 +82,7 @@ async function speedAnswer() {
   const first = await ask(chat,'How fast did we follow up with Mango’s leads yesterday?');
   const analyst = await route(first);
   await answer(first,'Checking with Analyst');
-  const run = await answer(analyst,'Synced outbound activity reached 8 of 10 leads, with a median of 4 minutes.');
+  const run = await answer(analyst,'Synced outbound activity appeared for 8 of 10 contacts, with a median of 4 minutes.');
   const reportNumber = await tool(run,speed,yesterday);
   return {chat, expected:[{...speed,reportNumber}]};
 }
@@ -93,8 +93,18 @@ test('“How many were actual staff?” carries the validated speed_to_lead clie
     expect(await probe(chat,text)).toEqual(expected);
   const followup = await ask(chat,'How many were actual staff?');
   const analyst = await route(followup);
-  expect(await refs(followup)).toEqual(expected);
-  expect(await refs(analyst)).toEqual(expected);
+  for (const card of [followup,analyst]) {
+    const context = await followupContext(q,card);
+    expect(context.recentReports).toEqual(expected);
+    const prompt = buildPrompt(card,{...context,replyMode:'chat',actingName:'Member',actingRole:'account_manager',
+      clientName:'Mango',clientOrdinal:1,dataAsOf:yesterday.to});
+    expect(prompt).toContain('use human.contacted, the number of contacts with at least one staff-linked outbound activity');
+    expect(prompt).toContain('Never count employees or messages');
+    expect(prompt).toContain('State the exclusions and UTC search cutoff');
+    expect(prompt).toContain('Coverage and sync are unknown');
+    expect(prompt).toContain('no eligible contacts and no measurable performance');
+    expect(prompt).not.toContain('8 of 10 contacts');
+  }
   // Other people, clients and conversations never inherit it.
   expect(await refs({...followup,acting_user_id:other})).toEqual([]);
   expect(await refs(await route(followup,second))).toEqual([]);
@@ -179,9 +189,9 @@ describe('speed-to-lead prompt guidance', () => {
       const block = p.slice(start, p.indexOf('read fresh with current access', start));
       expect(block).toContain('UTC creation day, so label yesterday as that UTC date');
       expect(block).toContain('any synced outbound activity, automation included');
-      expect(block).toContain('staff timing proxy: outbound from the app with a masked staff user. It cannot prove a person sent it');
-      expect(block).toContain('message horizon given in the note');
-      expect(block).toContain('no outgoing activity was observed in that window, and sync is unknown');
+      expect(block).toContain('timing proxy requires outbound source app and a non-null sender. It cannot prove a person sent it');
+      expect(block).toContain('query bounds only');
+      expect(block).toContain('no outgoing activity observed in that window');
       expect(block).toContain('Never say a lead was never contacted, received or read a message, or that timing caused a booking change');
       expect(block).toContain('Never read individual contacts or messages');
       expect(block).not.toMatch(/record_list|query_data|describe_data/);
@@ -192,6 +202,9 @@ describe('speed-to-lead prompt guidance', () => {
     const system = instructions(buildPrompt(card({agent_id:'account_analyst',origin:'daily'}),{...ctx,actingRole:'system',actingName:'Scheduler'}));
     expect(system).not.toContain(GUIDE);
     const meta = instructions(buildPrompt(card({agent_id:'meta_manager'}),{...ctx,replyMode:'chat',recentReports:reference}));
-    expect(meta).toContain('use report speed_to_lead');
+    expect(meta).not.toContain(GUIDE);
+    for (const agent_id of ['mother','account_analyst']) {
+      expect(instructions(buildPrompt(card({agent_id}),{...ctx,replyMode:'artifact',recentReports:reference}))).not.toContain(GUIDE);
+    }
   });
 });

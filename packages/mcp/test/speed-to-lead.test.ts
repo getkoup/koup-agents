@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { entityRecords } from '@koup-agents/db';
 import { TOOL_SPECS } from '../src/schemas';
 import { runTool, serialize } from '../src/tools';
 import { client, other, reportFixture } from './report-fixture';
@@ -18,12 +19,16 @@ const contacts: [string, string, string | null, string][] = [
   ['blankuser',  'ghl',     'c-blank',    '2025-03-03 15:00Z'],
   ['silent',     'ghl',     'c-silent',   '2025-03-04 08:00Z'],
   ['call',       'ghl',     'c-call',     '2025-03-04 09:00Z'],
+  // Defensive case for inconsistent copies. The source makes this pair unique within a mapping.
   ['dup-a',      'ghl',     'c-dup',      '2025-03-04 10:00Z'],
-  ['dup-b',      'second',  'c-dup',      '2025-03-04 11:00Z'],
+  ['dup-b',      'ghl',     'c-dup',      '2025-03-04 11:00Z'],
   ['nokey',      'ghl',     null,         '2025-03-04 12:00Z'],
   ['tardy',      'ghl',     'c-tardy',    '2025-03-04 20:00Z'],
   ['late',       'ghl',     'c-late',     '2025-03-04 23:59:59Z'],
   ['after',      'ghl',     'c-after',    '2025-03-05 00:00Z'],
+  ['west',       'ghl',     'shared',     '2025-06-01 10:00Z'],
+  ['east',       'second',  'shared',     '2025-06-02 10:00Z'],
+  ['blank-key',  'second',  '  ',         '2025-06-03 10:00Z'],
   ['foreign',    'foreign', 'c-silent',   '2025-03-04 08:00Z'],
 ];
 //   contact external id, mapping, direction, type, source, sender, sent (UTC)
@@ -46,10 +51,14 @@ const messages: [string, string, string, string, string | null, string | null, s
   ['c-dup',      'ghl', 'outbound', 'TYPE_SMS',  'app',      'u-rep', '2025-03-04 11:30Z'],
   ['c-tardy',    'ghl', 'outbound', 'TYPE_SMS',  'app',      'u-rep', '2025-03-08 00:00Z'],        // first day after the search window
   ['c-late',     'ghl', 'outbound', 'TYPE_SMS',  'app',      'u-rep', '2025-03-07 23:00Z'],        // last searched day
+  ['shared',     'ghl',    'outbound', 'TYPE_SMS', 'app',    'u-rep', '2025-06-02 10:02Z'],
+  ['shared',     'ghl',    'outbound', 'TYPE_CALL','app',    'u-two', '2025-06-02 10:10Z'],
+  ['shared',     'second', 'outbound', 'TYPE_SMS', 'workflow',null,    '2025-06-02 10:12Z'],
+  ['  ',         'second', 'outbound', 'TYPE_SMS', 'app',    'u-rep', '2025-06-03 10:02Z'],
   ['c-silent',   'foreign', 'outbound', 'TYPE_SMS', 'app',   'u-other', '2025-03-04 08:01Z'],      // other client
 ];
 const window = {from:'2025-03-03', to:'2025-03-04'};
-const secret = ['c-auto','c-rep','c-dup','u-rep','u-bot','u-other','secret body','Second'];
+const secret = ['c-auto','c-rep','c-dup','u-rep','u-two','u-bot','u-other','secret body','Second'];
 
 let f: Awaited<ReturnType<typeof reportFixture>>;
 beforeAll(async () => {
@@ -64,7 +73,7 @@ beforeAll(async () => {
     insert into src.agency_ghl_analytics_message(id,client_id,integration_mapping_id,contact_external_id,conversation_external_id,
         direction,message_type,source,external_user_id,date_added,status,body)
       select gen_random_uuid(), case when m='foreign' then '${other}'::uuid else '${client}'::uuid end, md5(m)::uuid, e, 'conv-'||e,
-        d, ty, s, u, t::timestamptz, 'delivered', 'secret body ' || e
+        d, ty, s, u, t::timestamptz, 'delivered', 'secret body'
       from (values ${messages.map(([e,m,d,ty,s,u,t]) =>
         `('${e}','${m}','${d}','${ty}',${lit(s)},${lit(u)},'${t}')`).join(',')}) v(e,m,d,ty,s,u,t)`);
 }, 20_000);
@@ -102,15 +111,74 @@ test('note states UTC bounds, the last message day searched, observation window 
   expect(note).toContain('2025-03-03T00:00Z');
   expect(note).toContain('2025-03-05T00:00Z');
   expect(note).toContain('through 2025-03-07');
-  expect(note).toMatch(/at least 72 hours/);
+  expect(note).toContain('Query bounds do not guarantee coverage');
+  expect(note).not.toMatch(/observed for at least/);
+  expect(note).toContain('human.contacted counts contacts');
   expect(note).toMatch(/automation/i);
   expect(note).toMatch(/source app/i);
   expect(note).toMatch(/delivery/i);
   expect(note).toMatch(/read/i);
   expect(note).toMatch(/sync/i);
   expect(note).toMatch(/never_contacted means no outbound was observed/i);
-  // Two contacts share a hashed key across locations, and one has none.
-  expect(note).toMatch(/3 contacts? .*excluded/i);
+  // Two same-location duplicates and one contact with no key.
+  expect(note).toContain('10 of 13 contacts evaluated, 3 excluded');
+});
+
+test('another location outside the cohort cannot supply the first outbound or staff activity', async () => {
+  // Only the East creation is eligible. The two earlier West events belong to the previous day's contact.
+  expect(await report({from:'2025-06-02', to:'2025-06-02'})).toMatchObject({
+    leads:1, contacted:1, within_5m:0, median_minutes:12, human:{contacted:0, median_minutes:null},
+  });
+});
+
+test('two locations with the same external ID stay separate and two staff sends count once', async () => {
+  const both = await report({from:'2025-06-01', to:'2025-06-02'});
+  // West first outbound after 1,442 minutes, East after 12. Only West has staff-linked activity.
+  expect(both).toMatchObject({leads:2, contacted:2, never_contacted:0, median_minutes:727, within_1h:1,
+    human:{contacted:1, within_1h:0, median_minutes:1442}});
+  expect(both.note).toContain('2 of 2 contacts evaluated, 0 excluded');
+});
+
+test('the private reply key never reaches discovery, flexible queries or contact records', async () => {
+  const { rows: keys } = await f.db.query<{internal:string; legacy:string; west:string; east:string}>(`
+    select encode(reply_key,'hex') as internal, contact_key as legacy,
+           md5('ghl')::uuid as west, md5('second')::uuid as east
+    from koup_data.contacts where client_id = '${client}' and contact_key = md5('shared')`);
+  expect(keys).toHaveLength(2);
+  expect(keys[0].internal).not.toBe(keys[1].internal);
+  const period = {from:'2025-06-01', to:'2025-06-02'};
+  const outputs = [serialize(await report(period))];
+  for (const view of ['contacts','messages']) {
+    const detail = serialize(await runTool(f.tx,'describe_data',TOOL_SPECS.describe_data.schema.parse({client_id:client,view})));
+    const filters = [{column:'client_id',op:'eq',value:client},
+      {column:view === 'messages' ? 'date_added' : 'created_at',op:'between',value:[period.from,period.to]}];
+    const query = (columns?:string[]) => runTool(f.tx,'query_data',TOOL_SPECS.query_data.schema.parse({view,filters,columns}));
+    const text = serialize(await query());
+    outputs.push(detail, text);
+    const result = JSON.parse(text);
+    expect(result.columns).toEqual(JSON.parse(detail).views[0].columns.map((c:{name:string}) => c.name));
+    expect(result.rows).toHaveLength(view === 'messages' ? 3 : 2);
+    for (const row of result.rows) expect(row[result.columns.indexOf('contact_key')]).toBe(keys[0].legacy);
+    for (const field of ['reply_key','integration_mapping_id','external_id','contact_external_id']) {
+      await expect(query([field])).rejects.toThrow(`Unknown column ${field}`);
+    }
+  }
+  const input = TOOL_SPECS.report.schema.parse({name:'record_list',entity:'contact',client_id:client,...period});
+  const list = serialize(await runTool(f.tx,'report',input));
+  expect(JSON.parse(list).rows).toEqual([{day:period.from,count:1},{day:period.to,count:1}]);
+  const records = await entityRecords(f.tx,{clientId:client,entity:'contact',...period,offset:0,limit:10});
+  expect(records.rows).toHaveLength(2);
+  const wire = [...outputs, list, serialize(records)].join('\n');
+  for (const hidden of ['reply_key','integration_mapping_id','shared',keys[0].west,keys[0].east,...keys.map(k=>k.internal)]) {
+    expect(wire).not.toContain(hidden);
+  }
+});
+
+test('a blank key cannot establish a match or a response rate', async () => {
+  const none = await report({from:'2025-06-03', to:'2025-06-03'});
+  expect(none).toMatchObject({leads:0, contacted:0, median_minutes:null, human:{contacted:0, median_minutes:null}});
+  expect(none.note).toContain('0 of 1 contacts evaluated, 1 excluded');
+  expect(none.note).toContain('No eligible contacts');
 });
 
 test('UTC creation and message window boundaries are half-open', async () => {
@@ -124,17 +192,26 @@ test('UTC creation and message window boundaries are half-open', async () => {
   expect(wider.note).toContain('through 2025-03-08');
 });
 
-test('empty cohorts are zeros with null medians', async () => {
+test('empty cohorts have no measurable response performance', async () => {
   const r = await report({from:'2025-02-01', to:'2025-02-01'});
   expect(r).toMatchObject({leads:0, contacted:0, within_5m:0, within_1h:0, median_minutes:null, never_contacted:0,
     human:{contacted:0, within_5m:0, within_1h:0, median_minutes:null}});
+  expect(r.note).toContain('No eligible contacts');
+  expect(r.note).toContain('response rates and timing are unavailable');
 });
 
-test('the message search is capped at 92 days and the observation can shrink to zero', async () => {
+test('future search dates never imply observed time or complete coverage', async () => {
+  const r = await report({from:'2099-03-02', to:'2099-03-02'});
+  expect(r.note).toContain('through 2099-03-05');
+  expect(r.note).toContain('Query bounds do not guarantee coverage');
+  expect(r.note).not.toMatch(/observed for at least/);
+});
+
+test('the message search is capped at 92 days and does not extend the final day at the cap', async () => {
   const r = await report({from:'2025-01-03', to:'2025-04-04'});
   expect(r).toMatchObject({leads:12, contacted:9});
   expect(r.note).toContain('through 2025-04-04');
-  expect(r.note).toMatch(/at least 0 hours/);
+  expect(r.note).toContain('before 2025-04-05T00:00Z');
   await expect(report({from:'2025-01-02', to:'2025-04-04'})).rejects.toThrow(/LIMIT|92/);
 });
 

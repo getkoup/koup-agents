@@ -92,12 +92,16 @@ left join src_pii.agency_lead_masking pii on pii.id = l.id and pii.source_accoun
 where l.source_account_id = any ({{S_ACCOUNTS}});
 
 -- City, state and country come from the owner-only src_pii table; the raw payload itself is never exposed.
+-- Internal reply matching only. Hash the fixed-width mapping UUID and exact external ID together.
+-- Keep the original contact_key and public tool columns unchanged.
 create or replace view koup_data.contacts with (security_barrier) as
 select c.id, m.client_id, md5(c.external_id) as contact_key, c.source,
        case when m.client_id = any ({{S_META}}) then c.first_touch_meta_campaign_id end as first_touch_meta_campaign_id,
        case when m.client_id = any ({{S_META}}) then c.first_touch_meta_ad_id end as first_touch_meta_ad_id, c.tags,
        pii.raw_payload ->> 'city' as city, pii.raw_payload ->> 'state' as state, pii.raw_payload ->> 'country' as country,
-       c.provider_created_at as created_at
+       c.provider_created_at as created_at,
+       case when c.external_id ~ '[^[:space:]]'
+            then sha256(uuid_send(c.integration_mapping_id) || convert_to(c.external_id, 'UTF8')) end as reply_key
 from src.agency_ghl_contact c
 join src.agency_integration_mapping m on m.id = c.integration_mapping_id
 left join src_pii.agency_ghl_contact_masking pii on pii.id = c.id and pii.integration_mapping_id = any ({{S_MAPPINGS}})
@@ -106,7 +110,9 @@ where c.integration_mapping_id = any ({{S_MAPPINGS}});
 create or replace view koup_data.messages with (security_barrier) as
 select g.id, g.client_id, md5(g.contact_external_id) as contact_key, md5(g.conversation_external_id) as conversation_key,
        g.direction, g.message_type, g.source, md5(g.external_user_id) as staff_key, g.date_added, g.status,
-       app_private.mask_text(g.body, pii.full_name) as body_masked
+       app_private.mask_text(g.body, pii.full_name) as body_masked,
+       case when g.contact_external_id ~ '[^[:space:]]'
+            then sha256(uuid_send(g.integration_mapping_id) || convert_to(g.contact_external_id, 'UTF8')) end as reply_key
 from src.agency_ghl_analytics_message g
 left join src_pii.agency_ghl_contact_masking pii
   on pii.integration_mapping_id = g.integration_mapping_id and pii.external_id = g.contact_external_id
