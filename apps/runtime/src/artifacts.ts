@@ -2,7 +2,7 @@ import { artifactIntent, artifactPromotion, isArtifactAnswer, type ArtifactView 
 import { z } from 'zod';
 import type { Q } from './db.ts';
 import { permittedReports, REPORT_RUN_LIMIT, reportHistory } from './report-events.ts';
-import { bad, conflict, isUuid, isoReq, notFound, type Row } from './util.ts';
+import { bad, conflict, isUuid, isoReq, matchesClientScope, notFound, type Row } from './util.ts';
 
 const missing = () => notFound('This artifact is unavailable in this chat.');
 
@@ -126,7 +126,7 @@ async function sourceView(q: Q, user: string, chat: string, id: string) {
 
 export async function artifactRequest(q: Q, user: string, chat: string, body: {
   content: string; artifactSourceId?: string; clientId?: string;
-}) {
+}, recipient?: string) {
   // A legacy composer must not accidentally launch a new run for a shortcut.
   if (artifactPromotion(body.content)) throw bad('Choose Save as artifact on the answer you mean.');
   const action = artifactIntent(body.content);
@@ -145,6 +145,12 @@ export async function artifactRequest(q: Q, user: string, chat: string, body: {
   }
   const scope = body.clientId ? [body.clientId] : clients;
   const selected = reports.filter(r => r.input.client_id && scope.includes(r.input.client_id));
+  if (recipient) {
+    // Recheck the selected inputs for the actual recipient as well as the
+    // original reader. Mother can only route or use her narrow booking tool.
+    const allowed = await permittedReports(q,user,chat,selected.map(r => r.seq),recipient);
+    if (selected.some(r => !allowed.has(r.seq))) throw missing();
+  }
   const inputs = reportInputs(selected).map((input,i) => ({reportNumber:selected[i]!.seq,...input}));
   const request = action === 'refresh'
     ? 'Read these reports again with the same clients, filters, dates and time zones. For booking_counts use the dedicated tool when available. Otherwise use the approved report tool or route to the assigned specialist. Return a fresh answer. Do not take other actions.'
@@ -173,13 +179,12 @@ export async function artifactAtDispatch(q: Q, card: Row, root: Row | undefined)
   const [message] = await q`select content from app.message where role='user'
     and id=${source.input.messageId} and author_user_id=${card.acting_user_id}
     and conversation_id=${card.conversation_id}`;
-  if (!message || artifactIntent(message.content) !== target.action) throw missing();
+  if (!card.agent_id || !message || artifactIntent(message.content) !== target.action) throw missing();
   const request = await artifactRequest(q,card.acting_user_id,card.conversation_id,{
     content:message.content, artifactSourceId:target.sourceId, clientId:source.client_id ?? undefined,
-  });
-  const scope: string[] = source.client_scope ?? [];
-  if (!request?.scope?.length || scope.length !== request.scope.length ||
-      !request.scope.every(id=>scope.includes(id))) throw missing();
+  },card.agent_id);
+  if (!request?.scope?.length || !matchesClientScope(source,request.scope) ||
+      !matchesClientScope(card,request.scope)) throw missing();
   return root ? undefined : request.text;
 }
 

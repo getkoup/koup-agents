@@ -162,6 +162,67 @@ test('a late routing notice targets its delivered child and only successful repl
   expect(await chatCoaching(q,followUp!)).toBeUndefined();
 });
 
+test('a routed correction follows the inherited singleton scope and fails closed if access changes', async () => {
+  const conversation = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Inherited scope')`;
+  const send = (content:string, body:object = {}) => call<{cardId:string}>(user,
+    '/conversations/' + conversation + '/messages','POST',{content,agentId:'account_analyst',clientId:client,...body},202);
+  const initial = await send(correction);
+  await delivered(initial.cardId,false,conversation);
+  const original = await send('Compare lead sources');
+  const {answer} = await delivered(original.cardId,true,conversation);
+  const current = await send('Use short labels',{agentId:'mother',correctionOf:answer});
+  await q`update app.card set status='waiting_child' where id=${current.cardId}`;
+  const [child] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_scope,
+    conversation_id,interactive,input,parent_card_id,root_card_id)
+    select 'question','meta_manager','Test','user',acting_user_id,client_scope,conversation_id,true,
+      '{"text":"Check again","intent":"ask"}',id,id from app.card where id=${current.cardId} returning *`;
+  expect(child).toMatchObject({client_id:null,client_scope:[client]});
+  expect(await chatCoaching(q,child!)).toMatchObject({correctionId:current.cardId,preference:'Use short labels',
+    revise:{question:'Compare lead sources',reports:[{name:'lead_sources',client_id:client}]}});
+  for (const override of [{client_id:second},{client_scope:[client,second]},{client_scope:[second]},{client_scope:null}]) {
+    await expect(chatCoaching(q,{...child,...override})).rejects.toThrow('unavailable');
+  }
+  for (const [agent,tool] of [['account_analyst','report'],['meta_manager','report'],['mother','route_to_agent']] as const) {
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},${agent},array[${tool}]::text[])`;
+    try {
+      await expect(chatCoaching(q,child!)).rejects.toThrow('unavailable');
+    } finally {
+      await q`delete from app.specialist_access where user_id=${user} and agent_id=${agent}`;
+    }
+  }
+  await q`update app.source_connection set enabled=false where platform='ghl'`;
+  try {
+    await expect(chatCoaching(q,child!)).rejects.toThrow('unavailable');
+  } finally {
+    await q`update app.source_connection set enabled=true where platform='ghl'`;
+  }
+});
+
+test('current and completed all-client corrections match reordered sets but never a subset', async () => {
+  const conversation = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Reordered scopes')`;
+  const send = (content:string, correctionOf?:string) => call<{cardId:string}>(user,
+    '/conversations/' + conversation + '/messages','POST',{content,agentId:'mother',correctionOf},202);
+  const original = await send('Compare all clients');
+  const {answer} = await delivered(original.cardId,false,conversation);
+  const current = await send('Show percentages',answer);
+  const [root] = await q`update app.card set status='waiting_child' where id=${current.cardId} returning *`;
+  expect(root!.client_scope).toEqual([client,second]);
+  const [child] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_scope,
+    conversation_id,interactive,input,parent_card_id,root_card_id)
+    values ('question','account_analyst','Test','user',${user},${[second,client]}::uuid[],${conversation},true,
+      '{"text":"Check all","intent":"ask"}',${current.cardId},${current.cardId}) returning *`;
+  expect(await chatCoaching(q,child!)).toMatchObject({correctionId:current.cardId,revise:{question:'Compare all clients'}});
+  await expect(chatCoaching(q,{...child,client_scope:[client]})).rejects.toThrow('unavailable');
+  await delivered(child!.id,false,conversation);
+  const next = await send('Compare last week');
+  const [followup] = await q`update app.card set client_scope=${[second,client]}::uuid[] where id=${next.cardId} returning *`;
+  expect(await chatCoaching(q,followup!)).toEqual({correctionId:current.cardId,preference:'Show percentages'});
+  expect(await chatCoaching(q,{...followup,client_scope:[client]})).toBeUndefined();
+  expect(await chatCoaching(q,{...followup,client_scope:[second,second]})).toBeUndefined();
+});
+
 test('a confirmed switch can create an artifact or repeat, never edit a saved view or correct an answer', async () => {
   const conversation = crypto.randomUUID();
   await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Switch')`;
@@ -230,10 +291,35 @@ test('a query answer loses both its private pin and correction context on source
   const turn = await call<{cardId:string}>(user,path + '/messages','POST',body,202);
   const [card] = await q`select * from app.card where id=${turn.cardId}`;
   expect((await chatCoaching(q,card!))?.revise?.question).toBe('List campaigns');
+  const selected = {...body,agentId:'meta_manager'};
+  await q`insert into app.agent_tool values ('meta_manager','query_data')`;
+  try {
+    const redirected = await call<{cardId:string}>(user,path + '/messages','POST',selected,202);
+    const [recipient] = await q`select * from app.card where id=${redirected.cardId}`;
+    expect((await chatCoaching(q,recipient!))?.revise?.question).toBe('List campaigns');
+    for (const agent of ['meta_manager','account_analyst']) {
+      await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},${agent},'{query_data}')`;
+      try {
+        await call(user,path + '/messages','POST',selected,404);
+        await expect(chatCoaching(q,recipient!)).rejects.toThrow('unavailable');
+        if (agent === 'account_analyst') {
+          await call(user,path + '/coaching/' + answer,'GET',undefined,404);
+          expect(await pins()).toEqual([]);
+        } else {
+          expect((await chatCoaching(q,card!))?.revise?.question).toBe('List campaigns');
+        }
+      } finally {
+        await q`delete from app.specialist_access where user_id=${user} and agent_id=${agent}`;
+      }
+    }
+  } finally {
+    await q`delete from app.agent_tool where agent_id='meta_manager' and tool='query_data'`;
+  }
   await q`update app.source_connection set enabled=false where platform='meta'`;
   try {
     expect(await pins()).toEqual([]);
     await call(user,path + '/coaching/' + answer,'GET',undefined,404);
+    await call(user,path + '/messages','POST',body,404);
     await expect(chatCoaching(q,card!)).rejects.toThrow('unavailable');
   } finally {
     await q`update app.source_connection set enabled=true where platform='meta'`;

@@ -550,7 +550,7 @@ test('direct booking reads bind the resolved zone and recheck the Analyst and GH
     const questionId=crypto.randomUUID();
     await q`insert into app.message(id,conversation_id,role,author_user_id,content) values
       (${questionId},${chat},'user',${user},'Refresh this artifact')`;
-    const queued={acting_user_id:user, conversation_id:chat, client_id:client, client_scope:[client],
+    const queued={agent_id:'mother',acting_user_id:user, conversation_id:chat, client_id:client, client_scope:[client],
       input:{artifact:request!.artifact, messageId:questionId}};
     expect(await artifactAtDispatch(q,queued,undefined)).toEqual(request?.text);
     expect(request?.text).toContain(timezone);
@@ -586,6 +586,72 @@ test('long booking comparisons keep their clock only from a valid top-level resu
   }
 });
 
+test('artifact updates recheck the actual recipient and exact inherited scope at each dispatch', async () => {
+  const id = await answer('/artifact compare',{report:'ok',multi:true});
+  expect(await saveArtifact(q,user,chat,id)).toBe(true);
+  const content = 'Refresh this artifact';
+  const request = await artifactRequest(q,user,chat,{content,artifactSourceId:id});
+  const messageId = crypto.randomUUID();
+  await q`insert into app.message(id,conversation_id,role,author_user_id,content) values
+    (${messageId},${chat},'user',${user},${content})`;
+  const root = {agent_id:'mother',acting_user_id:user,conversation_id:chat,client_id:null,client_scope:[client,second],
+    input:{artifact:request!.artifact,messageId}};
+  const child = {...root,agent_id:'meta_manager',client_scope:[second,client],input:{text:'Refresh both'}};
+  await expect(artifactAtDispatch(q,root,undefined)).rejects.toThrow('unavailable');
+  await q`insert into app.agent_tool values ('mother','route_to_agent')`;
+  try {
+    expect(await artifactAtDispatch(q,root,undefined)).toBe(request!.text);
+    expect(await artifactAtDispatch(q,child,root)).toBeUndefined();
+    for (const override of [{client_id:client},{client_scope:[client]},{client_scope:[second,second]},
+      {client_scope:null},{client_scope:[client,second,other]},{agent_id:undefined}]) {
+      await expect(artifactAtDispatch(q,{...child,...override},root)).rejects.toThrow('unavailable');
+    }
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'meta_manager','{report}')`;
+    try {
+      expect(await artifactAtDispatch(q,root,undefined)).toBe(request!.text);
+      await expect(artifactAtDispatch(q,child,root)).rejects.toThrow('unavailable');
+      await expect(artifactAtDispatch(q,{...root,agent_id:'meta_manager'},undefined)).rejects.toThrow('unavailable');
+    } finally {
+      await q`delete from app.specialist_access where user_id=${user} and agent_id='meta_manager'`;
+    }
+  } finally {
+    await q`delete from app.agent_tool where agent_id='mother' and tool='route_to_agent'`;
+  }
+});
+
+test('Mother routes record lists without receiving query access and cannot substitute routing for booking access', async () => {
+  await q`insert into app.agent_tool values ('mother','route_to_agent')`;
+  try {
+    for (const reportName of ['record_list','booking_counts']) {
+      const id = await answer('/artifact report',{report:'ok',reportName,timezone:'America/New_York'});
+      expect(await saveArtifact(q,user,chat,id)).toBe(true);
+      const content = 'Refresh this artifact';
+      const request = await artifactRequest(q,user,chat,{content,artifactSourceId:id});
+      const messageId = crypto.randomUUID();
+      await q`insert into app.message(id,conversation_id,role,author_user_id,content) values
+        (${messageId},${chat},'user',${user},${content})`;
+      const root = {agent_id:'mother',acting_user_id:user,conversation_id:chat,client_id:client,client_scope:[client],
+        input:{artifact:request!.artifact,messageId}};
+      const child = {...root,agent_id:'meta_manager',client_id:null,input:{text:'Read again'}};
+      if (reportName === 'record_list') {
+        expect(await artifactAtDispatch(q,root,undefined)).toBe(request!.text);
+        await expect(artifactAtDispatch(q,child,root)).rejects.toThrow('unavailable');
+        expect(await artifactAtDispatch(q,{...child,agent_id:'account_analyst'},root)).toBeUndefined();
+      } else {
+        await expect(artifactAtDispatch(q,root,undefined)).rejects.toThrow('unavailable');
+        await q`insert into app.agent_tool values ('mother','booking_counts')`;
+        expect(await artifactAtDispatch(q,root,undefined)).toBe(request!.text);
+        expect(await artifactAtDispatch(q,child,root)).toBeUndefined();
+      }
+    }
+    const [mother] = await q`select app_private.tool_allowed(${user},'mother','report') as report,
+      app_private.tool_allowed(${user},'mother','query_data') as query`;
+    expect(mother).toEqual({report:false,query:false});
+  } finally {
+    await q`delete from app.agent_tool where agent_id='mother' and tool in ('route_to_agent','booking_counts')`;
+  }
+});
+
 test('a disabled source or account invalidates a queued artifact at root and handoff dispatch', async () => {
   for (const reportName of ['ad_breakdown','creative_performance','client_summary','square_payments']) {
     const source = await answer('/artifact client report',{report:'ok',reportName});
@@ -595,7 +661,7 @@ test('a disabled source or account invalidates a queued artifact at root and han
     const messageId=crypto.randomUUID();
     await q`insert into app.message(id,conversation_id,role,author_user_id,content) values
       (${messageId},${chat},'user',${user},${content})`;
-    const queued = {acting_user_id:user, conversation_id:chat, client_id:client, client_scope:[client],
+    const queued = {agent_id:'account_analyst',acting_user_id:user, conversation_id:chat, client_id:client, client_scope:[client],
       input:{artifact:request!.artifact,messageId}};
     const child = {...queued,agent_id:'account_analyst',input:{brief:'Recheck the report'}};
     const assertBlocked = async () => {

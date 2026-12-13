@@ -2,7 +2,7 @@ import { separatesDmLeads } from '@koup-agents/contracts';
 import { reportReference } from './clarification.ts';
 import type { Q } from './db.ts';
 import { permittedReports, reportHistory } from './report-events.ts';
-import { bad, isUuid, notFound, type Row } from './util.ts';
+import { bad, isUuid, matchesClientScope, notFound, type Row } from './util.ts';
 
 const unavailable = () => notFound('This answer is unavailable for correction. Ask a fresh question in this chat.');
 
@@ -101,10 +101,7 @@ export async function resolveCorrection(q: Q, user: string, chat: string, body: 
 
 async function revisionFor(q: Q, card: Row, id: string) {
   const source = await coachingSource(q, card.acting_user_id, card.conversation_id, id, card.agent_id);
-  if (source.clientId !== card.client_id || source.scope?.length !== card.client_scope?.length ||
-      source.scope?.some(client => !card.client_scope?.includes(client))) {
-    throw unavailable();
-  }
+  if (!matchesClientScope(card, source.scope)) throw unavailable();
   return { question:source.question, reports:source.reports };
 }
 
@@ -115,34 +112,52 @@ type Coaching = { correctionId: string; preference: string; revise?: Awaited<Ret
 export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefined> {
   if (!card.interactive || card.kind !== 'question' || card.origin !== 'user' || !card.conversation_id ||
       card.input?.intent === 'assign') return;
-  const id = card.input?.correctionOf;
-  if (!card.parent_card_id && (isUuid(id) || id === null)) {
-    return { correctionId:card.id, preference:card.input.text, revise:id ? await revisionFor(q, card, id) : undefined };
+  // Resolve the current turn before looking for a historical preference. An
+  // incompatible route must fail, never fall back to an older correction.
+  let current = card;
+  if (card.parent_card_id) {
+    const [root] = await q`select c.id,c.input,c.client_id,c.client_scope,
+        c.status in ('running','waiting_child','done') and app_private.card_access_ok(c)
+        and app_private.conversation_visible(c.acting_user_id,c.conversation_id)
+        and app_private.tool_allowed(c.acting_user_id,p.agent_id,'route_to_agent') as allowed
+      from app.card c join app.card p on p.id=${card.parent_card_id}
+        and coalesce(p.root_card_id,p.id)=c.id and p.acting_user_id=c.acting_user_id and p.conversation_id=c.conversation_id
+      where c.id=${card.root_card_id} and c.conversation_id=${card.conversation_id}
+        and c.acting_user_id=${card.acting_user_id} and c.kind='question' and c.origin='user'
+        and c.interactive and c.parent_card_id is null`;
+    if (!root) throw unavailable();
+    current = root;
   }
-  const [prior] = await q<{ id: string; correction: string; answer: string | null }[]>`
-    select c.id, left(c.input->>'text',1000) as correction,
-      case when c.id=root.id then c.input->>'correctionOf' end as answer
+  const id = current.input?.correctionOf;
+  if (id !== undefined) {
+    if ((id !== null && !isUuid(id)) || (card.parent_card_id && !current.allowed) ||
+        !matchesClientScope(current,card.client_scope) || !matchesClientScope(card,current.client_scope)) throw unavailable();
+    return { correctionId:current.id, preference:current.input.text, revise:id ? await revisionFor(q, card, id) : undefined };
+  }
+  const [prior] = await q<{ id: string; correction: string }[]>`
+    select c.id, left(c.input->>'text',1000) as correction
     from app.card c
     join app.card root on root.id=${card.root_card_id ?? card.id} and root.acting_user_id=c.acting_user_id
       and root.conversation_id=c.conversation_id
     where c.conversation_id=${card.conversation_id} and c.acting_user_id=${card.acting_user_id}
       and c.kind='question' and c.origin='user' and c.interactive and c.parent_card_id is null
-      and c.input ? 'correctionOf' and (
-        (c.created_at<root.created_at and c.status in ('waiting_child','done') and exists (
+      and c.input ? 'correctionOf' and c.created_at<root.created_at
+      and c.status in ('waiting_child','done') and exists (
           select from app.card d join app.run r on r.card_id=d.id and r.agent_id=d.agent_id and r.status='succeeded'
           join app.message m on m.run_id=r.id and m.card_id=d.id and m.conversation_id=d.conversation_id
             and m.agent_id=r.agent_id and m.role='assistant'
           where (d.id=c.id or d.root_card_id=c.id) and d.acting_user_id=c.acting_user_id
             and d.conversation_id=c.conversation_id and d.status='done' and app_private.card_access_ok(d)
             and coalesce(d.client_id,c.client_id) is not distinct from c.client_id
-            and coalesce(d.client_scope,c.client_scope) is not distinct from c.client_scope
+            and ((d.client_scope is null and c.client_scope is null)
+              or (d.client_scope @> c.client_scope and d.client_scope <@ c.client_scope))
             and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')
-        )) or
-        (c.id=root.id and c.id<>${card.id} and c.status in ('running','waiting_child','done')))
-      and c.client_id is not distinct from ${card.client_id ?? null}::uuid
-      and c.client_scope is not distinct from ${card.client_scope ?? null}::uuid[]
+        )
+      and c.client_id is not distinct from ${card.client_id ?? current.client_id ?? null}::uuid
+      and ((c.client_scope is null and ${card.client_scope ?? null}::uuid[] is null)
+        or (c.client_scope @> ${card.client_scope ?? null}::uuid[] and c.client_scope <@ ${card.client_scope ?? null}::uuid[]))
       and app_private.conversation_visible(c.acting_user_id,c.conversation_id) and app_private.card_access_ok(c)
     order by c.created_at desc,c.id desc limit 1`;
   if (!prior) return;
-  return { correctionId:prior.id, preference:prior.correction, revise:prior.answer ? await revisionFor(q, card, prior.answer) : undefined };
+  return { correctionId:prior.id, preference:prior.correction };
 }

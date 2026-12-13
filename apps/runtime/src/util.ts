@@ -2,6 +2,18 @@ import type { ErrorCode } from '@koup-agents/contracts';
 
 export type Row = Record<string, any>;
 
+// route_to_agent may omit client_id while carrying the exact parent scope.
+// A missing scope is unconstrained, so it cannot match a captured client set.
+export function matchesClientScope(card: Row, expected: string[] | null) {
+  if (expected == null || card.client_scope == null) {
+    return expected === null && card.client_scope === null && card.client_id == null;
+  }
+  const clients = new Set(expected);
+  const actual = new Set<string>(card.client_scope);
+  return (card.client_id == null || (clients.size === 1 && clients.has(card.client_id))) &&
+    clients.size === actual.size && [...clients].every(id => actual.has(id));
+}
+
 const STATUS: Record<ErrorCode, number> = {
   invalid: 400, unauthenticated: 401, forbidden: 403, not_found: 404, conflict: 409, kill_switch: 423, internal: 500,
 };

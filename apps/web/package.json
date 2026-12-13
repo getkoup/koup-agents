@@ -10,7 +10,7 @@
     "start": "next start -p ${KOUP_WEB_PORT:-4400} -H 127.0.0.1",
     "start:mock": "KOUP_MOCK=1 next start -p ${KOUP_WEB_PORT:-4400} -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "test": "bun test src/components/chat src/components/studio src/components/settings src/lib"
+    "test": "bun test src/components/chat src/components/cards src/components/studio src/components/settings src/lib"
   },
   "dependencies": {
     "next": "^16.5.1",
