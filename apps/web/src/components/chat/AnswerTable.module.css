@@ -51,6 +51,15 @@
   .reading th { font-size: 12px; }
   .reading tr > :first-child { min-width: 128px; }
 }
+@container (max-width: 420px) {
+  /* Leave room for three measures alongside a short date on a phone. */
+  .reading tr:has(> :nth-child(4):last-child) > :is(td, th) {
+    padding-inline: 5px;
+    min-width: 54px;
+  }
+  .reading tr:has(> :nth-child(4):last-child) > :first-child { padding-left: 1px; min-width: 62px; }
+  .reading tr:has(> :nth-child(4):last-child) > :last-child { padding-right: 2px; }
+}
 
 .frame {
   margin: 14px 0;
