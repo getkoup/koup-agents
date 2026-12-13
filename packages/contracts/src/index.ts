@@ -134,7 +134,34 @@ export type StreamEvent =
 export const BOOKING_STATUSES = ['confirmed', 'showed', 'new', 'cancelled', 'noshow', 'invalid'] as const;
 export type BookingStatus = typeof BOOKING_STATUSES[number];
 /** These reports cannot be interpreted from a partial list of GHL locations. */
-export const GHL_REPORTS: readonly string[] = ['booking_breakdown','lead_sources','speed_to_lead','appointment_outcomes','stuck_opportunities','lead_quality'];
+export const GHL_REPORTS: readonly string[] = ['booking_counts','booking_breakdown','lead_sources','speed_to_lead','appointment_outcomes','stuck_opportunities','lead_quality'];
+
+/** Observed GHL appointments by creation day. No observed cohort is unknown without sync evidence. */
+export interface BookingCounts {
+  created: number | null;
+  cancelled: number | null;
+  remaining: number | null;
+  deleted: number | null;
+}
+export interface BookingCountsReport {
+  from: string;
+  to: string;
+  timezone: string;
+  timezoneSource: 'requested' | 'client' | 'agency_fallback' | 'utc_fallback';
+  name: 'booking_counts';
+  client: string;
+  totals: BookingCounts;
+  coverage: {
+    source: 'GHL';
+    locations: number;
+    connectionsComplete: true;
+    status: 'unverified';
+    checkedAt: string;
+    lastSyncAt: null;
+    copyAsOf: null;
+  };
+  rows: (BookingCounts & { date: string })[];
+}
 export interface CreativeMetrics {
   spend: number;
   leads: number;
