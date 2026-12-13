@@ -1,3 +1,5 @@
+import type { EffectiveReportingRule } from '@koup-agents/contracts';
+import { reportingFingerprint } from './chat-reporting-rules.ts';
 import { followupContext } from './clarification.ts';
 import type { Q } from './db.ts';
 import { log, type Row } from './util.ts';
@@ -6,7 +8,7 @@ import { log, type Row } from './util.ts';
 // artifact and a full-roster question). A session contains prior tool results,
 // so both compatible history and an in-progress checkpoint need the exact set.
 export async function sessionForRun(q: Q, card: Row, configVersion: number,
-  context: { preferenceVersion?: number; correctionId?: string; revise?: boolean } = {}) {
+  context: { preferenceVersion?: number; correctionId?: string; revise?: boolean; reporting?: EffectiveReportingRule } = {}) {
   const scope = card.client_scope == null ? null : [...new Set<string>(card.client_scope)].sort();
   const [user] = await q`select display_name, role, persona_name, persona_style, persona_instructions,
     md5(concat_ws(':', access_revision,u.role,u.active,u.can_admin,u.can_kill_switch,u.approval_power,
@@ -19,7 +21,9 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number,
   if (!user) throw new Error('Run identity unavailable');
   const fingerprint = String(user.fingerprint)
     + (context.preferenceVersion ? ':preference:' + context.preferenceVersion : '')
-    + (context.correctionId ? ':correction:' + context.correctionId : '');
+    + (context.correctionId ? ':correction:' + context.correctionId : '')
+    // A new publication, restore or inheritance change starts a fresh session.
+    + (context.reporting ? reportingFingerprint(context.reporting) : '');
   const pendingKey = 'retry:' + card.id + ':' + fingerprint;
   // AI handoffs run in the background pool but still answer in this chat.
   const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');

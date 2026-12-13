@@ -1,5 +1,5 @@
 import type { Clarification } from './clarification.ts';
-import { separatesDmLeads } from '@koup-agents/contracts';
+import { separatesDmLeads, type EffectiveReportingRule } from '@koup-agents/contracts';
 import type { Row } from './util.ts';
 
 export interface PromptCtx {
@@ -16,6 +16,7 @@ export interface PromptCtx {
   pricingFollowup?: true;
   repeatReports?: Omit<NonNullable<PromptCtx['recentReports']>[number], 'reportNumber'>[];
   recovery?: { resumed: boolean; tools: string[] };
+  reporting?: EffectiveReportingRule;
   team?: string[];
   replyMode?: 'chat' | 'artifact';
   dataAsOf: string | null;
@@ -105,6 +106,27 @@ const pricingFollowup = (coordinator: boolean) => [
   `Expected booking value is never collected money. For requested receipts only, ${coordinator ? 'ask account_analyst for' : 'use'} square_payments for the same client and dates if granted and report netCollected (gross less refunded) per currency separately. Never net, match or attribute it to bookings, campaigns or ads.`,
 ];
 
+// Approved typed presentation defaults, resolved at dispatch for this chat.
+// Fixed wording per choice: no teaching text, history or free text reaches
+// the agent. A neutral rule adds nothing.
+function reportingDefaults(rule: EffectiveReportingRule, coordinator: boolean): string[] {
+  if (rule.source === 'default') return [];
+  const { order, includeCollections, separateDm } = rule.rule;
+  const ask = coordinator ? 'ask account_analyst to include' : 'also use';
+  return [
+    `Approved reporting defaults (${rule.source} v${rule.version}). Apply them only when an answer already reports bookings, booking value or collections. They never add a lookup to everyday chat, and a simple count stays a simple count. The user's explicit request for order, measures or format always wins. They never change access, clients, report grants, sources or clocks. Never paste this block into a handoff; each specialist receives its own.`,
+    ...(order === 'booking_value_first' ? ['When an answer shows both expected booking value and collections, show expected booking value first.'] : []),
+    ...(order === 'collections_first' ? ['When an answer shows both collections and expected booking value, show collections first.'] : []),
+    ...(includeCollections ? [
+      `When a business answer reports booking value for a client and period, ${ask} permitted square_payments collections for the same client and period. Report them separately per currency. Never net, convert, match or attribute collections to bookings, campaigns or ads. If unavailable or denied, say so briefly.`,
+    ] : []),
+    ...(separateDm ? [
+      'When reporting bookings or booking value, show the DM-labelled bookings as a labelled subset of the total, only where the report returns that split. Never add it to the total or credit a campaign or ad from a DM label.',
+    ] : []),
+    'Booking value means expected booking value in USD, not collected money. Keep unpriced, partial and unknown figures distinct from a true zero. Never substitute a UTC operational cohort for local booking counts.',
+  ];
+}
+
 /** The text the agent receives (SPEC 8.2). The run token is never part of it. */
 export function buildPrompt(card: Row, ctx: PromptCtx): string {
   const input = (card.input ?? {}) as Record<string, unknown>;
@@ -167,6 +189,7 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
         (card.kind === 'question' || card.origin === 'handoff')
         ? [...answerProvenance(coordinator), ...(ctx.pricingFollowup ? pricingFollowup(coordinator) : [])] : []),
       chatAnswerFormat,
+      ...((coordinator || analyst) && ctx.replyMode === 'chat' && ctx.reporting ? reportingDefaults(ctx.reporting, coordinator) : []),
       ctx.replyMode === 'artifact'
         ? 'The user explicitly requested an artifact. Include a written answer alongside the view. Use authorized report tools for live data. Include the requested breakdown, but do not repeat a table already provided by a connected view. Pass the exact client, dates, filters and requested measures to specialists. Koup handles saving after delivery.'
         : 'This answer stays in chat. The user cannot see raw tool results. Put requested figures and comparisons in the answer itself. Never promise an automatic chart, artifact or interactive table. For private record details, suggest Save as artifact only when relevant.',
