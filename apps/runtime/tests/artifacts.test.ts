@@ -227,6 +227,7 @@ test('additions to a historical upload answer use only their own approved report
   let previous: string | undefined;
   for (const [topic,reportName,reply,title] of [
     ['pending uploads','creative_uploads','## 3 pending uploads for Mango','3 pending uploads for Mango'],
+    ['pending uploads','ad_breakdown','Everything is clear for Mango.','Creative uploads'],
     ['daily bookings','booking_breakdown','## Daily bookings','Daily bookings'],
     ['bookings','booking_breakdown','There are no pending uploads for Mango.','Creative uploads'],
   ] as const) {
@@ -238,6 +239,23 @@ test('additions to a historical upload answer use only their own approved report
   }
 });
 
+test('a booking refresh uses the selected addition even when a later ad request mentions uploads',async () => {
+  const root = await answer('Show pending uploads for Mango',{report:'ok',reportName:'client_summary',reply:'Nothing outstanding.'});
+  expect(await saveArtifact(q,user,chat,root,true)).toBe(true);
+  const bookings = await answer('Add bookings to this artifact',{source:root,report:'ok',reply:'11 bookings today'});
+  expect(await saveArtifact(q,user,chat,bookings)).toBe(true);
+  const ads = await answer('Add pending uploads to this artifact',{source:root,report:'ok',reportName:'ad_breakdown',reply:'Everything is clear for Mango.'});
+  expect(await saveArtifact(q,user,chat,ads)).toBe(true);
+  const refreshed = await answer('Refresh this artifact',{source:bookings,report:'ok',reply:'12 bookings today'});
+  expect(await saveArtifact(q,user,chat,refreshed)).toBe(true);
+  await pinArtifact(q,user,chat,root,true,refreshed);
+  expect((await pinnedArtifacts(q,user)).pins.map(p=>p.title)).toEqual(['12 bookings today']);
+  // The refresh keeps its own approved booking report, but an inaccessible
+  // predecessor cannot supply a title or evidence.
+  await q`update app.card set status='cancelled' where id=(select card_id from app.message where id=${bookings})`;
+  expect((await pinnedArtifacts(q,user)).pins.map(p=>p.title)).toEqual(['Booking report']);
+});
+
 test('a same-period daily reformat cannot validate uploads or relabel a normal booking answer',async () => {
   await answer('Client summary',{report:'ok',reportName:'client_summary'});
   const input = {view:'daily_bookings',filters:[{column:'metric_date',op:'between',value:[period.from,period.to]}]};
@@ -245,6 +263,8 @@ test('a same-period daily reformat cannot validate uploads or relabel a normal b
     ['Pending uploads for Mango by day','Nothing outstanding for Mango.'],
     ['Reformat by day','There are **no pending uploads** for Mango.'],
     ['Reformat by day','There are no pending uploads for Mango.'],
+    ['Reformat by day','Mango upload queue: empty'],
+    ['Reformat by day','Upload queue: 0 pending for Mango'],
     ['Show bookings by day','## Daily bookings\nPrivate details exclude pending uploads.'],
   ] as const) {
     const id = await answer(prompt,{reply});
@@ -256,7 +276,7 @@ test('a same-period daily reformat cannot validate uploads or relabel a normal b
     await pinArtifact(q,user,chat,id,true);
   }
   const result = await pinnedArtifacts(q,user);
-  expect(result.pins.map(p=>p.title)).toEqual(['Daily bookings','Creative uploads','Creative uploads','Creative uploads']);
+  expect(result.pins.map(p=>p.title)).toEqual(['Daily bookings',...Array(5).fill('Creative uploads')]);
   expect(JSON.stringify(result)).not.toContain('Mango');
 });
 

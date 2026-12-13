@@ -190,6 +190,7 @@ test('only unverified refreshes inherit the original upload warning, and additio
     ['add','creative_uploads','## 3 pending uploads for Mango','3 pending uploads for Mango'],
     ['add','booking_breakdown','## Daily bookings','Daily bookings'],
     ['add','booking_breakdown','There are no pending uploads for Mango.','Creative uploads'],
+    ['add','ad_breakdown','Everything is clear for Mango.','Creative uploads'],
   ] as const) {
     const source = run('5');
     source.userMessageId = 'next';
@@ -197,7 +198,8 @@ test('only unverified refreshes inherit the original upload warning, and additio
     if (action === 'refresh') source.tools.push({...source.tools[0],seq:55,input:{name:'ad_breakdown',client_id:'mango'}});
     // A replayed tracker call outside the saved references grants no evidence.
     if (reportName === 'booking_breakdown') source.tools.push({...source.tools[0],seq:99,input:{name:'creative_uploads',client_id:'mango'}});
-    const prompt = action === 'refresh' ? 'Refresh this artifact' : 'Add details to this artifact';
+    const prompt = action === 'refresh' ? 'Refresh this artifact' :
+      reportName==='ad_breakdown' ? 'Add pending uploads to this artifact' : 'Add details to this artifact';
     const thread = [...original,question('next',prompt),answer('5',reply)];
     const views = [{...view('4'),reportSeqs:[4,44]},{...view('5','4'),action,reportSeqs:action==='refresh'?[5,55]:[5]}]
       .map(v=>({...v,pinned:true,pinnedMessageId:'5'}));
@@ -210,6 +212,35 @@ test('only unverified refreshes inherit the original upload warning, and additio
   }
 });
 
+test('a refresh follows the saved booking report, not the historical root or the most recent addition', () => {
+  const thread:Message[] = [];
+  const sources = new Map<string,RunView>();
+  const views:ArtifactView[] = [];
+  for (const [id,action,prompt,report,reply] of [
+    ['1','create','Show pending uploads for Mango','client_summary','Nothing outstanding.'],
+    ['2','add','Add bookings to this artifact','booking_breakdown','11 bookings today'],
+    ['3','add','Add pending uploads to this artifact','ad_breakdown','Everything is clear for Mango.'],
+    ['4','refresh','Refresh this artifact','booking_breakdown','12 bookings today'],
+  ] as const) {
+    const source = run(id);
+    source.userMessageId = 'q'+id;
+    source.tools[0].input = {name:report,client_id:'mango'};
+    sources.set(id,source);
+    thread.push({...answer('q'+id,prompt),role:'user',runId:null,cardId:null},answer(id,reply));
+    views.push({...view(id,'1'),action,reportSeqs:[Number(id)],pinned:true,pinnedMessageId:'4'});
+  }
+  const {answers,timeline} = artifactLibrary(thread,'chat',sources,views,null);
+  equal(answers.get('4')?.title,'12 bookings today');
+  equal(timeline.map(t=>t.title),['12 bookings today']);
+  equal(pinnedTimeline(timeline,answers).map(t=>t.title),['12 bookings today']);
+  equal(answers.get('3')?.title,'Creative uploads');
+  const missing = artifactLibrary(thread,'chat',sources,views.filter(v=>v.messageId!=='2'),null);
+  equal(missing.answers.get('4')?.title,'Booking report');
+  equal(pinnedTimeline(missing.timeline,missing.answers).map(t=>t.title),['Booking report']);
+  sources.get('2')!.tools[0].input = {name:'booking_breakdown',client_id:'other'};
+  equal(artifactLibrary(thread,'chat',sources,views,null).answers.get('4')?.title,'Booking report');
+});
+
 test('a neutral daily reformat cannot title a promoted answer with an unsupported upload claim', () => {
   const prompt:Message = {...answer('q','Reformat by day'),role:'user',runId:null,cardId:null};
   const daily = run('2');
@@ -220,6 +251,8 @@ test('a neutral daily reformat cannot title a promoted answer with an unsupporte
   for (const [reply,title] of [
     ['There are no pending uploads for Mango.','Creative uploads'],
     ['There are **no pending uploads** for Mango.','Creative uploads'],
+    ['Mango upload queue: empty','Creative uploads'],
+    ['Upload queue: 0 pending for Mango','Creative uploads'],
     ['## Daily bookings\nPrivate details exclude pending uploads.','Daily bookings'],
     ['Campaigns by bookings, not pending uploads','Campaigns by bookings, not pending uploads'],
   ]) {

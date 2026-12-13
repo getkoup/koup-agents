@@ -26,21 +26,37 @@ export function artifactTitleLead(content: string) {
   return content.slice(0,240).trim().split('\n',1)[0]!.replace(/^#{1,6}\s+|[*`]/g,'').trim();
 }
 
-type TitleEvidence = { lead: string; historical: boolean; verifiedUploads: boolean };
+type TitleEvidence = { lead: string; question: string; reports: string[]; historical?: boolean; fromRevision?: boolean };
 
-// A daily reformat can repeat a queue claim under a neutral question. Check
-// only the displayed lead. An addition stands on its own evidence, whereas
-// an unverified refresh repeats the original report.
-export function protectUploadTitle(view: TitleEvidence, action: ArtifactAction, original?: TitleEvidence) {
-  function unsupported(source: TitleEvidence) {
-    if (source.verifiedUploads) return false;
-    if (source.historical) return true;
-    const lead = source.lead.replace(/_/g,' ').replace(/\s+/g,' ')
-      .replace(/(?:\bwithout|\bexcluding|, not) pending (?:ad |creative )?uploads?\b/gi,'');
-    return /\b(?:pending (?:ad |creative )?uploads?|pending to be uploaded|waiting (?:for|to be) upload(?:ed)?)\b/i.test(lead)
-      || /\b(?:uploads? (?:(?:are|is|still) )?pending|upload queue (?:is )?(?:clear|empty)|(?:no|zero|\d+) ads? to upload)\b/i.test(lead);
+// Identify the subject, not the wording, punctuation or numerical value of
+// a claimed status. Excluding uploads from a comparison is not a status.
+function uploadSubject(text: string) {
+  const words = text.replace(/[^a-z0-9]+/gi,' ');
+  return /\b(?:agent (?:task|tax) manager|ads? to upload)\b/i.test(words) ||
+    (/\bupload(?:s|ed)?\b/i.test(words) && /\b(?:pending|waiting|queue|tracker|status|tasks?)\b/i.test(words));
+}
+
+function unsupportedUpload(view: TitleEvidence) {
+  if (view.reports.includes('creative_uploads')) return false;
+  const question = view.question.replace(/\bdid you not check\b|\bwhy not\b/gi,'');
+  const comparison = /\b(?:compare|comparison|campaigns?|ad sets?|performance|roas|spend|without|exclude|except|ignore|skip|no|not|never|don't|don’t|versus|vs|instead of)\b/i;
+  const lead = view.lead.replace(/(?:\bwithout|\bexcluding|, not) (?:the )?(?:pending (?:ad |creative )?uploads?|upload (?:queue|tracker))\b/gi,'');
+  return view.historical || uploadSubject(lead) || (!comparison.test(question) && uploadSubject(question));
+}
+
+// Saving a refresh requires the exact report inputs of the selected view.
+// A booking-only refresh of an ad/summary group therefore comes from an
+// addition. Never pick the latest sibling or trust an unverified query.
+export function artifactTitleFallback(view: TitleEvidence, action: ArtifactAction, root?: TitleEvidence) {
+  if (view.reports.includes('creative_uploads')) return;
+  if (unsupportedUpload(view)) return 'Creative uploads';
+  if (action !== 'refresh' || !root || !unsupportedUpload(root)) return;
+  const booking = (name:string) => name === 'booking_breakdown' || name === 'booking_counts';
+  if (view.reports.length && view.reports.every(booking)) {
+    if (view.fromRevision && root.reports.length && !root.reports.some(booking)) return;
+    return 'Booking report';
   }
-  return unsupported(view) || (!view.verifiedUploads && action === 'refresh' && !!original && unsupported(original));
+  return 'Creative uploads';
 }
 
 // A successful routing run can end with a standard access refusal.

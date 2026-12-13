@@ -1,4 +1,4 @@
-import { artifactTitleLead, isArtifactAnswer, protectUploadTitle, type ArtifactPin, type ArtifactView, type Message } from '@koup-agents/contracts';
+import { artifactTitleLead, artifactTitleFallback, isArtifactAnswer, type ArtifactPin, type ArtifactView, type Message } from '@koup-agents/contracts';
 import { answerArtifacts, artifactTimeline, type Artifact } from './artifacts';
 import type { RunView } from './runs';
 import type { ChatItem } from './timeline';
@@ -95,23 +95,45 @@ export function artifactLibrary(messages: Message[], chat: string | undefined, r
     if (run) sources.set(id,{...run,tools:run.tools.filter(t => t.seq && view.reportSeqs.includes(t.seq))});
   }
   connectAnswers(answers,sources,messages);
-  // Selection links come only from successful reports in this saved view.
-  // A different revision's tracker cannot verify this answer.
+  const questions = new Map(messages.filter(m=>m.role==='user' && m.conversationId===chat).map(m=>[m.id,m.content]));
+  // Only use completed calls among this exact view's authorized references.
   function evidence(answer: Artifact) {
+    const source = sources.get(answer.message.id);
+    const calls = source?.tools.flatMap(tool => {
+      if (tool.status !== 'done' || tool.ambiguous || !tool.seq) return [];
+      const input = tool.input;
+      if (!input || typeof input !== 'object' || !('client_id' in input) || typeof input.client_id!=='string') return [];
+      const name = tool.name==='booking_counts' ? tool.name : tool.name==='report' && 'name' in input ? input.name : null;
+      if (typeof name!=='string') return [];
+      const key = JSON.stringify([answer.view!.artifactId,name,input.client_id,tool.reportPeriod?.from,tool.reportPeriod?.to]);
+      return [{name,key,seq:tool.seq}];
+    }) ?? [];
+    const approved = calls.length === answer.view!.reportSeqs.length ? calls : [];
     return {
       lead:artifactTitleLead(answer.message.content),
+      question:questions.get(source?.userMessageId ?? '') ?? '',
+      reports:approved.map(call=>call.name), calls:approved,
       historical:oldUploads.has(answer.message.id) || isHistoricalUpload(answer.selection),
-      verifiedUploads:!!answer.selection?.links.some(link=>link.name==='creative_uploads'),
     };
+  }
+  // Saved views carry the group's ID, not the selected predecessor. Match
+  // the approved report family within the group, never the adjacent tab.
+  const titles = new Map(Array.from(answers,([id,answer])=>[id,evidence(answer)]));
+  const additions = new Map<string,number>();
+  for (const [id,answer] of answers) {
+    if (answer.view!.action === 'add') {
+      for (const {key,seq} of titles.get(id)!.calls) additions.set(key,Math.min(additions.get(key) ?? Infinity,seq));
+    }
   }
   const protectedTitles = new Set<string>();
   for (const [id,answer] of answers) {
     const view = answer.view!;
-    const original = view.action === 'refresh' ? answers.get(view.artifactId) : undefined;
-    const current = evidence(answer);
-    if (protectUploadTitle(current,view.action,original && evidence(original))) {
+    const current = titles.get(id)!;
+    const fromRevision = current.calls.every(({key,seq})=>(additions.get(key) ?? Infinity) < seq);
+    const fallback = artifactTitleFallback({...current,fromRevision},view.action,titles.get(view.artifactId));
+    if (fallback) {
       protectedTitles.add(id);
-      answer.title = 'Creative uploads';
+      answer.title = fallback;
     } else if (answer.kind === 'Report' || view.pinnedMessageId === id) {
       answer.title = savedTitle(current.lead.slice(0,100));
     }
