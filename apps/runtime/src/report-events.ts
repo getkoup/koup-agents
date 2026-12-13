@@ -12,7 +12,12 @@ type ReportInput = {
   task_stage?: string; limit?: number; offset?: number;
 };
 // Aggregate reports can be repeated without becoming keys to other record endpoints.
-const summaryReports = new Set(['booking_counts','square_payments','speed_to_lead','appointment_outcomes','stuck_opportunities']);
+const summaryReports = new Set(['performance_review','booking_counts','square_payments','speed_to_lead','appointment_outcomes','stuck_opportunities']);
+// A bounded multi-source review of one to seven days. Chat context only: it is
+// never saved as an artifact view or repeated as a detail record source.
+const REVIEW = 'performance_review';
+const REVIEW_MAX_DAYS = 7;
+const reviewKeys = new Set(['name','client_id','from','to','timezone']);
 const detailReports = new Set(['lead_sources','lead_quality','record_list','creative_uploads','booking_breakdown','client_summary','ad_breakdown','creative_performance']);
 type Event = {
   seq: string; run_id: string; type: string; allowed: boolean;
@@ -37,6 +42,33 @@ function bookingPeriod(from: unknown, to: unknown, timezone: unknown, compare?: 
   if (dates) return {...period, timezone, compare:dates};
 }
 
+// Both windows, a named clock and the automatic equal previous period are
+// required. A review never has a single-window or custom-baseline form.
+function reviewPeriod(from: unknown, to: unknown, timezone: unknown, compare?: Dates): Period | undefined {
+  if (!compare) return;
+  const period = bookingPeriod(from,to,timezone,compare);
+  if (!period?.compare) return;
+  const days = (Date.parse(period.to) - Date.parse(period.from)) / 86_400_000 + 1;
+  const previous = previousBookingPeriod(period);
+  if (days < 1 || days > REVIEW_MAX_DAYS || !previous ||
+      previous.from !== period.compare.from || previous.to !== period.compare.to) return;
+  return period;
+}
+
+// Only the authorized review inputs, consistent with the delivered windows.
+// No dates means the default single day. A single bound is that one day.
+function matchesReviewRequest(input: ReportInput, period: Period) {
+  if (Object.keys(input).some(key => !reviewKeys.has(key)) || typeof input.client_id !== 'string') return false;
+  if (input.timezone !== undefined && (typeof input.timezone !== 'string' ||
+      input.timezone.toLowerCase() !== period.timezone?.toLowerCase())) return false;
+  for (const bound of [input.from, input.to]) if (bound !== undefined && typeof bound !== 'string') return false;
+  if (input.from === undefined && input.to === undefined) return period.from === period.to;
+  return (input.from ?? input.to) === period.from && (input.to ?? input.from) === period.to;
+}
+
+const samePeriod = (a: Period, b: Period) => a.from === b.from && a.to === b.to &&
+  a.timezone === b.timezone && a.compare?.from === b.compare?.from && a.compare?.to === b.compare?.to;
+
 // Never turn a damaged comparison into a single-window reference or supply
 // missing dates from the request. Both windows must come from the result.
 function matchesBookingRequest(input: ReportInput, period: Period) {
@@ -50,10 +82,11 @@ function matchesBookingRequest(input: ReportInput, period: Period) {
 }
 
 // Capture the resolved dates before the output is reduced to a 500-character preview.
-export function resolvedPeriod(text: string, booking = false): Period | undefined {
+export function resolvedPeriod(text: string, booking: boolean | 'review' = false): Period | undefined {
   try {
     const outer = JSON.parse(text);
     const value = typeof outer?.result === 'string' ? JSON.parse(outer.result) : outer?.result ?? outer;
+    if (booking === 'review') return reviewPeriod(value?.from,value?.to,value?.timezone,value?.compare);
     return booking ? bookingPeriod(value?.from,value?.to,value?.timezone,value?.compare) : validated(value?.from, value?.to);
   } catch {
     // Hermes can truncate a report before it reaches the dispatcher. Decode only
@@ -70,6 +103,7 @@ export function resolvedPeriod(text: string, booking = false): Period | undefine
       const rest = prefix.slice(clock[0].length);
       const baseline = rest.match(/^\s*,\s*"compare"\s*:\s*\{\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"\s*\}/);
       if (!baseline && /^\s*,\s*"compare"/.test(rest)) return;
+      if (booking === 'review') return baseline ? reviewPeriod(clock[1],clock[2],clock[3],{from:baseline[1]!,to:baseline[2]!}) : undefined;
       return bookingPeriod(clock[1],clock[2],clock[3],baseline ? {from:baseline[1]!,to:baseline[2]!} : undefined);
     }
     const range = prefix.match(/^\s*\{\s*"from"\s*:\s*"([0-9-]+)"\s*,\s*"to"\s*:\s*"([0-9-]+)"/);
@@ -79,7 +113,7 @@ export function resolvedPeriod(text: string, booking = false): Period | undefine
   }
 }
 
-export function completedReports(events: Event[], forContext = false) {
+export function completedReports(events: Event[], forContext = false, chatReference = false) {
   const reports: { seq: number; input: ReportInput; period?: Period }[] = [];
   const active = new Map<string, { name: string; toolCallId?: string | null; event: Event; ambiguous: boolean }[]>();
   for (const event of events) {
@@ -108,6 +142,18 @@ export function completedReports(events: Event[], forContext = false) {
     if (input.statuses !== undefined && (!['ad_breakdown','creative_performance'].includes(input.name) ||
         !statusFilter.safeParse(input.statuses).success)) continue;
     const result = event.data.reportPeriod;
+    if (input.name === REVIEW) {
+      // Chat references only, from the delivered result. Never reconstruct a
+      // window from the request or accept metadata the preview contradicts.
+      if (!forContext || !chatReference) continue;
+      const recorded = result === undefined ? undefined : reviewPeriod(result?.from,result?.to,result?.timezone,result?.compare);
+      if (result !== undefined && !recorded) continue;
+      const previewed = resolvedPeriod(event.data.outputPreview ?? '','review');
+      if (recorded && previewed && !samePeriod(recorded,previewed)) continue;
+      const period = recorded ?? previewed;
+      if (period && matchesReviewRequest(input,period)) reports.push({seq:Number(start.seq), input:{name:REVIEW,client_id:input.client_id}, period});
+      continue;
+    }
     if (input.name === 'booking_counts') {
       const period = bookingPeriod(result?.from,result?.to,result?.timezone,result?.compare)
         ?? resolvedPeriod(event.data.outputPreview ?? '',true);
@@ -149,7 +195,7 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
         when r.agent_id='mother' then app_private.connection_complete(u.client_id,'ghl')
         -- These calculations allow partial coverage. A missing sync is not a
         -- revocation, but an explicit source or account switch is.
-        when e.data->'input'->>'name' in ('ad_breakdown','creative_performance','client_summary') then
+        when e.data->'input'->>'name' in ('ad_breakdown','creative_performance','client_summary','performance_review') then
           not exists(select from app.source_connection where platform in ('meta','ghl') and not enabled)
           and not exists(select from app_private.connection_inventory i where i.client_id=u.client_id
             and i.platform in ('meta','ghl') and not i.linked)
@@ -196,5 +242,6 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
       and e.data->>'name'=case when k.agent_id='mother' then 'booking_counts' else 'report' end
       and (e.card_id is null or e.card_id=k.card_id)
     order by e.seq limit ${eventLimit}`;
-  return completedReports(events, 'runs' in selection || selection.forArtifact === true);
+  // Reviews are chat references only, never artifact sources.
+  return completedReports(events, 'runs' in selection || selection.forArtifact === true, 'runs' in selection);
 }
