@@ -1,17 +1,35 @@
 # Koup Agents project board
-[Implementation program and release sequence](product-board/program.md) · Starting version `v0.1.0` at `b31c5a4`.
+
+[Releases and recovery](RELEASES.md) · [Release process](product-board/release-process.md) · [Progress tracker](product-board/progress.md) · [Implementation program](product-board/program.md)
+
+## Batch A · Released locally on 13 December 2026
+
+**`v0.2.0` · `a590032` · Runtime activation unverified.** The independent Astra reviewer returned **PASS**, merged the reviewed commit into local `main` and created the annotated tag. The source bundle was verified. No push, publication or deployment.
+
+| Feature | What changed |
+| --- | --- |
+| A1 · Everyday chat | Mira can answer simple questions without a lookup and run an authorized booking count directly. Investigations go to the Analyst. |
+| A2 · Bookings | Daily totals count distinct non-deleted creations in the stated time zone. Cancellations come from that same group. Deletions appear separately. The UTC operational series is unchanged. |
+| A3 · Follow-ups | Queued questions and corrections retain the relevant client, dates and filters. Access is checked again before reusing evidence. |
+| A4 · Owner support | View as starts with permissions and layout. Reading one chat requires a separate audited, read-only action. |
+
+**334/334 tests passed.** All five workspace typechecks, the builds with frozen dependencies, and the follow-up and privacy checks passed. Fable performed the delegated T3 browser checks on desktop and a 375 px phone. The user did not personally test this release. See the [results by stage](product-board/progress.md#batch-a-at-a590032).
+
+**Limits.** GHL freshness remains unverified. Square payment data is unavailable. See [release dependencies and recovery limits](RELEASES.md#batch-a-release-notes).
+
+## Batch B · In integration
+
+Client switching, coaching, access and private pins are being combined. B1 diagnostics and the B4 revocation check are underway. [Track the outstanding checks](product-board/progress.md#batch-b-in-integration).
+
+## Program references
 
 **Product discovery** · [Interactive board](product-board/index.html) · [Guide and founder decisions](product-board/README.md) · [Proposed work and acceptance cases](product-board/roadmap.md)
 
-The linked guide documents the local system at `e5e8514`. Its interactive examples use sample data. The delivery record below tracks implementation separately.
+The linked guide documents the local system at `e5e8514`. Its interactive examples use sample data.
 
-Use this board to see what changed, what comes next and how each change was checked. The integration owner updates this file. Each feature branch records its own findings in the linked notes as they become available. Keep customer records, credentials and chat transcripts out of these notes.
+Keep customer records, credentials and chat transcripts out of these notes.
 
-## Intelligence program · batch 1
-
-[Open or recover a local release](RELEASES.md) · [Scope and acceptance](product-board/program.md)
-
-Four independent features and a separate tracker. The baseline tag predates these branches. Only versions in the release guide have been tagged.
+### Batch A work in T3 Code
 
 - [A1 · Mira and direct authorized reports](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:bba3e6f65d7887323d754cc165e2af0ce7508296f3dfaffaadd850ce7af7991a)
 - [A2 · Booking counts and time zones](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:90fff491ebef51d92942c680180e3195ff6c9eb4001c499f4eee5e701291e27a)
@@ -20,6 +38,8 @@ Four independent features and a separate tracker. The baseline tag predates thes
 - [Progress audit · Requirements and release coverage](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:00bebe6145f08664cf8ba38ef13c260e30b67ee5ce2c2786ecaf5ef105586ff3)
 
 ## Earlier work in T3 Code
+
+The sections below preserve the earlier implementation and verification record for the `v0.1.0` baseline at `b31c5a4`. The user check and profile status there apply to that earlier work.
 
 - [Chat data accuracy · Square, bookings and attribution](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:a5d4850fd6bb4404d7cea448513ef339e1e630fde658ce6e46caca8eb132f50c)
 - [Agent settings · skills, activity and coaching](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:e7d607aba7d8a0b88c621c4a16a76092081e700fdf6760435e23bd8aaaf2c61d)

@@ -1,10 +1,31 @@
 # Koup Agents · Progress
 
-[Release process](release-process.md) · [Batch B](#batch-b-at-handoff) · [Baseline](#baseline-at-63fc9a0) · [Earlier A checks](#batch-1-candidate-at-8a3c3b3) · [Earlier B branches](#batch-2-branch-snapshot)
+[Project board](../PROJECT_BOARD.md) · [Releases and recovery](../RELEASES.md) · [Release process](release-process.md) · [Batch B](#batch-b-in-integration) · [Baseline](#baseline-at-63fc9a0)
 
 ## Batch A at a590032
 
-**13 December 2026 · Final verdict pending.** No blocker was reported at handoff. Since `8a3c3b3`, `ea96679` adjusted four-column tables for phones and `a590032` refined booking and time zone follow-ups. Earlier results stay with the commits tested.
+**13 December 2026 · `v0.2.0` released locally.** The user delegated the T3 browser checks to Fable and did not personally test this release. The release handoff reported the following results.
+
+| Stage | Status | Evidence or next action |
+| --- | --- | --- |
+| Compile and build | Passed | Five workspace typechecks, build with frozen dependencies, MCP bundle and production web build. |
+| Tests | 334/334 passed | 137 runtime, 131 web and 66 across selected MCP, installer and release tests. Follow-up and privacy checks passed. |
+| Fable visual | Passed | On desktop and a 375 px phone the numeric answer was visible. The daily booking table stayed in chat with a source label and no **View** button. |
+| Fable functional | Passed | Fable rechecked the direct booking totals, private read-only preview and exit back to Owner on both sizes. |
+| Independent review | PASS | The independent Astra reviewer approved the exact candidate. See the [version record](../RELEASES.md#version-record). |
+| Merged | Yes | The reviewer merged `a590032` into local `main`. |
+| Tagged | Yes | The reviewer created annotated tag `v0.2.0` at the same commit. The source bundle was verified. |
+| Running | Unverified | The integrator still needs to identify the active local revision. |
+
+Local migrations reached `0013`, with updated repeatable SQL and an earlier approved profile refresh. GHL freshness is unverified. Square remains unavailable. See [recovery limits](../RELEASES.md#batch-a-release-notes).
+
+## Batch B in integration
+
+The [four features](#batch-b-at-handoff) are being combined. The B1 owner is running diagnostics and the B4 owner is checking pin access after revocation. The integrator will report the combined candidate’s results for independent review.
+
+## Earlier Batch A handoff
+
+**13 December 2026 · Before the [final verdict](#batch-a-at-a590032).** No blocker was reported at handoff. Since `8a3c3b3`, `ea96679` adjusted four-column tables for phones and `a590032` refined booking and time zone follow-ups. Earlier results stay with the commits tested.
 
 | Stage | Status at handoff | Owner and next action |
 | --- | --- | --- |
