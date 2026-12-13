@@ -6,6 +6,7 @@ import { checkFrontDoor, userClientIds } from '../access.ts';
 import { audit } from '../audit.ts';
 import { createCard } from '../cards.ts';
 import { repeatReportSource } from '../clarification.ts';
+import { coachingSource, resolveCorrection } from '../coaching.ts';
 import { chatTasks, lockConversation, removeQueuedQuestion, retryQuestion } from '../chat-tasks.ts';
 import { emitRunEvent } from '../events.ts';
 import { db, type Q } from '../db.ts';
@@ -31,6 +32,11 @@ async function assertChatAgent(agentId: string, q: Q = db()): Promise<Row> {
 }
 
 export const chatRoutes: Route[] = [
+  { method: 'GET', path: '/conversations/:id/coaching/:answer', auth: 'user', async handler(c) {
+    const conv = await ownConversation(c);
+    const { clientId } = await coachingSource(db(), c.user.id, conv.id, c.params.answer!);
+    return Response.json({clientId}, {headers:{'cache-control':'private, no-store'}});
+  } },
   { method: 'GET', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
     return artifactBoard(db(),c.user.id,conv.id,c.url.searchParams.get('messageId'));
@@ -110,7 +116,7 @@ export const chatRoutes: Route[] = [
 
   { method: 'POST', path: '/conversations/:id/messages', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
-    const body = await c.body(z.object({ content: z.string().min(1).max(8000), artifactSourceId:z.string().uuid().optional(), agentId: z.string().optional(), clientId: z.string().uuid().optional(), repeatFromClientId: z.string().uuid().optional() }).strict());
+    const body = await c.body(z.object({ content: z.string().min(1).max(8000), correctionOf:z.string().uuid().optional(), artifactSourceId:z.string().uuid().optional(), agentId: z.string().optional(), clientId: z.string().uuid().optional(), repeatFromClientId: z.string().uuid().optional() }).strict());
     return db().begin(async q => {
       const locked = await lockConversation(q,conv.id,c.user.id);
       const [pending] = await q`select count(distinct coalesce(root_card_id,id)) as n from app.card
@@ -118,11 +124,13 @@ export const chatRoutes: Route[] = [
           or (status='waiting_child' and lease_owner is not null))`;
       if (Number(pending?.n) >= 8) throw conflict('This chat has eight questions in progress. Wait for an answer or remove a queued question.');
       if (locked.pinned_agent_id && body.agentId && locked.pinned_agent_id !== body.agentId) throw bad('This chat is pinned to another agent.');
-      const targetId = locked.pinned_agent_id ?? body.agentId ?? 'mother';
+      const correction = await resolveCorrection(q, c.user.id, conv.id, body);
+      const targetId = locked.pinned_agent_id ?? body.agentId ?? correction?.agentId ?? 'mother';
       const target = await assertChatAgent(targetId,q);
 
-      const request = await artifactRequest(q,c.user.id,conv.id,body);
-      const clientId = body.clientId ?? (request?.scope?.length === 1 ? request.scope[0] : undefined);
+      const request = correction ? undefined : await artifactRequest(q,c.user.id,conv.id,body);
+      const clientId = body.clientId ?? correction?.clientId ?? (request?.scope?.length === 1 ? request.scope[0] : undefined);
+      if (body.repeatFromClientId && (correction || request)) throw bad('Switch clients separately from editing an answer or artifact.');
       const repeatOf = await repeatReportSource(q,c.user.id,conv.id,body);
       const [um] = await q`insert into app.message (conversation_id, role, author_user_id, content, created_at) values (${conv.id}, 'user', ${c.user.id}, ${body.content},clock_timestamp()) returning *`;
       if (locked.title === 'New chat') await q`update app.conversation set title = ${body.content.replace(/\s+/g, ' ').trim().slice(0, 60)}, updated_at = now() where id = ${conv.id}`;
@@ -137,10 +145,12 @@ export const chatRoutes: Route[] = [
         await emitRunEvent(q,{type:'message.created', message:assistantMessage},{conversationId:conv.id});
         return Response.json({ userMessage, assistantMessage, cardId: null });
       }
-      const clientScope = request?.scope?.length ? request.scope : clientId ? [clientId] : await userClientIds(q,c.user.id);
+      const clientScope = correction?.scope ?? (request?.scope?.length ? request.scope : clientId ? [clientId] : await userClientIds(q,c.user.id));
       const cardId = await createCard(q, {
         kind: 'question', agentId: target.id, clientId: clientId ?? null, title: body.content.replace(/\s+/g, ' ').trim().slice(0, 100),
-        input: { text: request?.artifact.action === 'create' ? request.text : body.content, messageId: um!.id, artifact: request?.artifact, repeatOf }, origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
+        input: { text: request?.artifact.action === 'create' ? request.text : body.content, messageId: um!.id, artifact: request?.artifact, repeatOf,
+          ...(correction && {correctionOf:correction.id, correctedQuestionId:correction.questionId}) },
+        origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
         conversationId: conv.id, interactive: true, createdByUserId: c.user.id, actor: { kind: 'user', id: c.user.id },
       });
       await audit(q, { actorKind: 'user', actorUserId: c.user.id, action: 'card_create', targetType: 'card', targetId: cardId, clientId: clientId ?? null, outcome: 'allowed', details: { agentId: targetId } });

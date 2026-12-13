@@ -12,9 +12,11 @@ import { emitRunEvent } from './events.ts';
 import { SafetyGate } from './gate/gate.ts';
 import { publish, subscribe, TOPIC } from './hub.ts';
 import { buildPrompt } from './prompt.ts';
+import { clientPreference } from './preferences.ts';
+import { chatCoaching } from './coaching.ts';
 import type { HermesEvent, Runner, RunnerHandle, RunnerResult } from './runner/types.ts';
 import { getDataAsOf, isKillSwitchOn } from './settings.ts';
-import { log, scrub, type Row } from './util.ts';
+import { HttpError, log, scrub, type Row } from './util.ts';
 
 interface Active { cardId: string; interactive: boolean; code: boolean; handle: RunnerHandle | null; cancelReason: 'user' | 'kill_switch' | 'lease_lost' | null }
 
@@ -177,7 +179,19 @@ export class Dispatcher {
       await this.failOrRetry(card,'Cannot verify the selected artifact. Reopen it and check your access.',true);
       return;
     }
-    const { user:u, fingerprint, pendingKey, chatSession, followup, recovery, resume } = await sessionForRun(q,card,agent.config_version);
+    const preference = await clientPreference(q, card);
+    let coaching;
+    try {
+      coaching = await chatCoaching(q, card);
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      await this.failOrRetry(card, error.message, true);
+      return;
+    }
+    const { user:u, fingerprint, pendingKey, chatSession, followup, recovery, resume } = await sessionForRun(
+      q, card, agent.config_version, {
+        preferenceVersion: preference?.version, correctionId: coaching?.correctionId, revise: !!coaching?.revise,
+      });
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
     const saveSession = async (id: string, key: string) => {
@@ -204,8 +218,8 @@ export class Dispatcher {
     const prompt = buildPrompt(card, { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
       replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
       recovery,
-      instructions: agent.instructions, specialist: agent.name, ...followup,
-      persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions },
+      instructions: agent.instructions, specialist: agent.name, coaching, ...followup,
+      persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions, clientInstructions: preference?.instructions },
       team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
     });
 

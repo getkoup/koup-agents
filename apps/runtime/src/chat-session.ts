@@ -5,7 +5,8 @@ import { log, type Row } from './util.ts';
 // Two roster questions can have different captured scopes (for example an
 // artifact and a full-roster question). A session contains prior tool results,
 // so both compatible history and an in-progress checkpoint need the exact set.
-export async function sessionForRun(q: Q, card: Row, configVersion: number) {
+export async function sessionForRun(q: Q, card: Row, configVersion: number,
+  context: { preferenceVersion?: number; correctionId?: string; revise?: boolean } = {}) {
   const scope = card.client_scope == null ? null : [...new Set<string>(card.client_scope)].sort();
   const [user] = await q`select display_name, role, persona_name, persona_style, persona_instructions,
     md5(concat_ws(':', access_revision,persona_name,persona_style,persona_instructions,
@@ -15,7 +16,9 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number) {
       ${JSON.stringify([card.client_id ?? null,scope])}::text, ${configVersion}::int)) as fingerprint
     from app.app_user u cross join app.owner_options where u.id=${card.acting_user_id}`;
   if (!user) throw new Error('Run identity unavailable');
-  const fingerprint = String(user.fingerprint);
+  const fingerprint = String(user.fingerprint)
+    + (context.preferenceVersion ? ':preference:' + context.preferenceVersion : '')
+    + (context.correctionId ? ':correction:' + context.correctionId : '');
   const pendingKey = 'retry:' + card.id + ':' + fingerprint;
   // AI handoffs run in the background pool but still answer in this chat.
   const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
@@ -26,7 +29,7 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number) {
   let followup: Awaited<ReturnType<typeof followupContext>> | undefined;
   if (chatSession) {
     try {
-      followup = await followupContext(q,card);
+      followup = context.revise ? {} : await followupContext(q,card);
     } catch (error) {
       const code = error instanceof Error && 'code' in error ? error.code : undefined;
       log('dispatcher','Follow-up authorization unavailable, starting with a fresh session', {

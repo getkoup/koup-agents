@@ -34,6 +34,19 @@ export interface ApiError { error: { code: ErrorCode; message: string } }
 
 export interface User { id: Uuid; handle: string; displayName: string; role: UserRole; approvalPower: ApprovalPower; canKillSwitch: boolean; canAdmin: boolean; active: boolean }
 export interface Persona { name: string; instructions: string; style: 'Concise' | 'Balanced' | 'Detailed' }
+export interface PreferenceHistory {
+  userId: Uuid;
+  clientId: Uuid | null;
+  version: number;
+  persona: Persona;
+  previous: { version: number; instructions: string; createdAt: Iso }[];
+}
+
+// Only an explicit, standalone correction is a shortcut. Questions, quoted
+// text and commands use their usual paths and never imply a durable save.
+export function separatesDmLeads(text: string) {
+  return /^(?:please\s+)?always\s+(?:(?:show|list|report|count)\s+dm\s+leads\s+separately|separate\s+dm\s+leads)[.!]?$/i.test(text.trim());
+}
 export interface SessionInfo {
   livePort?: number;
   persona?: Persona;
