@@ -61,13 +61,30 @@ export function artifactTimeline(answers: ReadonlyMap<string, Artifact>) {
     Date.parse(b.view?.createdAt ?? b.message.createdAt) - Date.parse(a.view?.createdAt ?? a.message.createdAt));
 }
 
+// A newer saved view can have a different date, title and specialist.
+// Only the authorized pin can describe a row in the Pinned filter.
+export function pinnedTimeline(timeline: Artifact[], answers: ReadonlyMap<string, Artifact>) {
+  const pins = new Map<string,Artifact>();
+  for (const group of timeline) {
+    const id = group.view?.pinnedMessageId;
+    const pinned = id && answers.get(id);
+    if (pinned && pinned.view?.artifactId === group.view?.artifactId) {
+      pins.set(pinned.message.id,{...pinned,history:group.history});
+    }
+  }
+  return artifactTimeline(pins);
+}
+
 export interface ArtifactTabs { ids: Uuid[]; active: Uuid | null }
 export const noTabs: ArtifactTabs = { ids: [], active: null };
 
-export function openTab(tabs: ArtifactTabs, id: Uuid, answers?: ReadonlyMap<string,Artifact>): ArtifactTabs {
-  const root = answers?.get(id)?.view?.artifactId;
-  if (root && tabs.ids.some(other => answers?.get(other)?.view?.artifactId === root)) {
-    return {ids:tabs.ids.map(other => answers?.get(other)?.view?.artifactId === root ? id : other), active:id};
+export function openTab(tabs: ArtifactTabs, id: Uuid, answers?: ReadonlyMap<string,Artifact> | ArtifactView[]): ArtifactTabs {
+  const group = (messageId:string) => Array.isArray(answers)
+    ? answers.find(view => view.messageId === messageId)?.artifactId
+    : answers?.get(messageId)?.view?.artifactId;
+  const root = group(id);
+  if (root && tabs.ids.some(other => group(other) === root)) {
+    return {ids:tabs.ids.map(other => group(other) === root ? id : other), active:id};
   }
   return { ids: tabs.ids.includes(id) ? tabs.ids : [...tabs.ids, id], active: id };
 }

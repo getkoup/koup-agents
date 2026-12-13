@@ -107,7 +107,7 @@ export function ArtifactPanel({ runs, answers, actions, tabs, timeline, board, c
         </IconButton>
       </header>
       {checking && <p className="p-4 text-sm text-muted" role="status">Checking access…</p>}
-      <ArtifactBoard label={label} board={board && !checking} timeline={timeline} tabs={tabs} onOpen={onOpen} />
+      <ArtifactBoard label={label} board={board && !checking} timeline={timeline} answers={answers} tabs={tabs} onOpen={onOpen} />
       {/* Keep each report's view, selections and scroll position while moving between tabs. */}
       {tabs.ids.map(id => (
         <div key={id} id={prefix + '-answer-' + id} aria-labelledby={prefix + '-tab-' + id}

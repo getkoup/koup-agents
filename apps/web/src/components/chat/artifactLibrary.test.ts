@@ -4,7 +4,7 @@ import type { ArtifactView, Message } from '@koup-agents/contracts';
 import { accessLost, afterArtifactFailure, artifactLibrary, canPromote, pinChange, pinnedLinks, promotionTarget } from './artifactLibrary';
 import { timeline } from './timeline';
 import { historicalUploads } from './workspaceModel';
-import { artifactNavigation, artifactPanelState, availableTabs, closeTab, noTabs, openTab } from './artifacts';
+import { artifactNavigation, artifactPanelState, availableTabs, closeTab, noTabs, openTab, pinnedTimeline } from './artifacts';
 import type { RunView } from './runs';
 
 function answer(id:string,content:string):Message {
@@ -97,9 +97,19 @@ test('one board entry and one tab per artifact retain newest-first views and ori
   equal(answers.get('5')?.selection?.links.map(l => l.seq),[5]);
   const tabs = openTab(openTab(noTabs,'4',answers),'6',answers);
   equal(openTab(tabs,'5',answers),{ids:['5','6'],active:'5'});
+  equal(openTab(tabs,'5',views),{ids:['5','6'],active:'5'});
   const reduced = artifactLibrary(messages,'chat',runs,[{...view('4'),reportSeqs:[]}],null);
   equal(reduced.answers.get('4')?.selection,undefined);
   equal(reduced.sources.get('4')?.tools,[]);
+});
+
+test('the Pinned filter describes and opens the selected older reply', () => {
+  const views = [view('4'),view('5','4')].map(v=>({...v,pinned:true,pinnedMessageId:'4'}));
+  const {answers,timeline} = artifactLibrary(messages,'chat',runs,views,null);
+  equal(timeline[0].message.id,'5');
+  equal(pinnedTimeline(timeline,answers),[{...answers.get('4'),history:['5','4']}]);
+  answers.delete('4');
+  equal(pinnedTimeline(timeline,answers),[]);
 });
 
 test('earlier links preview eligible originals without promoting or changing the saved board', () => {

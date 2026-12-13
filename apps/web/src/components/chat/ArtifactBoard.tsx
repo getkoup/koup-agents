@@ -3,13 +3,14 @@ import { useState } from 'react';
 import { clock } from '@/lib/format';
 import { Icon } from '../icons';
 import { cx, Input } from '../ui';
-import type { Artifact, ArtifactTabs } from './artifacts';
+import { pinnedTimeline, type Artifact, type ArtifactTabs } from './artifacts';
 import styles from './ArtifactPanel.module.css';
 
 export const artifactIcons = { Report: 'table', Code: 'keyboard', Answer: 'doc' };
 
-export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
+export function ArtifactBoard({ timeline, answers, board, tabs, onOpen, label }: {
   timeline: Artifact[];
+  answers: ReadonlyMap<string,Artifact>;
   board: boolean;
   tabs: ArtifactTabs;
   onOpen: (id: string) => void;
@@ -28,9 +29,9 @@ export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
   </section>;
   const search = query.trim().toLocaleLowerCase();
   const groups = new Map<string, Artifact[]>();
-  for (const item of timeline) {
+  const entries = onlyPinned ? pinnedTimeline(timeline,answers) : timeline;
+  for (const item of entries) {
     const { title, kind, message } = item;
-    if (onlyPinned && !item.view?.pinned) continue;
     if (search && ![title, kind, label(message.agentId)].some(s => s.toLocaleLowerCase().includes(search))) continue;
     const day = new Date(item.view?.createdAt ?? message.createdAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
     const group = groups.get(day);
@@ -44,7 +45,7 @@ export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
           <h3 className="font-display text-[23px]">This conversation</h3>
           <button type="button" aria-pressed={onlyPinned} className={cx('ml-auto rounded-lg px-2 py-1.5 text-xs',
             onlyPinned ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-hover')} onClick={() => setOnlyPinned(!onlyPinned)}>Pinned</button>
-          <span className="text-xs text-muted">{timeline.length} {timeline.length === 1 ? 'item' : 'items'}</span>
+          <span className="text-xs text-muted">{entries.length} {entries.length === 1 ? 'item' : 'items'}</span>
         </div>
         <div className="relative mb-5">
           <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-2.5 text-muted" />
@@ -58,10 +59,10 @@ export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
             {items.map(item => {
               const { message, title, kind } = item;
               const time = item.view?.createdAt ?? message.createdAt;
-              const latest = item === timeline[0];
+              const latest = message.id === timeline[0].message.id;
               return <li key={message.id}>
                 <button type="button" className={styles.entry} data-latest={latest}
-                  onClick={() => onOpen(onlyPinned && item.view?.pinnedMessageId || message.id)}>
+                  onClick={() => onOpen(message.id)}>
                   <span className={styles.marker}><Icon name={artifactIcons[kind]} size={17} /></span>
                   <span className="min-w-0">
                     <span className={styles.meta}>

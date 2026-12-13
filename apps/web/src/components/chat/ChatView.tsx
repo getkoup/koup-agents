@@ -244,10 +244,14 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     const saved = views.find(view => view.messageId === id);
     const change = saved ? (pin ? pinChange(saved,true) : undefined) : {messageId:id, pin:pin ? true as const : undefined};
     const result = await navigation.check(syncArtifacts(change));
-    const current = result?.views.find(view => view.messageId === id);
-    if (!current || (pin && current.pinnedMessageId !== id)) return false;
+    if (!result) return false;
+    const current = result.views.find(view => view.messageId === id);
+    if (!current || (pin && current.pinnedMessageId !== id)) {
+      toast('danger','This saved view is no longer available.');
+      return false;
+    }
     opener.current = trigger;
-    setTabs(previous => openTab(previous,id));
+    setTabs(previous => openTab(previous,id,result.views));
     setPanel('artifacts');
     setSendError(null);
     if (pin) toast('ok','Pinned in your private library');
