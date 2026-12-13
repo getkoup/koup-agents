@@ -1,0 +1,117 @@
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
+import type { Transaction } from '@electric-sql/pglite';
+import type { PreferenceHistory } from '@koup-agents/contracts';
+import { createApp } from '../src/app';
+import { COOKIE, signSession } from '../src/api/http';
+import type { Config } from '../src/config';
+import * as database from '../src/db';
+import { clientPreference } from '../src/preferences';
+import { FakeRunner } from '../src/runner/fake';
+import { reportFixture } from './report-fixture';
+
+const { pg, q, user, other, client, second, chat, different } = reportFixture();
+const owner = crypto.randomUUID();
+const cfg = { corsOrigins: [], sessionSecret: crypto.randomUUID() } as unknown as Config;
+const app = createApp(cfg, new FakeRunner());
+
+// Support the transaction and nested SQL fragment used by the real message
+// endpoint (including its stream cursor lock) against this in-memory fixture.
+function query(conn: Transaction | typeof pg) {
+  return Object.assign((parts: TemplateStringsArray, ...args: unknown[]) => {
+    const render = (params: unknown[]): string => parts.reduce((sql, part, i) => {
+      const v = args[i - 1];
+      const slot = v && typeof v === 'object' && 'render' in v && typeof v.render === 'function'
+        ? v.render(params) : '$' + params.push(v);
+      return sql + slot + part;
+    });
+    return { render, then(resolve: (rows: unknown[]) => void, reject: (err: unknown) => void) {
+      const params: unknown[] = [];
+      conn.query(render(params), params).then(result => resolve(result.rows), reject);
+    } };
+  }, { json: JSON.stringify });
+}
+let restore: () => void;
+beforeAll(async () => {
+  const sql = Object.assign(query(pg), {
+    begin: (fn: (tx: ReturnType<typeof query>) => Promise<unknown>) => pg.transaction(tx => fn(query(tx))),
+  });
+  const mock = spyOn(database, 'db').mockReturnValue(sql as unknown as database.Sql);
+  restore = () => mock.mockRestore();
+  await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
+});
+afterAll(() => restore?.());
+
+async function call<T = PreferenceHistory>(as: string, path: string, method = 'GET', body?: object, status = 200) {
+  const res = await app.handle(new Request('http://localhost/api' + path, {
+    method, headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, as), 'content-type': 'application/json' },
+    body: body && JSON.stringify(body),
+  }), { requestIP: () => null, timeout() {} });
+  expect(res.status, method + ' ' + path).toBe(status);
+  if (method === 'GET' && path.startsWith('/persona') && status === 200) expect(res.headers.get('cache-control')).toContain('no-store');
+  return await res.json() as T;
+}
+const edit = (clientId: string | null, version: number, instructions: string) =>
+  ({ instructions, expected: { userId: user, clientId, version } });
+
+test('persona preserves existing text, protects newer saves and restores into a fresh private version', async () => {
+  const original = { name:'Mira', style:'Balanced', instructions:'Keep this private' };
+  await q`update app.app_user set persona_instructions=${original.instructions} where id=${user}`;
+  const update = { ...original, instructions:'Include dates' };
+  expect(await call<typeof update>(user, '/persona', 'PATCH', update)).toEqual(update);
+  const history = await call(user, '/persona/history');
+  expect(history).toMatchObject({ version:1, persona:update, previous:[{version:0,instructions:original.instructions}] });
+  const added = edit(null, 1, 'Always show DM leads separately.');
+  expect(await call(user, '/persona', 'PATCH', added)).toMatchObject({ version:2, persona:{instructions:added.instructions} });
+  await call(user, '/persona', 'PATCH', added, 409);
+  await call(other, '/persona', 'PATCH', edit(null, 2, 'Wrong person'), 403);
+  await call(user, '/persona', 'PATCH', { ...added, level:2 }, 400);
+  expect(await call(user, '/persona', 'PATCH', edit(null, 2, history.previous[0]!.instructions)))
+    .toMatchObject({ version:3, persona:original, previous:[{version:2},{version:1},{version:0}] });
+  for (const id of [owner, other]) {
+    expect(await call(id, '/persona/history')).toMatchObject({ version:0, persona:{instructions:''}, previous:[] });
+  }
+  expect(JSON.stringify(await q`select details from app.audit_log where action='persona_update'`)).not.toContain('private');
+  expect(await q`select has_table_privilege('koup_ai_runtime','app.preference_revision','select') as allowed`).toMatchObject([{allowed:false}]);
+});
+
+test('selected-client instructions follow the person and current grants only, including removal', async () => {
+  const text = 'Private to one account';
+  const privateEdit = edit(client, 0, text);
+  await call(user, '/persona', 'PATCH', privateEdit);
+  expect((await call(user, '/persona/history?clientId=' + client)).persona.instructions).toBe(text);
+  expect((await call(user, '/persona/history?clientId=' + second)).persona.instructions).toBe('');
+  expect((await call(other, '/persona/history?clientId=' + client)).persona.instructions).toBe('');
+  await call(other, '/persona/history?clientId=' + second, 'GET', undefined, 404);
+  await call(other, '/persona', 'PATCH', { instructions:text, expected:{userId:other, clientId:second, version:0} }, 404);
+  const [card] = await q`insert into app.card(kind,agent_id,title,origin,acting_user_id,client_id,conversation_id,interactive,status)
+    values ('question','account_analyst','Test','user',${user},${client},${chat},true,'done') returning *`;
+  expect(await clientPreference(q,card!)).toEqual({version:1, instructions:text});
+  for (const overrides of [{client_id:null},{client_id:second},{acting_user_id:other},{conversation_id:different},
+    {kind:'handoff'},{kind:'daily_run'},{origin:'system'},{interactive:false}]) {
+    expect(await clientPreference(q,{...card,...overrides})).toBeUndefined();
+  }
+  await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
+  expect(await clientPreference(q,card!)).toBeUndefined();
+  await call(user, '/persona/history?clientId=' + client, 'GET', undefined, 404);
+  await call(user, '/persona', 'PATCH', edit(client, 1, 'blocked'), 404);
+  await q`insert into app.user_client_access values (${user},${client})`;
+  expect(await call(user, '/persona', 'PATCH', edit(client, 1, ''))).toMatchObject({ version:2, persona:{instructions:''} });
+  expect(await clientPreference(q,card!)).toEqual({version:2, instructions:''});
+});
+
+test('a named suggestion is pending, author-scoped and cannot grant tools or be reviewed by its author', async () => {
+  const proposal = { agentId:'account_analyst', text:'Keep DM leads separate.' };
+  await call(user, '/agent-suggestions', 'POST', {...proposal, tools:['query_data']}, 400);
+  await call(user, '/agent-suggestions', 'POST', {...proposal, userId:owner}, 400);
+  await call(other, '/agent-suggestions', 'POST', {...proposal, agentId:'meta_manager'}, 403);
+  const { suggestion } = await call<{suggestion:{id:string}}>(user, '/agent-suggestions', 'POST', proposal);
+  expect(suggestion).toMatchObject({ ...proposal, person:'Member', status:'pending', version:null });
+  expect(await call<unknown>(other, '/agent-suggestions')).toEqual({suggestions:[]});
+  const path = '/studio/suggestions/' + suggestion.id + '/review';
+  const decision = {decision:'decline', note:'Need better evidence'};
+  await call(user, path, 'POST', decision, 403);
+  await call(owner, path, 'POST', decision);
+  expect(await call(user, '/agent-suggestions')).toMatchObject({suggestions:[{status:'declined',reviewNote:decision.note}]});
+  expect(await q`select instructions,app_private.agent_level(${user},id) as level from app.agent where id='account_analyst'`)
+    .toMatchObject([{instructions:'',level:1}]);
+});

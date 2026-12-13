@@ -34,6 +34,13 @@ export interface ApiError { error: { code: ErrorCode; message: string } }
 
 export interface User { id: Uuid; handle: string; displayName: string; role: UserRole; approvalPower: ApprovalPower; canKillSwitch: boolean; canAdmin: boolean; active: boolean }
 export interface Persona { name: string; instructions: string; style: 'Concise' | 'Balanced' | 'Detailed' }
+export interface PreferenceHistory {
+  userId: Uuid;
+  clientId: Uuid | null;
+  version: number;
+  persona: Persona;
+  previous: { version: number; instructions: string; createdAt: Iso }[];
+}
 export interface SessionInfo {
   livePort?: number;
   persona?: Persona;

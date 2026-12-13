@@ -12,6 +12,7 @@ import { emitRunEvent } from './events.ts';
 import { SafetyGate } from './gate/gate.ts';
 import { publish, subscribe, TOPIC } from './hub.ts';
 import { buildPrompt } from './prompt.ts';
+import { clientPreference } from './preferences.ts';
 import type { HermesEvent, Runner, RunnerHandle, RunnerResult } from './runner/types.ts';
 import { getDataAsOf, isKillSwitchOn } from './settings.ts';
 import { log, scrub, type Row } from './util.ts';
@@ -176,7 +177,8 @@ export class Dispatcher {
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
     let resume: string | null = null;
-    const fingerprint = String(u!.fingerprint);
+    const preference = await clientPreference(q, card);
+    const fingerprint = String(u!.fingerprint) + (preference ? ':preference:' + preference.version : '');
     const pendingKey = 'retry:' + card.id + ':' + fingerprint;
     // AI handoffs run in the background pool but still answer in this chat.
     const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
@@ -219,7 +221,8 @@ export class Dispatcher {
       replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
       recovery: retry ? { resumed: !!resume, tools: prior.reverse().map(r => String(r.name).slice(0,64)) } : undefined,
       instructions: agent.instructions, specialist: agent.name, clarification: await clarification(q, card), recentReports: await recentReports(q,card),
-      persona: { name: u!.persona_name, style: u!.persona_style, instructions: u!.persona_instructions },
+      persona: { name: u!.persona_name, style: u!.persona_style, instructions: u!.persona_instructions,
+        clientInstructions: preference?.instructions },
       team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
     });
 

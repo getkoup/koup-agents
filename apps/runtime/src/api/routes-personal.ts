@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { db } from '../db.ts';
 import { audit } from '../audit.ts';
+import { preferenceEdit, preferenceHistory, savePreference } from '../preferences.ts';
 import { bad, forbidden, isUuid, notFound } from '../util.ts';
 import type { Route } from './router.ts';
 
@@ -12,11 +13,16 @@ async function grantTarget(userId: string, isOwner: boolean) {
 }
 
 export const personalRoutes: Route[] = [
+  { method:'GET', path:'/persona/history', auth:'user', async handler(c) {
+    const clientId = c.url.searchParams.get('clientId');
+    if (clientId !== null && !isUuid(clientId)) throw bad('Choose an available client.');
+    return Response.json(await preferenceHistory(db(), c.user.id, clientId), {
+      headers: { 'cache-control': 'private, no-store' },
+    });
+  }},
   { method:'PATCH', path:'/persona', auth:'user', async handler(c) {
-    const body = await c.body(z.object({name:z.string().trim().min(1).max(40),style:z.enum(['Balanced','Detailed','Concise']),instructions:z.string().trim().max(4000)}).strict());
-    await db()`update app.app_user set persona_name=${body.name},persona_style=${body.style},persona_instructions=${body.instructions} where id=${c.user.id}`;
-    await audit(db(), {actorKind:'user',actorUserId:c.user.id,action:'persona_update',targetType:'user',targetId:c.user.id,outcome:'allowed'});
-    return body;
+    const body = await c.body(preferenceEdit);
+    return db().begin(tx => savePreference(tx, c.user.id, body));
   }},
   { method:'PUT', path:'/admin-assign', auth:'owner', async handler(c) {
     const body = await c.body(z.object({enabled:z.boolean()}).strict());

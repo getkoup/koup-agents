@@ -87,7 +87,8 @@ async function deniedRoutes(as: string) {
   for (const path of ['/conversations?limit=100', conversation, conversation + '/tasks', conversation + '/artifacts?messageId=board',
     conversation + '/reports/1', conversation + '/creatives/1', '/cards?live=1&mine=1', '/cards/' + card, '/client-groups',
     '/client-groups/' + client + '/messages', '/approvals', '/change-requests', '/daily-runs', '/briefs', '/dashboards',
-    '/studio/work', '/studio/directory', '/agent-capabilities', '/access', '/audit', '/users/sign-in']) {
+    '/studio/work', '/studio/directory', '/agent-capabilities', '/access', '/audit', '/users/sign-in',
+    '/persona/history', '/agent-suggestions']) {
     await call(as, path, 'GET', undefined, 403);
   }
   for (const path of [conversation + '/stream', '/board/stream', '/client-groups/' + client + '/stream']) {
@@ -97,7 +98,7 @@ async function deniedRoutes(as: string) {
     expect(res?.status).toBe(403);
   }
   for (const [method, path] of [['POST', '/session'], ['POST', '/view-as'], ['PATCH', '/persona'], ['POST', conversation + '/messages'],
-    ['POST', conversation + '/retry'], ['PATCH', conversation + '/artifacts'], ['POST', '/approvals/' + card + '/approve']] as const) {
+    ['POST', '/agent-suggestions'], ['POST', conversation + '/retry'], ['PATCH', conversation + '/artifacts'], ['POST', '/approvals/' + card + '/approve']] as const) {
     await call(as, path, method, { userId: member }, 403);
   }
 }
