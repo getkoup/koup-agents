@@ -90,6 +90,19 @@ describe('chat answer format', () => {
     expect(buildPrompt(question, { ...ctx, actingRole:'system' })).not.toContain(text);
   });
 
+  test('campaign follow-ups preserve explicit statuses before applying booking report defaults', () => {
+    const handoff = { ...question, agent_id:'account_analyst', kind:'handoff', origin:'handoff' };
+    for (const prompt of [buildPrompt(question, ctx), buildPrompt(handoff, { ...ctx, replyMode:'chat' })]) {
+      expect(prompt).toContain('Preserve explicit statuses first');
+      expect(prompt).toContain('only ["cancelled"] for cancellations alone');
+      expect(prompt).toContain('every status except "cancelled" for remaining or non-cancelled bookings and for a plain booking_breakdown');
+      expect(prompt).toContain('all six only for an unfiltered created count');
+      expect(prompt).toContain('deleted bookings, say so without broadening the status filter');
+      expect(prompt).toMatch(/Before showing broader figures, .*requested clock, daily grouping or filter is unsupported, including a DM source filter/);
+      expect(prompt).not.toContain('otherwise all six');
+    }
+  });
+
   test('Analyst investigation steps stay out of other specialists, the coordinator and scheduled work', () => {
     for (const card of [question, { ...question, agent_id:'meta_manager' },
       { ...question, agent_id:'account_analyst', kind:'daily_run', origin:'daily' },
