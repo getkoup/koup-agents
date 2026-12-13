@@ -114,6 +114,37 @@ test('creative_performance is ad-level exact only and reports no unmatched measu
   expect(m.spend!.fields).toEqual(['totals.spend','rows[].spend']);
 });
 
+test('exact ad money names its evidence limits apart from duplicate IDs and DM credit, with no parity claim', async () => {
+  const before = await report({ name:'ad_breakdown', level:'campaign' });
+  for (const [name, level] of [['ad_breakdown','campaign'],['ad_breakdown','ad_set'],['ad_breakdown','ad'],['creative_performance',undefined]] as const) {
+    const out = await report({ name, ...(level ? { level } : {}) });
+    const m = measures(out);
+    const attribution = String(m.bookingValue!.attribution);
+    expect(attribution).toMatch(/^exact: /);
+    expect(attribution).toContain("Exact means Platform's stored winning owned match at this level.");
+    expect(attribution).toContain('A winner can still have a conflicting signal from another channel.');
+    expect(attribution).toContain("Agents' current projection cannot check that conflict, first touch or full evidence.");
+    // Three distinct limits, each named once.
+    expect(attribution).toContain('Conflicting duplicate stored IDs stay unallocated.');
+    expect(attribution).toContain('No inferred DM credit.');
+    // Never asserts a conflict happened, invents credit or implies confidence.
+    expect(attribution).not.toMatch(/conflict (was|occurred|found|detected)|confiden|certain|guarantee|first.touch credit|attributed to/i);
+    const note = String(m.bookingValue!.note);
+    expect(note).toContain('Advanced Analytics structured prices across the selected statuses');
+    expect(note).toContain('not the confirmed or showed sales commission');
+    expect(note).toContain('Live parity is not verified.');
+    expect(note).not.toMatch(/parity (is )?(confirmed|matches|holds)|matches Platform/i);
+    expect(m.bookingValue!.source).toContain('Vehicle or model, deposit notes and parse-failure details are not read.');
+    expect(m.bookingRoas!.attribution).toBe('exact only.');
+    if (m.unmatchedBookingValue) expect(m.unmatchedBookingValue.attribution).not.toContain('winning');
+    // No internal identifiers in the definitions.
+    expect(JSON.stringify(out.definitions)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-|stored\.ts|period\.ts|advancedAnalytics/);
+  }
+  // Wording only: the counts and values stay the same.
+  expect(before.totals).toMatchObject({ spend:100, bookings:2, bookingValue:200, unpriced:0, bookingRoas:2 });
+  expect(before.unmatched).toEqual({ bookings:2, unpriced:1, bookingValue:100 });
+});
+
 test('square_payments defines Square collected per currency, apart from booking value', async () => {
   const out = await report({ name:'square_payments' });
   expect(out.rows).toEqual([

@@ -49,17 +49,17 @@ export const VIEWS: View[] = [
     c('id', 'uuid', 'Message id'), CID, c('contact_key', 'text', 'Hashed contact key'), c('conversation_key', 'text', 'Hashed conversation key'), c('direction', 'text', 'inbound or outbound'),
     c('message_type', 'text', 'Message type'), c('source', 'text', 'Source'), c('staff_key', 'text', 'Hashed staff key'), c('date_added', 'timestamptz', 'Sent at'),
     c('status', 'text', 'Delivery status'), c('body_masked', 'text', 'Message text with personal details masked', true)] },
-  { name: 'appointments', source: 'ghl', description: 'GHL appointments including deleted rows. Creation and scheduled start are separate events.', requires: ['client_id'], columns: [
+  { name: 'appointments', source: 'ghl', description: 'GHL appointments including deleted rows. Creation and scheduled start are separate events. Service and category can be present without a structured price. No vehicle or model, deposit note or parse-failure detail.', requires: ['client_id'], columns: [
     c('id', 'uuid', 'Appointment id'), CID, c('contact_id', 'uuid', 'Contact id'), c('calendar_name', 'text', 'Calendar'),
     c('status', 'text', 'Current status (new, confirmed, showed, cancelled, noshow, invalid). No cancellation timestamp.'), c('starts_at', 'timestamptz', 'Scheduled start for attendance'), c('created_at', 'timestamptz', 'Booking creation instant'),
     c('created_by_source', 'text', 'Booked by'), c('deleted', 'bool', 'Deleted'), c('analytics_category', 'text', 'Category'), c('analytics_service', 'text', 'Service'),
     c('analytics_lead_source', 'text', 'Booking source label. DM alone proves neither first-time status nor exact ad credit.'),
-    c('booking_value_cents', 'numeric', 'Structured GHL price in USD cents. Null if unpriced. Expected value only, never proof of payment.')] },
+    c('booking_value_cents', 'numeric', 'Structured GHL price in USD cents. Null if unpriced, with no parse-failure reason. Expected value only, never proof of payment.')] },
   { name: 'opportunities', source: 'ghl', description: 'Sales pipeline opportunities.', requires: ['client_id'], columns: [
     c('id', 'uuid', 'Opportunity id'), CID, c('contact_id', 'uuid', 'Contact id'), c('status', 'text', 'open, won, lost, abandoned'), c('pipeline_id', 'text', 'Pipeline'),
     c('pipeline_stage_id', 'text', 'Stage'), c('monetary_value', 'numeric', 'Deal value. A won deal does not verify a payment.'), c('currency', 'text', 'Currency'), c('source', 'text', 'Source'),
     c('won_at', 'timestamptz', 'Won at'), c('updated_at', 'timestamptz', 'Last updated')] },
-  { name: 'attribution', source: 'attribution', description: 'Attribution evidence by subject and match level. Rows may conflict or repeat.', requires: ['client_id'], columns: [
+  { name: 'attribution', source: 'attribution', description: 'Attribution evidence by subject and match level. Rows may conflict or repeat. Other-channel conflict, first touch and evidence text are not included.', requires: ['client_id'], columns: [
     CID, c('contact_id', 'uuid', 'Contact id'), c('appointment_id', 'uuid', 'Appointment id'), c('source', 'text', 'Source'), c('match_level', 'text', 'Match level'),
     c('campaign_id', 'uuid', 'Campaign id'), c('ad_set_id', 'uuid', 'Ad set id'), c('ad_id', 'uuid', 'Ad id'), c('subject_at', 'timestamptz', 'Subject time'), c('attributed_at', 'timestamptz', 'Attributed at')] },
   { name: 'daily_bookings', source: 'ghl', description: 'Stored daily facts and goals. Do not substitute for local booking creation counts.', requires: [], columns: [

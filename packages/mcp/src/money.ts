@@ -11,7 +11,7 @@ type Measure = {
   clock?: string; status?: string; attribution: string; missing?: string; note?: string;
 };
 
-const price = 'GHL appointment price stored by Platform (analytics_price_cents) when its parse status is structured. Agents does not parse notes.';
+const price = 'GHL appointment price stored by Platform (analytics_price_cents) when its parse status is structured. Agents does not parse notes. Vehicle or model, deposit notes and parse-failure details are not read.';
 const expected = 'Expected value from prices. Not collected money or total revenue. Never add to Square collected.';
 const unpriced = 'Bookings without a structured price add no value and are counted separately.';
 const unverified = 'Agents read rules. Parity with Platform reporting is not verified.';
@@ -43,14 +43,18 @@ export function bookingBreakdownMoney(byDay: boolean) {
 
 export function adMoney(kind: 'ad_breakdown' | 'creative_performance') {
   const ad = kind === 'creative_performance';
-  const exact = ad
-    ? 'exact: Platform exact Meta match on the same client, appointment and contact to one owned campaign, ad set and ad. No inferred DM credit.'
-    : 'exact: Platform exact Meta match on the same client, appointment and contact to one campaign and an owned entity at level. Conflicts stay unallocated. No inferred DM credit.';
+  // Separate three limits: winner evidence Agents cannot see, duplicate stored
+  // IDs it leaves unallocated, and DM credit it never infers.
+  const winner = "Exact means Platform's stored winning owned match at this level. A winner can still have a conflicting signal from another channel. Agents' current projection cannot check that conflict, first touch or full evidence.";
+  const exact = (ad
+    ? 'exact: Platform exact Meta match on the same client, appointment and contact to one owned campaign, ad set and ad. Conflicting duplicate stored IDs stay unallocated. No inferred DM credit. '
+    : 'exact: Platform exact Meta match on the same client, appointment and contact to one campaign and an owned entity at level. Conflicting duplicate stored IDs stay unallocated. No inferred DM credit. ') + winner;
+  const target = 'Comparison target: Advanced Analytics structured prices across the selected statuses, not the confirmed or showed sales commission. Live parity is not verified.';
   return defs({
     bookingValue: {
       version: 1, label: 'Booking value', fields: ['totals.bookingValue', 'rows[].bookingValue'], source: price, currency: 'USD',
       clock: ghlAgencyDay, status: chosen, attribution: exact, missing: unpriced + ' Count: unpriced. Null when attribution coverage is incomplete.',
-      note: expected + ' ' + unverified,
+      note: expected + ' ' + target,
     },
     ...(ad ? {} : {
       unmatchedBookingValue: {

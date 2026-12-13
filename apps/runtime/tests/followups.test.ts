@@ -527,6 +527,80 @@ test('short evidence and confidence follow-ups carry only authorized report refe
   expect(await refs(latest)).toEqual(expected);
 });
 
+test('short vehicle, deposit and attribution follow-ups keep only authorized daily and campaign references', async () => {
+  const chat = await conversation();
+  const first = await ask(chat,'Daily analysis for Mango Dec 9–11 and which campaigns drove bookings?','mother',[client]);
+  const source = await child(first,'account_analyst');
+  await answer(first,'Checking with Analyst');
+  const run = await answer(source,'Mango had 42 bookings worth $9,310 from Spring Promo.');
+  const counts = {name:'booking_counts',client_id:client,...period,timezone:'UTC'};
+  const campaigns = {name:'ad_breakdown',client_id:client,level:'campaign' as const,...period,
+    statuses:BOOKING_STATUSES.filter(status=>status!=='cancelled')};
+  const expected = [
+    {...campaigns,reportNumber:0},
+    {...counts,reportNumber:await tool(run,counts,{reportPeriod:{...period,timezone:'UTC'}})},
+  ];
+  expected[0]!.reportNumber = await tool(run,campaigns);
+  const latest = await ask(chat,'What car models?','mother',[client]);
+  const base = {clientName:'Mango',clientOrdinal:1,actingName:'Test',actingRole:'account_manager',
+    dataAsOf:null,replyMode:'chat' as const};
+  const guidance = 'no vehicle or model, deposit note, first-touch or cross-channel conflict fields';
+  let businessQueries = 0;
+  const spy = new Proxy(q, {apply(target, receiver, args) {
+    const query = Array.isArray(args[0]) ? args[0].join(' ') : '';
+    if (/connection_complete|connection_inventory|koup_data|source_connection|app\.run_event e join app\.run r/.test(query)) businessQueries++;
+    return Reflect.apply(target, receiver, args);
+  }});
+  const as = (text:string) => ({...latest,input:{...latest.input,text}});
+  for (const text of ['What car models does Toyota make?', 'How do bank deposits work?', 'Which models are best for beginners?',
+    'What is first touch attribution?', 'Was there conflicting attribution in the 2020 election?', 'Any deposits at my bank?',
+    'What models of car are reliable?']) {
+    const context = await followupContext(spy,as(text));
+    expect(context).toEqual({});
+    const prompt = buildPrompt(as(text),{...base,...context});
+    expect(prompt).not.toContain(guidance);
+    expect(prompt).not.toContain('Recent authorized report references');
+  }
+  expect(businessQueries).toBe(0);
+  for (const text of ['What car models?', 'Which models?', 'Any vehicle models?', 'Any deposits?', 'Any deposit notes?',
+    'Were there any deposits?', 'Was there conflicting attribution?', 'Any attribution conflicts?', 'First touch?',
+    'What was the first touch?', 'And any deposits?']) {
+    const context = await followupContext(spy,as(text));
+    expect(context.recentReports).toEqual(expected);
+    const prompt = buildPrompt(as(text),{...base,...context});
+    for (const part of [guidance, JSON.stringify(context.recentReports), 'offer an authorized service breakdown or expected booking value',
+      'Never guess models from services or notes, treat a deposit as received, or say an exact stored match rules out conflict',
+      'across the selected statuses', 'not commission revenue from confirmed or showed bookings']) expect(prompt).toContain(part);
+    // Parameters only: never the previous answer's prose, figures or names.
+    expect(prompt).not.toMatch(/Mango had|42 bookings|\$9,310|Spring Promo|Checking with Analyst/);
+  }
+  expect(businessQueries).toBeGreaterThan(0);
+  const analyst = await child(as('Any deposits?'),'account_analyst');
+  const routed = await followupContext(q,analyst);
+  expect(routed.recentReports).toEqual(expected);
+  expect(buildPrompt(analyst,{...base,...routed})).toContain(guidance);
+  async function checkRevoked() {
+    for (const card of [as('Any deposits?'),analyst]) {
+      const context = await followupContext(q,card);
+      expect(context.recentReports ?? []).toEqual([]);
+      const prompt = buildPrompt(card,{...base,...context});
+      expect(prompt).not.toContain(guidance);
+      expect(prompt).not.toContain('Recent authorized report references');
+    }
+  }
+  try {
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
+    await checkRevoked();
+    await q`delete from app.specialist_access where user_id=${user}`;
+    await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
+    await checkRevoked();
+  } finally {
+    await q`insert into app.user_client_access values (${user},${client}) on conflict do nothing`;
+    await q`delete from app.specialist_access where user_id=${user}`;
+  }
+  expect(await refs(as('Was there conflicting attribution?'))).toEqual(expected);
+});
+
 test('an interrupted direct booking attempt must fetch new evidence on retry', async () => {
   const chat = await conversation();
   const first = await ask(chat,'Booking count?');
