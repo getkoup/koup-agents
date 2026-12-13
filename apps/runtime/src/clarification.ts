@@ -233,7 +233,8 @@ function mayReferToReport(card: Row) {
   const modifier = text.replace(/[.!?,\s]+$/, '')
     .replace(/^(?:in|using|use|for|only|just|include|with|how many(?: (?:are|were|have been|got))?)\s+/i,'')
     .replace(/\s+(?:only|please|instead)$/i,'');
-  if (EVIDENCE.some(pattern => pattern.test(modifier))) return true;
+  // A paired “How sure are you? Where did you get the figure?” must match in full.
+  if (modifier.split(/\?+\s*/).every(part => EVIDENCE.some(pattern => pattern.test(part)))) return true;
   if (/^(?:utc|gmt|[ecmp][sd]?t|ist|time ?zone|cancel(?:led|ed|lations?)|remaining|deleted|created|appointments?)$/i.test(modifier)) return true;
   // Validate the whole zone with the same calendar implementation as the
   // reports. IANA locations can contain punctuation, digits and subregions.

@@ -467,6 +467,9 @@ test('short evidence and confidence follow-ups carry only authorized report refe
   const input = {name:'booking_counts',client_id:client,...period,timezone:'UTC'};
   const expected = [{...input,reportNumber:await tool(run,input,{reportPeriod:{...period,timezone:'UTC'}})}];
   const latest = await ask(chat,'Source?','mother',[client]);
+  const base = {clientName:'Mango',clientOrdinal:1,actingName:'Test',actingRole:'account_manager',
+    dataAsOf:null,replyMode:'chat' as const};
+  const guidance = 'If the user asks how sure you are or where a figure came from';
   let inventoryReads = 0;
   const spy = new Proxy(q, {apply(target, receiver, args) {
     const query = Array.isArray(args[0]) ? args[0].join(' ') : '';
@@ -476,28 +479,47 @@ test('short evidence and confidence follow-ups carry only authorized report refe
   const as = (text:string) => ({...latest,input:{...latest.input,text}});
   for (const text of ['What is a primary source?', 'How sure are you about the weather?', 'Who created Python?',
     'What is 2 + 2?', 'Sources of vitamin D?', 'How was Python created?', 'Where did you get your shoes?',
-    'How was pi calculated?', 'Are you sure about Paris being the capital?']) {
-    expect(await followupContext(spy,as(text))).toEqual({});
+    'How was pi calculated?', 'Are you sure about Paris being the capital?', 'Source? What is a primary source?']) {
+    const context = await followupContext(spy,as(text));
+    expect(context).toEqual({});
+    const prompt = buildPrompt(as(text),{...base,...context});
+    expect(prompt).not.toContain('how sure you are or where a figure came from');
+    expect(prompt).not.toContain('Recent authorized report references');
   }
   expect(inventoryReads).toBe(0);
   const followups = ['Source?', 'Sources?', 'What is your source?', 'Evidence?', 'How sure are you?', 'Are you sure?',
     'How confident are you?', 'Where did you get the figure?', 'Where did those numbers come from?',
-    'How was it calculated?', 'How was the total calculated?', 'How did you calculate the figure?', 'How did you count?'];
+    'How was it calculated?', 'How was the total calculated?', 'How did you calculate the figure?', 'How did you count?',
+    'How sure are you? Where did you get the figure?'];
   for (const text of followups) {
-    const carried = (await followupContext(spy,as(text))).recentReports;
-    expect(carried).toEqual(expected);
+    const context = await followupContext(spy,as(text));
+    expect(context.recentReports).toEqual(expected);
+    const prompt = buildPrompt(as(text),{...base,...context});
+    expect(prompt).toContain(guidance);
+    expect(prompt).toContain(JSON.stringify(context.recentReports));
     // Parameters only: never the previous answer's prose, numbers or result payload.
-    for (const leaked of ['1739','48,213','48213','Mango had','Checking with Analyst']) expect(JSON.stringify(carried)).not.toContain(leaked);
+    expect(prompt).not.toMatch(/Mango had|1739 confirmed|\$48,213|Checking with Analyst/);
   }
   expect(inventoryReads).toBeGreaterThan(0);
   const analyst = await child(latest,'account_analyst');
-  expect(await refs(analyst)).toEqual(expected);
+  const routed = await followupContext(q,analyst);
+  expect(routed.recentReports).toEqual(expected);
+  expect(buildPrompt(analyst,{...base,...routed})).toContain(guidance);
+  async function checkRevoked() {
+    for (const card of [latest,analyst]) {
+      const context = await followupContext(q,card);
+      expect(context.recentReports ?? []).toEqual([]);
+      const prompt = buildPrompt(card,{...base,...context});
+      expect(prompt).not.toContain(guidance);
+      expect(prompt).not.toContain('Recent authorized report references');
+    }
+  }
   try {
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
-    for (const card of [latest,analyst]) expect(await refs(card)).toEqual([]);
+    await checkRevoked();
     await q`delete from app.specialist_access where user_id=${user}`;
     await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
-    for (const card of [latest,analyst]) expect(await refs(card)).toEqual([]);
+    await checkRevoked();
   } finally {
     await q`insert into app.user_client_access values (${user},${client}) on conflict do nothing`;
     await q`delete from app.specialist_access where user_id=${user}`;
