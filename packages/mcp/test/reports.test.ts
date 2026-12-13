@@ -68,11 +68,16 @@ async function report(args: Record<string,unknown> = {}) {
 test('operational summaries keep independent sources, UTC days, and covered zeros',async()=>{
   const summary=()=>report({name:'client_summary'});
   const full=await summary();
-  expect(full).toMatchObject({currency:'USD',spend:100,leads:8,cpl:12.5,bookings:{actual:7},prev:{spend:0,leads:0,bookings:0}});
-  expect(full.by_day).toMatchObject([{date:'2025-03-08',spend:20,bookings:7},{date:'2025-03-09',spend:80,bookings:0}]);
+  // Meta spend on synced account days is a known zero. A UTC day without GHL creations is unknown.
+  expect(full).toMatchObject({currency:'USD',spend:100,leads:8,cpl:12.5,cac:null,
+    bookings:{actual:7,figure:'observed_subtotal',coverage:'partial',observedDays:1,missingDays:1},
+    prev:{spend:0,leads:0,bookings:null,cac:null},ghl:{status:'unverified',lastSyncAt:null,copyAsOf:null},
+    bookingCoverage:{change:null,previous:{from:'2025-03-06',to:'2025-03-07',status:'unknown',missingDays:2}}});
+  expect(full.by_day).toMatchObject([{date:'2025-03-08',spend:20,bookings:7},{date:'2025-03-09',spend:80,bookings:null}]);
   try {
     await f.setup("update app.source_connection set enabled=false where platform='ghl'");
-    expect(await summary()).toMatchObject({bookings:{actual:null},cac:null,prev:{bookings:null},spend:100});
+    expect(await summary()).toMatchObject({bookings:{actual:null,coverage:'unavailable',missingDays:2},cac:null,
+      prev:{bookings:null},spend:100,ghl:{status:'unavailable'},bookingCoverage:{current:{missingDates:null},change:null}});
     const offered = await runTool(f.tx,'describe_data',{client_id:client});
     for (const name of ['speed_to_lead','appointment_outcomes','stuck_opportunities','lead_sources']) {
       expect(offered).not.toHaveProperty('reports.'+name);
@@ -346,5 +351,60 @@ test('Google and lead-form-only accounts cannot establish Meta spend or attribut
     }
   } finally {
     await f.setup("update src.agency_source_account set platform='facebook',connector='facebook' where id=md5('meta')::uuid");
+  }
+});
+
+test('daily summary separates unknown booking days from known zeros in both windows, grants and independent sources', async () => {
+  // Current 10-12 Feb, preceding 7-9 Feb. UTC creation days.
+  await f.setup(`
+    insert into src.agency_ghl_appointment(id,contact_id,integration_mapping_id,status,provider_created_at,deleted,
+      analytics_parse_status,analytics_price_cents)
+      select md5('summary'||n)::uuid,md5('contact')::uuid,md5('ghl')::uuid,status::src.agency_appointment_status,
+        stamp::timestamptz,deleted,'structured',100
+      from (values (1,'confirmed','2025-02-10 00:00Z',false),(2,'new','2025-02-10 23:59Z',false),
+        (3,'cancelled','2025-02-10 12:00Z',false),(4,'cancelled','2025-02-11 00:00Z',false),
+        (5,'confirmed','2025-02-12 12:00Z',true),(6,'confirmed','2025-02-07 12:00Z',false),
+        (7,'confirmed','2025-02-08 12:00Z',true),(8,'showed','2025-02-09 23:59Z',false)) v(n,status,stamp,deleted)`);
+  const summary = (from:string,to:string) => report({name:'client_summary',from,to});
+  try {
+    const mixed = await summary('2025-02-10','2025-02-12');
+    expect(mixed.by_day.map((d:{bookings:number|null})=>d.bookings)).toEqual([2,0,null]);
+    expect(mixed).toMatchObject({spend:0,leads:0,cpl:null,cac:null,
+      bookings:{actual:2,figure:'observed_subtotal',coverage:'partial',observedDays:2,missingDays:1},
+      prev:{spend:0,bookings:2,cac:null},
+      bookingCoverage:{change:null,
+        current:{from:'2025-02-10',to:'2025-02-12',bookings:2,observedDays:2,missingDays:1,missingDates:['2025-02-12']},
+        previous:{from:'2025-02-07',to:'2025-02-09',figure:'observed_subtotal',bookings:2,missingDates:['2025-02-08']}}});
+    // Fully observed windows give an authoritative delta and CAC on known spend.
+    expect(await summary('2025-02-10','2025-02-10')).toMatchObject({cac:0,bookings:{actual:2,figure:'observed_total',coverage:'complete'},
+      prev:{bookings:1,cac:0},bookingCoverage:{change:1,previous:{status:'complete',missingDays:0}}});
+    // All-cancelled creations are an observed zero, not unknown.
+    expect(await summary('2025-02-11','2025-02-11')).toMatchObject({bookings:{actual:0,coverage:'complete'},
+      prev:{bookings:2},bookingCoverage:{change:-2}});
+    // A deleted-only day stays unknown against an all-cancelled observed zero.
+    expect(await summary('2025-02-12','2025-02-12')).toMatchObject({bookings:{actual:null,figure:'unknown',coverage:'unknown'},
+      prev:{bookings:0},bookingCoverage:{change:null,current:{bookings:null,missingDates:['2025-02-12']}}});
+
+    await f.setup(`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (md5('user')::uuid,'analyst','{query_data}')
+      on conflict(user_id,agent_id) do update set disabled_tools=excluded.disabled_tools`);
+    expect(await summary('2025-02-10','2025-02-12')).toMatchObject({bookings:{actual:2,coverage:'partial'}});
+    await f.setup("update app.specialist_access set disabled_tools='{report}'");
+    await expect(summary('2025-02-10','2025-02-12')).rejects.toThrow(/ACCESS_DENIED/);
+    await f.setup("update app.specialist_access set disabled_tools='{}'");
+
+    await f.setup("update app.source_connection set enabled=false where platform='meta'");
+    expect(await summary('2025-02-10','2025-02-12')).toMatchObject({spend:null,leads:null,cac:null,
+      bookings:{actual:2,coverage:'partial'},prev:{spend:null,bookings:2},ghl:{status:'unverified'}});
+    await f.setup("update app.source_connection set enabled=(platform<>'ghl')");
+    expect(await summary('2025-02-10','2025-02-12')).toMatchObject({spend:0,leads:0,
+      bookings:{actual:null,coverage:'unavailable'},ghl:{status:'unavailable'},prev:{spend:0,bookings:null}});
+    await f.setup(`update app.source_connection set enabled=false where platform in ('meta','ghl');
+      insert into src.agency_client_settings(client_id,daily_booking_goal) values ('${client}',4)`);
+    expect(await summary('2025-02-10','2025-02-12')).toMatchObject({spend:null,leads:null,cac:null,
+      bookings:{actual:null,goal:12,coverage:'unavailable'},ghl:{status:'unavailable'},bookingCoverage:{change:null}});
+  } finally {
+    await f.setup(`update app.source_connection set enabled=true; update app.specialist_access set disabled_tools='{}';
+      delete from src.agency_client_settings where client_id='${client}';
+      delete from src.agency_ghl_appointment where id in (select md5('summary'||n)::uuid from generate_series(1,8) n)`);
   }
 });
