@@ -98,4 +98,7 @@ test('dashboard shortcuts prefill one authorized client and bounded options', ()
   }
   const duplicate = parseCommand('/dashboard West Port',{clients:[...clients,client('c',6,'West Port')],clientId:'a',agentId:'mother'});
   ok(duplicate && 'error' in duplicate);
+  const longer = parseCommand('/dashboard West Port for Sales --period 7',
+    {clients:[...clients,client('c',6,'West Port for Sales')],clientId:'a',agentId:'mother'});
+  equal(longer,{href:'/dashboards?new=1&client=c&period=7'});
 });
