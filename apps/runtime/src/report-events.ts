@@ -73,7 +73,7 @@ export function completedReports(events: Event[], forContext = false) {
 
 // Read all report events from the selected run (or a bounded set of recent runs
 // for a clarification). Never correlate calls across runs, cards or conversations.
-export async function reportHistory(q: Q, user: string, conversation: string, selection: {seq:number} | {before:Date}) {
+export async function reportHistory(q: Q, user: string, conversation: string, selection: {seq:number; forArtifact?:true} | {before:Date}) {
   const seq = 'seq' in selection ? selection.seq : null;
   const before = 'before' in selection ? selection.before : null;
   const events = await q<Event[]>`
@@ -95,5 +95,5 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
     where e.conversation_id=${conversation} and e.type in ('tool.started','tool.completed')
       and e.data->>'name'='report' and (${before}::timestamptz is null or e.created_at<${before})
     order by e.seq limit 2000`;
-  return completedReports(events, 'before' in selection);
+  return completedReports(events, 'before' in selection || selection.forArtifact === true);
 }

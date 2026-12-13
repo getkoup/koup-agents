@@ -158,7 +158,7 @@ export interface CreativeReport {
 /** Display definitions for the Advanced Analytics report. No client-supplied SQL. */
 export const CREATIVE_RULES = [
   ['Spend', 'Windsor reports spend by Meta ad and reporting day. Ads with spend, leads or attributed bookings are included.'],
-  ['Leads', 'Campaign names with a standalone DM use messaging conversations. Other campaigns use Meta form leads.'],
+  ['Leads', 'DM campaigns count messaging conversations. Website destinations count website leads. Other campaigns count instant form submissions. Each ad uses one counter.'],
   ['Bookings', 'GHL appointments count on the day they were created in the agency time zone. Exclude deleted appointments and require an exact match to the client’s Meta ad, ad set and campaign. All six statuses count by default.'],
   ['Booking value', 'Only structured GHL prices contribute to expected value in USD. Missing prices are flagged. Payments and won deals are separate measures.'],
   ['Booking ROAS', 'Expected booking value divided by ad spend. No ratio is shown for zero spend, unavailable attribution or non-USD spend.'],

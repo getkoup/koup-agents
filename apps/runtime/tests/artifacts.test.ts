@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { PGlite } from '@electric-sql/pglite';
 import { artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../src/artifacts';
+import { reportHistory } from '../src/report-events';
 import type { Q } from '../src/db';
 
 // In-memory PostgreSQL only. Use the actual schema, grants and visibility functions.
@@ -36,7 +37,7 @@ afterAll(async () => { await pg.close(); });
 
 const period = {from:'2026-01-01',to:'2026-01-07'};
 async function answer(content: string, opts: {source?: string; failed?: boolean; routed?: boolean;
-  report?: 'ok'|'failed'|'ambiguous'|'wrong dates'|'outside'; handoff?: boolean} = {}) {
+  report?: 'ok'|'square'|'failed'|'ambiguous'|'wrong dates'|'outside'; handoff?: boolean} = {}) {
   const request = await artifactRequest(q,user,chat,{content,artifactSourceId:opts.source});
   const question = crypto.randomUUID(), message = crypto.randomUUID(), root = crypto.randomUUID(), run = crypto.randomUUID();
   const card = opts.handoff ? crypto.randomUUID() : root;
@@ -52,7 +53,7 @@ async function answer(content: string, opts: {source?: string; failed?: boolean;
     (${run},${card},${sender},'fixture','fixture',${opts.failed?'failed':'succeeded'})`;
   if (opts.routed) await q`insert into app.run_event(run_id,conversation_id,type,data) values (${run},${chat},'route','{}')`;
   if (opts.report) {
-    const input = {name:'booking_breakdown',client_id:opts.report==='outside'?other:client};
+    const input = {name:opts.report==='square'?'square_payments':'booking_breakdown',client_id:opts.report==='outside'?other:client};
     const reportPeriod = opts.report==='wrong dates' ? {...period,from:'2026-01-02'} : period;
     await q`insert into app.run_event(run_id,conversation_id,type,data) values
       (${run},${chat},'tool.started',${JSON.stringify({name:'report',input})}::jsonb),
@@ -105,6 +106,19 @@ test('a handoff attaches to the originating question and follow-ups keep the pin
   expect(group.every(v => v.pinned && v.reportSeqs.length === 1)).toBe(true);
   await pinArtifact(q,user,chat,root,false);
   expect((await artifactViews(q,user,chat,root))[0]?.pinned).toBe(false);
+});
+
+test('a saved payment report can be refreshed but never authorizes booking or advertising details',async () => {
+  const id = await answer('/artifact collections',{report:'square'});
+  expect(await saveArtifact(q,user,chat,id)).toBe(true);
+  const [root] = await artifactViews(q,user,chat,id);
+  const seq = root!.reportSeqs[0]!;
+  expect(await reportHistory(q,user,chat,{seq})).toEqual([]);
+  const request = await artifactRequest(q,user,chat,{content:'Refresh this artifact',artifactSourceId:id});
+  expect(request?.text).toContain('square_payments');
+  expect(request?.text).toContain(period.from);
+  const wrong = await answer('Refresh this artifact',{source:id,report:'ok'});
+  expect(await saveArtifact(q,user,chat,wrong)).toBe(false);
 });
 
 test('multiple successful routed answers share a single artifact for the exact question',async () => {

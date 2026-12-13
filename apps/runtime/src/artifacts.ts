@@ -55,7 +55,7 @@ async function sourceView(q: Q, user: string, chat: string, id: string) {
   const source = (await artifactViews(q,user,chat,id)).find(v => v.messageId === id);
   if (!source) throw missing();
   const seq = source.reportSeqs[0];
-  const reports = seq ? (await reportHistory(q,user,chat,{seq})).filter(r => source.reportSeqs.includes(r.seq)) : [];
+  const reports = seq ? (await reportHistory(q,user,chat,{seq,forArtifact:true})).filter(r => source.reportSeqs.includes(r.seq)) : [];
   if (reports.length !== source.reportSeqs.length) throw missing();
   return { source, reports };
 }
@@ -118,7 +118,7 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
   if (!request.success || (!promote && artifactIntent(row.content) !== request.data.action)) return false;
   const target = request.data;
   const reports = row.first_report
-    ? (await reportHistory(q,user,chat,{seq:Number(row.first_report)})).filter(r => isUuid(r.input.client_id)) : [];
+    ? (await reportHistory(q,user,chat,{seq:Number(row.first_report),forArtifact:true})).filter(r => isUuid(r.input.client_id)) : [];
   if (row.first_report && !reports.length) return false;
   let root = message;
   // Multiple specialists can answer one request. Serialize on its question

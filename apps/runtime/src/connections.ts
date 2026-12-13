@@ -11,6 +11,10 @@ const sources = {
   ghl: { name: 'GoHighLevel', description: 'Mapped locations, bookings, opportunities and masked conversations.' },
   other_ads: { name: 'Other ad platforms', description: 'Additional ad accounts assigned to clients on the roster.' },
 };
+// Optional sources have their own coverage checks. A shared payment login is never an ad account.
+const optionalSources = {
+  square: { name:'Square', description:'Completed payments and refunds for mapped client locations.' },
+};
 type Platform = keyof typeof sources;
 type Account = { id: string; name: string; clientId: string; clientName: string; platform: Platform; enabled: boolean };
 const update = z.object({ enabled: z.boolean() }).strict();
@@ -25,18 +29,25 @@ export async function availableSources(q: Q, clientId: string): Promise<{ meta: 
 
 async function inventory() {
   const q = db();
-  const [states, rows] = await Promise.all([
+  const [states, rows, payments] = await Promise.all([
     q<{ platform: Platform; enabled: boolean }[]>`select platform, enabled from app.source_connection`,
     q<Account[]>`
       select id, name, client_id as "clientId", client_name as "clientName", platform, linked as enabled
       from app_private.connection_inventory order by client_name, platform, name, id`,
+    q<{ platform: keyof typeof optionalSources; enabled: boolean; accessible:boolean }[]>`
+      select platform, enabled, app_private.square_accessible() as accessible
+      from app.optional_source_connection where platform='square'`,
   ]);
   const accounts = Array.from(rows);
   const connections = (Object.keys(sources) as Platform[]).map((id) => ({
     id, ...sources[id], enabled: states.find((state) => state.platform === id)?.enabled === true,
     mode: 'Read-only', accountCount: accounts.filter((account) => account.platform === id).length,
   })).filter((source) => source.id !== 'other_ads' || source.accountCount > 0);
-  return { connections, accounts };
+  const optional = payments.map(row => ({
+    id:row.platform, ...optionalSources[row.platform], enabled:row.enabled, mode:'Read-only',
+    accountCount:null, accessible:row.accessible,
+  }));
+  return { connections:[...connections,...optional], accounts };
 }
 
 async function ownerOnly(c: Ctx) {
@@ -49,9 +60,11 @@ export const connectionRoutes: Route[] = [
   { method: 'PATCH', path: '/connections/:id', auth: 'admin', async handler(c) {
     const { enabled } = await ownerOnly(c);
     const id = c.params.id!;
-    if (!Object.hasOwn(sources, id)) throw notFound('Unknown connection.');
+    const optional = Object.hasOwn(optionalSources, id);
+    if (!optional && !Object.hasOwn(sources, id)) throw notFound('Unknown connection.');
     await db().begin(async (tx) => {
-      const [changed] = await tx`update app.source_connection
+      const table = optional ? tx`app.optional_source_connection` : tx`app.source_connection`;
+      const [changed] = await tx`update ${table}
         set enabled = ${enabled}, updated_by = ${c.user.id}, updated_at = now()
         where platform = ${id} returning platform`;
       if (!changed) throw notFound('Unknown connection.');

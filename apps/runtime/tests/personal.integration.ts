@@ -55,6 +55,14 @@ try {
     let delegated = '';
     let handoff = '';
     const runner = new FakeRunner(input => {
+      if (input.prompt.endsWith('Booking example') || input.prompt.includes('Selected report inputs:')) {
+        const period={from:'2026-12-05',to:'2026-12-11'};
+        const report={name:'booking_breakdown',dimension:'source',client_id:client,...period};
+        return {text:'| Source | Bookings |\n| --- | ---: |\n| Example | 3 |',events:[
+          {type:'tool_use',name:'report',input:report},
+          {type:'tool_result',name:'report',output:JSON.stringify({...period,total:3}),is_error:false},
+        ]};
+      }
       if (input.prompt.endsWith('Test recovery') && failOnce) {
         failOnce = false;
         return { fail:true, events:[
@@ -131,6 +139,14 @@ try {
     await call(manager,'/access/users/'+manager,'PUT',{clientOrdinals:[]},403);
     await call(manager,'/access/users/'+me,'PUT',{clientOrdinals:[],canAdmin:true},403);
     await call(manager,'/connections/meta','PATCH',{enabled:false},403);
+    await call(manager,'/connections/square','PATCH',{enabled:false},403);
+    const connectionList = async () => (await call(boss,'/connections')).data.connections as {id:string;enabled:boolean;accessible?:boolean;accountCount:number|null}[];
+    const square = (await connectionList()).find(c=>c.id==='square');
+    assert(square && typeof square.accessible==='boolean' && square.accountCount===null);
+    await call(boss,'/connections/square','PATCH',{enabled:!square.enabled});
+    assert.equal((await connectionList()).find(c=>c.id==='square')?.enabled,!square.enabled);
+    await call(boss,'/connections/square','PATCH',{enabled:square.enabled});
+    await call(boss,'/connections/constructor','PATCH',{enabled:true},404);
     await call(manager,'/studio/overview','GET',undefined,403);
     await call(me,'/view-as','POST',{userId:manager},403);
     const preview=await call(boss,'/view-as','POST',{userId:me});
@@ -414,6 +430,30 @@ try {
         max_attempts=3 where id=${unsafe}`;
       await app.dispatcher.sweep();
       await waitFor(unsafe,'failed');
+      // The table and report are identical. Only the explicit request may create an artifact.
+      const artifacts = path+'/artifacts';
+      const views = async () => (await call(boss,artifacts)).data.views as {
+        messageId:string;artifactId:string;reportSeqs:number[];pinned:boolean;action:string;
+      }[];
+      await waitFor(await ask('Booking example'),'done');
+      assert.equal((await views()).length,0);
+      await waitFor(await ask('/artifact Booking example'),'done');
+      const saved = await views();
+      assert.equal(saved.length,1);
+      const root=saved[0]!;
+      assert.equal(root.reportSeqs.length,1);
+      assert.equal(root.artifactId,root.messageId);
+      await call(manager,artifacts,'GET',undefined,404);
+      const pin = {artifactId:root.artifactId,pinned:true};
+      await call(manager,artifacts,'PATCH',pin,404);
+      await call(boss,artifacts,'PATCH',pin);
+      for (const content of ['Refresh this artifact','Add a comparison to this artifact']) {
+        const update=await call(boss,path+'/messages','POST',{content,artifactSourceId:root.messageId},202);
+        await waitFor(String(update.data.cardId),'done');
+      }
+      const history = await views();
+      assert.deepEqual(history.map(v=>v.action),['add','refresh','create']);
+      assert(history.every(v=>v.pinned && v.artifactId===root.artifactId && v.reportSeqs.length===1));
     } finally { await app.dispatcher.stop(); }
     throw rollback;
   });

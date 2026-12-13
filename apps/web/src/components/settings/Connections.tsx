@@ -12,7 +12,8 @@ interface Connection {
   description: string;
   enabled: boolean;
   mode: string;
-  accountCount: number;
+  accountCount: number | null;
+  accessible?: boolean;
 }
 interface Account {
   id: string;
@@ -55,7 +56,7 @@ export function Connections() {
       await request('PATCH', `${base}/${encodeURIComponent(pending.id)}`, { body: { enabled: pending.enabled } });
       await reload();
       setPending(null);
-      toast('ok', `${pending.name} ${pending.enabled ? 'connected' : 'disconnected'} in Koup`);
+      toast('ok', `${pending.name} ${pending.enabled ? 'enabled' : 'disabled'} in Koup`);
     } catch (e) {
       setFailure(errorMessage(e));
     } finally {
@@ -84,8 +85,11 @@ export function Connections() {
                 </div>
                 <p className="mt-1 text-[13px] leading-relaxed text-muted">{c.description}</p>
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
-                  <span className="flex items-center gap-1.5"><Dot tone={c.enabled ? 'ok' : 'neutral'} />{c.enabled ? 'Enabled' : 'Disconnected'}</span>
-                  {c.accountCount > 0 ? (
+                  <span className="flex items-center gap-1.5"><Dot tone={!c.enabled ? 'neutral' : c.accessible === false ? 'warn' : 'ok'} />
+                    {!c.enabled ? 'Disabled' : c.accessible === false ? 'Source access required' : 'Enabled'}
+                  </span>
+                  {c.accountCount === null ? (c.accessible === false
+                    ? 'The reporting connection cannot read these records yet.' : 'Access follows each client’s location mapping.') : c.accountCount > 0 ? (
                     <a href="#linked-accounts" className="text-fg underline decoration-line-strong underline-offset-4 hover:decoration-fg" onClick={() => { setFilter(c.id); setSearch(''); setLimit(PAGE_SIZE); }}>
                       {c.accountCount} synced {c.accountCount === 1 ? 'account' : 'accounts'}
                     </a>
@@ -103,7 +107,7 @@ export function Connections() {
             <Input type="search" aria-label="Search client accounts" placeholder="Search clients or accounts" value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE_SIZE); }} />
             <Select aria-label="Filter by app" value={filter} onChange={(e) => { setFilter(e.target.value); setLimit(PAGE_SIZE); }}>
               <option value="">All apps</option>
-              {connections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {connections.filter(c=>c.accountCount!==null).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           </div>
           {filtered.length === 0 ? (
@@ -136,7 +140,7 @@ export function Connections() {
       {pending && (
         <Modal open onClose={() => { if (!busy) setPending(null); }} title={`${pending.enabled ? 'Connect' : 'Disconnect'} ${pending.name}?`}
           description={pending.enabled
-            ? 'This makes synced data available in Koup to people with matching client and agent permissions.'
+            ? 'This allows Koup to use readable records for people with matching client and agent permissions. It cannot grant missing source access.'
             : pending.kind === 'connection'
               ? 'Agents will lose access to all accounts from this app. Individual account choices are kept for reconnection.'
               : 'Koup will stop using this account for future requests. The provider account stays intact.'}
