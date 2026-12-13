@@ -79,6 +79,18 @@ function Bookings({ d, days }: { d: BookingsData; days: number }) {
         <Tile label="Bookings per 100 contacts" now={per100(d.bookings, d.contacts, 'current')} before={per100(d.bookings, d.contacts, 'previous')} show={whole} better="up" />
         <Tile label="Cancelled" now={d.cancelled.current} before={d.cancelled.previous} show={whole} better="down" />
       </Tiles>
+      {d.pricing && <div className="mt-3 rounded-xl bg-sunken px-4 py-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+          <h5 className="text-[13.5px] font-medium">Expected booking value</h5>
+          <span className="tabular text-[18px] font-semibold">{d.pricing.priced.current ?
+            (d.pricing.amountCents.current / 100).toLocaleString(undefined,{style:'currency',currency:'USD'})
+            : d.bookings.current ? 'No prices available' : 'No bookings'}</span>
+        </div>
+        <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
+          {count(d.pricing.priced.current)} of {count(d.bookings.current)} bookings have a price.
+          {' '}GHL creation dates in UTC exclude cancellations. Square collections are tracked separately.
+        </p>
+      </div>}
       <DailyChart rows={d.byDay} days={days} />
       <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
         <h5 className="text-[13.5px] font-medium">What was booked</h5>
@@ -191,7 +203,7 @@ function Ads({ d }: { d: AdsData }) {
         <Tile label="Cost per lead" now={unit(d.leads, 'current')} before={unit(d.leads, 'previous')} show={(v) => cash(v, c)} better="down" />
         <Tile label="Spend per booking" now={unit(d.bookings, 'current')} before={unit(d.bookings, 'previous')} show={(v) => cash(v, c)} better="down" />
       </Tiles>
-      <p className="mt-2 text-[12px] leading-relaxed text-muted">Ad leads are form leads plus message conversations, as Meta reports them. Spend per booking divides by every booking, whether or not an ad brought it.</p>
+      <p className="mt-2 text-[12px] leading-relaxed text-muted">Each campaign uses its applicable lead count from messages, website leads or forms. Spend per booking uses all non-cancelled bookings, including those without ad attribution.</p>
       <h5 className="mt-5 text-[13.5px] font-medium">Campaigns</h5>
       <Rows label="Campaign" drill="Ad" empty="No spend or leads in either period."
         rows={d.campaigns} size={(r: AdNumbers & { label: string }) => r.spend} items={r => r.ads}

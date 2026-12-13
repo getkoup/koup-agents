@@ -72,6 +72,7 @@ export type Unavailable = { state: 'unavailable'; reason: 'access' | 'off' | 'so
 export type Section<T> = ({ state: 'ready' } & T) | Unavailable;
 export interface Breakdown extends Pair { label: string; items: (Pair & { label: string })[] }
 export interface BookingsData {
+  pricing?: { amountCents:Pair; priced:Pair };
   bookings: Pair; contacts: Pair; cancelled: Pair;
   byService: Breakdown[];
   bySource: Breakdown[];
@@ -125,7 +126,7 @@ export function topPairs<T extends Pair & { label: string }>(rows: T[], max: num
   return sorted.length <= max ? sorted : [...sorted.slice(0, max - 1), rest(sorted.slice(max - 1))];
 }
 
-export interface BookingRow { day: string; service: string | null; source: string | null; cancelled: boolean; count: number }
+export interface BookingRow { day: string; service: string | null; source: string | null; cancelled: boolean; count: number; priced?:number; amountCents?:number }
 
 function breakdown(rows: BookingRow[], period: Period, group: (r: BookingRow) => string, item: (r: BookingRow) => string): Breakdown[] {
   const groups = new Map<string, Map<string, Pair>>();
@@ -146,9 +147,9 @@ function breakdown(rows: BookingRow[], period: Period, group: (r: BookingRow) =>
 }
 
 export function buildBookings(rows: BookingRow[], contacts: Pair, period: Period): BookingsData {
-  const pair = (list: BookingRow[]): Pair => ({
-    current: list.filter((r) => r.day >= period.from).reduce((t, r) => t + r.count, 0),
-    previous: list.filter((r) => r.day < period.from).reduce((t, r) => t + r.count, 0),
+  const pair = (list: BookingRow[], field:'count'|'priced'|'amountCents'='count'): Pair => ({
+    current: list.filter((r) => r.day >= period.from).reduce((t, r) => t + (r[field] ?? 0), 0),
+    previous: list.filter((r) => r.day < period.from).reduce((t, r) => t + (r[field] ?? 0), 0),
   });
   const kept = rows.filter((r) => !r.cancelled);
   const perDay = new Map<string, number>();
@@ -157,6 +158,7 @@ export function buildBookings(rows: BookingRow[], contacts: Pair, period: Period
   const source = (r: BookingRow) => label(r.source, 'No source recorded');
   return {
     bookings: pair(kept), contacts, cancelled: pair(rows.filter((r) => r.cancelled)),
+    pricing: {amountCents:pair(kept,'amountCents'),priced:pair(kept,'priced')},
     byService: breakdown(kept, period, service, source),
     bySource: breakdown(kept, period, source, service),
     byDay: Array.from({ length: period.days }, (_, i) => {
@@ -255,7 +257,8 @@ async function readBookings(tx: Tx, clientId: string, p: Period): Promise<Bookin
   // Bookings: appointments by created date (UTC), not deleted, not cancelled. The same rule as the agents' client report.
   const rows = whole(await tx`
     select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, analytics_category as service, analytics_lead_source as source,
-           status = 'cancelled' as cancelled, count(*) as count
+           status = 'cancelled' as cancelled, count(*) as count, count(booking_value_cents) as priced,
+           coalesce(sum(booking_value_cents),0) as amount_cents
     from koup_data.appointments
     where client_id = ${clientId} and created_at >= ${`${p.previousFrom}T00:00:00Z`}::timestamptz
       and created_at < ${`${addDays(p.to, 1)}T00:00:00Z`}::timestamptz and not coalesce(deleted, false)
@@ -265,7 +268,8 @@ async function readBookings(tx: Tx, clientId: string, p: Period): Promise<Bookin
     where client_id = ${clientId} and created_at >= ${`${p.previousFrom}T00:00:00Z`}::timestamptz
       and created_at < ${`${addDays(p.to, 1)}T00:00:00Z`}::timestamptz group by 1`;
   return buildBookings(
-    rows.map((r) => ({ day: r.day, service: r.service, source: r.source, cancelled: r.cancelled === true, count: n(r.count) })),
+    rows.map((r) => ({ day: r.day, service: r.service, source: r.source, cancelled: r.cancelled === true,
+      count: n(r.count), priced:n(r.priced), amountCents:n(r.amount_cents) })),
     { current: n(contacts.find((r) => r.current)?.count), previous: n(contacts.find((r) => !r.current)?.count) }, p);
 }
 

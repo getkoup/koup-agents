@@ -39,6 +39,15 @@ const period = periodFor('2026-12-14', 7);
 const row = (day: string, service: string | null, count: number, o: Partial<BookingRow> = {}): BookingRow => ({ day, service, source: 'Meta', cancelled: false, count, ...o });
 
 describe('brief numbers', () => {
+  test('expected value preserves zero prices, excludes cancellations and shows coverage in both periods',()=>{
+    const b=buildBookings([
+      row('2026-12-08','PPF',3,{priced:2,amountCents:12345}),
+      row('2026-12-10','DM',1,{priced:1,amountCents:5000,cancelled:true}),
+      row('2026-12-07','Tint',1,{priced:1,amountCents:0}),
+    ],{current:4,previous:1},period);
+    expect(b.pricing).toEqual({priced:{current:2,previous:1},amountCents:{current:12345,previous:0}});
+    expect(b.bookings.current).toBe(3);
+  });
   test('periods are adjacent and equal in length', () => {
     expect(period).toEqual({ from: '2026-12-08', to: '2026-12-14', previousFrom: '2026-12-01', previousTo: '2026-12-07', days: 7 });
   });

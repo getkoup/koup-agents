@@ -19,6 +19,7 @@ export interface Unavailable { state: 'unavailable'; reason: 'access' | 'off' | 
 export type Section<T> = ({ state: 'ready' } & T) | Unavailable;
 export interface Breakdown extends Pair { label: string; items: (Pair & { label: string })[] }
 export interface BookingsData {
+  pricing?: { amountCents:Pair; priced:Pair };
   bookings: Pair; contacts: Pair; cancelled: Pair; byService: Breakdown[]; bySource: Breakdown[];
   byDay: { date: string; bookings: number; previousDate: string; previousBookings: number }[];
 }
