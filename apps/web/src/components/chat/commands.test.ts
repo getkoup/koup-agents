@@ -86,7 +86,7 @@ test('only explicit chat requests create an artifact, including terminal command
 });
 
 test('a dashboard without a client opens a picker, and an explicit chat view stays in the panel', () => {
-  const scope = {clients,clientId:'',agentId:'mother'};
+  const scope = {clients,clientId:'',agentId:'mother' as const};
   for (const input of ['/dashboard','Add dashboard','Create a dashboard.']) {
     equal(parseCommand(input,scope),{href:'/dashboards?new=1'});
   }
