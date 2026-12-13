@@ -19,11 +19,21 @@ function describe(message: Message): Artifact {
   const intro = text.slice(0, fence?.index);
   const report = /^ {0,3}(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+(?:\|[ \t]*)?$/m.test(intro);
   const heading = /^ {0,3}#{1,6}[ \t]+(.+)/m.exec(intro)?.[1];
-  const first = (heading ?? intro.split('\n', 1)[0]).slice(0, 160)
+  // A table following a long takeaway is easier to find by its columns.
+  // Keep any short client / period prefix, without clipping a figure mid-word.
+  const columns = report && !heading ? intro.split('\n').find((line, i, lines) =>
+    line.includes('|') && /^\s*\|?\s*:?-+:?\s*\|/.test(lines[i + 1] ?? '')) : undefined;
+  const lead = intro.split('\n', 1)[0];
+  const context = lead.match(/^([^:|]{1,46}):\s/)?.[1];
+  const summary = columns && lead.length > 80 && lead !== columns
+    ? [context, ...columns.split('|').map(s => s.trim()).filter(Boolean).slice(0, 3)].filter(Boolean).join(' · ')
+    : undefined;
+  const first = (heading ?? summary ?? lead).slice(0, 160)
     .replace(/^[>|\s]+|[|\s]+$/g, '').replace(/[*`]/g, '').replace(/\s*\|\s*/g, ' · ');
   const kind = report ? 'Report' : fence ? 'Code' : 'Answer';
   const title = first || (fence?.[1] ? fence[1].slice(0, 24) + ' code' : kind);
-  return { message, title: title.length > 80 ? title.slice(0, 79) + '…' : title, kind };
+  const short = title.slice(0, 79).replace(/\s+\S*$/, '').replace(/[ ,·]+$/, '');
+  return { message, title: title.length > 80 ? (short.length >= 40 ? short : title.slice(0, 79)) + '…' : title, kind };
 }
 
 /** Only delivered answers. Never read partial run text, tool previews or front-door refusals. */
@@ -40,6 +50,13 @@ export function answerArtifacts(messages: Message[], conversationId?: Uuid) {
     }
   }
   return answers;
+}
+
+// Prefer creation time to delivery order. For matching timestamps, the later
+// message in the conversation comes first. Never reorder the conversation.
+export function artifactTimeline(answers: ReadonlyMap<string, Artifact>) {
+  return Array.from(answers.values()).reverse().sort((a, b) =>
+    Date.parse(b.message.createdAt) - Date.parse(a.message.createdAt));
 }
 
 export interface ArtifactTabs { ids: Uuid[]; active: Uuid | null }

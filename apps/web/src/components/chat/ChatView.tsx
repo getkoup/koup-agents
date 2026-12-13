@@ -17,11 +17,10 @@ import { Composer, MOTHER, usableAgent, type ComposerHandle } from './Composer';
 import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
-import { ReportBlock } from './ReportBlock';
 import { connectAnswers } from './workspaceModel';
 import { ArtifactPanel } from './ArtifactPanel';
 import { isHistoricalUpload, uploadSummary } from './artifactProse';
-import { answerArtifacts, availableTabs, closeTab, noTabs, openTab, type Artifact } from './artifacts';
+import { answerArtifacts, artifactTimeline, availableTabs, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
 import { stageCoaching } from './coachingDraft';
 import { parseCommand, type Panel } from './commands';
@@ -72,7 +71,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const clients = useMemo(() => roster.filter(c => session.clientIds.includes(c.id)), [roster, session.clientIds]);
   const { personal, label } = useAgentLabels();
   const work = useMyWork();
-  const [panel, setPanel] = useState<Panel | 'artifacts' | null>(null);
+  const [panel, setPanel] = useState<Panel | 'artifacts' | 'board' | null>(null);
   const [tabs, setTabs] = useState(noTabs);
   const artifactParam = useSearchParams().get('artifact');
   const openedParam = useRef<string | null>(null);
@@ -293,7 +292,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[role=dialog], [role=menu], [role=listbox]')) return;
       e.preventDefault();
-      if (panel === 'artifacts' && expanded && !narrow) setExpanded(false);
+      if ((panel === 'artifacts' || panel === 'board') && expanded && !narrow) setExpanded(false);
       else if (panel) close();
       else void stop();
     };
@@ -341,23 +340,32 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     }
     return connectAnswers(eligible,runByMessage,chat.messages);
   }, [delivered, runByMessage,chat.messages]);
+  const catalog = useMemo(() => artifactTimeline(answers), [answers]);
   useEffect(() => {
-    if (loading || replaying || !artifactParam || artifactParam === openedParam.current) return;
-    const id = artifactParam === 'latest' ? Array.from(answers.keys()).at(-1) : artifactParam;
+    if (!artifactParam) { openedParam.current = null; return; }
+    if (loading || replaying || !answers.size || artifactParam === openedParam.current) return;
+    if (artifactParam === 'board') {
+      openedParam.current = artifactParam;
+      opener.current = artifactButton.current;
+      setPanel('board');
+      return;
+    }
+    const id = artifactParam === 'latest' ? catalog[0]?.message.id : artifactParam;
     if (!id || !answers.has(id)) return;
     openedParam.current = artifactParam;
     opener.current = artifactButton.current;
     setTabs(previous => openTab(previous, id));
     setPanel('artifacts');
-  }, [artifactParam, answers, loading, replaying]);
+  }, [artifactParam, answers, catalog, loading, replaying]);
   const currentTabs = availableTabs(tabs, answers);
-  const visible = panel === 'artifacts' && !!currentTabs.active;
+  const board = panel === 'board';
+  const visible = board || (panel === 'artifacts' && !!currentTabs.active);
   const split = visible && !narrow && !expanded;
   useLayoutEffect(() => {
     // Reflowing a long answer can move the last message below the composer.
     if (stick.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
-  }, [split]);
-  const toolPanel = panel === 'artifacts' ? null : panel;
+  }, [split, visible]);
+  const toolPanel = panel === 'artifacts' || panel === 'board' ? null : panel;
   const openAnswer = (id: string, trigger?: HTMLButtonElement) => {
     if (!answers.has(id)) return;
     if (trigger) opener.current = trigger;
@@ -404,17 +412,21 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     setPanel(prev => prev === next ? null : next);
     if (next === 'brief') setBriefClient(clientId || undefined);
   };
-  const latest = Array.from(answers.keys()).at(-1);
   return (
     <div className="relative flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col" inert={visible && !split}>
         <ChatHeader conversation={conversation} streamState={conversationId ? streamState : 'open'} agent={label(agentId)}>
           <ChatTools work={work} panel={toolPanel} toggle={toggle} running={live}>
-            {latest && <button type="button" ref={artifactButton} aria-label="Artifacts" title="Artifacts" aria-expanded={visible}
-              onClick={e => visible ? close() : openAnswer(currentTabs.active ?? latest, e.currentTarget)}
+            {answers.size > 0 && <button type="button" ref={artifactButton} aria-label="Artifacts" title="Artifacts" aria-expanded={visible}
+              onClick={e => {
+                if (board) { close(); return; }
+                opener.current = e.currentTarget;
+                setPanel('board');
+              }}
               className={cx('flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium', visible ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-hover hover:text-fg')}>
-              <Icon name="sidebar" className="rotate-180" size={16} />
+              <Icon name="layers" size={16} />
               <span className="hidden @lg:inline">Artifacts</span>
+              <span className="hidden rounded-md bg-sunken px-1.5 text-[11px] tabular-nums @lg:inline">{answers.size}</span>
             </button>}
           </ChatTools>
         </ChatHeader>
@@ -448,7 +460,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
           <>
             <div className="relative min-h-0 flex-1">
               <div ref={scroller} onScroll={onScroll} className="scroll-y h-full [overflow-anchor:none]" role="log" aria-live="polite" aria-label="Conversation">
-                <div className="mx-auto flex w-full max-w-[740px] flex-col gap-7 px-4 pb-10 pt-6 sm:px-6">
+                <div className="mx-auto flex w-full max-w-[804px] flex-col gap-7 px-4 pb-10 pt-6 sm:px-6">
                   {loading && (
                     <div className="flex flex-col gap-7" role="status" aria-label="Loading conversation">
                       <Skeleton className="ml-auto h-11 w-2/3 rounded-2xl" />
@@ -465,7 +477,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                     const m = item.message;
                     return <MessageBlock key={m.id} message={m} run={runByMessage.get(m.id)} routed={!!m.cardId && routedTo.has(m.cardId)}
                       showActions={m.id === lastAssistantId} artifact={answers.get(m.id)}
-                      minimized={visible} current={visible && currentTabs.active === m.id}
+                      minimized={visible} current={visible && !board && currentTabs.active === m.id}
                       onOpen={answers.has(m.id) ? button => openAnswer(m.id, button) : undefined} />;
                   })}
                   {waiting && !live && (
@@ -479,7 +491,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                 </button>
               )}
             </div>
-            <div className="mx-auto w-full max-w-[740px] px-3 pb-3 sm:px-6 sm:pb-4">
+            <div className="mx-auto w-full max-w-[804px] px-3 pb-3 sm:px-6 sm:pb-4">
               {sendError && <Notice tone="danger" className="mb-2">{sendError}</Notice>}
               {!loading && composerEl}
               <p className="mt-2 hidden text-center text-[11.5px] text-faint sm:block">Agents read masked data. Changes they propose are simulated and may need a person to approve.</p>
@@ -487,12 +499,13 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
           </>
         )}
       </div>
-      <ArtifactPanel runs={runByMessage} answers={answers} tabs={currentTabs} visible={visible} narrow={narrow} expanded={expanded}
+      <ArtifactPanel board={board} timeline={catalog} onBoard={() => setPanel('board')}
+        runs={runByMessage} answers={answers} tabs={currentTabs} visible={visible} narrow={narrow} expanded={expanded}
         onExpand={() => setExpanded(value => !value)} onOpen={openAnswer} onClose={close}
         onRemove={id => {
           const next = closeTab(currentTabs, id);
           setTabs(next);
-          if (!next.active) close();
+          if (!next.active) setPanel('board');
         }} />
       <ChatPanel narrow={narrow} panel={toolPanel} work={work} chat={chat} conversationId={conversationId} client={briefClient}
         close={close} onAgent={id => { chooseAgent(id); composer.current?.focus(); }} />
@@ -638,13 +651,9 @@ function MessageBlock({ message, run, routed, showActions, onOpen, artifact, min
   const kind = historicalUpload ? 'upload tracker' : artifact?.kind === 'Code' ? 'code'
     : artifact?.kind === 'Report' ? 'report' : 'document';
   return (
-    <div className="group" data-role="assistant">
+    <div className="group min-w-0" data-role="assistant">
       <AnswerHeader agentId={aid} routed={routed} title={dateTime(message.createdAt)} />
-      {!artifact ? <Markdown text={text} /> : minimized ? <Markdown text={text} artifact="minimized" /> : (
-        <ReportBlock conversation={message.conversationId} selection={selection} active={showActions} compact>
-          <Markdown text={text} artifact="inline" />
-        </ReportBlock>
-      )}
+      <Markdown text={text} artifact={!artifact ? undefined : minimized ? 'minimized' : 'inline'} />
       <div className="-ml-1.5 mt-1.5 flex flex-wrap items-center gap-0.5">
         {onOpen && artifact && <button type="button" onClick={e => onOpen(e.currentTarget)}
           aria-current={current || undefined} title={historicalUpload ? 'Upload tracker' : artifact.title}

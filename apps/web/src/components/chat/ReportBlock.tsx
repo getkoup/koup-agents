@@ -12,7 +12,7 @@ import styles from './ReportBlock.module.css';
 
 const labels = {source:'Source',service:'Service',status:'Status',day:'Day',variation:'Variation',offer:'Offer',stage:'Stage'};
 const pathFor = (conversation:string,seq:number)=>`/conversations/${conversation}/reports/${seq}`;
-type Props = { conversation:string; selection?:Selection; evidence?:Selection; active:boolean; compact?:boolean; children:ReactNode };
+type Props = { conversation:string; selection?:Selection; evidence?:Selection; active:boolean; children:ReactNode };
 
 function Metrics({report}:{report:ReportOverview}) {
   const parts = report.name==='creative_uploads'?
@@ -122,22 +122,20 @@ function Surface({conversation,selection,active}:{conversation:string;selection:
   </section>;
 }
 
-// The same component catalog is used in chat and the artifact. Historic answers remain intact.
-export function ReportBlock({conversation,selection,evidence=selection,active,compact,children}:Props) {
+// Only the artifact panel connects records. Older Markdown keeps its original evidence.
+export function ReportBlock({conversation,selection,evidence=selection,active,children}:Props) {
   const {clientById}=useApp();
   if (!selection || !evidence) return <>{children}</>;
   const first=selection.links[0];
-  const draw = !selection.hideDeck && (!compact || active);
   const targets=(headers:string[],values:string[],column?:number)=>
     rowTargets(conversation,evidence.links,headers,values,id=>clientById(id)?.name,column);
   function details(headers:string[],values:string[],column?:number) {
     const options=targets(headers,values,column);
     return options.length ? <LinkedRecords options={options}/> : null;
   }
-  details.canOpen=(headers:string[],values:string[],column:number)=>targets(headers,values,column).length>0;
+  details.canOpen=(headers:string[],values:string[],column?:number)=>targets(headers,values,column).length>0;
   return <RowDetailsContext.Provider value={details}>
-    {compact && children}
-    {draw && <div className={styles.wrap}><Surface key={first.seq} conversation={conversation} selection={selection} active={active}/></div>}
-    {!compact && children}
+    {!selection.hideDeck && <div className={styles.wrap}><Surface key={first.seq} conversation={conversation} selection={selection} active={active}/></div>}
+    {children}
   </RowDetailsContext.Provider>;
 }

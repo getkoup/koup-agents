@@ -80,3 +80,9 @@ test('only legacy upload conclusions with a replacement tracker are superseded',
   match(uploadSummary, /Agent 1/);
   doesNotMatch(uploadSummary.replace('Agent 1', ''), /\d|no pending/i);
 });
+
+test('a data gap is presented as a note without modifying code or emphasized caveats', () => {
+  const html = renderToStaticMarkup(<Markdown text={'DATA_GAP: Live status **unknown**.\n\n~~~\nDATA_GAP: verbatim\n~~~'} />);
+  match(html, /<strong>Data note. <\/strong>Live status <strong>unknown<\/strong>/);
+  match(html, /<code>DATA_GAP: verbatim/);
+});

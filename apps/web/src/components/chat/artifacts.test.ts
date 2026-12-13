@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { deepStrictEqual as equal } from 'node:assert/strict';
 import type { Message } from '@koup-agents/contracts';
-import { answerArtifacts, availableTabs, creativeEvents, closeTab, noTabs, openTab } from './artifacts';
+import { answerArtifacts, artifactTimeline, availableTabs, creativeEvents, closeTab, noTabs, openTab } from './artifacts';
 import { applyEvent, emptyChat } from './runs';
 
 function answer(id: string, content = 'Answer'): Message {
@@ -103,4 +103,21 @@ test('overlapping calls with missing result IDs never offer speculative creative
   state = applyEvent(state,{...finish,isError:true},5);
   equal(creativeEvents({...state.runs.a,status:'done'}), []);
   equal(state.runs.a.tools.map(t=>t.status),['interrupted','interrupted']);
+});
+
+test('the board orders this chat by creation time, breaking ties by the later message', () => {
+  const answers = answerArtifacts([
+    answer('first'), { ...answer('newest'), createdAt: '2026-10-01T16:15:00+05:30' },
+    answer('second'), { ...answer('other'), conversationId: 'different' },
+  ], 'chat');
+  equal(artifactTimeline(answers).map(a => a.message.id), ['newest', 'second', 'first']);
+  equal([...answers.keys()], ['first', 'newest', 'second']);
+});
+
+test('a long takeaway uses the campaign table and period for a searchable title', () => {
+  const content = 'Sample · Dec 5–11: The following seven active campaigns recorded a combined spend of $17,855.81.\n\n' +
+    '| Campaign | Leads | Bookings | Spend |\n| --- | --- | --- | --- |\n| A | 7 | 4 | 100 |';
+  const item = answerArtifacts([answer('a', content)], 'chat').get('a')!;
+  equal(item.title, 'Sample · Dec 5–11 · Campaign · Leads · Bookings');
+  equal(item.message.content, content);
 });

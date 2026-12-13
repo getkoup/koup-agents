@@ -77,3 +77,12 @@ test('row numbers never replace bookings as the comparison measure', () => {
     equal(series(report, 'bars', report.focus.i, 0).map(p => [p.label, p.value]), [['B', 29], ['A', 12]]);
   }
 });
+
+test('campaign charts exclude the supplied spend rollup, while retaining the total in the table', () => {
+  const data = reportData(['Campaign', 'Leads', 'Spend (USD)'], [
+    ['Total Care', '5', '6,000.00'], ['B', '7', '9,000.00'], ['Total for campaigns with spend', '12', '15,000.00'],
+  ]);
+  equal(data.total, 2);
+  equal(series(data, 'bars', 1, 0).map(point => point.label), ['B', 'Total Care']);
+  ok(exportCells(data, data.body, 'tsv').includes('Total for campaigns with spend'));
+});

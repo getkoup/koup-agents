@@ -2,7 +2,13 @@
 
 ## What you see
 
-Chat leads with a written answer. A greeting, clarification or request for a single number can stay in the conversation. For a report, select **Open report** to work beside the chat. All inline artifacts shrink to buttons while the panel is open. Use **+** to open another answer from this conversation. Switching tabs keeps the conversation in place.
+Chat shows the written reply and a plain Markdown table. Text, links, inline code, alignment and total rows stay readable, including while an answer streams. A greeting, clarification or single number can stay in the conversation.
+
+Select **Artifacts** to see the current conversation’s board. It groups saved artifacts by creation date, newest first. Search by title or agent, or use **Open report** beneath an answer to go straight to it. Opening the panel reduces the inline artifacts to their summaries and buttons. **All artifacts** returns to the board and keeps open tabs available. Closing the panel restores the tables in chat.
+
+A numeric Markdown table can draw a chart from its own cells without a new tool call. Select **Compare** or **Trend** to choose a chart and **Table** to get back to the values. Each artifact shows one chart at a time. Picking a chart for another table in that artifact returns the previous one to table view. A text-only table remains a table.
+
+### Connected details
 
 | Action | What the modal shows |
 | --- | --- |
@@ -11,9 +17,9 @@ Chat leads with a written answer. A greeting, clarification or request for a sin
 | Select a **Leads** count on an ad | Form submissions linked to that ad. Meta can include conversations in its total, so the number of individual forms can differ. |
 | Select **Leads** on a GHL source report or **View** on a contact | GHL contacts, source, tags, approximate location, first touch and available booking information. |
 | Select **Pending upload → View** | Current Agent 1 tasks. Expand one for its variation, offer, upload state, verification and linked assignments. |
-| Select **View** on a plain table or saved brief | The fields supplied for that row. A matching records list requires an identifiable source and supported filters. |
+| Select **View** on a saved brief with additional details | The fields and breakdowns available for the selected row. |
 
-The modal puts linked records first. **Original row** preserves every displayed field. Where the app cannot verify the requested scope, it leaves the row available without guessing a broader list. Tables, charts and KPI cards read current authorized data when opened. Earlier written answers remain saved. For an older upload answer based on ad activity, **Original text** preserves the historical explanation separately.
+Only rows with extra information offer **View**. A linked count can open matching records even if the whole row has no action. The modal puts linked records first. **Original row** preserves every displayed field. Where the app cannot verify the requested scope, it leaves the row available without guessing a broader list. Connected components check current access when opened. Charts derived from the original Markdown use the saved values. Earlier written answers remain saved. For an older upload answer based on ad activity, **Original text** preserves the historical explanation separately.
 
 ## How it works
 
@@ -24,12 +30,12 @@ flowchart LR
   A --> S[Permitted specialist]
   S --> R[Successful report call]
   R --> V[Verified report reference]
-  T --> C[Chat]
+  T --> C[Chat with plain tables]
+  C --> B[Conversation artifact board]
+  B --> P[Artifact panel]
   V --> U[Shared React components]
-  U --> C
-  U --> P[Artifact panel]
-  C --> M[View or metric]
-  P --> M
+  U --> P
+  P --> M[View or metric]
   M --> G[Check viewer, client, tool and scope]
   G --> D[Read masked rows]
   D --> F[Record modal]
@@ -58,7 +64,7 @@ DM is a subset of bookings. The source labels DM, DM lead and Direct message are
 
 Start with the [report tool](../packages/mcp/src/schemas.ts) and [shared types](../packages/contracts/src/entities.ts). A new report needs a bounded, client-scoped reader, a typed result and a matching tool handler. The [event reader](../apps/runtime/src/report-events.ts) pairs successful calls before the [records API](../apps/runtime/src/workspace.ts) accepts their references. Keep the report's date, status, attribution and grouping rules identical in the aggregate and detail queries.
 
-[The artifact model](../apps/web/src/components/chat/workspaceModel.ts) attaches the evidence to the answer and tracks revisions. [ReportBlock](../apps/web/src/components/chat/ReportBlock.tsx) supplies the shared KPI cards and breakdowns. [AnswerTable](../apps/web/src/components/chat/AnswerTable.tsx) handles sorting, charts and modals in both chat and the side panel. [Row matching](../apps/web/src/components/chat/rowTargets.ts) maps a selected column and row to a permitted filter. [Record views](../apps/web/src/components/chat/SourceRecords.tsx) handle paging and expansion.
+[The artifact model](../apps/web/src/components/chat/workspaceModel.ts) attaches the evidence to the answer and tracks revisions. [ReportBlock](../apps/web/src/components/chat/ReportBlock.tsx) supplies the shared KPI cards and breakdowns. [AnswerTable](../apps/web/src/components/chat/AnswerTable.tsx) renders the plain table in chat and provides sorting, charts and modals inside the artifact panel. [Row matching](../apps/web/src/components/chat/rowTargets.ts) maps a selected column and row to a permitted filter. [Record views](../apps/web/src/components/chat/SourceRecords.tsx) handle paging and expansion.
 
 Add tests for one exact match, duplicate names, a compound row, revoked access, and a later edit that changes the dates. Verify the aggregate against all pages. Update the [specialist prompt](../apps/runtime/src/prompt.ts) so the agent can choose the new tool and explain what the result means. Keep presentation code in the app.
 

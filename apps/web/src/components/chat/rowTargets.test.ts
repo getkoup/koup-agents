@@ -125,3 +125,11 @@ test('GHL lead totals stay contacts, mixed sources, periods and statuses are amb
   equal(resolve(['Ad','Booking_status','Bookings'],['Sample','new','8'],2,[creative]),[]);
   equal(resolve(['Client','Bookings'],['Sample','4'],1,[link]),[]);
 });
+
+test('advertising totals never request an entity by subtotal name', () => {
+  for (const column of [undefined, 1]) {
+    equal(resolve(['Campaign', 'Leads'], ['Total for campaigns with spend', '843'], column), []);
+    equal(resolve(['Campaign', 'Leads'], ['All campaigns', '843'], column), []);
+  }
+  equal(resolve(['Campaign', 'Leads'], ['Total Care', '9'])[0].matchName, 'Total Care');
+});

@@ -3,19 +3,35 @@ import { deepStrictEqual as equal, doesNotMatch, match } from 'node:assert/stric
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Markdown } from '../Markdown';
 import { BriefTable, briefOrder } from '../briefs/BriefTable';
-import { AnswerDetails, AnswerGrid, RowDetailsContext } from './AnswerTable';
+import { AnswerDetails, AnswerGrid, chartChoice, RowDetailsContext } from './AnswerTable';
 import { exportCells, reportData, sortedRows } from './reportData';
 
-test('text-only Markdown including one-column and streaming answers has a final details action', () => {
+test('normal chat and live Markdown show readable, selectable tables without report actions', () => {
   for (const live of [true, false]) {
-    const html = renderToStaticMarkup(<Markdown live={live} text={'| Name |\n| --- |\n| **Jane** |\n| Pat |'} />);
-    match(html, /<th[^>]*>Details<\/th><\/tr><\/thead>/);
-    match(html, /<strong>Jane<\/strong>.*?<\/td><td[^>]*><button[^>]+aria-haspopup="dialog"[^>]+aria-label="View row details for Jane">View.*?<\/button><\/td><\/tr>/);
-    equal(html.match(/>View<svg/g)?.length, 2);
-    equal(html.match(/aria-label="Sort by /g)?.length, 1);
-    doesNotMatch(html, /aria-label="Report view"/);
-    if (live) doesNotMatch(html, /Download CSV/);
+    for (const text of ['| Name |\n| --- |\n| **Jane** |\n| Pat |',
+      '### Read me\n\nName | Status\n:--- | ---:\n**Jane** | \u0060ready\u0060\nPat | [Details](/self)',
+      'Name | Leads\n--- | ---\n**Jane** | 12\nPat | 8\nTotal | 20']) {
+      const html = renderToStaticMarkup(<RowDetailsContext.Provider value={() => null}>
+        <Markdown artifact="inline" live={live} text={text} />
+      </RowDetailsContext.Provider>);
+      match(html, /<th scope="col".*?>Name<\/th>/);
+      match(html, /<strong>Jane<\/strong>/);
+      doesNotMatch(html, /<button|aria-haspopup|aria-sort|Report view|Download CSV/);
+      if (text.includes('Status')) match(html, /text-align:right.*?<code>ready<\/code>.*?href="\/self"/);
+      if (text.includes('Total')) match(html, /data-number="true" style="text-align:right">12.*?data-total="true"/);
+    }
   }
+});
+
+test('chartable Markdown is interactive in an artifact without inventing records or graphing code', () => {
+  const table = 'Campaign | Leads\n--- | ---:\nFirst | 9\nSecond | 12';
+  const html = renderToStaticMarkup(<Markdown artifact="panel" text={'# Read me\n\n' + table + '\n\n~~~md\n' + table + '\n~~~'} />);
+  equal(html.match(/aria-label="Report view"/g)?.length, 1);
+  match(html, /Compare/);
+  doesNotMatch(html, /aria-haspopup="dialog"|>Details<|>View</);
+  const plain = renderToStaticMarkup(<Markdown artifact="panel" text={'A | B\n--- | ---\nOne | Two'} />);
+  match(plain, /<table/);
+  doesNotMatch(plain, /<button/);
 });
 
 test('only exact count cells with a provider offer metric dialogs, preserving Markdown links and emphasis', () => {
@@ -28,9 +44,9 @@ test('only exact count cells with a provider offer metric dialogs, preserving Ma
   ].join('\n');
   for (const live of [false, true]) {
     const html = renderToStaticMarkup(<RowDetailsContext.Provider value={() => null}>
-      <Markdown live={live} text={text} />
+      <Markdown artifact="panel" live={live} text={text} />
     </RowDetailsContext.Provider>);
-    equal(html.match(/aria-haspopup="dialog"/g)?.length, live ? 3 : 6);
+    equal(html.match(/aria-haspopup="dialog"/g)?.length ?? 0, live ? 0 : 6);
     match(html, /<strong><a href="\/contacts"[^>]*>3<\/a><\/strong>/);
     match(html, /<a href="\/leads"[^>]*>2<\/a>/);
     if (!live) {
@@ -40,12 +56,12 @@ test('only exact count cells with a provider offer metric dialogs, preserving Ma
     }
   }
   const plain = renderToStaticMarkup(<Markdown text={text} />);
-  equal(plain.match(/aria-haspopup="dialog"/g)?.length, 3);
+  doesNotMatch(plain, /aria-haspopup="dialog"/);
 });
 
 test('rates, amounts, fractional counts and missing counts never become metric actions', () => {
   const html = renderToStaticMarkup(<RowDetailsContext.Provider value={() => null}>
-    <Markdown text={'| Bookings | Leads | Contacts |\n| --- | --- | --- |\n| $5 | 20% | 1.5 |\n| $7 | 10% | — |'} />
+    <Markdown artifact="panel" text={'| Bookings | Leads | Contacts |\n| --- | --- | --- |\n| $5 | 20% | 1.5 |\n| $7 | 10% | — |'} />
   </RowDetailsContext.Provider>);
   equal(html.match(/aria-haspopup="dialog"/g)?.length, 2);
 });
@@ -102,19 +118,42 @@ test('Brief sorting uses raw values and keeps unreported waits last, before limi
   equal(briefOrder(rows, columns, { column: 0, descending: false }), [0, 2, 1]);
   equal(briefOrder(rows, columns, null), [0, 1, 2]);
   const html = renderToStaticMarkup(<BriefTable label="Reply times" columns={columns} rows={rows} limit={2} />);
-  equal(html.match(/>View<svg/g)?.length, 2);
-  equal(html.match(/aria-haspopup="dialog"/g)?.length, 2);
+  doesNotMatch(html, /aria-haspopup="dialog"|>View<|>Details</);
+  const more = renderToStaticMarkup(<BriefTable label="Reply times" columns={columns} rows={rows}
+    extra={row => row.minutes === 60 ? [{name: 'Context', value: 'After hours'}] : []} />);
+  equal(more.match(/aria-haspopup="dialog"/g)?.length, 1);
   doesNotMatch(html, /aria-expanded|colspan/i);
   match(html, /Show all 3/);
 });
 
-test('an unavailable metric leaves its row accessible and never requests records on render',()=>{
+test('a linked metric without a row target has no redundant View button',()=>{
   function details():never { throw Error('No open dialog'); }
-  details.canOpen=(headers:string[],_values:string[],column:number)=>headers[column]==='Leads';
+  details.canOpen=(headers:string[],_values:string[],column?:number)=>column!==undefined && headers[column]==='Leads';
   const html=renderToStaticMarkup(<RowDetailsContext.Provider value={details}>
-    <Markdown text={'| Client | Bookings | Leads |\n| --- | --- | --- |\n| Sample | 8 | 9 |'}/>
+    <Markdown artifact="panel" text={'| Client | Bookings | Leads |\n| --- | --- | --- |\n| Sample | 8 | 9 |'}/>
   </RowDetailsContext.Provider>);
   doesNotMatch(html,/aria-label="8 Bookings/);
   match(html,/aria-label="9 Leads/);
-  match(html,/View row details for Sample/);
+  doesNotMatch(html,/View row details for Sample|>Details</);
+});
+
+test('mixed evidence shows View on matching rows only and requests no records until opened', () => {
+  function details(): never { throw Error('No open dialog'); }
+  details.canOpen = (_headers: string[], row: string[]) => row[0] === 'Beta';
+  const html = renderToStaticMarkup(<RowDetailsContext.Provider value={details}>
+    <Markdown artifact="panel" text={'Client | Bookings\n--- | ---\nAlpha | 4\nBeta | 8\nTotal | 12'} />
+  </RowDetailsContext.Provider>);
+  equal([...html.matchAll(/aria-label="View row details for ([^"]+)"/g)].map(m => m[1]), ['Beta']);
+  equal(html.match(/aria-haspopup="dialog"/g)?.length, 2);
+});
+
+test('two chartable tables share one chart and never override an explicit table choice', () => {
+  const first = chartChoice(undefined, { id: 'campaigns', view: 'bars', initial: true });
+  const second = chartChoice(first, { id: 'days', view: 'trend', initial: true });
+  equal(second, { id: 'campaigns', view: 'bars' });
+  const switched = chartChoice(second, { id: 'days', view: 'trend' });
+  equal(switched, { id: 'days', view: 'trend' });
+  const table = chartChoice(switched, { id: 'days', view: 'table' });
+  equal(table, null);
+  equal(chartChoice(table, { id: 'campaigns', view: 'bars', initial: true }), null);
 });

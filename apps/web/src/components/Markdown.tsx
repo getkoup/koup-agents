@@ -1,5 +1,5 @@
 'use client';
-import { memo, useRef, useState, type ReactNode } from 'react';
+import { Children, memo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Icon } from './icons';
@@ -28,29 +28,41 @@ function Snippet({ children }: { children?: ReactNode }) {
   );
 }
 
+// Preserve the saved answer and literal code. Only translate a diagnostic
+// prefix when the agent put it at the start of a prose paragraph.
+function Paragraph({ children }: { children?: ReactNode }) {
+  const parts = Children.toArray(children);
+  const first = parts[0];
+  const note = typeof first === 'string' && /^DATA_GAP:\s+/.test(first);
+  return <p className={note ? 'whitespace-pre-line text-[14px] text-muted [&_br]:hidden' : 'whitespace-pre-line [&_br]:hidden'}>
+    {note ? <><strong>Data note. </strong>{first.replace(/^DATA_GAP:\s+/, '')}{parts.slice(1)}</> : children}
+  </p>;
+}
+
 const components: Components = {
   a: ({ href, children }) => href ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a> : <>{children}</>,
   // Do not fetch remote tracking images embedded in an agent's answer.
   img: ({ alt }) => alt ? <span className="text-muted">{alt}</span> : null,
   // Markdown includes a newline after a hard break. Preserve soft line
   // breaks as well, without rendering the hard ones twice.
-  p: ({ children }) => <p className="whitespace-pre-line [&_br]:hidden">{children}</p>,
-  table: AnswerTable,
+  p: Paragraph,
+  table: ({ children }) => <AnswerTable plain>{children}</AnswerTable>,
   pre: Snippet,
 };
 
-// Avoid creating chart controls for partial rows as tokens arrive.
-const streaming: Components = { ...components, table: ({ children }) => <AnswerTable live>{children}</AnswerTable> };
+// Only the artifact panel can request analysis controls. The same Markdown
+// stays readable during streaming and in ordinary, completed chat messages.
+const panel: Components = { ...components, table: AnswerTable };
 
-type MarkdownProps = { text: string; live?: boolean; artifact?: 'inline' | 'minimized' };
+type MarkdownProps = { text: string; live?: boolean; artifact?: 'inline' | 'minimized' | 'panel' };
 
 export const Markdown = memo(function Markdown({ text, live, artifact }: MarkdownProps) {
-  const prose = artifact && artifactProse(text, live);
+  const prose = artifact && artifact !== 'panel' ? artifactProse(text, live) : undefined;
   const minimized = artifact === 'minimized';
   return (
     <div className="md min-w-0">
       {artifact === 'inline' && prose?.generated && <p>{prose.text}</p>}
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={live ? streaming : components}
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={artifact === 'panel' && !live ? panel : components}
         disallowedElements={minimized ? ['table', 'pre'] : undefined}>
         {minimized && prose ? prose.text : normalizeAlignedTables(text)}
       </ReactMarkdown>

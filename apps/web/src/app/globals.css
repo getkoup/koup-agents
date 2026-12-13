@@ -156,10 +156,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 .md pre { background: var(--sunken); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; margin: 0.9em 0; font-size: 13px; line-height: 1.55; }
 .md pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 .md blockquote { border-left: 2px solid var(--line-strong); margin: 0.8em 0; padding: 0.1em 0 0.1em 1em; color: var(--muted); }
-.md .plain-answer { border-collapse: collapse; margin: 0.9em 0; width: 100%; font-size: 14px; }
-.md .plain-answer th, .md .plain-answer td { border-bottom: 1px solid var(--line); padding: 6px 16px 6px 0; text-align: left; vertical-align: top; }
-.md .plain-answer th { font-weight: 600; color: var(--muted); font-size: 12.5px; border-bottom-color: var(--line-strong); }
-.md .plain-answer tr:last-child td { border-bottom: 0; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 1.4em 0; }
 
 /* Motion */

@@ -1,5 +1,6 @@
 import { BOOKING_STATUSES, reportPeriod } from '@koup-agents/contracts';
 import type { Target } from './SourceRecords';
+import { totalLabel } from './reportData';
 import type { Link } from './workspaceModel';
 
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -120,7 +121,7 @@ export function rowTargets(conversation:string,links:Link[],headers:string[],val
     if(id===undefined && text===undefined) continue;
     if(!id && !text) return [];
     const value=id||text!;
-    if(total.test(value) || /^[-—]$/.test(value)) return [];
+    if(total.test(value) || totalLabel.test(value) || /^[-—]$/.test(value)) return [];
     const candidates=possible.filter(l=>l.name==='ad_breakdown' || l.name==='creative_performance' || l.entity===entity);
     const same=candidates.filter(l=>adLevel(l)===entity);
     const link=unique(same.length?same:candidates);

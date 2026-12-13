@@ -3,7 +3,7 @@ type Amount = { value: number; unit: string };
 export type Point = { id: number; label: string; value: number | null; display: string };
 export type Sort = { column: number; descending: boolean };
 const missing = /^(?:[-–—]|n\/?a|null|not available)?$/i;
-const totalLabel = /^(?:(?:grand |overall )?totals?|all(?: clients| accounts| campaigns| services| channels| locations| days| rows)?|overall)$/i;
+export const totalLabel = /^(?:(?:grand |overall )?totals?(?: for (?:campaigns?|ads?|ad sets?) with spend)?|all(?: clients| accounts| campaigns| services| channels| locations| days| rows)?|overall)$/i;
 const identifier = /(?:^|\b)(?:id|uuid|phone|zip|code|year|rank|index|ordinal|postal|number|no\.)$|^#$/i;
 const dateLabel = /^(?:\d{4}-\d\d(?:-\d\d)?|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|(?:\d{1,2} )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?: \d{1,2})?(?:,? \d{4})?|(?:mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?|(?:week|day|month|q)\s*\d{1,2}(?: \d{4})?)$/i;
 

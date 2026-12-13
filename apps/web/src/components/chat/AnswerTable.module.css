@@ -1,3 +1,57 @@
+/* A Markdown table reads as part of the answer, with only horizontal
+   overflow on narrow screens. The chat owns vertical scrolling. */
+.reading {
+  max-width: 100%;
+  margin: 1.05em 0;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  container-type: inline-size;
+  border-radius: 3px;
+}
+.reading:focus-visible { outline-offset: -2px; }
+.reading table {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.48;
+}
+.reading :is(td, th) {
+  padding: 10px 12px;
+  vertical-align: baseline;
+  border-bottom: 1px solid var(--line);
+  min-width: 74px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.reading th {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom-color: var(--line-strong);
+  vertical-align: bottom;
+  text-wrap: balance;
+  overflow-wrap: normal;
+}
+.reading tr > :first-child { padding-left: 1px; min-width: min(185px, 39cqw); }
+.reading tr > :last-child { padding-right: 2px; }
+.reading td[data-number] { white-space: nowrap; }
+.reading tr[data-total] td {
+  font-weight: 600;
+  border-bottom: 0;
+  border-top: 1px solid var(--line-strong);
+}
+.reading tr:last-child td { border-bottom: 0; }
+.reading tr:has(+ [data-total]) td { border-bottom: 0; }
+@container (max-width: 590px) {
+  .reading :is(td, th) { padding: 9px 10px; }
+  .reading td { font-size: 13px; }
+  .reading th { font-size: 12px; }
+  .reading tr > :first-child { min-width: 128px; }
+}
+
 .frame {
   margin: 14px 0;
   min-width: 0;
@@ -15,7 +69,7 @@
   min-width: 0;
   --max-height: var(--artifact-report-height, 475px);
 }
-.toolbar, .chartHeader, .pager, .preview {
+.toolbar, .chartHeader, .pager {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -25,17 +79,12 @@
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.preview, .chartHeader {
+.chartHeader {
   border-top: 1px solid var(--line);
   padding: 9px 15px;
   width: 100%;
   min-height: 48px;
 }
-.preview { flex-wrap: wrap; gap: 6px 12px; text-align: left; }
-.preview:hover { background: var(--hover); }
-.preview > svg { color: var(--accent); }
-.previewLabel { font-weight: 550; }
-.period { color: var(--muted); font-size: 12px; }
 .chartHeader { color: var(--muted); flex-wrap: wrap; }
 .chartHeader select {
   padding: 4px 6px;
@@ -141,22 +190,6 @@
 .heading button::after { content: ''; position: absolute; inset: -4px -6px; }
 .heading a { position: relative; z-index: 1; }
 .heading button:hover, .table > thead > tr > th[aria-sort] { color: var(--fg); }
-.meter {
-  position: relative;
-  display: block;
-  isolation: isolate;
-  padding-right: 4px;
-  margin-right: -4px;
-}
-.meter > span:first-child {
-  position: absolute;
-  top: -1px;
-  right: 0;
-  bottom: -1px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 19%, transparent);
-  z-index: -1;
-}
 .chartDetails {
   padding: 12px 16px 16px;
   border-top: 1px solid var(--line);
@@ -221,7 +254,6 @@
   .grid .name { width: clamp(115px, 36cqw, 170px); }
   .table > * > tr > :first-child { min-width: 100px; max-width: 44cqw; box-shadow: 1px 0 0 var(--line); }
   .toolbar { padding: 7px; gap: 4px; }
-  .preview { padding: 7px 10px; gap: 4px 8px; }
   .chartScroll { padding-inline: 8px; }
   .report { font-size: 12.5px; }
   .heading > span { line-height: 1.25; }
@@ -249,12 +281,7 @@
   .grid th[data-number=true] .heading button { width: 8px; }
   .grid th[data-number=true] .heading button svg { width: 10px; max-width: none; flex-shrink: 0; }
   .grid th[data-number=true] .heading button::after { inset-inline: -3px; }
-  .grid .meter { margin-right: -2px; padding-right: 2px; }
-  .preview { flex-wrap: nowrap; gap: 8px; }
-  .preview > svg { width: 54px; flex-shrink: 0; }
 }
 @container (max-width: 330px) {
-  .preview { flex-wrap: wrap; }
-  .previewLabel { flex-basis: 100%; }
   .grid .name { width: 98px; }
 }

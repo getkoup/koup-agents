@@ -40,6 +40,7 @@ export function BriefTable<T>({ label, rows, columns, limit, extra, breakdown }:
     <div className="@container tabular mt-2 min-w-0 text-[13px] [overflow-wrap:anywhere]">
       <RowGrid label={label} columns={columns} order={all ? order : order.slice(0, limit)}
         sort={sort} changeSort={setSort}
+        canView={i => !!extra?.(rows[i]).length || !!breakdown?.(rows[i])}
         rowLabel={i => display(columns[0], rows[i])}
         renderCells={i => columns.map((c, j) => (
           <td key={j} data-number={c.numeric}>{c.cell?.(rows[i]) ?? display(c, rows[i])}</td>

@@ -63,14 +63,88 @@
   font-weight: 500;
 }
 .tab[data-active=true] [role=tab] svg { color: var(--accent); }
-.menu {
+.tabs[hidden] { display: none; }
+.back {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  margin-right: 4px;
+  padding: 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.back:hover { color: var(--fg); background: var(--hover); }
+.timeline {
+  margin: 0 auto;
+  padding: 24px clamp(16px, 5cqw, 42px) 40px;
+  max-width: 760px;
+}
+.day {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+  margin: 22px 0 6px;
+}
+.entry {
+  position: relative;
+  display: grid;
+  width: 100%;
+  grid-template-columns: 34px minmax(0, 1fr) 16px;
+  gap: 13px;
+  padding: 13px 9px;
+  border-radius: 12px;
+  text-align: left;
+}
+.entry:hover, .entry:focus-visible { background: var(--hover); }
+.timeline li:not(:last-child) .entry::before {
+  content: '';
   position: absolute;
-  right: 8px;
-  top: calc(100% + 4px);
-  width: min(360px, calc(100% - 16px));
-  max-height: min(55dvh, 440px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  top: 50px;
+  left: 25px;
+  bottom: -10px;
+  border-left: 1px solid var(--line-strong);
+}
+.marker {
+  display: grid;
+  place-items: center;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--muted);
+}
+.meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.title {
+  display: block;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 500;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.entry[data-latest=true] .marker, .latest {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+.latest { padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+@container (max-width: 420px) {
+  .back { padding: 6px 4px; gap: 1px; font-size: 12px; }
+  .entry { gap: 9px; padding-inline: 0; }
+  .timeline li:not(:last-child) .entry::before { left: 16px; }
 }
 .page {
   overflow-anchor: none;
