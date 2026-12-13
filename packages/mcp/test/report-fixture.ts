@@ -45,8 +45,20 @@ export async function reportFixture() {
     reset role; set session authorization koup_ai_runtime;
   `);
   const unsafe = async (sql: string, params: unknown[]) => (await db.query(sql,params)).rows;
-  const tag = (parts: TemplateStringsArray, ...args: unknown[]) =>
-    unsafe(parts.reduce((s,x,i) => s+'$'+i+x),args);
+  // postgres.js composes nested tagged SQL (e.g. the booking detail ownership
+  // predicate). Bind each ordinary value only when the outer statement runs.
+  class Fragment {
+    constructor(readonly parts: TemplateStringsArray, readonly values: unknown[]) {}
+    bind(params: unknown[]): string {
+      return this.values.reduce<string>((sql,value,i) =>
+        sql + (value instanceof Fragment ? value.bind(params) : '$' + params.push(value)) + this.parts[i+1], this.parts[0]);
+    }
+    then(resolve: (rows: unknown[]) => void, reject: (error: unknown) => void) {
+      const params:unknown[] = [];
+      return unsafe(this.bind(params),params).then(resolve,reject);
+    }
+  }
+  const tag = (parts: TemplateStringsArray, ...args: unknown[]) => new Fragment(parts,args);
   const tx = Object.assign(tag,{unsafe}) as unknown as Tx;
   const setup = (sql: string) => db.exec('set session authorization postgres; '+sql+'; set session authorization koup_ai_runtime;');
   return { db, tx, setup };

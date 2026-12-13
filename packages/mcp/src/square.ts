@@ -2,6 +2,7 @@ import { z } from 'zod/v4';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
 
+const currencies = new Set(Intl.supportedValuesOf('currency'));
 const gaps = {
   disabled: 'Square is switched off in Agents.',
   disabled_connections: 'No assigned Square connection is enabled in Agents.',
@@ -35,7 +36,7 @@ export async function squarePayments(tx: Tx, client_id: string, period?: {from:s
   const source = { status:data.status, coverage:data.coverage, ...(warning ? {warning} : {}) };
   if (!period) return source;
   const rows = data.rows?.map(({currency,payments,refunds,gross,refunded}) => {
-    if (!Intl.supportedValuesOf('currency').includes(currency)) throw new ToolError('INVALID','Unrecognized Square currency.');
+    if (!currencies.has(currency)) throw new ToolError('INVALID','Unrecognized Square currency.');
     const digits = new Intl.NumberFormat('en-US',{style:'currency',currency}).resolvedOptions().maximumFractionDigits!;
     return { currency, payments, refunds, gross:money(BigInt(gross),digits), refunded:money(BigInt(refunded),digits),
       netCollected:money(BigInt(gross)-BigInt(refunded),digits) };

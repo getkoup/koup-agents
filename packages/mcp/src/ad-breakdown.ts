@@ -15,7 +15,7 @@ type BookingAmounts = { bookings: number; unpriced: number; cents: string };
 type Metrics = BookingAmounts & { spend: number; leads: number; clicks: number; impressions: number };
 type Entity = Metrics & { id: string; external_id: string; name: string; status: string | null;
   last_spend_date: string | null; parent_id: string; daily_budget: number | null };
-type Result = { n: number; currencies: string[]; totals: Metrics; unmatched: BookingAmounts; rows: Entity[] };
+type Result = { n: number; accounts: number; currencies: string[] | null; totals: Metrics; unmatched: BookingAmounts; rows: Entity[] };
 
 function bookingAmounts(b: BookingAmounts) {
   return { bookings: b.bookings, unpriced: b.unpriced, bookingValue: Number(b.cents) / 100 };
@@ -45,22 +45,24 @@ export async function adBreakdown(tx: Tx, args: {
   // Static level fragments only. Aggregate performance separately, then assign each booking
   // once at the requested level. A campaign match does not need a child ad or ad set.
   const [r] = await tx.unsafe<Result[]>(`
-    with campaigns as materialized (
+    with accounts as materialized (
+      select id from koup_data.source_accounts where client_id=$1 and lower(platform) in ('facebook','meta')
+    ), campaigns as materialized (
       select c.id,c.source_account_id from koup_data.campaigns c
-      join koup_data.source_accounts s on s.client_id=c.client_id and s.id=c.source_account_id
-      where c.client_id=$1 and s.platform in ('facebook','meta')
+      join accounts s on s.id=c.source_account_id where c.client_id=$1
     ), owned as materialized (
       select e.*,c.source_account_id as account,c.id as campaign from koup_data.${group.entity} e
       join campaigns c on c.id=${group.campaign} where e.client_id=$1
-    ), performance as materialized (
+    ), daily as materialized (
       select p.source_account_id,p.campaign_id,p.ad_set_id,p.ad_id,p.date,p.spend,p.clicks,p.impressions,p.reported_leads,p.currency
       from koup_data.ad_daily p where p.client_id=$1 and p.date between $2::date and $3::date
-    ), paid as (
-      select a.id, sum(p.spend) as spend, sum(p.impressions) as impressions, sum(p.clicks) as clicks,
-        sum(p.reported_leads) as leads, max(p.date) filter(where p.spend>0) as last_spend_date
-      from performance p join owned a on a.account=p.source_account_id and a.campaign=p.campaign_id
+    ), performance as materialized (
+      select a.id,p.* from daily p join owned a on a.account=p.source_account_id and a.campaign=p.campaign_id
         and a.id=p.${group.id} ${level === 'ad' ? 'and a.ad_set_id=p.ad_set_id' : ''}
-      group by a.id
+    ), paid as (
+      select p.id, sum(p.spend) as spend, sum(p.impressions) as impressions, sum(p.clicks) as clicks,
+        sum(p.reported_leads) as leads, max(p.date) filter(where p.spend>0) as last_spend_date
+      from performance p group by p.id
     ), appointments as materialized (
       select id,contact_id,booking_value_cents from koup_data.appointments
       where $6::bool and client_id=$1 and not deleted and status=any(string_to_array($5,','))
@@ -87,20 +89,22 @@ export async function adBreakdown(tx: Tx, args: {
     select count(*)::int as n, jsonb_build_object('spend',coalesce(sum(spend),0),'leads',coalesce(sum(leads),0),
       'impressions',coalesce(sum(impressions),0),'clicks',coalesce(sum(clicks),0),'bookings',coalesce(sum(bookings),0),
       'unpriced',coalesce(sum(unpriced),0),'cents',coalesce(sum(cents::numeric),0)::text) as totals,
-      (select array_agg(distinct upper(currency)) from performance where currency is not null) as currencies,
+      (select count(*)::int from accounts) as accounts,
+      (select array_agg(distinct upper(btrim(currency))) from performance where currency is not null) as currencies,
       (select jsonb_build_object('bookings',coalesce(sum(bookings),0),'unpriced',coalesce(sum(unpriced),0),
          'cents',coalesce(sum(cents),0)::text) from booked where entity is null) as unmatched,
       coalesce((select jsonb_agg(p order by p.spend desc,p.id) from page p),'[]') as rows
     from results`, [client, from, to, scope.reporting_timezone, statuses.join(','), available, limit, offset]);
-  if (r.currencies?.length > 1) throw new ToolError('INVALID', 'Cannot combine spend across currencies.');
+  if ((r.currencies?.length ?? 0) > 1) throw new ToolError('INVALID', 'Cannot combine spend across currencies.');
   const currency = r.currencies?.[0] ?? scope.currency;
   return {
     level, from, to, currency, timezone: scope.reporting_timezone, statuses, bookingCurrency: 'USD',
-    sources: { metaComplete: scope.meta_complete, ghlComplete: scope.ghl_complete, attributionAvailable: available },
+    sources: { visibleMetaAccounts: r.accounts, metaComplete: scope.meta_complete, ghlComplete: scope.ghl_complete, attributionAvailable: available },
     basis: 'Meta reporting days and reported leads. GHL creation day in Agency timezone, exact owned Meta matches only. No inferred DM credit. bookingValue sums structured USD prices, excludes missing prices (unpriced) and measures expected value only. unmatched covers all other selected GHL bookings. Totals span all pages.',
-    ...(!available ? { warning: 'Incomplete connections. Spend and leads cover visible accounts only. Booking metrics are unknown.' } : {}),
+    ...(!r.accounts ? { warning: 'No enabled Meta accounts for this client. Performance and attributed bookings are unknown.' }
+      : !available ? { warning: 'Incomplete connections. Spend and leads cover visible accounts only. Booking metrics are unknown.' } : {}),
     totalRows: r.n, offset, nextOffset: offset + r.rows.length < r.n ? offset + r.rows.length : null,
-    totals: metrics(r.totals, available, currency), unmatched: available ? bookingAmounts(r.unmatched) : null,
+    totals: r.accounts ? metrics(r.totals, available, currency) : null, unmatched: available ? bookingAmounts(r.unmatched) : null,
     rows: r.rows.map(row => metrics(row, available, currency)),
   };
 }

@@ -35,7 +35,7 @@ export async function describeData(tx: Tx, args: {client_id?: string; view?: str
     const [scope] = await tx<Scope[]>`select c.reporting_timezone as timezone,c.meta_complete as "metaComplete",
       c.ghl_complete as "ghlComplete",c.attribution_available as "attributionAvailable",
       (select min(last_synced_at) from koup_data.source_accounts a where a.client_id=c.client_id
-        and a.platform in ('facebook','meta') having bool_and(last_synced_at is not null)) as "oldestMetaSync"
+        and lower(a.platform) in ('facebook','meta') having bool_and(last_synced_at is not null)) as "oldestMetaSync"
       from koup_data.clients c where c.client_id=${args.client_id}`;
     if (!scope) throw new ToolError('NOT_FOUND','Client unavailable.');
     coverage = {

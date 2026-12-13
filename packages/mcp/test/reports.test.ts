@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { bookingRecords } from '@koup-agents/db';
 import { runTool, serialize } from '../src/tools';
 import { TOOL_SPECS } from '../src/schemas';
 import { client, other, reportFixture } from './report-fixture';
@@ -85,6 +86,20 @@ test('exact matches at each level, agency-local DST boundaries and selected stat
   await expect(report({client_id:other})).rejects.toThrow(/NOT_FOUND/);
 });
 
+test('scoped detail rows reconcile with the same booking IDs, price coverage and filters at every level', async () => {
+  for (const level of ['campaign','ad_set','ad'] as const) {
+    const table = await report({level});
+    for (const row of table.rows) {
+      const {rows} = await bookingRecords(f.tx,{clientId:client,...period,dimension:'source',offset:0,limit:10,
+        ad:{adId:row.id,level,statuses:table.statuses}});
+      expect(new Set(rows.map(item=>item.id)).size).toBe(row.bookings);
+      expect(rows.length).toBe(row.bookings);
+      expect(rows.filter(item=>item.value===null).length).toBe(row.unpriced);
+      expect(rows.reduce((sum,item)=>sum+(item.value??0),0)).toBe(row.bookingValue);
+    }
+  }
+});
+
 test('partial attribution is unknown and cross-currency sums are refused', async () => {
   await f.setup("update app.source_connection set enabled=false where platform='ghl'");
   try {
@@ -95,6 +110,8 @@ test('partial attribution is unknown and cross-currency sums are refused', async
     expect(partial.warning).toBeTruthy();
     await f.setup("update src.agency_ad_performance_daily set currency='CAD' where date='2025-03-08'");
     await expect(report({level:'campaign'})).rejects.toThrow(/currencies/);
+    await f.setup("update app.source_connection set enabled=false where platform='meta'");
+    expect(await report({level:'campaign'})).toMatchObject({totals:null,unmatched:null,rows:[],sources:{visibleMetaAccounts:0}});
   } finally {
     await f.setup("update app.source_connection set enabled=true; update src.agency_ad_performance_daily set currency='USD'");
   }
@@ -117,6 +134,8 @@ test('Square totals use assigned production locations, local event days and inde
   const args = {name:'square_payments'};
   const result = await report(args);
   expect(result).toMatchObject({...period,status:'covered',coverage:{locations:2,behind:0,unsynced:0}});
+  expect(await report({...args,from:'2023-03-01',to:'2023-03-02'})).toMatchObject({status:'partial',coverage:{beforeBackfill:2},rows:[]});
+  expect(await report({...args,from:'2025-03-01',to:'2025-03-02'})).toMatchObject({status:'covered',rows:[]});
   expect(result.rows).toEqual([
     {currency:'JPY',payments:1,refunds:0,gross:'17',refunded:'0',netCollected:'17'},
     {currency:'KWD',payments:0,refunds:1,gross:'0.000',refunded:'1.234',netCollected:'-1.234'},
@@ -169,6 +188,7 @@ test('scoped discovery, a campaign value follow-up and a clarification about col
   expect(catalog.reports.square_payments).toBeTruthy();
   expect(catalog.reports.creative_uploads).toBeUndefined();
   expect(catalog.views.some((v:{name:string}) => v.name.includes('square'))).toBe(false);
+  await expect(runTool(f.tx,'query_data',{view:'square_payments'})).rejects.toThrow(/Unknown view/);
   await expect(runTool(f.tx,'describe_data',{client_id:other})).rejects.toThrow(/NOT_FOUND/);
   const table = await report({level:'campaign',statuses:['confirmed']});
   const revision = {update_of:3,level:table.level,from:table.from,to:table.to,statuses:table.statuses};
