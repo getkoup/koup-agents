@@ -164,6 +164,20 @@ test('earlier links preview eligible originals without promoting or changing the
 });
 
 
+test('historical upload claims never become tab, board or pinned filter titles', () => {
+  const prompt:Message = {...answer('q','Show pending uploads for Mango.'),role:'user',runId:null,cardId:null};
+  const reply = answer('4','There are no pending uploads for Mango.');
+  const source = run('4');
+  source.userMessageId = prompt.id;
+  source.tools[0].input = {name:'client_summary',client_id:'mango'};
+  const pin = {...view('4'),pinned:true,pinnedMessageId:'4'};
+  const {answers,timeline} = artifactLibrary([prompt,reply],'chat',new Map([['4',source]]),[pin],null);
+  equal(answers.get('4')?.selection?.historical,true);
+  equal(answers.get('4')?.title,'Creative uploads');
+  equal(timeline.map(item=>item.title),['Creative uploads']);
+  equal(pinnedTimeline(timeline,answers).map(item=>item.title),['Creative uploads']);
+});
+
 test('older upload inferences stay suppressed inline without entering the board', () => {
   const prompt:Message = {...answer('q','Show pending uploads'),role:'user',runId:null,cardId:null};
   const reply = answer('2','An outdated conclusion.');
