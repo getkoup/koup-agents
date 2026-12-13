@@ -561,7 +561,8 @@ export async function specialistGrants(q: Q, userId: string) {
   return rows.filter(r => assigned(r) || (r.kind === 'human' && r.enabled && r.level === 2)).map(r => {
     const { allowed } = skillAccess(r, rows);
     return { id: r.id, name: r.name, kind: r.kind, level: r.level,
-      skills: Array.from(allowed, tool => ({ tool, label: toolInfo(tool).label })) };
+      // Old grants may still name tools the MCP server no longer exposes.
+      skills: [...allowed].filter(tool => Object.hasOwn(TOOL_INFO, tool)).map(tool => ({ tool, label: TOOL_INFO[tool]!.label })) };
   });
 }
 

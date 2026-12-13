@@ -176,9 +176,11 @@ export function Connections() {
           footer={<><Button variant="ghost" disabled={busy} onClick={() => setPending(null)}>Cancel</Button><Button variant={pending.enabled ? 'primary' : 'danger'} busy={busy} onClick={() => void change()}>{pending.enabled ? 'Enable' : 'Disable'}</Button></>}>
           {!pending.enabled && <p className="text-[13px] leading-relaxed">
             {pending.kind === 'connection' && pending.platform !== 'square' && 'This affects all clients. Individual mapping choices are kept. '}
-            {pending.platform === 'ghl' ? 'Even one disabled location blocks that client’s direct booking counts, GHL reports and contact details.'
+            {pending.platform === 'ghl' ? 'Even one disabled location blocks direct booking counts, reports that require full GHL coverage, and GHL report details for the affected client.'
               : pending.platform === 'square' ? 'Square payment and refund reports will be unavailable.'
+              : pending.platform === 'meta' ? 'Meta reports may be partial. Meta report details, lead quality and booking attribution will be unavailable for affected clients.'
               : 'Ad reports may show partial results. Booking attribution can become unavailable.'}
+            {pending.kind === 'account' && ' Authorized queries can still read records from other enabled mappings.'}
           </p>}
           {failure && <InlineError>{failure}</InlineError>}
         </Modal>

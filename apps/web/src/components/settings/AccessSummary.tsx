@@ -64,8 +64,10 @@ export function AccessSummary({ userId }: { userId: string }) {
                 {leadQuality ? ' Lead quality is also available.' : ' Lead quality needs complete GHL and Meta mappings.'}
                 {coverage?.metaSpend && ' Meta spend can be checked for the requested dates.'}
               </div></>],
-            ['Flexible queries', queries.length ? names(queries) : 'Off for all specialists. Standard reports have separate permissions.'],
-            ['Record details', contacts.length || adRecords.length ? <>
+            ['Flexible queries', queries.length ? <>{names(queries)}
+              <div className="mt-1 text-[12.5px] text-muted">Queries can read enabled records even when a missing mapping blocks a complete report.</div>
+            </> : 'Off for all specialists. Standard reports have separate permissions.'],
+            ['Report details', contacts.length || adRecords.length ? <>
               <div>GHL contacts and bookings · {names(contacts) || 'Blocked'}</div>
               <div>Meta ads and leads · {names(adRecords) || 'Blocked'}</div>
             </> : 'Blocked. The original specialist needs both report and query skills, and the source must have all mappings enabled.'],

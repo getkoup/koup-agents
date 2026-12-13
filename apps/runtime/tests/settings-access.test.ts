@@ -52,6 +52,8 @@ beforeAll(async () => {
   await sql`insert into src.client(id,status) values (${client},'active'), (${second},'active')`;
   await sql`insert into src.agency_integration_mapping(id,client_id,provider,external_location_id) values
     (${location},${client},'ghl','PRIVATE location'), (gen_random_uuid(),${client},'ghl','another')`;
+  await sql`insert into src.agency_ghl_appointment(id,integration_mapping_id)
+    select gen_random_uuid(),id from src.agency_integration_mapping where provider='ghl'`;
   await sql`insert into src.agency_source_account(id,client_id,platform,status,data_provider,connector,external_account_name,last_synced_at)
     values (gen_random_uuid(),${client},'facebook','active','windsor','facebook_leads','PRIVATE forms','2025-03-12'),
            (gen_random_uuid(),${second},'meta','active','windsor','facebook','PRIVATE spend','2025-03-11')`;
@@ -67,7 +69,7 @@ beforeAll(async () => {
     ('mother','Mother','ai','front','',1,''), ('account_analyst','Analyst','ai','analyst','',2,'PRIVATE instructions'),
     ('sales_manager','PRIVATE sales','ai','sales','',3,''), ('safety_reviewer','PRIVATE safety','ai',null,'',4,'')`;
   await sql`insert into app.agent_tool values ('mother','report'),('mother','query_data'),('account_analyst','report'),
-    ('account_analyst','query_data'),('account_analyst','handoff'),('sales_manager','report'),('safety_reviewer','report')`;
+    ('account_analyst','query_data'),('account_analyst','retired_tool'),('account_analyst','handoff'),('sales_manager','report'),('safety_reviewer','report')`;
   await sql`insert into app.handoff_rule values ('account_analyst','sales_manager')`;
   await sql`insert into app.specialist_access(user_id,agent_id,disabled_tools)
     values (${user},'account_analyst','{query_data,legacy_tool}')`;
@@ -102,7 +104,7 @@ test('only self and authorized managers see effective grants, with no setup, for
   expect(self.clients).toEqual([{ ordinal: 1, name: 'Assigned', coverage: { ghl: 'complete', meta: 'complete', attribution: true, metaSpend: false } }]);
   expect(self.specialists).toEqual([{ id: 'account_analyst', name: 'Analyst', kind: 'ai', level: 1,
     skills: [{ tool: 'report', label: 'Run standard reports' }] }]);
-  expect(JSON.stringify(self)).not.toMatch(/PRIVATE|legacy_tool|query_data|handoff/);
+  expect(JSON.stringify(self)).not.toMatch(/PRIVATE|legacy_tool|retired_tool|query_data|handoff/);
   expect(await access(admin, user)).toEqual(self);
   expect(await access(owner, user)).toEqual(self);
   expect(await access(admin)).toMatchObject({ clients: [], manageClients: true, assignGroups: false });
@@ -239,7 +241,13 @@ test('only the Owner can disable an individual mapping and it changes current co
     expect(data.accounts.find(a => a.id === location)?.enabled).toBe(false);
     expect(data.connections.find(c => c.id === 'ghl')).toMatchObject({ enabled: true, accountCount: 2 });
     expect((await access(user)).clients[0]?.coverage?.ghl).toBe('incomplete');
+    await sql`update app.specialist_access set disabled_tools='{legacy_tool}' where user_id=${user}`;
+    expect((await access(user)).specialists[0]?.skills.map(s => s.tool)).toEqual(['query_data', 'report']);
+    const rows = await database.withActingUser(user, null, async tx =>
+      tx`select count(*)::integer as remaining from koup_data.appointments where client_id=${client}`);
+    expect(rows).toEqual([{ remaining: 1 }]);
   } finally {
+    await sql`update app.specialist_access set disabled_tools='{query_data,legacy_tool}' where user_id=${user}`;
     await call(owner, path, 200, 'PATCH', { enabled: true });
   }
   expect((await access(user)).clients[0]?.coverage?.ghl).toBe('complete');
