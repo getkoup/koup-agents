@@ -1,10 +1,12 @@
 # Koup Agents · Plan and acceptance
 
-[Start here](../START_HERE.md) · [Decisions](README.md#ten-product-decisions) · [Evidence](progress.md) · [Reporting roadmap](roadmap.md) · [Operating guide](operations.md)
+[Start here](../START_HERE.md) · [Capability order](capabilities.md) · [Decisions](README.md#ten-product-decisions) · [Evidence](progress.md) · [Reporting roadmap](roadmap.md) · [Operating guide](operations.md)
 
 ## Product intent
 
-**13 December 2026 · [v0.3.13 released](progress.md#correction-review).** [#7 · Correction review](#review-a-corrected-answer), [#6 · Shared chat workflows](#shared-chat-workflows) and [#5 · Owner reporting defaults](progress.md#owner-teaching) are closed as Released. [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) are in Testing pending live verification. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · Start of #8.** Prove the [daily performance review](capabilities.md#daily-performance-review) through a signed-in conversation. Use the [project checkpoint](../PROJECT_BOARD.md#current-work) for release context. Commercialization, voice and autonomous writes are outside this phase.
+
+**Earlier walkthroughs · #5–7 through [v0.3.13](progress.md#correction-review).** The Owner defaults below control presentation. [Calculation rules](capabilities.md#after-the-daily-review) are separate work.
 
 1. As Owner, type “Show booking value first, then Square collections separately. Break out DM bookings.” in chat and choose **Report defaults**. The note stays in the local draft. You can also start in **Settings → Reporting rules**.
 2. Select the agency or one permitted client. In chat, choose **Use these choices** to apply the suggestion to the draft. Edit the display order, whether to include permitted Square collections separately, and whether to break out DM bookings. Review the synthetic before and after, then confirm publication. Only the selected settings are shared. `/teach` stays private.
@@ -34,20 +36,20 @@ For the reload check, select Client A and the Analyst. Ask “How many bookings 
 
 ## First acceptance scenario
 
-“How did Mango do yesterday, why did bookings change, and what should I do today?” Use the same question to check discovery (#3) and parity with Platform (#4).
+Use the [#8 Mango questions and worked example](capabilities.md#daily-performance-review) to test the full conversation. Keep two live checks distinct from the scripted journey. [#3](https://github.com/getkoup/koup-agents/issues/3) needs an actual model answer and follow-up. [#4](https://github.com/getkoup/koup-agents/issues/4) needs verified source coverage and reconciliation with deployed Platform.
 
 1. Resolve the authorized client, calendar day, time zone and comparison. Reuse a standard report when possible. Discover approved datasets, joins and definitions before any permitted flexible query. With queries disabled, eligible standard reports still work.
-2. Trace booking creation, cancellations and remaining totals to Platform. Reconcile parsing, vehicle fields, prices, attribution and payment coverage. Keep unmatched and unpriced rows visible. Never treat expected value as collected revenue.
+2. Check booking creation, cancellations and remaining totals against the permitted source. Explain which fields and matches are available. Do not infer vehicle details or payment from a service label. Keep unmatched and unpriced rows visible. Never treat expected value as collected revenue.
 3. Give the supported answer first. Name sources, dates and gaps. Separate observations from possible causes and recommend one next action. If payments are unavailable, retain supported counts and withhold collections. A handoff cannot expand access.
 4. Ask “Which campaigns?” Retain dates and filters. Confirm a different client before switching, recheck grants and read fresh evidence. Let the person cancel a longer investigation without losing unrelated chat.
 
-**Later extension.** Investigate seven days across ads, creatives, leads, bookings, cancellations, sales follow-up and collections. Then ask “Make this a dashboard, send me a morning brief, share with Meet and assign the corrective work.” Preview changes and recipients, respect each reader’s access and recover from a partial failure without duplicating work.
+See [later capabilities](capabilities.md#after-the-daily-review) for specialist contributions, morning tasks and shared dashboards.
 
 **Preserve operations.** Keep the existing coordinator, Analyst, Meta, Sales, creative team and QC, Liaison, Safety, Account Success, cards, approvals, daily tickets, scheduled briefs, watchdog and day 3 and 7 checks. Reporting improvements cannot publish ads, change a budget, grant a skill or send an external message. Real writes require separately configured execution, authorization and receipts. Until then present simulated effects explicitly.
 
 ### Analyst discovery checklist
 
-For [#3](https://github.com/getkoup/koup-agents/issues/3), checked items cover offline tools, runtime fixtures and prompt inputs for the [first scenario](#first-acceptance-scenario). Both #3 and #4 remain open. Live answers, real provider cancellation and Platform parity remain unverified.
+**Historical checks through v0.3.13.** These earlier #3 results cover offline tools, synthetic runs and prompt inputs. They cannot establish [live acceptance](#first-acceptance-scenario) for #3, #4 or #8.
 
 - [x] **[Query only](../../packages/mcp/test/discovery.test.ts).** Revoke `report` but allow `query_data`. Keep permitted views. Do not read the report-only booking clock or expose its time zone or derived “yesterday”.
 - [x] **[Reports only](../../packages/mcp/test/daily-analysis.test.ts).** Disable `query_data`. Keep eligible `booking_counts` available. Deny view schemas, flexible queries and record lists.
@@ -60,25 +62,15 @@ For [#3](https://github.com/getkoup/koup-agents/issues/3), checked items cover o
 
 ## Issue keys
 
-Use the existing [GitHub issue numbers](../START_HERE.md) for work and the original A1–E4 keys below for acceptance. Keep both stable if a milestone moves. One issue may cover several keys. Search before proposing another issue and link the existing evidence.
+Use [GitHub issue numbers](https://github.com/getkoup/koup-agents/issues) for work. Search open and closed issues before proposing another. Keep A1–E4 stable as references to the original checks.
 
 ## Proposed milestones
 
-These are planning options only. They set no release dates, tags or GitHub milestones. Prefer small independently useful releases with at most four concurrent feature tracks.
-
-| Proposal | Outcome to prove |
-| --- | --- |
-| v0.4 | Answer the first scenario with traceable data discovery and Platform calculations (C1, C2). |
-| v0.5 | Reconcile specialist evidence, explain gaps and keep investigations cancellable (D4, E3). |
-| v0.6 | Carry safe follow-ups and editable, scoped memory across routine work (B1, B2, C3). |
-| v0.7 | Teach, test, review and restore skills and workflows through Owner controls (C3, D3). |
-| v0.8 | Trace workflow and connector coverage while preserving human approvals (D3, E1, E2). |
-| v0.9 | Extend saved work, dashboards and reader-safe collaboration (C4, D1, D2). |
-| v1.0 | Demonstrate reliable internal daily use, isolation and recovery (E3, E4). No launch or deployment is implied. |
+**Superseded on 13 December 2026.** The [agreed capability order](capabilities.md) replaces the tentative v0.4–v1.0 sequence. No version or release date is assigned by this plan.
 
 ## Original acceptance catalogue
 
-Batch numbers preserve the original grouping. Use the [release process](release-process.md) for ownership and gates. A listed capability can be partially implemented or deferred.
+**Historical catalogue.** Batch numbers preserve the original grouping. They do not establish delivery order or completion. See the [evidence by revision](progress.md).
 
 | Batch | Feature | Acceptance |
 | --- | --- | --- |
@@ -105,4 +97,4 @@ Batch numbers preserve the original grouping. Use the [release process](release-
 
 ## What counts as delivered
 
-Record the exact revision, behavior, test results, limitations, schema and profile dependencies, recovery steps and next work. Verify direct and denied paths, stale and genuinely empty sources, role changes and historical references. Include Fable’s delegated visual and functional evidence for UI work. Track review, merge, tag, push and running version separately.
+Prove the [end-to-end outcome](capabilities.md) on the combined revision. Record expected and observed behavior, evidence type, limitations, schema and profile dependencies, recovery steps and next work. Verify direct and denied paths, stale and genuinely empty sources, role changes and historical references. Include Fable’s delegated visual and functional evidence for UI work. Track review, merge, tag, push and running version separately.
