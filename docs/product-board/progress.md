@@ -2,15 +2,27 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Sales and booking evidence
+
+**13 December 2026 · Local candidate · #3 and #4 Building.** The [signed-in Mango test](../../apps/runtime/tests/mango-investigation.test.ts) uses a scripted runner, real dispatcher, scoped tool calls and synthetic data. With flexible queries off, the Denver comparison survives the evidence and campaign follow-ups. Revoking reports removes the reference. Losing Mango access hides the chat. Campaign matching and provider memory are outside this test.
+
+- [Chat](../../packages/mcp/test/speed-to-lead.test.ts) matches contacts within each GHL location. For two locations sharing an external ID, the correct first outbound was automation after 12 minutes. The two-minute staff signal belonged to the other location. The search starts at contact creation and ends at the report’s UTC cutoff, up to three extra days within a 92-day cap.
+- [Briefs](../../apps/runtime/tests/brief-response.test.ts) count the first outbound `app` event with a non-null sender from creation up to, but excluding, 72 elapsed hours. Chat uses the same signal for its staff subset. This counts contacts with staff-linked activity. GHL sync time, copy age, authorship, delivery and reading remain unknown. Brief labels can repeat across locations and briefs omit exclusion counts. Scheduling and saved snapshots are unchanged.
+- [Selected statuses](../../packages/mcp/test/platform-status-boundary.test.ts) compare matched plus unmatched bookings with [pinned Platform readers](../../packages/mcp/test/platform-status-boundary.reference.ts) on synthetic New York days. All six statuses gave 12 bookings, USD 588 and three unpriced. Confirmed and showed gave six, USD 430 and two unpriced. Around midnight the cohorts agreed. On a separate day, a structured booking with no stored price added no value on either side. Agents counted it as unpriced while Platform excluded it from price review. Whether sync can produce this row is unknown.
+
+**Before activation.** Reapply [30_views.sql](../../packages/db/repeatable/30_views.sql) then [90_grants.sql](../../packages/db/repeatable/90_grants.sql) before either runtime or MCP starts on this version. Two passes on an in-memory v0.3.8 fixture preserved the prior columns and grants. The internal reply key stays outside MCP results. No live upgrade or deployment was performed.
+
 ## Platform fixture evidence
 
-**13 December 2026 · [#4](https://github.com/getkoup/koup-agents/issues/4) · Local candidate.** The builders ran pure exports from read-only Platform revision `22600e6233ee17575c73b83b0a3eeebb3ee7cc4e` on synthetic inputs and compared the outputs with the fixtures. They inspected how the sync worker stores those fields without running the worker.
+**13 December 2026 · [v0.3.8](../RELEASES.md#version-record).** Private GitHub `main` and annotated tag `v0.3.8` (tag object `a2eb96ecdd6559e364a35cfb0a65f68a634d8066`) were verified at `b076e404a4ea571d437402db29cf2b28bc7c907b`. The independent reviewer regenerated both fixtures and passed the release. All 530 isolated tests, five typechecks, both builds and 469 local links passed. Recovery from `.run/releases/v0.3.8-OYBqN8/v0.3.8.bundle` passed full Git integrity checks and matched 366 tracked files. No activation or deployment accompanied it.
+
+For [#4](https://github.com/getkoup/koup-agents/issues/4), the builders ran pure exports from read-only Platform revision `22600e6233ee17575c73b83b0a3eeebb3ee7cc4e` on synthetic inputs and compared the outputs with the fixtures. They inspected how the sync worker stores those fields without running the worker.
 
 - The [booking fixture](../../packages/mcp/test/platform-booking-parity.fixture.ts) records `ghlBookingDescription`, `parseSalesCommissionV2Description` and `parseSalesCommissionV2Price`. The [scoped report](../../packages/mcp/test/platform-booking-parity.test.ts) counted 11 bookings, four priced for USD 2,650 including a zero price, and seven unpriced. An invalid parse kept its service but contributed no value despite stored price cents.
 - The [attribution fixture](../../packages/mcp/test/platform-attribution-parity.fixture.json) records `resolveAnalyticsAttribution`. The [campaign test](../../packages/mcp/test/platform-attribution-parity.test.ts) credited three of nine in-scope bookings. One winner had no ad or ad set. Another had a competing Google signal that Agents cannot see. The other client’s booking stayed out.
 - The [follow-up checks](../../apps/runtime/tests/followups.test.ts) cover “Agent, how sure are you about where the data came from?” with and without the greeting, unavailable booking details, unrelated questions and revoked access. References carry authorized report parameters only.
 
-The [roadmap](roadmap.md#5-one-definition-for-booking-value-and-collected-money) distinguishes Advanced Analytics booking value from commission and collections. Category matching, commission calculations, live parity, worker execution and model answers remain unverified.
+The [roadmap](roadmap.md#5-one-definition-for-booking-value-and-collected-money) distinguishes Advanced Analytics booking value from commission and collections. Category matching, commission calculations, live parity, worker execution and model answers remain unverified. Minor #3 follow-ups include more natural source questions, shorter prompts and clarifying what “models” refers to.
 
 ## Chat Stop
 

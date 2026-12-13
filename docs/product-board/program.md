@@ -4,7 +4,7 @@
 
 ## Product intent
 
-**13 December 2026 · [v0.3.7 released](progress.md#chat-stop).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) includes permission-aware `describe_data`, [opt-in booking comparisons](progress.md#booking-comparisons), daily DM counts, daily analysis guidance and Stop in chat. The [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) candidate checks [pinned Platform fixtures](progress.md#platform-fixture-evidence). Both issues remain open. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [v0.3.8 released](progress.md#platform-fixture-evidence).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) remain open. The candidate checks [sales follow-up timing and booking status evidence](progress.md#sales-and-booking-evidence). Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
 ## First acceptance scenario
 
@@ -25,6 +25,7 @@ For [#3](https://github.com/getkoup/koup-agents/issues/3), checked items cover o
 
 - [x] **[Query only](../../packages/mcp/test/discovery.test.ts).** Revoke `report` but allow `query_data`. Keep permitted views. Do not read the report-only booking clock or expose its time zone or derived “yesterday”.
 - [x] **[Reports only](../../packages/mcp/test/daily-analysis.test.ts).** Disable `query_data`. Keep eligible `booking_counts` available. Deny view schemas, flexible queries and record lists.
+- [x] **[Signed-in investigation](../../apps/runtime/tests/mango-investigation.test.ts).** Route Mira’s question to the Analyst, carry the authorized Denver dates and comparison into the source follow-up, then recheck access. A scripted runner exercises the dispatcher and tools. Model choices remain unverified.
 - [x] **[Meta and GHL off](../../packages/mcp/test/reports.test.ts).** With report access and a saved daily goal of 5, offer `client_summary` for the goal alone. Actuals stay unknown. Remove the goal and the summary must disappear.
 - [x] **[Coverage](../../packages/mcp/test/reports.test.ts).** Check source freshness and requested dates separately. A missing or deleted-only UTC creation day is unknown. An all-cancelled cohort has zero remaining. [Chat guidance](../../apps/runtime/tests/daily-analysis-prompt.test.ts) calls for explicit dates and disclosure of gaps.
 - [x] **[Daily DM](progress.md#daily-dm-bookings).** Request one `booking_breakdown` grouped by UTC day over the whole inclusive range. Follow `nextOffset` as needed. Missing days are unobserved. A label or “new” status cannot prove a first-ever booking without reliable identity and complete prior history.

@@ -6,11 +6,13 @@
 
 Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
 
-**13 December 2026 · [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) · Building.** [Stop](product-board/progress.md#chat-stop) protects queued questions in the [Mango scenario](product-board/program.md#first-acceptance-scenario). Keep follow-ups about sources and unavailable details within current permissions.
+**13 December 2026 · [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) · Building.** The local candidate tests the [signed-in Mango investigation](../apps/runtime/tests/mango-investigation.test.ts) and [sales follow-ups](../apps/runtime/tests/speed-to-lead-chat.test.ts) with current permissions.
 
-**[#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) · Building.** The local candidate checks [synthetic Platform parser and attribution outputs](product-board/progress.md#platform-fixture-evidence). Live parity and [partial-day cost per booking](product-board/progress.md#daily-analysis) remain open. See the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf).
+**[#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) · Building.** Check [location matching, selected booking statuses and agency midnight](product-board/progress.md#sales-and-booking-evidence). Live parity, missing prices on structured rows and [partial-day cost per booking](product-board/progress.md#daily-analysis) remain open. See the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf).
 
 ## Released source
+
+**13 December 2026 · [v0.3.8](product-board/progress.md#platform-fixture-evidence) · `b076e40`.** Independent review regenerated both Platform fixtures. Private push and recovery passed. No activation or deployment accompanied the release.
 
 **13 December 2026 · [v0.3.7](product-board/progress.md#chat-stop) · `21a5a96`.** Stop prevents late answers from an interrupted chat investigation. Independent review, private push and recovery passed. No activation or deployment accompanied the release.
 
