@@ -43,12 +43,17 @@ export function reportFixture() {
     if (!grants?.api || grants.ai) throw Error('Square permission helper must be API-only before repeatable 90');
     await q`insert into src.agency_square_connection values (md5('seller')::uuid,'production','active')`;
     await q`insert into src.agency_square_location(id,client_id,connection_id) values ('sample',${client},md5('seller')::uuid)`;
-    // Named calculation rechecks. Without approved history every pin is refused.
+    // Simulate an upgrade with schema USAGE already in force. Each
+    // repeatable commits separately. Neither private helper may be callable
+    // by the report role even if the grants replay is interrupted.
+    const grantsSql = await Bun.file(new URL('../../../packages/db/repeatable/90_grants.sql', import.meta.url)).text();
+    await pg.exec(grantsSql);
     await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/46_calculations.sql', import.meta.url)).text());
-    const [scope] = await q`select has_function_privilege('koup_ai_runtime',
-      'app_private.calculation_effective(uuid)','EXECUTE') as unrestricted`;
-    if (scope?.unrestricted) throw Error('Private revisions must be protected before the grants replay');
-    await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/90_grants.sql', import.meta.url)).text());
+    const [access] = await q`select
+      has_function_privilege('koup_ai_runtime','app_private.calculation_effective(uuid)','EXECUTE') as unrestricted,
+      has_function_privilege('koup_ai_runtime','app_private.calculation_reference_allowed(uuid,jsonb)','EXECUTE') as probe`;
+    if (access?.unrestricted || access?.probe) throw Error('Private calculation helpers must be protected before grants replay');
+    await pg.exec(grantsSql);
     await q`insert into app.app_user(id,handle,display_name,role) values
       (${user},'member','Member','account_manager'),(${other},'other','Other','account_manager')`;
     await q`insert into app.client_roster(ordinal,client_id,name) values (1,${client},'Test'),(2,${second},'Second')`;
