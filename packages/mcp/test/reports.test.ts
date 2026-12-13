@@ -375,9 +375,14 @@ test('daily summary separates unknown booking days from known zeros in both wind
       bookingCoverage:{change:null,
         current:{from:'2025-02-10',to:'2025-02-12',bookings:2,observedDays:2,missingDays:1,missingDates:['2025-02-12']},
         previous:{from:'2025-02-07',to:'2025-02-09',figure:'observed_subtotal',bookings:2,missingDates:['2025-02-08']}}});
-    // Fully observed windows give an authoritative delta and CAC on known spend.
+    // CAC is independent for each window. A delta needs both.
+    expect(await summary('2025-02-09','2025-02-10')).toMatchObject({cac:0,prev:{cac:null},
+      bookingCoverage:{change:null,current:{status:'complete'},previous:{status:'partial'}}});
+    expect(await summary('2025-02-11','2025-02-12')).toMatchObject({cac:null,prev:{cac:0},
+      bookingCoverage:{change:null,current:{status:'partial'},previous:{status:'complete'}}});
+    // Both finished, fully observed windows support change.
     expect(await summary('2025-02-10','2025-02-10')).toMatchObject({cac:0,bookings:{actual:2,figure:'observed_total',coverage:'complete'},
-      prev:{bookings:1,cac:0},bookingCoverage:{change:1,previous:{status:'complete',missingDays:0}}});
+      prev:{bookings:1,cac:0},bookingCoverage:{change:1,current:{finished:true},previous:{finished:true,status:'complete',missingDays:0}}});
     // All-cancelled creations are an observed zero, not unknown.
     expect(await summary('2025-02-11','2025-02-11')).toMatchObject({bookings:{actual:0,coverage:'complete'},
       prev:{bookings:2},bookingCoverage:{change:-2}});
@@ -395,16 +400,54 @@ test('daily summary separates unknown booking days from known zeros in both wind
     await f.setup("update app.source_connection set enabled=false where platform='meta'");
     expect(await summary('2025-02-10','2025-02-12')).toMatchObject({spend:null,leads:null,cac:null,
       bookings:{actual:2,coverage:'partial'},prev:{spend:null,bookings:2},ghl:{status:'unverified'}});
+    expect(await summary('2025-02-10','2025-02-10')).toMatchObject({cac:null,prev:{cac:null},bookingCoverage:{change:1}});
     await f.setup("update app.source_connection set enabled=(platform<>'ghl')");
     expect(await summary('2025-02-10','2025-02-12')).toMatchObject({spend:0,leads:0,
       bookings:{actual:null,coverage:'unavailable'},ghl:{status:'unavailable'},prev:{spend:0,bookings:null}});
     await f.setup(`update app.source_connection set enabled=false where platform in ('meta','ghl');
-      insert into src.agency_client_settings(client_id,daily_booking_goal) values ('${client}',4)`);
+      update app.specialist_access set disabled_tools='{query_data}';
+      insert into src.agency_client_settings(client_id,daily_booking_goal) values ('${client}',5)`);
+    const discover = () => runTool(f.tx,'describe_data',{client_id:client});
+    expect(await discover()).toHaveProperty('reports.client_summary');
     expect(await summary('2025-02-10','2025-02-12')).toMatchObject({spend:null,leads:null,cac:null,
-      bookings:{actual:null,goal:12,coverage:'unavailable'},ghl:{status:'unavailable'},bookingCoverage:{change:null}});
+      bookings:{actual:null,goal:15,coverage:'unavailable'},ghl:{status:'unavailable'},bookingCoverage:{change:null}});
+    await f.setup(`update src.agency_client_settings set daily_booking_goal=null where client_id='${client}'`);
+    expect(await discover()).not.toHaveProperty('reports.client_summary');
   } finally {
     await f.setup(`update app.source_connection set enabled=true; update app.specialist_access set disabled_tools='{}';
       delete from src.agency_client_settings where client_id='${client}';
       delete from src.agency_ghl_appointment where id in (select md5('summary'||n)::uuid from generate_series(1,8) n)`);
   }
+});
+
+test('observed UTC days can be unfinished even when GHL is connected', async () => {
+  const today = new Date().toISOString().slice(0,10);
+  const tomorrow = new Date(Date.parse(today) + 86_400_000).toISOString().slice(0,10);
+  await f.setup(`
+    insert into src.agency_ghl_appointment(id,contact_id,integration_mapping_id,status,provider_created_at,deleted)
+      select md5('unfinished'||n)::uuid,md5('contact')::uuid,md5('ghl')::uuid,'confirmed',
+        (('${today}'::date+n)::timestamp at time zone 'UTC'),false from generate_series(-1,1) n`);
+  try {
+    for (const date of [today,tomorrow]) {
+      const summary = await report({name:'client_summary',from:date,to:date});
+      expect(summary.bookingCoverage.change).toBeNull();
+      expect(summary).toMatchObject({ghl:{status:'unverified'},bookings:{actual:1},
+        bookingCoverage:{current:{status:'complete',finished:false},previous:{status:'complete',finished:date===today}}});
+    }
+  } finally {
+    await f.setup("delete from src.agency_ghl_appointment where id in (select md5('unfinished'||n)::uuid from generate_series(-1,1) n)");
+  }
+});
+
+test('client_summary fits 92 UTC days plus both missing-date lists on the wire', async () => {
+  const args = TOOL_SPECS.report.schema.parse({name:'client_summary',client_id:client,from:'2024-10-01',to:'2024-12-31'});
+  const wire = serialize(await runTool(f.tx,'report',args));
+  expect(wire.length).toBeLessThanOrEqual(20_000);
+  const summary = JSON.parse(wire);
+  expect(summary.truncated).toBeUndefined();
+  expect(summary.by_day).toHaveLength(92);
+  expect(summary.bookingCoverage.current.missingDates).toHaveLength(92);
+  expect(summary.bookingCoverage.previous.missingDates).toHaveLength(92);
+  expect(summary.bookingCoverage.change).toBeNull();
+  await expect(report({...args,to:'2025-01-01'})).rejects.toThrow(/92 days/);
 });

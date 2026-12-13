@@ -207,7 +207,7 @@ async function clientSummary(c: Ctx) {
   if (!scope) throw new ToolError('NOT_FOUND','Client unavailable.');
   const days = (Date.parse(c.to) - Date.parse(c.from)) / DAY + 1;
   const start = iso(Date.parse(c.from) - days * DAY);
-  type Day = { date:string; spend:string; leads:string; created:string; bookings:string; goal:string|null; currencies:string[]|null };
+  type Day = { date:string; finished:boolean; spend:string; leads:string; created:string; bookings:string; goal:string|null; currencies:string[]|null };
   const rows = await q<Day>(c.tx, `
     with ads as (
       select p.date, sum(p.spend) as spend, sum(p.reported_leads) as leads,
@@ -225,7 +225,8 @@ async function clientSummary(c: Ctx) {
       select metric_date as date,max(daily_goal) as goal from koup_data.daily_bookings
       where client_id=$1 and metric_date between $2::date and $3::date group by 1
     )
-    select to_char(d,'YYYY-MM-DD') as date, a.spend, a.leads, a.currencies, b.created, b.n as bookings,
+    select to_char(d,'YYYY-MM-DD') as date, d < (statement_timestamp() at time zone 'UTC')::date as finished,
+      a.spend, a.leads, a.currencies, b.created, b.n as bookings,
       coalesce(g.goal,(select daily_booking_goal from koup_data.clients where client_id=$1)) as goal
     from generate_series($2::date::timestamp,$3::date::timestamp,interval '1 day') d
       left join ads a on a.date=d left join appointments b on b.date=d left join goals g on g.date=d
@@ -239,12 +240,12 @@ async function clientSummary(c: Ctx) {
     bookings:ghlComplete && num(r.created) > 0 ? num(r.bookings) : null, goal:r.goal == null ? null : num(r.goal),
   }));
   type Period = typeof byDay;
-  function coverage(period: Period) {
+  function coverage(period: Period, finished: boolean) {
     const missing = ghlComplete ? period.filter(r=>r.bookings===null).map(r=>r.date) : [];
     const observedDays = ghlComplete ? period.length - missing.length : 0;
     const status = !ghlComplete ? 'unavailable' : !observedDays ? 'unknown' : missing.length ? 'partial' : 'complete';
     const figure = status==='complete' ? 'observed_total' : status==='partial' ? 'observed_subtotal' : 'unknown';
-    return { from:period[0]!.date, to:period.at(-1)!.date, days:period.length, status, figure,
+    return { from:period[0]!.date, to:period.at(-1)!.date, days:period.length, finished, status, figure,
       bookings:observedDays ? period.reduce((s,r)=>s+num(r.bookings),0) : null,
       observedDays, missingDays:period.length - observedDays, missingDates:ghlComplete ? missing : null };
   }
@@ -256,10 +257,10 @@ async function clientSummary(c: Ctx) {
       cac:metaComplete && booked.status==='complete' ? div(spend,booked.bookings!) : null };
   }
   const current = byDay.slice(days), previous = byDay.slice(0,days);
-  const now = coverage(current), before = coverage(previous);
+  const now = coverage(current,rows.at(-1)!.finished), before = coverage(previous,rows[days-1]!.finished);
   const {bookings,...delivery} = totals(current,now);
   const goal = current.some(r=>r.goal===null) ? null : current.reduce((s,r)=>s+num(r.goal),0);
-  const comparable = now.status==='complete' && before.status==='complete';
+  const comparable = now.finished && before.finished && now.status==='complete' && before.status==='complete';
   return {
     client:c.client, from:c.from, to:c.to, currency,
     bookings:{actual:bookings, goal, figure:now.figure, coverage:now.status, observedDays:now.observedDays, missingDays:now.missingDays},
@@ -273,7 +274,8 @@ async function clientSummary(c: Ctx) {
       change:comparable ? now.bookings! - before.bookings! : null,
       basis:'GHL creations by UTC day, excluding deleted and cancelled. A day without any non-deleted creation is unknown, never zero. ' +
         'All-cancelled days are an observed zero. A partial figure is the subtotal of observed days only. ' +
-        'Change and CAC require every day observed in both windows. Name missing days instead of a delta.',
+        'Change requires two finished UTC windows with every day observed. Otherwise explain missing or unfinished days. ' +
+        'CAC requires complete Meta data and every booking day observed in that window, with a positive booking total.',
     },
     by_day:current, prev:totals(previous,before),
   };

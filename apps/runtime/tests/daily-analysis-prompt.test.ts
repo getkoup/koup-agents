@@ -43,7 +43,11 @@ describe('daily analysis chat', () => {
       expect(p).toContain('Never mix clocks or denominators');
       expect(p).toMatch(/keep the supported part and state the gap/);
       expect(p).toMatch(/recheck access and read fresh campaign evidence/);
+      expect(p).toContain('Separate observations from possible causes');
+      expect(p).toContain('one useful next step');
       expect(p).toContain('take no action');
+      expect(p).toContain('skip the automated daily review workflow');
+      expect(p).toMatch(/Do not record findings, create tasks or hand off for action/);
       // The procedure sits with the Analyst's investigation guidance, before the card body.
       expect(p.indexOf('Resolve yesterday on the applicable clock')).toBeLessThan(p.indexOf(DAILY));
     }
@@ -52,9 +56,11 @@ describe('daily analysis chat', () => {
   test('Report-only access stays usable: the daily procedure needs no query, record or discovery tool', () => {
     const p = instructions(buildPrompt(card({ agent_id: 'account_analyst' }), ctx));
     const start = p.indexOf(DAILY);
-    const block = p.slice(start, p.indexOf('For daily DM bookings', start));
+    const block = p.slice(start, p.indexOf('For creative upload status', start));
     expect(block).not.toMatch(/query_data|record_list|describe_data/);
-    expect(block).toContain('No tool is required');
+    expect(block).not.toContain('No tool is required');
+    expect(block).toContain('Figures require current evidence from a permitted source');
+    expect(block).toContain('Discovery and flexible queries are optional');
     expect(p).toContain('If discovery or query access is unavailable, stay with enabled reports');
     expect(p).not.toContain('For other questions use scoped query_data');
   });
@@ -70,6 +76,16 @@ describe('daily analysis chat', () => {
     expect(p).toContain('Never change a clock silently, credit a campaign from a DM label');
   });
 
+  test('artifact questions and revisions retain their own report instructions', () => {
+    for (const request of [card(), card({agent_id:'account_analyst'}),
+      card({agent_id:'account_analyst',kind:'handoff',origin:'handoff'})]) {
+      const p = instructions(buildPrompt(request, {...ctx, replyMode:'artifact'}));
+      expect(p).toContain('For a revision use the selected report inputs');
+      expect(p).not.toContain('daily analysis');
+      expect(p).not.toContain(SUMMARY);
+    }
+  });
+
   test('Scheduled, system, non-chat and other specialist cards are unaffected', () => {
     const cases = [
       card({ kind: 'daily_run', origin: 'system', agent_id: 'account_analyst', input: { brief: 'Daily check for 2026-12-12.' } }),
@@ -82,6 +98,7 @@ describe('daily analysis chat', () => {
     }
     // A handoff outside chat (no reply mode) and a system actor in chat get no chat guidance.
     expect(buildPrompt(card({ agent_id: 'account_analyst', kind: 'handoff', origin: 'handoff' }), ctx)).not.toContain(DAILY);
+    expect(buildPrompt(card({ agent_id: 'account_analyst', kind: 'handoff', origin: 'system' }), { ...ctx, replyMode: 'chat' })).not.toContain(DAILY);
     expect(buildPrompt(card({ agent_id: 'account_analyst' }), { ...ctx, actingRole: 'system' })).not.toContain(DAILY);
     // Other chat specialists keep their general guidance.
     const meta = buildPrompt(card({ agent_id: 'meta_manager' }), { ...ctx, specialist: 'Meta' });

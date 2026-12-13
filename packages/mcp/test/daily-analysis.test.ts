@@ -118,6 +118,7 @@ test('step 1 discovery: report-only Mango offers standard reports, no flexible q
   expect(catalog.reportGuide).toMatch(/Never silently substitute/);
   await expect(call('describe_data', {client_id:client, view:'appointments'})).rejects.toThrow(/Query access/);
   await expect(runTool(f.tx,'query_data',{view:'appointments'})).rejects.toThrow(/ACCESS_DENIED/);
+  await expect(report('record_list', {...day(yesterday),entity:'contact'})).rejects.toThrow(/ACCESS_DENIED/);
 });
 
 test('step 1 bookings: yesterday on the Mango clock against the previous day, cancellations explain the drop', async () => {
