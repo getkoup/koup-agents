@@ -346,7 +346,8 @@ test('an ordinary question after bookings needs no source inventory checks', asy
     if (/connection_complete|connection_inventory|koup_data|source_connection|app\.run_event e join app\.run r/.test(query)) businessQueries++;
     return Reflect.apply(target, receiver, args);
   }});
-  for (const text of ['What is 2 + 2?', 'Now what is 2 + 2?', 'Add 2 and 2', 'Please divide 4 by 2.']) {
+  for (const text of ['What is 2 + 2?', 'Now what is 2 + 2?', 'Add 2 and 2', 'Please divide 4 by 2.',
+    'Who created Python?', 'What does UTC mean?', 'Convert 9 AM UTC to IST']) {
     expect(await followupContext(spy, {...ordinary,input:{...ordinary.input,text}})).toEqual({});
   }
   expect(businessQueries).toBe(0);

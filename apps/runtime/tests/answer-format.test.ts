@@ -15,6 +15,8 @@ describe('chat answer format', () => {
     const prompt = buildPrompt(selected, { ...ctx, clientName:'Sample', clientOrdinal:3, dataAsOf:'2025-03-01' });
     expect(prompt).toContain('Sample (#3, selected)');
     expect(prompt).toContain('booking_counts directly');
+    expect(prompt).toContain('Date, Created, Cancelled and Remaining');
+    expect(prompt).toContain('recent changes may be missing');
     expect(prompt).toContain('delegate to account_analyst');
     expect(prompt).not.toContain('use report ');
     const specialist = buildPrompt({ ...selected, agent_id:'account_analyst' }, ctx);

@@ -47,6 +47,9 @@ begin
   ),false);
 end $$;
 
+revoke all on function app_private.square_report_allowed(uuid) from public;
+grant execute on function app_private.square_report_allowed(uuid) to koup_agents_api;
+
 -- Without dates this returns assignment and sync coverage for scoped discovery only.
 create or replace function app_mcp.square_payments(args jsonb) returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog set timezone='UTC' as $$

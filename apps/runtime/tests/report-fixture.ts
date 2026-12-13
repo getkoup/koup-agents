@@ -29,8 +29,13 @@ export function reportFixture() {
       uploads.indexOf('create or replace function app_private.upload_rows')));
     await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/36_artifact_access.sql', import.meta.url)).text());
     const square = await Bun.file(new URL('../../../packages/db/repeatable/45_square.sql', import.meta.url)).text();
+    // An upgrade already has schema usage before the final grants replay.
+    await pg.exec('grant usage on schema app_private to koup_ai_runtime,koup_agents_api;');
     await pg.exec('create table src.agency_client_settings(client_id uuid,hidden boolean);');
     await pg.exec(square.replace(/create foreign table/gi,'create table').replace(/server koup_copy options \([^;]+\)/gi,''));
+    const [grants] = await q`select has_function_privilege('koup_agents_api','app_private.square_report_allowed(uuid)','EXECUTE') as api,
+      has_function_privilege('koup_ai_runtime','app_private.square_report_allowed(uuid)','EXECUTE') as ai`;
+    if (!grants?.api || grants.ai) throw Error('Square permission helper must be API-only before repeatable 90');
     await q`insert into src.agency_square_connection values (md5('seller')::uuid,'production','active')`;
     await q`insert into src.agency_square_location(id,client_id,connection_id) values ('sample',${client},md5('seller')::uuid)`;
     await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/90_grants.sql', import.meta.url)).text());

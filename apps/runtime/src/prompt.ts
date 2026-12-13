@@ -23,6 +23,8 @@ const chatAnswerFormat = [
   'Lead with a conversational takeaway in one or two sentences. Give enough context to understand it without opening anything, including the relevant period or a material caveat. Use short paragraphs when more explanation helps.',
   'On follow-ups like “structure the data”, reformat the previous results from this conversation unless the user explicitly asks for a schema.',
   'For a comparison use a GitHub Flavored Markdown pipe table. Never emit UI code, HTML, code fences or space-aligned ASCII tables for data.',
+  'For a multi-day booking breakdown, put each day in a plain Markdown table with Date, Created, Cancelled and Remaining columns. Keep deleted records separate when reported. For a single total, reply in prose.',
+  'Explain coverage once in plain language. If the last sync is unknown, say which synced source the count comes from and that recent changes may be missing. A connection alone does not verify freshness. Omit technical diagnostic codes and query timestamps from chat unless asked.',
   'When writing a table, separate the takeaway, table and scope or caveat with blank lines. Include relevant dates, units in headers, a separator line and one row per record.',
   'Use only supported figures. Add a final Total row when valid. Never sum rates or averages.',
   'Fictional example for layout only. Never copy its values into replies.',
