@@ -85,6 +85,17 @@ test('only explicit chat requests create an artifact, including terminal command
   equal(parse('Refresh this artifact'), {artifact:'refresh',content:'Refresh this artifact'});
 });
 
+test('a dashboard without a client opens a picker, and an explicit chat view stays in the panel', () => {
+  const scope = {clients,clientId:'',agentId:'mother'};
+  for (const input of ['/dashboard','Add dashboard','Create a dashboard.']) {
+    equal(parseCommand(input,scope),{href:'/dashboards?new=1'});
+  }
+  equal(parseCommand('/dashboard --period 14',scope),{href:'/dashboards?new=1&period=14'});
+  equal(parse('Add a dashboard for Harbor Tint'),{href:'/dashboards?new=1&client=a'});
+  equal(parse('Create this view'),{artifact:'create',content:'Create this view'});
+  equal(parse('Add a column to this table'),null);
+});
+
 test('dashboard shortcuts prefill one authorized client and bounded options', () => {
   equal(parse('/dashboard "Harbor Tint"'), {href:'/dashboards?new=1&client=a'});
   equal(parse('dashboard #4 --focus ads --period 7',true), {href:'/dashboards?new=1&client=a&period=7&focus=ads'});

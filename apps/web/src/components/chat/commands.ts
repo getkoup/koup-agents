@@ -94,9 +94,12 @@ function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
     title = title.slice(0,(p ?? f)!.index).trim();
   }
   const exact = title.replace(/^["']|["']$/g,'').toLowerCase();
-  const matches = scope.clients.filter(c => exact ? exactClient(exact,[c]) : c.id === scope.clientId);
-  if (matches.length !== 1) return { error: dashboardHelp };
-  const params = new URLSearchParams({new:'1', client:matches[0].id});
+  const params = new URLSearchParams({new:'1'});
+  if (title || scope.clientId) {
+    const matches = scope.clients.filter(c => title ? exact && exactClient(exact,[c]) : c.id === scope.clientId);
+    if (matches.length !== 1) return { error: dashboardHelp };
+    params.set('client',matches[0].id);
+  }
   if (days) params.set('period',days);
   if (focus) params.set('focus',focus.toLowerCase());
   return { href:'/dashboards?' + params };
@@ -108,9 +111,9 @@ export function parseCommand(text: string, scope: Scope, terminal = false): Comm
   if (!input.startsWith('/') && !terminal) {
     const artifact = artifactIntent(input);
     if (artifact) {
-      const shortcut = /^(?:(?:can|could|would|will) you )?(?:please[ ,]+)?(?:create|make|build|generate)(?: me)? (?:a |a new )?(?:(bookings|ads|sales|overview) )?dashboard for (.+)$/i.exec(input);
+      const shortcut = /^(?:(?:can|could|would|will) you )?(?:please[ ,]+)?(?:create|make|build|generate|add)(?: me)? (?:a |a new )?(?:(bookings|ads|sales|overview) )?dashboard(?: for (.+))?[.?!]*$/i.exec(input);
       if (shortcut && !/\b(?:artifact|(?:this|current) (?:chat|conversation)|in chat|here)\b/i.test(input)) {
-        return dashboard(shortcut[2], scope, shortcut[1]);
+        return dashboard(shortcut[2] ?? '', scope, shortcut[1]);
       }
       return { artifact, content: input };
     }
