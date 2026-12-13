@@ -1,6 +1,7 @@
 import { entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview } from '@koup-agents/db';
 import { type EntityKind, reportPeriod, type BookingStatus, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
 import { callFn, type Tx } from './db';
+import { adBreakdown } from './ad-breakdown';
 import { ToolError } from './errors';
 
 export interface ReportArgs { entity?:EntityKind; name: string; client_id: string; dimension?: BookingDimension | UploadDimension; task_stage?: string; update_of?: number; from?: string; to?: string; level?: 'ad' | 'ad_set' | 'campaign'; limit?: number; stale_days?: number; offset?: number; statuses?: BookingStatus[] }
@@ -17,6 +18,9 @@ interface Ctx { tx: Tx; cid: string; from: string; to: string; dataAsOf: string;
 
 export async function runReport(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
+  if (a.level && a.name !== 'ad_breakdown' && !(a.name === 'creative_performance' && a.level === 'ad')) {
+    throw new ToolError('INVALID', 'Use ad_breakdown with the requested level for campaign, ad set or ad metrics.');
+  }
   if (a.entity && a.name!=='record_list') throw new ToolError('INVALID','Only record_list accepts entity.');
   if (a.name === 'creative_uploads') {
     const dimension = a.dimension ?? 'stage';
@@ -61,8 +65,9 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     if (!result) throw new ToolError('NOT_FOUND','Complete GHL connection required for booking details.');
     return { ...result, basis:'GHL created UTC, non-deleted excluding cancelled. amount is expected USD from structured prices. missing counts unpriced bookings. Empty key means unlabeled. DM is included, based only on DM, DM lead or direct message source labels. View opens records in chat.' };
   }
+  if (a.name === 'ad_breakdown') return adBreakdown(tx, { ...a, from, to });
   if (a.name !== 'creative_performance' && (a.offset !== undefined || a.statuses !== undefined)) {
-    throw new ToolError('INVALID', 'Only creative_performance supports offset and statuses.');
+    throw new ToolError('INVALID', 'Use ad_breakdown or creative_performance for status filters and paging.');
   }
   switch (a.name) {
     case 'creative_performance': {
@@ -77,7 +82,6 @@ export async function runReport(tx: Tx, a: ReportArgs) {
       };
     }
     case 'client_summary': return clientSummary(ctx);
-    case 'ad_breakdown': return adBreakdown(ctx, a.level ?? 'ad');
     case 'speed_to_lead': return speedToLead(ctx);
     case 'appointment_outcomes': return appointmentOutcomes(ctx);
     case 'stuck_opportunities': return stuckOpportunities(ctx, a.stale_days ?? 7);
@@ -118,46 +122,6 @@ async function clientSummary(c: Ctx) {
     client: c.client, from: c.from, to: c.to, currency: c.currency, bookings: { actual: cur.bookings, goal }, spend: cur.spend, leads: cur.leads, cpl: cur.cpl, cac: cur.cac,
     by_day: byDay.map((r) => ({ date: dstr(r.d), spend: num(r.spend), leads: num(r.leads), bookings: num(r.bookings), goal: r.goal === null ? null : num(r.goal) })),
     prev: { spend: prev.spend, leads: prev.leads, bookings: prev.bookings, cpl: prev.cpl, cac: prev.cac },
-  };
-}
-
-async function adBreakdown(c: Ctx, level: 'ad' | 'ad_set' | 'campaign') {
-  const cfg = {
-    ad: { perf: 'ad_id', entity: 'ads', parent: 'e.ad_set_id', budget: 'null::numeric', ownership: 'a.id=x.ad_id and a.campaign_id=x.campaign_id and a.ad_set_id=x.ad_set_id' },
-    ad_set: { perf: 'ad_set_id', entity: 'ad_sets', parent: 'e.campaign_id', budget: 'e.daily_budget', ownership: 'a.id=x.ad_set_id and a.campaign_id=x.campaign_id' },
-    campaign: { perf: 'campaign_id', entity: 'campaigns', parent: 'e.source_account_id', budget: 'e.daily_budget', ownership: 'a.id=x.campaign_id' },
-  }[level];
-  const [scope] = await c.tx`select reporting_timezone,attribution_available from koup_data.clients where client_id=${c.cid}`;
-  if (!scope) throw new ToolError('NOT_FOUND', 'Client unavailable.');
-  const rows = await q<Record<string, unknown>>(c.tx,
-    `with perf as materialized (
-       select ${cfg.perf} as id, sum(spend) as spend, sum(impressions) as impressions, sum(clicks) as clicks,
-              sum(reported_leads) as leads, max(date) filter (where spend > 0) as last_spend_date
-       from koup_data.ad_daily where client_id = $1::uuid and date between $2::date and $3::date group by 1),
-     booked as materialized (
-       select id from koup_data.appointments where client_id=$1::uuid and not deleted
-         and created_at>=($2::date::timestamp at time zone $4)
-         and created_at<(($3::date+1)::timestamp at time zone $4)),
-     owned as materialized (
-       select * from koup_data.${cfg.entity} where client_id=$1::uuid),
-     matches as materialized (
-       select appointment_id,ad_id,ad_set_id,campaign_id from koup_data.attribution
-       where client_id=$1::uuid and source='meta' and match_level='exact' and appointment_id is not null),
-     bk as (
-       select a.id, count(*) as bookings from matches x
-       join booked b on b.id=x.appointment_id
-       join owned a on ${cfg.ownership} group by 1)
-     select e.id, e.external_id, e.name, e.status, ${cfg.parent} as parent_id, ${cfg.budget} as daily_budget,
-            p.spend, p.impressions, p.clicks, p.leads, p.last_spend_date, case when $5::bool then coalesce(b.bookings, 0) end as bookings
-     from owned e left join perf p on p.id=e.id left join bk b on b.id=e.id where p.id is not null or b.id is not null
-     order by p.spend desc nulls last limit ${Math.min(c.limit, 50)}`, [c.cid, c.from, c.to, scope.reporting_timezone, scope.attribution_available]);
-  return {
-    level, from: c.from, to: c.to, currency: c.currency,
-    rows: rows.map((r) => {
-      const spend = num(r.spend), leads = num(r.leads), bookings = r.bookings === null ? null : num(r.bookings);
-      return { id: r.id, external_id: r.external_id, name: r.name, status: r.status, last_spend_date: r.last_spend_date ? dstr(r.last_spend_date) : null, parent_id: r.parent_id, daily_budget: r.daily_budget === null ? null : num(r.daily_budget),
-               spend, impressions: num(r.impressions), clicks: num(r.clicks), leads, cpl: div(spend, leads), bookings, cac: bookings === null ? null : div(spend, bookings) };
-    }),
   };
 }
 
