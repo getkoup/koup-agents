@@ -7,6 +7,7 @@
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
     "dev": "bun scripts/dev.ts",
+    "releases": "bun --no-env-file scripts/releases.ts",
     "stop": "bun scripts/stop.ts",
     "db:up": "docker compose -f compose.yaml up -d koup-agents-db",
     "db:migrate": "bun --filter @koup-agents/db migrate",

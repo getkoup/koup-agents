@@ -7,7 +7,19 @@ The linked guide documents the local system at `e5e8514`. Its interactive exampl
 
 Use this board to see what changed, what comes next and how each change was checked. The integration owner updates this file. Each feature branch records its own findings in the linked notes as they become available. Keep customer records, credentials and chat transcripts out of these notes.
 
-## Parallel work in T3 Code
+## Intelligence program · batch 1
+
+[Open or recover a local release](RELEASES.md) · [Scope and acceptance](product-board/program.md)
+
+Four independent features and a separate tracker. The baseline tag predates these branches. Only versions in the release guide have been tagged.
+
+- [A1 · Mira and direct authorized reports](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:bba3e6f65d7887323d754cc165e2af0ce7508296f3dfaffaadd850ce7af7991a)
+- [A2 · Booking counts and time zones](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:90fff491ebef51d92942c680180e3195ff6c9eb4001c499f4eee5e701291e27a)
+- [A3 · Conversation memory and queued follow-ups](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:d230d2802840fd880c7163802f4f4903e7e4e41e3555fff969fe9eea4a33c1bc)
+- [A4 · Private and audited Owner support](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:d2a9eb1b89c0bb41055a4e5a1f58341141277d4ec4d94585b7a1c2263d8d6334)
+- [Progress audit · Requirements and release coverage](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:00bebe6145f08664cf8ba38ef13c260e30b67ee5ce2c2786ecaf5ef105586ff3)
+
+## Earlier work in T3 Code
 
 - [Chat data accuracy · Square, bookings and attribution](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:a5d4850fd6bb4404d7cea448513ef339e1e630fde658ce6e46caca8eb132f50c)
 - [Agent settings · skills, activity and coaching](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:e7d607aba7d8a0b88c621c4a16a76092081e700fdf6760435e23bd8aaaf2c61d)
