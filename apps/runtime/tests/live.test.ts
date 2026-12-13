@@ -56,13 +56,12 @@ test('only authenticated, authorized, local read streams with an exact allowed o
     app.cfg.host = '127.0.0.1';
     expect(await request(path, { origin, cookie })).toBe(400);
     expect(upgrades).toBe(1);
-    // A viewer uses the target's access on all three routes. The fake server
-    // declines the final handshake, so no producers can run during these checks.
+    // A legacy preview cookie has no server-side preview binding.
     const viewing = COOKIE + '=' + signSession(app.cfg.sessionSecret, owner + ':' + userId);
     for (const route of [path, '/api/board/stream', '/api/client-groups/' + client + '/stream']) {
-      expect(await request(route, { origin, cookie: viewing })).toBe(400);
+      expect(await request(route, { origin, cookie: viewing })).toBe(401);
     }
-    expect(upgrades).toBe(4);
+    expect(upgrades).toBe(1);
   } finally { restore(); }
 });
 

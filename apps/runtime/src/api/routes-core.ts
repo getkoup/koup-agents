@@ -7,6 +7,7 @@ import { mapAgent, mapClient, mapUser } from '../mappers.ts';
 import { getSettings, getHardLimits, getDailyRun, getKillSwitch, getDataAsOf, putSetting } from '../settings.ts';
 import { bad, conflict, forbidden, isUuid, notFound, type Row } from '../util.ts';
 import { adminCanAssign, clearCookie, json, sessionCookie, sessionInfo, signSession, visibleIds } from './http.ts';
+import { endPreview } from './routes-support.ts';
 import type { Route } from './router.ts';
 import { publish, TOPIC } from '../hub.ts';
 import { existsSync, readdirSync } from 'node:fs';
@@ -103,8 +104,12 @@ export const coreRoutes: Route[] = [
     await audit(db(), { actorKind: 'user', actorUserId: user.id, action: 'sign_in', outcome: 'allowed' });
     return sessionInfo(c.cfg, user);
   } },
-  { method: 'GET', path: '/session', auth: 'user', async handler(c) { return sessionInfo(c.cfg, c.user, c.viewer); } },
-  { method: 'DELETE', path: '/session', auth: 'user', async handler(c) { c.setCookie = clearCookie(); return { ok: true }; } },
+  { method: 'GET', path: '/session', auth: 'user', async handler(c) { return sessionInfo(c.cfg, c.user, c.previewId); } },
+  { method: 'DELETE', path: '/session', auth: 'user', async handler(c) {
+    if (c.viewer) await endPreview(c);
+    c.setCookie = clearCookie();
+    return { ok: true };
+  } },
 
   { method: 'GET', path: '/agents', auth: 'user', async handler(c) { return { agents: await loadAgents(c.user.id) }; } },
   { method: 'GET', path: '/clients', auth: 'user', async handler(c) {

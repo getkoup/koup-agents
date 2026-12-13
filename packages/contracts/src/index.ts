@@ -38,8 +38,20 @@ export interface SessionInfo {
   livePort?: number;
   persona?: Persona;
   adminCanAssign?: boolean;
-  viewingAs?: { id: Uuid; displayName: string };
+  viewingAs?: { id: Uuid; displayName: string; previewId: Uuid };
   user: User; agentLevels: Record<AccessGroup, AccessLevel>; clientIds: Uuid[] }
+export interface SupportRead { id: Uuid; expiresAt: Iso }
+export interface SupportPreview {
+  previewId: Uuid;
+  clients: string[];
+  specialists: { name: string; level: AccessLevel; enabled: boolean; reports: boolean; queries: boolean }[];
+  activity: { running: number; waiting: number };
+  read: SupportRead | null;
+}
+export interface SupportChats { previewId: Uuid; chats: { id: Uuid; updatedAt: Iso }[] }
+export interface SupportTranscript extends SupportRead {
+  messages: { role: 'user' | 'assistant'; content: string; createdAt: Iso }[];
+}
 export interface Client { id: Uuid; ordinal: number; name: string; currency: string | null; serviceAreaCities: string[] }
 export interface Agent {
   id: AgentId; name: string; kind: AgentKind; accessGroup: AccessGroup | null; hermesProfile: string | null;
