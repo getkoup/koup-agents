@@ -10,7 +10,7 @@
 - **Checks.** Five typechecks, frozen Next.js and MCP builds, 445/445 isolated tests and 170/170 rollback-only HTTP checks passed. Fable found no blockers during [desktop and phone checks](product-board/progress.md#fable-qa-and-follow-ups). GHL freshness remains unknown and Square collections unavailable.
 - **Backup.** The reviewer verified complete Git history in `.run/releases/v0.3.0-2zSEjQ/v0.3.0.bundle` in the release checkout. An independent inspection copy matched all 352 tracked files and their Git modes.
 - **Recovery.** Local development had migrations `0014` and `0015` and repeatable SQL `36`. Returning to `v0.2.0` restores source only. It leaves the database, SQL functions, installed profiles and running services unchanged. See [recovery limits](#recovery-and-limits).
-- **Publication.** The test app ran `5984e27` locally. No push or deployment followed. Private `origin/main` remained at `a590032`. Further GitHub changes require exact approval.
+- **Publication.** The test app ran `5984e27` locally. At tagging, `origin/main` was at `a590032` and no push or deployment had occurred. The [issue snapshot](START_HERE.md) records GitHub status at this checkpoint. Check the [repository refs](https://github.com/getkoup/koup-agents) and [live board](https://github.com/orgs/getkoup/projects/3) for updates. Further GitHub changes require exact approval.
 
 ## Batch A release notes
 

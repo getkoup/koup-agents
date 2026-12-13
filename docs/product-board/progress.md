@@ -4,7 +4,7 @@
 
 ## Batch B at 5984e27
 
-**13 December 2026 · [Local release `v0.3.0`](../RELEASES.md#batch-b-release-notes) · `5984e271192d113b97c289a01576eb40c2125007`.** This record was updated after tagging. [#3 permitted discovery](program.md#first-acceptance-scenario) began locally after release with Analyst `describe_data` permission checks. Period comparisons and #4 parity remain planned. See the [separate GitHub snapshot](../START_HERE.md).
+**13 December 2026 · [Local release `v0.3.0`](../RELEASES.md#batch-b-release-notes) · `5984e271192d113b97c289a01576eb40c2125007`.** After tagging, [#3 permitted discovery](program.md#first-acceptance-scenario) began locally with Analyst `describe_data` permission checks. Period comparisons and #4 parity were still planned. At this checkpoint, the [issue snapshot](../START_HERE.md) showed #3 in Backlog. Check the [live board](https://github.com/orgs/getkoup/projects/3) for updates.
 
 | Stage | Evidence at this revision |
 | --- | --- |
@@ -18,7 +18,7 @@
 | Final independent Astra review | PASS on `a590032..5984e27`. No blockers. The reviewer accepted Fable’s delegated checks. [Certify and merge the verified v0.3.0 release locally](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A8b517775-42ab-42bb-8db8-6686249a4943). |
 | Merged | The independent reviewer fast-forwarded local `main` to `5984e27` and verified a clean tree. |
 | Tagged | Annotated `v0.3.0` at the same commit. The [complete bundle](../RELEASES.md#batch-b-release-notes) was verified. An inspection copy matched 352/352 files and modes. |
-| Pushed | No. `origin/main` remains at `a590032`. |
+| Pushed | No push at tagging. `origin/main` was at `a590032`. Check the [private repository](https://github.com/getkoup/koup-agents) for current branch and tag refs. |
 
 | Feature and earlier integration point | Broader acceptance checks | Boundary to preserve |
 | --- | --- | --- |

@@ -1,8 +1,8 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · [v0.3.0 released locally](RELEASES.md#batch-b-release-notes).** Local `main` and the annotated tag point to `5984e27`. The private remote remained at `a590032` (`v0.2.0`). No push or deployment accompanied this release. This checkpoint was written after tagging.
+**13 December 2026 · [v0.3.0 released locally](RELEASES.md#batch-b-release-notes).** At tagging, local `main` and the annotated tag both pointed to `5984e27`. The private remote was at `a590032` (`v0.2.0`). No push or deployment accompanied this release. This checkpoint was written after tagging.
 
-**Resume #3 · Permitted discovery.** After release, local work began on permission-aware `describe_data` for the Analyst. Period comparisons and #4 definitions and parity have not started. The table records the last verified [private project](https://github.com/orgs/getkoup/projects/3) states. See the [repository board](PROJECT_BOARD.md#current-work) for the local handoff.
+**#3 · Permitted discovery.** After release, local work began on permission-aware `describe_data` for the Analyst. At this checkpoint, period comparisons and #4 definitions and parity had not started. The table records the issue states at that time. Check the [live project](https://github.com/orgs/getkoup/projects/3) for updates and the [repository board](PROJECT_BOARD.md#current-work) for the local handoff.
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
