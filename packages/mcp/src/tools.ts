@@ -1,4 +1,4 @@
-import { VIEWS } from './catalog';
+import { describeData } from './discovery';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
 import { queryData, type QueryArgs } from './query';
@@ -17,17 +17,7 @@ export async function runTool(tx: Tx, name: ToolName, args: Record<string, unkno
       if (!query) throw new ToolError('INVALID', 'query must not be empty');
       return { matches: await listClients(tx, query), reply_if_empty: 'No client by that name in your accounts.' };
     }
-    case 'describe_data': {
-      const only = args.view as string | undefined;
-      const views = VIEWS.filter((v) => !only || v.name === only);
-      if (only && views.length === 0) throw new ToolError('INVALID', `Unknown view ${only}.`);
-      return { sources: {
-        agent1: 'Agent 1 Tasks and Upload Tracker. Use report creative_uploads for queue, verification, variations, file counts and tasks. read_board is the agent work queue.',
-        windsor: 'Meta campaigns, ad sets, ads, creative copy, daily spend and reported_leads. Use source_accounts to check actual sync times.',
-        ghl: 'Contacts, masked messages, appointments, opportunities. Won deal amounts and appointment prices are separate from verified payments.',
-        koup: 'Attribution, daily booking goals and the client roster. Use report creative_performance for Advanced Analytics, including ROAS.',
-      }, views: views.map((v) => ({ name: v.name, description: v.description, columns: v.columns.map(({ name: n, type, description }) => ({ name: n, type, description })), requires: v.requires })) };
-    }
+    case 'describe_data': return describeData(tx, args);
     case 'query_data': return queryData(tx, args as unknown as QueryArgs);
     case 'report': return runReport(tx, args as unknown as ReportArgs);
     default: throw new ToolError('INVALID', `Unknown tool ${name}.`);

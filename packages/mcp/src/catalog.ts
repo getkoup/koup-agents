@@ -32,7 +32,7 @@ export const VIEWS: View[] = [
     c('spend', 'numeric', 'Spend'), c('impressions', 'numeric', 'Impressions'), c('reach', 'numeric', 'Reach'), c('clicks', 'numeric', 'Clicks'), c('link_clicks', 'numeric', 'Link clicks'),
     c('conversions', 'numeric', 'Conversions'), c('leads', 'numeric', 'Leads'), c('messaging_conversations', 'numeric', 'Messaging conversations started'),
     c('meta_lead_forms', 'numeric', 'Instant form leads'), c('cpc', 'numeric', 'Cost per click'), c('ctr', 'numeric', 'Click-through rate'),
-    c('source_account_id', 'uuid', 'Windsor source account'), c('reported_leads', 'numeric', 'Advanced Analytics Meta leads. DM campaigns use conversations, others use instant forms.')] },
+    c('source_account_id', 'uuid', 'Windsor source account'), c('reported_leads', 'numeric', 'Advanced Analytics Meta leads. DM campaigns use conversations, website ad sets use website leads, others use instant forms.')] },
   { name: 'leads', description: 'Lead events from ad lead forms.', requires: ['client_id'], columns: [
     c('id', 'uuid', 'Lead id'), CID, c('source_account_id', 'uuid', 'Source account id'), c('campaign_id', 'uuid', 'Campaign id'), c('ad_set_id', 'uuid', 'Ad set id'),
     c('ad_id', 'uuid', 'Ad id'), c('lead_form_id', 'text', 'Lead form id'), c('occurred_at', 'timestamptz', 'When the lead arrived'),

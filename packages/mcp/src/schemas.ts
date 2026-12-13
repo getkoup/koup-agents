@@ -32,9 +32,9 @@ export const TOOL_SPECS = {
   koup_context: { description: 'Who you act for, which clients are in scope, the data date, your card and the kill switch.', schema: z.object({}).strict() },
   list_clients: { description: 'List the clients you may see.', schema: z.object({}).strict() },
   resolve_client: { description: 'Find clients by name or slug (up to 5 matches).', schema: z.object({ query: z.string().min(1).max(100) }).strict() },
-  describe_data: { description: 'Discover permitted reporting datasets, their sources and metrics. Pass view for full column descriptions.', schema: z.object({ view: z.string().max(64).optional() }).strict() },
+  describe_data: { description: 'Discover current report and query permissions. Pass client_id for scoped source coverage and Square status. Pass view for one query schema.', schema: z.object({ client_id: uuid.optional(), view: z.string().max(64).optional() }).strict() },
   query_data: {
-    description: 'Query a data view with filters, grouping and aggregates. Most views need an eq filter on client_id; messages also need a between filter on date_added of at most 92 days. Use a stable order_by ending in a unique key to page, then pass nextOffset as offset.',
+    description: 'Query a data view with filters, grouping and aggregates. count with a column counts distinct values. Omit column for row count. Most views need an eq filter on client_id; messages also need a between filter on date_added of at most 92 days. Use a stable order_by ending in a unique key to page, then pass nextOffset as offset.',
     schema: z.object({
       view: z.string().max(64), columns: z.array(z.string().max(64)).max(40).optional(), filters: z.array(filter).max(20).optional(),
       group_by: z.array(z.string().max(64)).max(6).optional(),
@@ -44,7 +44,7 @@ export const TOOL_SPECS = {
     }).strict(),
   },
   report: {
-    description: 'For Agent 1, creative tasks, pending ad uploads or variations use creative_uploads (current snapshot, no dates, task_stage filters the listed tasks). For GHL bookings, DM or KPIs use booking_breakdown by source, day, service or status. Both produce interactive KPIs and linked records. Pass update_of (earlier report number) for the same artifact. For campaign, ad set or ad comparisons use ad_breakdown at the corresponding level. For detailed creative results, Meta revenue or booking ROAS use creative_performance (Koup Advanced Analytics). Totals cover every matching ad. Rows are paged via nextOffset, and chat has a full drill-down. Optional statuses filter, default all. For lists of individual contacts, form submissions or advertising entities use record_list with entity contact, lead, campaign, ad_set or ad. The app supplies a paged table and private details. For a daily operational review use client_summary or ad_breakdown.',
+    description: 'Call describe_data with client_id for permitted choices and coverage. Use ad_breakdown by campaign, ad_set or ad for spend, leads, bookings, bookingValue (expected USD), unpriced and bookingRoas. creative_performance is ad-only. Both accept statuses (default all) and nextOffset as offset. For collected amounts use square_payments by client and dates only, never by ad. Use booking_breakdown for operational GHL bookings by source, day, service or status. Use creative_uploads for the Agent 1 snapshot without dates, record_list with entity for individual records, client_summary for daily operations. Periods are inclusive, up to 92 days. Repeat prior filters on follow-ups. update_of references a report number and does not restore filters.',
     schema: z.object({
       dimension: z.enum([...UPLOAD_DIMENSIONS, ...BOOKING_DIMENSIONS]).optional(),
       task_stage: z.enum(['in_queue','need_attention','uploaded','production','untracked','all']).optional(),

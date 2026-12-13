@@ -9,7 +9,7 @@ import type { Tx } from '../src/db';
 import { VIEWS } from '../src/catalog';
 
 test('tool discovery retains every data view and exposes report filters', async () => {
-  const response = await runTool({unsafe: async () => [{r:true}]} as unknown as Tx, 'describe_data', {});
+  const response = await runTool({unsafe: async () => [{r:{report:true,query:true,uploads:true}}]} as unknown as Tx, 'describe_data', {});
   const description = JSON.parse(serialize(response));
   expect(description.views).toHaveLength(VIEWS.length);
   expect(description.sources.windsor).toContain('reported_leads');
