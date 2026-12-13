@@ -8,7 +8,7 @@ import { correctionProposal } from '../src/correction-proposal';
 import * as database from '../src/db';
 import { clientPreference } from '../src/preferences';
 import { FakeRunner } from '../src/runner/fake';
-import type { RunnerInput } from '../src/runner/types';
+import type { Runner, RunnerInput } from '../src/runner/types';
 import * as util from '../src/util';
 import { reportFixture } from './report-fixture';
 
@@ -19,16 +19,19 @@ const { pg, q, user, other, client, second } = reportFixture();
 const owner = crypto.randomUUID();
 
 const LESSON = 'Start with the largest change and finish with one action.';
-const PROPOSAL = 'Lead with the biggest change and end with a single next step.';
+const PROPOSAL = 'Lead with the largest change. End with one action.';
+const ONE_OFF = 'Use the previous day for this answer only.';
 const ASKED = '"For next time: "';
 
 // Mira routes the next question to the Analyst, as the MCP route tool would.
 let route = false;
-const runner = new FakeRunner((input: RunnerInput) => {
+const calls: RunnerInput[] = [];
+const runner: Runner = { start(input, emit) {
+  calls.push(input);
   const coordinator = input.prompt.includes('Specialist: Coordinator');
   const routing = coordinator && route;
-  return {
-    text: routing ? 'Asking the Analyst.' : input.prompt.includes(ASKED)
+  return new FakeRunner(() => ({
+    text: routing ? 'Asking the Analyst.' : input.prompt.includes(ASKED) && !input.prompt.includes(ONE_OFF)
       ? 'Bookings rose by 12, led by the spring campaign. Next, raise its budget.\nFor next time: ' + PROPOSAL
       : 'Bookings rose by 12 this week.',
     effect: async () => {
@@ -37,12 +40,14 @@ const runner = new FakeRunner((input: RunnerInput) => {
       const parent = /card_id: ([0-9a-f-]{36})/.exec(input.prompt)![1]!;
       const [p] = await q`select conversation_id, input, client_id, client_scope from app.card where id=${parent}`;
       const child = { text: 'How did bookings change?', intent: 'ask', routed_from: 'mother', source_card_id: parent, messageId: p!.input.messageId };
-      await asSuperuser(() => q`select app_private.spawn_card(${parent}::uuid,'account_analyst','question'::app.card_kind,
+      emit({type:'tool_use', name:'route_to_agent', input:{agent_id:'account_analyst'}});
+      const [routed] = await asSuperuser(() => q`select app_private.spawn_card(${parent}::uuid,'account_analyst','question'::app.card_kind,
         ${p!.client_id}::uuid,'Routed',${JSON.stringify(child)}::jsonb,'user'::app.card_origin,${p!.client_scope}::uuid[],
-        true,${p!.conversation_id}::uuid,null,'agent','mother')`);
+        true,${p!.conversation_id}::uuid,null,'agent','mother') as card_id`);
+      emit({type:'tool_result', name:'route_to_agent', output:{status:'routed',card_id:routed!.card_id}});
     },
-  };
-});
+  })).start(input, emit);
+} };
 const cfg = { corsOrigins: [], sessionSecret: crypto.randomUUID(), leaseSeconds: 90, maxInteractive: 4, maxParallel: 4,
   runTimeoutMs: 60_000 } as unknown as Config;
 const app = createApp(cfg, runner);
@@ -110,7 +115,7 @@ async function done(card: string) {
   }
   throw new Error('timed out waiting for ' + card);
 }
-const promptFor = (card: string) => runner.calls.find(c => c.prompt.includes('card_id: ' + card))!.prompt;
+const promptFor = (card: string) => calls.find(c => c.prompt.includes('card_id: ' + card))!.prompt;
 const reply = async (card: string) => (await q<{ id: string; content: string }[]>`
   select id, content from app.message where card_id=${card} and role='assistant'`)[0]!;
 const children = (root: string) => q<{ id: string }[]>`select id from app.card where root_card_id=${root} order by created_at`;
@@ -123,13 +128,8 @@ const durable = async () => ({
   agents: await q`select id, instructions, config_version from app.agent order by id`,
 });
 
-// Integration seam: the delivered correction's on-demand coaching context.
-// A's GET endpoint is not in this tree; at integration assert that it returns
-// exactly this for the corrected answer, and no lesson for any other answer.
-const expectedLesson = (answer: string, clientId: string | null): AnswerCoachingContext => {
-  const proposal = correctionProposal(answer);
-  return { clientId, lesson: { correction: LESSON, ...(proposal ? { proposal } : {}) } };
-};
+const reviewAnswer = (chat: string, answer: string, status = 200) =>
+  call<AnswerCoachingContext>(user, '/conversations/' + chat + '/coaching/' + answer, 'GET', undefined, status);
 
 test('Analyst: Correct answer → Apply in this chat proposes an inert line, ordinary chat is unchanged', async () => {
   const before = await durable();
@@ -139,6 +139,7 @@ test('Analyst: Correct answer → Apply in this chat proposes an inert line, ord
   expect(promptFor(first)).not.toContain('For next time');
   const original = await reply(first);
   expect(correctionProposal(original.content)).toBeUndefined();
+  expect(await reviewAnswer(chat, original.id)).toEqual({clientId:client});
 
   const fix = await ask(chat, LESSON, { agentId: 'account_analyst', clientId: client, correctionOf: original.id });
   await done(fix);
@@ -147,7 +148,7 @@ test('Analyst: Correct answer → Apply in this chat proposes an inert line, ord
   expect(prompt).toContain('Omit the line for a one-off fix.');
   const corrected = await reply(fix);
   expect(correctionProposal(corrected.content)).toBe(PROPOSAL);
-  expect(expectedLesson(corrected.content, client)).toEqual({ clientId: client, lesson: { correction: LESSON, proposal: PROPOSAL } });
+  expect(await reviewAnswer(chat, corrected.id)).toEqual({ clientId: client, lesson: { correction: LESSON, proposal: PROPOSAL } });
 
   // A historical follow-up keeps the user's own correction, never the proposal.
   const next = await ask(chat, 'And last week?', { agentId: 'account_analyst', clientId: client });
@@ -156,7 +157,10 @@ test('Analyst: Correct answer → Apply in this chat proposes an inert line, ord
   expect(followup).toContain(JSON.stringify(LESSON));
   expect(followup).not.toContain('For next time');
   expect(followup).not.toContain(PROPOSAL);
-  expect(correctionProposal((await reply(next)).content)).toBeUndefined();
+  const followupReply = await reply(next);
+  expect(correctionProposal(followupReply.content)).toBeUndefined();
+  expect(await reviewAnswer(chat, followupReply.id)).toEqual({clientId:client});
+  expect(await reviewAnswer(chat, corrected.id)).toEqual({clientId:client, lesson:{correction:LESSON, proposal:PROPOSAL}});
 
   // An artifact request and an unrelated chat get no marker either.
   const artifact = await ask(chat, '/artifact How did bookings change?', { clientId: client });
@@ -192,7 +196,25 @@ test('Mira: a routed correction reaches the authorized Analyst, which alone prop
   await done(child!.id);
   expect(promptFor(child!.id)).toContain(ASKED);
   expect(promptFor(child!.id)).not.toContain('never to a route or handoff');
-  expect(correctionProposal((await reply(child!.id)).content)).toBe(PROPOSAL);
+  const delivered = await reply(child!.id);
+  await reviewAnswer(chat, (await reply(fix)).id, 404);
+  expect(await reviewAnswer(chat, delivered.id)).toEqual({clientId:client, lesson:{correction:LESSON, proposal:PROPOSAL}});
+  expect(await durable()).toEqual(before);
+});
+
+test('a one-off Mira correction with no proposal keeps the exact human wording on reload', async () => {
+  const before = await durable();
+  const chat = await newChat();
+  const first = await ask(chat, 'Do daily analysis', {clientId:client});
+  await done(first);
+  const fix = await ask(chat, ONE_OFF, {correctionOf:(await reply(first)).id, clientId:client});
+  await done(fix);
+  expect(promptFor(fix)).toContain(ASKED);
+  const answer = await reply(fix);
+  expect(answer.content).not.toContain('For next time');
+  const expected = {clientId:client, lesson:{correction:ONE_OFF}};
+  expect(await reviewAnswer(chat, answer.id)).toEqual(expected);
+  expect(await reviewAnswer(chat, answer.id)).toEqual(expected);
   expect(await durable()).toEqual(before);
 });
 
@@ -250,5 +272,3 @@ test('a named team proposal stays pending until the Owner reviews it, and can be
   expect(await call(owner, '/studio/agents/account_analyst/revert', 'POST', revert)).toMatchObject({ saved: true });
   expect((await agent())[0]!.instructions).toBe(initial[0]!.instructions);
 });
-
-test.todo('integration: GET answer coaching context returns expectedLesson() for the delivered correction only');

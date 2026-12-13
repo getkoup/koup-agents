@@ -95,16 +95,17 @@ function CoachingDialog({ message, preview, question, selectedClient, kept, clos
     description="Corrections change how you get an answer. Access, approvals and official metrics stay the same."
     footer={<CoachingDismiss submitted={submitted} busy={busy} onDismiss={dismiss} />}>
     {loadError ? <ErrorState compact error={loadError} onRetry={() => void reload()} /> : !data ? <LoadingBlock /> :
-      <fieldset disabled={busy} className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
+      <fieldset disabled={busy || (!!lesson && mismatch)} className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
+        {lesson && mismatch && <Notice>Return to the original client scope to review this correction.</Notice>}
         <CoachingFields preview={preview} question={question} client={client ? client.name : undefined} tab={draft.tab} choose={choose}
           busy={busy} correction={draft.correction} onChange={correction => { setDraft({...draft,correction}); setError(''); }}
           review={lesson && current && <ReviewFields lesson={lesson} draft={current} client={client ? client.name : undefined} busy={busy}
-            blocked={mismatch ? 'Return to the original client scope to review this correction.' : undefined}
+            blocked={mismatch}
             kept={{personal:draft.personal !== undefined, team:draft.team !== undefined}}
             onChoose={source => setReview(chooseReviewSource(lesson, current, source))}
             onEdit={text => setReview({...current, text})} onUse={use} />} />
         <div hidden={draft.tab !== 'chat'} className="space-y-3">
-          {mismatch && <Notice>Return to the original client scope to revise this answer.</Notice>}
+          {mismatch && !lesson && <Notice>Return to the original client scope to revise this answer.</Notice>}
           {killSwitch?.enabled && <Notice>Sending is paused while the kill switch is on.</Notice>}
           {error && <InlineError>{error}</InlineError>}
           {sent ? <Notice icon="check">Requested in this chat. Save a private preference for future questions or send a separate proposal to the Owner.</Notice> :

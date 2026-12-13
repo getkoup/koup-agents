@@ -23,6 +23,9 @@ const UNSAFE = new RegExp('(?<![\\p{L}\'’])(?:' + [
 ].join('|') + ')(?![\\p{L}\'’])', 'iu');
 // Invisible and direction-changing characters can disguise the visible text.
 const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+// Only common presentation verbs get a sentence-start exception. A period
+// alone must not let a title-cased client or person through the name check.
+const CONTINUATIONS = new Set(['Begin', 'Start', 'Lead', 'End', 'Finish', 'Keep', 'Use', 'Show', 'Give', 'Include', 'Summarize']);
 
 /**
  * The wording of a single, unambiguous final "For next time: …" line that
@@ -45,11 +48,12 @@ export function correctionProposal(answer: string): string | undefined {
   const length = [...wording].length;
   if (!length || length > CORRECTION_PROPOSAL_MAX || wording !== wording.trim() || /\s{2,}/u.test(wording)) return;
   if (HIDDEN.test(wording) || !ALLOWED.test(wording) || STRAY_APOSTROPHE.test(wording) || /[.,;][^ ]/u.test(wording) || UNSAFE.test(wording)) return;
-  // Must read as words, not punctuation, and contain no proper names. Short
-  // acronyms such as DM are allowed; a capitalised word after the first is not.
+  // Reject likely proper names while permitting short acronyms such as DM.
   const words = wording.split(' ');
   if (words.length < 2 || !/^\p{Lu}/u.test(words[0]!)) return;
-  for (const word of words.slice(1)) {
+  for (let i = 1; i < words.length; i++) {
+    const word = words[i]!;
+    if (words[i-1]!.endsWith('.') && CONTINUATIONS.has(word) && i+1 < words.length) continue;
     const bare = word.replace(/[.,;\-–—]+$/u, '');
     if (/^\p{Lu}/u.test(bare) && !/^\p{Lu}{2,5}$/u.test(bare)) return;
   }

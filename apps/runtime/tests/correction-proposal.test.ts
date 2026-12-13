@@ -18,6 +18,15 @@ describe('correctionProposal', () => {
     expect(correctionProposal(answer('For next time: ' + longest))).toBe(longest);
   });
 
+  test('a second sentence can start with an instruction without admitting names or private details', () => {
+    const line = 'Lead with the largest change. End with one action.';
+    expect(correctionProposal(answer('For next time: ' + line))).toBe(line);
+    for (const next of ['Mango did well.', 'End with Mango.', 'End with the password.', 'End with 30 leads.',
+      'End with one action. Sasha replied.', 'End with sasha@example.org.']) {
+      expect(correctionProposal(answer('For next time: Lead with the largest change. ' + next)), next).toBeUndefined();
+    }
+  });
+
   test('returns nothing when there is no proposal or no real answer', () => {
     for (const text of ['', 'Bookings rose.', answer(), answer('Thanks!'),
       'For next time: ' + LESSON, '\n\nFor next time: ' + LESSON, '1234\nFor next time: ' + LESSON,

@@ -19,7 +19,7 @@ const task = (cardId: string, runId: string | null, revised?: true): ChatTask =>
   cardId, userMessageId:'u-' + cardId, agentId:'mother', status:'done', runId, attempts:1, retryAt:null,
   canRetry:false, canRemove:false, ...(revised && { revised }),
 });
-const review = (lesson: Lesson, draft: ReviewDraft, extra: { blocked?: string; busy?: boolean; kept?: { personal: boolean; team: boolean } } = {}) =>
+const review = (lesson: Lesson, draft: ReviewDraft, extra: { blocked?: boolean; busy?: boolean; kept?: { personal: boolean; team: boolean } } = {}) =>
   renderToStaticMarkup(<ReviewFields lesson={lesson} draft={draft} client="Mango" busy={!!extra.busy} blocked={extra.blocked}
     kept={extra.kept ?? {personal:false, team:false}} onChoose={() => {}} onEdit={() => {}} onUse={() => {}} />);
 
@@ -80,10 +80,9 @@ test('without a suggestion the review falls back to the actual correction, edita
 });
 
 test('a changed scope blocks the review without showing editors or actions', () => {
-  const html = review({correction:CORRECTION}, reviewDraft({correction:CORRECTION}), {blocked:'Return to the original client scope to review this correction.'});
-  match(html, /Return to the original client scope/);
-  doesNotMatch(html, /<textarea|Review private preference|Prepare team proposal/);
-  match(html, /<input type="radio"[^>]*disabled=""/);
+  const lesson = {correction:CORRECTION, proposal:PROPOSAL};
+  const draft = chooseReviewSource(lesson, reviewDraft(lesson), 'proposal');
+  strictEqual(review(lesson, draft, {blocked:true}), '');
 });
 
 test('review wording, manual correction and editor drafts stay separate', () => {

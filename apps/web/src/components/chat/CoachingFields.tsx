@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import { Markdown } from '../Markdown';
-import { Button, Field, Notice, Segmented, Textarea } from '../ui';
+import { Button, Field, Segmented, Textarea } from '../ui';
 import type { CoachingTab, Lesson, ReviewDraft, ReviewSource } from './coachingDraft';
 
 // An example is only a hint. It never becomes a draft until explicitly chosen.
@@ -51,7 +51,7 @@ export function CoachingDismiss({ submitted, busy, onDismiss }: {
 }
 
 type Review = {
-  lesson: Lesson; draft: ReviewDraft; client?: string; busy: boolean; blocked?: string;
+  lesson: Lesson; draft: ReviewDraft; client?: string; busy: boolean; blocked?: boolean;
   kept: { personal: boolean; team: boolean };
   onChoose: (source: ReviewSource) => void; onEdit: (text: string) => void; onUse: (tab: 'personal' | 'team') => void;
 };
@@ -60,11 +60,12 @@ type Review = {
 // and nothing is saved until the user confirms in the private or team editor.
 export function ReviewFields({ lesson, draft, client, busy, blocked, kept, onChoose, onEdit, onUse }: Review) {
   const name = useId();
-  const ready = !!draft.source && !!draft.text.trim() && !blocked && !busy;
+  if (blocked) return null;
+  const ready = !!draft.source && !!draft.text.trim() && !busy;
   const option = (source: ReviewSource, label: string, text: string, note?: string) => (
     <label className="flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg border border-line p-3 has-[:checked]:border-accent-line has-[:checked]:bg-accent-soft/40">
       <input type="radio" name={name} value={source} data-autofocus={source === 'correction' || undefined} className="mt-1 shrink-0" checked={draft.source === source}
-        disabled={busy || !!blocked} onChange={() => onChoose(source)} />
+        disabled={busy} onChange={() => onChoose(source)} />
       <span className="min-w-0 flex-1">
         <span className="block text-[12.5px] font-medium">{label}</span>
         {note && <span className="block text-[12px] text-muted">{note}</span>}
@@ -82,15 +83,15 @@ export function ReviewFields({ lesson, draft, client, busy, blocked, kept, onCho
       {option('correction', 'Your correction', lesson.correction)}
       {lesson.proposal && option('proposal', 'Suggested wording', lesson.proposal, 'Generated, not checked. Use it only if it says what you meant.')}
     </fieldset>
-    {blocked ? <Notice>{blocked}</Notice> : draft.source && <Field label="Wording for next time"
+    {draft.source && <Field label="Wording for next time"
       hint={`Private applies to your own chats${client ? ' for ' + client + ' or all clients' : ''}. Team review sends a proposal with your name to the Owner, who decides.`}>
       {id => <Textarea id={id} disabled={busy} rows={3} maxLength={1000} value={draft.text} onChange={e => onEdit(e.target.value)} />}
     </Field>}
-    {!blocked && <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-2">
       <Button size="sm" disabled={!ready} onClick={() => onUse('personal')}>Review private preference</Button>
       <Button size="sm" disabled={!ready} onClick={() => onUse('team')}>Prepare team proposal</Button>
-    </div>}
-    {!blocked && (kept.personal || kept.team) && <p className="text-[12px] text-muted">
+    </div>
+    {(kept.personal || kept.team) && <p className="text-[12px] text-muted">
       Your earlier {kept.personal && kept.team ? 'private and team drafts are' : kept.personal ? 'private draft is' : 'team draft is'} kept as written.
     </p>}
   </section>;

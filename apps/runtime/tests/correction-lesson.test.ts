@@ -158,6 +158,14 @@ test('a delivered direct correction offers only the exact correction, on demand 
   await noLesson();
   await q`update app.card set input=${input}::jsonb where id=${turn.cardId}`;
   expect(await call(user, endpoint)).toEqual(expected);
+  // An artifact source is not a chat lesson even if the correction itself
+  // has plain input. A proposal-shaped line alone also proves nothing.
+  await q`update app.card set input=input || '{"artifact":{"action":"create"}}'::jsonb where id=${original.cardId}`;
+  await noLesson();
+  await q`update app.card set input=input - 'artifact' where id=${original.cardId}`;
+  await q`update app.message set content='Original answer.\nFor next time: End with one action.' where id=${source.answer}`;
+  expect(await call(user, path + '/coaching/' + source.answer)).toEqual(plain);
+  expect(await call(user, endpoint)).toEqual(expected);
 
   // The correction message must be the signed-in person's own plain message.
   for (const change of [() => q`update app.message set author_user_id=${other} where id=${turn.userMessage.id}`,
@@ -282,6 +290,10 @@ test('a routed Mother → Analyst correction offers the lesson only on the speci
   await call(user, endpoint, 'GET', undefined, 404);
   await q`update app.card set input=${JSON.stringify(input)}::jsonb where id=${analyst}`;
   expect(await call(user, endpoint)).toEqual(expected);
+  await q`update app.card set input=input || '{"artifact":{"action":"create"}}'::jsonb where id=${analyst}`;
+  expect(await call(user, endpoint)).toEqual({clientId:client});
+  await q`update app.card set input=${JSON.stringify(input)}::jsonb where id=${analyst}`;
+  expect(await call(user, endpoint)).toEqual(expected);
 
   // Mother's routing grant and the specialist's report grant are rechecked.
   for (const [agent, tool] of [['mother','route_to_agent'],['account_analyst','report']]) {
@@ -300,6 +312,31 @@ test('a routed Mother → Analyst correction offers the lesson only on the speci
   await delivered(sibling!.id, id);
   expect(await call(user, endpoint)).toEqual({clientId:client});
   expect(revised(await chatTasks(q, id, user)).sort()).toEqual([analyst, sibling!.id].sort());
+});
+
+test('a routed reply without a new read still needs the recipient’s permission for the original report', async () => {
+  const { id, path } = await chat('Routed report access');
+  const send = (body: object) => call<{cardId:string;userMessage:{id:string}}>(user, path + '/messages', 'POST',
+    {clientId:client,...body}, 202);
+  const original = await send({agentId:'meta_manager',content:question});
+  const source = await delivered(original.cardId, id, {report:true});
+  const fix = await send({agentId:'mother',content:lesson,correctionOf:source.answer});
+  await q`update app.card set status='running' where id=${fix.cardId}`;
+  const input = {intent:'ask', text:'Revise', messageId:fix.userMessage.id, source_card_id:fix.cardId, routed_from:'mother'};
+  const [child] = await q`select app_private.spawn_card(${fix.cardId},'account_analyst','question',${client},'Revise',
+    ${JSON.stringify(input)}::jsonb,'user',array[${client}::uuid],true,${id},null,'agent','mother') as id`;
+  await delivered(fix.cardId, id, {route:true});
+  const result = await delivered(child!.id, id);
+  const url = path + '/coaching/' + result.answer;
+  const expected = {clientId:client,lesson:{correction:lesson}};
+  expect(await call(user, url)).toEqual(expected);
+  await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
+  try {
+    expect(await call(user, url)).toEqual({clientId:client});
+  } finally {
+    await q`delete from app.specialist_access where user_id=${user} and agent_id='account_analyst'`;
+  }
+  expect(await call(user, url)).toEqual(expected);
 });
 
 test('the revised hint is computed in the single batched task query', async () => {

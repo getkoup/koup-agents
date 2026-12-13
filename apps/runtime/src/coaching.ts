@@ -1,5 +1,6 @@
 import { separatesDmLeads, type AnswerCoachingContext } from '@koup-agents/contracts';
 import { reportReference } from './clarification.ts';
+import { correctionProposal } from './correction-proposal.ts';
 import type { Q } from './db.ts';
 import { permittedReports, reportHistory } from './report-events.ts';
 import { bad, HttpError, isUuid, matchesClientScope, notFound, type Row } from './util.ts';
@@ -131,10 +132,10 @@ export async function answerCoaching(q: Q, user: string, chat: string, id: strin
 // model text. The returned correction is the user's exact correction message.
 async function correctionLesson(q: Q, user: string, chat: string, id: string): Promise<AnswerCoachingContext['lesson']> {
   const [row] = await q<{
-    recipient: string; client_id: string | null; client_scope: string[] | null;
+    recipient: string; responder: string; kind: string; client_id: string | null; client_scope: string[] | null;
     source_id: string; question_id: string; correction: string; answer: string;
   }[]>`
-    select root.agent_id as recipient, root.client_id, root.client_scope,
+    select root.agent_id as recipient, c.agent_id as responder, c.kind, root.client_id, root.client_scope,
       root.input->>'correctionOf' as source_id, root.input->>'correctedQuestionId' as question_id,
       correction.content as correction, m.content as answer
     from app.message m
@@ -148,6 +149,8 @@ async function correctionLesson(q: Q, user: string, chat: string, id: string): P
     join app.message source on source.id::text=root.input->>'correctionOf'
       and source.conversation_id=root.conversation_id and source.role='assistant'
       and source.run_id is not null and source.created_at<correction.created_at
+    join app.card original on original.id=source.card_id and original.status='done'
+    join app.card original_root on original_root.id=coalesce(original.root_card_id,original.id)
     join app.message question on question.id::text=root.input->>'correctedQuestionId'
       and question.conversation_id=root.conversation_id and question.role='user'
       and question.author_user_id=${user} and question.created_at<source.created_at
@@ -160,6 +163,10 @@ async function correctionLesson(q: Q, user: string, chat: string, id: string): P
       and root.input->>'text'=correction.content
       and length(correction.content)<=1000 and btrim(correction.content)<>''
       and not (root.input ?| array['artifact','repeatOf','source_card_id','routed_from'])
+      and not (c.input ?| array['artifact','repeatOf'])
+      and not (original.input ? 'artifact' or original_root.input ? 'artifact')
+      and ((root.client_scope is null and c.client_scope is null)
+        or (c.client_scope @> root.client_scope and c.client_scope <@ root.client_scope))
       and app_private.conversation_visible(${user},m.conversation_id)
       -- The reply is the final delivery of a settled correction turn.
       and not exists(select from app.run_event e where e.run_id=r.id and e.type='route')
@@ -178,15 +185,20 @@ async function correctionLesson(q: Q, user: string, chat: string, id: string): P
   let source: Awaited<ReturnType<typeof coachingSource>>;
   try {
     source = await coachingSource(q, user, chat, row.source_id, row.recipient);
+    // Routing permission alone does not authorize the agent who revised the
+    // answer to reuse the original evidence, even if it made no new reads.
+    if (row.responder !== row.recipient) await coachingSource(q, user, chat, row.source_id, row.responder);
   } catch (error) {
     if (error instanceof HttpError && error.code === 'not_found') return;
     throw error;
   }
   if (source.questionId !== row.question_id || source.clientId !== row.client_id ||
       !matchesClientScope({client_id:row.client_id,client_scope:row.client_scope}, source.scope)) return;
-  // Integration seam: row.answer is the delivered revised answer, local only.
-  // An optional reviewed proposal may be derived from it here; never return it.
-  return { correction:row.correction };
+  // Only the agents prompted for a proposal can offer one. The user's
+  // correction remains available even if the line is absent or ambiguous.
+  const proposal = row.kind === 'question' && (row.responder === 'mother' || row.responder === 'account_analyst')
+    ? correctionProposal(row.answer) : undefined;
+  return { correction:row.correction, ...(proposal && {proposal}) };
 }
 
 export async function resolveCorrection(q: Q, user: string, chat: string, body: {
