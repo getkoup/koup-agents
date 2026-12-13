@@ -311,6 +311,42 @@ test('a chat AI handoff rechecks the current correction and never inherits a his
   }
 });
 
+test('only an unlinked user ask can anchor a correction or receive a historical preference', async () => {
+  const conversation = crypto.randomUUID();
+  await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Direct questions')`;
+  const path = '/conversations/' + conversation;
+  const send = (content:string) => call<{cardId:string}>(user,path + '/messages','POST',
+    {content,agentId:'meta_manager',clientId:client},202);
+  await q`insert into app.specialist_access(user_id,agent_id,level) values (${user},'meta_manager',2)`;
+  try {
+    const initial = await send(correction);
+    await delivered(initial.cardId,false,conversation);
+    const next = await send('Compare last month');
+    const [direct] = await q`select * from app.card where id=${next.cardId}`;
+    const preference = {correctionId:initial.cardId,preference:correction};
+    expect(await chatCoaching(q,direct!)).toEqual(preference);
+    const {answer} = await delivered(next.cardId,false,conversation);
+    const endpoint = path + '/coaching/' + answer;
+    await call(user,endpoint);
+    for (const extra of [{intent:'assign'}, {source_card_id:initial.cardId}, {routed_from:'mother'}]) {
+      const [invalid] = await q`update app.card set input=${JSON.stringify({...direct!.input,...extra})}::jsonb
+        where id=${next.cardId} returning *`;
+      await expect(chatCoaching(q,invalid!)).rejects.toThrow('unavailable');
+      // A stale copy without the markers must not inherit the preference either.
+      expect(await chatCoaching(q,direct!)).toBeUndefined();
+      await call(user,endpoint,'GET',undefined,404);
+    }
+    await q`update app.card set input=${JSON.stringify(direct!.input)}::jsonb where id=${next.cardId}`;
+    await q`update app.message set card_id=${initial.cardId} where id=${direct!.input.messageId}`;
+    await call(user,endpoint,'GET',undefined,404);
+    await q`update app.message set card_id=null where id=${direct!.input.messageId}`;
+    expect(await chatCoaching(q,direct!)).toEqual(preference);
+    await call(user,endpoint);
+  } finally {
+    await q`delete from app.specialist_access where user_id=${user} and agent_id='meta_manager'`;
+  }
+});
+
 test('a level 2 Mother assignment reaches Meta and Creative without carrying or supplying chat coaching', async () => {
   const conversation = crypto.randomUUID();
   await q`insert into app.conversation(id,user_id,title) values (${conversation},${user},'Assigned creative work')`;
@@ -347,6 +383,31 @@ test('a level 2 Mother assignment reaches Meta and Creative without carrying or 
     await q`update app.specialist_access set level=1 where user_id=${user} and agent_id='meta_manager'`;
     await expect(chatCoaching(q,creative)).rejects.toThrow('unavailable');
     await q`update app.specialist_access set level=2 where user_id=${user} and agent_id='meta_manager'`;
+    for (const key of ['source_card_id','routed_from']) {
+      await q`update app.card set input=${JSON.stringify(meta.input)}::jsonb - ${key}::text where id=${meta.id}`;
+      await expect(chatCoaching(q,creative)).rejects.toThrow('unavailable');
+    }
+    await q`update app.card set input=${JSON.stringify(meta.input)}::jsonb where id=${meta.id}`;
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
+    try {
+      await expect(chatCoaching(q,creative)).rejects.toThrow('unavailable');
+      // Detach the assignment while keeping the real user message, sender
+      // and source ID. Creative still has a valid last handoff from Meta.
+      const [detached] = await q`update app.card set parent_card_id=null,root_card_id=null where id=${meta.id} returning *`;
+      const [rerooted] = await q`update app.card set root_card_id=${meta.id} where id=${creative.id} returning *`;
+      await expect(chatCoaching(q,detached!)).rejects.toThrow('unavailable');
+      await expect(chatCoaching(q,rerooted!)).rejects.toThrow('unavailable');
+      // Even an ask with every routing marker stripped was created by Mother.
+      const [disguised] = await q`update app.card set input=${JSON.stringify(mother!.input)}::jsonb where id=${meta.id} returning *`;
+      expect(await chatCoaching(q,disguised!)).toBeUndefined();
+      await expect(chatCoaching(q,rerooted!)).rejects.toThrow('unavailable');
+    } finally {
+      await q`delete from app.specialist_access where user_id=${user} and agent_id='mother'`;
+    }
+    await q`update app.card set input=${JSON.stringify(meta.input)}::jsonb,parent_card_id=${turn.cardId},
+      root_card_id=${turn.cardId} where id=${meta.id}`;
+    await q`update app.card set root_card_id=${turn.cardId} where id=${creative.id}`;
+    expect(await chatCoaching(q,creative)).toBeUndefined();
     const result = await delivered(creative.id,false,conversation);
     await call(user,path + '/coaching/' + result.answer,'GET',undefined,404);
     await send('Correct the design',result.answer,404);

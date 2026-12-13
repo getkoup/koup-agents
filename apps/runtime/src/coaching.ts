@@ -12,14 +12,22 @@ const unavailable = () => notFound('This answer is unavailable for correction. A
 async function authorizedRoute(q: Q, user: string, chat: string, targets: string[], purpose: 'coaching' | 'dispatch' = 'coaching') {
   const [route] = await q`
     with recursive family as (
-      select c.id, c.id as root, c.agent_id, c.status, c.client_scope, m.id as message_id,
-        coalesce(c.input->>'intent','ask')='assign' as assigned
+      select c.id, c.id as root, c.agent_id, c.status, c.client_scope, m.id as message_id, false as assigned
       from app.card c join app.message m on m.id::text=c.input->>'messageId'
         and m.conversation_id=c.conversation_id and m.author_user_id=c.acting_user_id and m.role='user'
+        and m.agent_id is null and m.card_id is null and m.run_id is null
       where c.id in (select coalesce(root_card_id,id) from app.card where id=any(${targets}::uuid[]))
         and c.conversation_id=${chat} and c.acting_user_id=${user}
         and c.root_card_id is null and c.parent_card_id is null
-        and c.kind='question' and c.origin='user' and c.interactive and coalesce(c.input->>'intent','ask') in ('ask','assign')
+        and c.change_request_id is null and c.daily_run_id is null and c.created_by_user_id=c.acting_user_id
+        and c.kind='question' and c.origin='user' and c.interactive
+        and (not (c.input ? 'intent') or c.input->>'intent'='ask')
+        and not (c.input ?| array['source_card_id','routed_from'])
+        -- A routed question shares the user's message. Clearing its parent
+        -- pointers and input cannot turn an agent-created card into a root.
+        and exists(select from app.card_event e where e.card_id=c.id and e.type='created'
+          and e.actor_kind='user' and e.actor_id=c.acting_user_id::text
+          and e.data->>'parentCardId' is null and e.data->>'parent_card_id' is null)
         and (c.client_id is null or c.client_scope <@ array[c.client_id])
         and c.status not in ('failed','cancelled') and app_private.card_access_ok(c)
         and app_private.conversation_visible(${user},c.conversation_id)
@@ -31,7 +39,8 @@ async function authorizedRoute(q: Q, user: string, chat: string, targets: string
         and f.status in ('running','waiting_child','done') and c.status not in ('failed','cancelled')
         and not (c.input ? 'correctionOf')
         and ((c.kind='question' and c.origin='user' and c.interactive and not f.assigned
-              and (coalesce(c.input->>'intent','ask')='ask' or (f.id=f.root and c.input->>'intent'='assign'))
+              and (coalesce(c.input->>'intent','ask')='ask' or (f.id=f.root and c.input->>'intent'='assign'
+                and c.input ?& array['source_card_id','routed_from']))
               and c.input->>'messageId'=f.message_id::text
               and (not (c.input ? 'source_card_id') or c.input->>'source_card_id'=f.id::text)
               and (not (c.input ? 'routed_from') or c.input->>'routed_from'=f.agent_id))
@@ -158,11 +167,14 @@ export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefine
   const question = card.interactive && card.kind === 'question' && card.origin === 'user';
   const handoff = !card.interactive && card.kind === 'handoff' && card.origin === 'handoff';
   if ((!question && !handoff) || !card.conversation_id) return;
+  if (!card.parent_card_id && (card.input?.source_card_id !== undefined || card.input?.routed_from !== undefined ||
+      card.change_request_id || card.daily_run_id)) throw unavailable();
   // Resolve the current turn before looking for a historical preference. An
   // incompatible route must fail, never fall back to an older correction.
   let current = card;
   const intent = card.input?.intent ?? 'ask';
-  if (handoff || card.parent_card_id || card.root_card_id || card.input?.correctionOf !== undefined || intent !== 'ask') {
+  const directAsk = question && !card.parent_card_id && !card.root_card_id && card.input?.correctionOf === undefined && intent === 'ask';
+  if (!directAsk) {
     const root = await authorizedRoute(q,card.acting_user_id,card.conversation_id,[card.id],'dispatch');
     if (!root || root.id !== (card.root_card_id ?? card.id) || root.parent_card_id !== card.parent_card_id ||
         root.agent_id !== card.agent_id || root.kind !== card.kind || root.recipient_intent !== intent ||
@@ -212,6 +224,9 @@ export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefine
       and app_private.conversation_visible(c.acting_user_id,c.conversation_id) and app_private.card_access_ok(c)
     order by c.created_at desc,c.id desc limit 1`;
   if (!prior) return;
+  // An ordinary question skipped revision dispatch. Verify its own root
+  // before it can inherit a preference, even if routing fields were stripped.
+  if (directAsk && (await authorizedRoute(q,card.acting_user_id,card.conversation_id,[card.id]))?.id !== card.id) return;
   // Preferences carry no data, but neither the delivered correction nor the
   // answer it corrected may cross a transfer that is no longer allowed.
   const route = await authorizedRoute(q,card.acting_user_id,card.conversation_id,prior.delivered);
