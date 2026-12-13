@@ -2,15 +2,17 @@
 
 [Open the board](index.html) · [Founder decisions](README.md) · [Implementation map](architecture.md) · [Data rules](access-and-data.md) · [Incident guide](operations.md)
 
-These examples cover behavior through [v0.3.9](progress.md#sales-and-booking-evidence) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
+These examples cover behavior through [v0.3.10](progress.md#pricing-coverage) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
 
 ## First priority · a useful conversation
+
+**13 December 2026 · [#5 Building](https://github.com/getkoup/koup-agents/issues/5).** [Owner teaching](progress.md#owner-teaching) covers approved report order, separate permitted Square collections and a DM booking subset. Keep calculations, grants and private preferences intact.
 
 ### 1. Everyday replies and direct reports
 
 **Released in `v0.2.0`.** The [runtime prompt](../../apps/runtime/src/prompt.ts) and [Mother instructions](../../hermes/souls/mother.md) let Mira answer ordinary questions without tools and use [booking counts](../../packages/mcp/src/reports.ts) directly for one authorized client. The report counts non-deleted creations in the stated time zone, with cancellations and remaining bookings from that group. Deletions appear separately. The UTC operational series still excludes cancellations. Investigations go to the Analyst.
 
-**13 December 2026 · #3 Building.** Carry [booking comparisons](progress.md#booking-comparisons) into campaign follow-ups under the person’s current [tool grants](../../packages/db/src/seed-data.ts) and client scope. Keep discovery and flexible queries independent. If permission was withdrawn or data is incomplete, stop or qualify the result. Use the [same scenario](program.md#first-acceptance-scenario) for #4 reporting parity.
+**13 December 2026 · #3 Testing. Live validation pending.** Carry [booking comparisons](progress.md#booking-comparisons) into campaign follow-ups under the person’s current [tool grants](../../packages/db/src/seed-data.ts) and client scope. Keep discovery and flexible queries independent. If permission was withdrawn or data is incomplete, stop or qualify the result. Use the [same scenario](program.md#first-acceptance-scenario) for #4 reporting parity.
 
 ```mermaid
 flowchart TD
@@ -89,7 +91,7 @@ Check Batch B’s [access summary](../../apps/web/src/components/settings/Access
 
 ### 5. One definition for booking value and collected money
 
-**13 December 2026 · #4 Building.** The [pinned Platform fixtures](progress.md#platform-fixture-evidence) extend [synthetic reconciliation](progress.md#analyst-evidence). For campaign comparisons, the target is Advanced Analytics booking value from structured USD prices across the selected statuses. Keep it separate from expected sales commissions on confirmed or showed bookings and from Square collections. See the [versioned definitions](../../packages/mcp/src/money.ts). Live parity remains open. Only the Platform owner can authorize Platform changes.
+**13 December 2026 · #4 Testing. Live validation pending.** The [pinned Platform fixtures](progress.md#platform-fixture-evidence) extend [synthetic reconciliation](progress.md#analyst-evidence). For campaign comparisons, the target is Advanced Analytics booking value from structured USD prices across the selected statuses. Keep it separate from expected sales commissions on confirmed or showed bookings and from Square collections. See the [versioned definitions](../../packages/mcp/src/money.ts). Live parity remains open. Only the Platform owner can authorize Platform changes.
 
 **Current evidence.** A permitted appointments query can show service and category even when price is unavailable. It cannot explain a failed parse or verify a vehicle or deposit. An exact campaign match identifies the stored winner. Agents cannot tell whether another channel also had a signal. Conflicting stored IDs at the same level stay unallocated.
 

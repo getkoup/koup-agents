@@ -4,7 +4,9 @@
 
 ## Product intent
 
-**13 December 2026 · [v0.3.9 released](progress.md#sales-and-booking-evidence).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) remain open. The candidate checks [pricing coverage, chat follow-ups and unfinished periods](progress.md#pricing-coverage). Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [v0.3.10 released](progress.md#pricing-coverage).** [#5 · Owner teaching](https://github.com/getkoup/koup-agents/issues/5) is Building. [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) are in Testing pending live verification. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+
+For [Owner teaching](progress.md#owner-teaching), start in chat or Settings, pick the agency or one permitted client, review a synthetic example and confirm. Check the next eligible chat and a routed Analyst answer. Restore an earlier version and check that an unrelated client and private preferences remain unchanged.
 
 ## First acceptance scenario
 

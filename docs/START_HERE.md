@@ -1,15 +1,16 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · GitHub handoff.** Private [getkoup/koup-agents](https://github.com/getkoup/koup-agents) `main` and the annotated [v0.3.9 tag](RELEASES.md#version-record) were verified at `76f9ce7`. The release covers [sales timing and booking evidence](product-board/progress.md#sales-and-booking-evidence). No activation or deployment accompanied it.
+**13 December 2026 · GitHub handoff.** Private [getkoup/koup-agents](https://github.com/getkoup/koup-agents) `main` and the annotated [v0.3.10 tag](RELEASES.md#version-record) were verified at `dfceaf7`. See [pricing coverage and recovery](product-board/progress.md#pricing-coverage). No activation or deployment accompanied it.
 
-**Resume #3 and #4 · Building.** Check [pricing coverage and follow-ups](product-board/progress.md#pricing-coverage) and the [live project](https://github.com/orgs/getkoup/projects/3). Before activating either the runtime or MCP server, reapply [30_views.sql](../packages/db/repeatable/30_views.sql) and [90_grants.sql](../packages/db/repeatable/90_grants.sql) in that order.
+**Resume #5 · Building.** Check [Owner teaching and rollout prerequisites](product-board/progress.md#owner-teaching) and the [live project](https://github.com/orgs/getkoup/projects/3). Keep the prior runtime on pre-0016 databases. Live validation for #3 and #4 remains pending.
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
 | [#1 · Verify v0.3.0](https://github.com/getkoup/koup-agents/issues/1) | Closed · Released | [Release evidence and polish](product-board/progress.md#batch-b-at-5984e27) |
 | [#2 · Decisions and restart guide](https://github.com/getkoup/koup-agents/issues/2) | Closed · Released | [Ten product decisions](product-board/README.md#ten-product-decisions) and [earlier founder choices](product-board/README.md#direction-confirmed-by-the-founder) |
-| [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) | Building | [First acceptance scenario](product-board/program.md#first-acceptance-scenario) |
-| [#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) | Building | [Reporting roadmap](product-board/roadmap.md) and [data definitions](product-board/access-and-data.md) |
+| [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) | Testing | [First acceptance scenario](product-board/program.md#first-acceptance-scenario) |
+| [#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) | Testing | [Reporting roadmap](product-board/roadmap.md) and [data definitions](product-board/access-and-data.md) |
+| [#5 · Teach Mira a shared reporting rule, preview it and undo it](https://github.com/getkoup/koup-agents/issues/5) | Building | [Owner teaching](product-board/progress.md#owner-teaching) |
 
 ## Resume a session
 
@@ -21,14 +22,16 @@ These commands read local Git state without contacting GitHub.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD main 'v0.3.9^{}' origin/main
+git rev-parse HEAD main 'v0.3.10^{}' origin/main
 git rev-list --left-right --count main...HEAD
 git tag --list 'v*' --sort=-version:refname
 ```
 
 ## What matters next
 
-Use the [first acceptance scenario](product-board/program.md#first-acceptance-scenario). “How did Mango do yesterday, why did bookings change, and what should I do today?” Find only permitted data, explain dates and gaps, and carry the evidence into a follow-up. Use #4 to check calculations against [Platform definitions](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money).
+For #5, preview a client override in chat, publish it, check the next Mira and Analyst answers, then restore inheritance from Settings. Confirm another client stays unchanged.
+
+For #3 and #4, use the [first acceptance scenario](product-board/program.md#first-acceptance-scenario). “How did Mango do yesterday, why did bookings change, and what should I do today?” Find only permitted data, explain dates and gaps, and carry the evidence into a follow-up. Use #4 to check calculations against [Platform definitions](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money).
 
 See the [proposed milestones](product-board/program.md#proposed-milestones), [architecture](product-board/architecture.md) and [operations](product-board/operations.md).
 

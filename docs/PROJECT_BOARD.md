@@ -6,11 +6,15 @@
 
 Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
 
-**13 December 2026 · [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) · Building.** The local candidate tests [pricing follow-ups](../apps/runtime/tests/pricing-followups.test.ts) with current permissions and the original report parameters.
+**13 December 2026 · [#5 · Owner teaching](https://github.com/getkoup/koup-agents/issues/5) · Building.** Check [review, publication and restore](product-board/progress.md#owner-teaching) from chat and Settings.
 
-**[#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) · Building.** Check [pricing coverage and unfinished periods](product-board/progress.md#pricing-coverage). Live parity remains open. See the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf).
+**[#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) · Testing.** Live validation is pending. The isolated tests cover [pricing follow-ups](../apps/runtime/tests/pricing-followups.test.ts) with current permissions and the original report parameters.
+
+**[#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) · Testing.** Check [pricing coverage and unfinished periods](product-board/progress.md#pricing-coverage). Live parity remains open. See the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf).
 
 ## Released source
+
+**13 December 2026 · [v0.3.10](product-board/progress.md#pricing-coverage) · `dfceaf7`.** Pricing coverage, scoped chat follow-ups and unfinished-window checks passed independent review. Private refs and recovery were verified. No activation or deployment.
 
 **13 December 2026 · [v0.3.9](product-board/progress.md#sales-and-booking-evidence) · `76f9ce7`.** Sales timing, the signed-in Mango investigation and selected-status fixtures passed independent review. Private push and recovery passed. No activation or deployment accompanied the release.
 

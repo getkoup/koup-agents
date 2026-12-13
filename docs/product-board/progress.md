@@ -2,13 +2,21 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Owner teaching
+
+**13 December 2026 · [#5](https://github.com/getkoup/koup-agents/issues/5) · Building.** An active Owner with the kill switch opens Report defaults from a local chat draft or uses [Settings](../../apps/web/src/components/settings/ReportingRulesEditor.tsx). The editor never sends the note. Only the three reviewed settings become shared after confirmation. Personal `/teach`, team `/suggest` and chat corrections stay separate.
+
+- [Signed-in API tests](../../apps/runtime/tests/reporting-rules.test.ts) cover synthetic USD previews, stale or replayed approvals, client access, View as and history. Collections first requires permitted Square collections. A missing source stays unavailable. A genuine zero, a partial subtotal and unpriced bookings remain distinct.
+- [Chat tests](../../apps/runtime/tests/chat-reporting-rules.test.ts) use in-memory PGlite, the dispatcher and a controlled runner. A selected client override replaces all agency choices for that scope. A name in prose cannot select an override. Restore appends a version. Restoring client v0 resumes inheritance. The tests inspect fresh Mira and Analyst prompts. Live answers and browser behavior still need validation.
+- **Before activation**, keep the prior runtime on databases without [0016](../../packages/db/migrations/0016_reporting_rules.sql). Apply the numbered migrations through 0016 and replay the repeatables in order, including [30 for the sales views](../../packages/db/repeatable/30_views.sql) then [90 for grants](../../packages/db/repeatable/90_grants.sql), before starting either the new runtime or MCP. A missing rules table blocks eligible dispatch. Restoring an old Git revision leaves database history in place.
+
 ## Pricing coverage
 
-**13 December 2026 · Local candidate · #3 and #4 Building.** Synthetic tests only. No live reconciliation, model run or activation.
+**13 December 2026 · [v0.3.10](../RELEASES.md#version-record).** Private GitHub `main` and the annotated tag (object `407e45e0177e77ecd52bb356220f4d33074b8445`) were verified at `dfceaf7b67b447b5c0f6a7f771066d0f3bd9d6af`. Independent review, 575 isolated tests, five typechecks, Next production and in-memory MCP builds and 490 local links passed. Recovery from `.run/releases/v0.3.10-6u4Yhl/v0.3.10.bundle` passed strict Git integrity checks across 286 commits and matched 376 of 376 files. No activation or deployment. #3 and #4 are in Testing pending live validation.
 
 - [Booking, campaign and creative reports](../../packages/mcp/test/pricing-coverage.test.ts) distinguish unavailable data, no observed bookings, no prices, partial pricing and fully priced bookings including $0. A legacy zero with no prices leaves value and return unknown. Partial return covers priced bookings only. Zero spend leaves the ratio unavailable. DM is a subset and unmatched bookings stay separate.
 - [Chat follow-ups](../../apps/runtime/tests/pricing-followups.test.ts) recheck access and carry parameters only. A client-local created count has no prices. A UTC breakdown excluding cancellations answers a different question. Expected booking value and Square receipts stay separate.
-- [Cost per booking](../../packages/mcp/test/client-summary-unfinished.test.ts) requires each window to have finished in UTC. The 36-hour Meta cutoff already blocks realistic sync times. A future-dated sync reproduced the gap. The candidate withholds the unfinished ratio and keeps a valid completed comparison period.
+- [Cost per booking](../../packages/mcp/test/client-summary-unfinished.test.ts) requires each window to have finished in UTC. The 36-hour Meta cutoff already blocks realistic sync times. A future-dated sync reproduced the gap. The report withholds the unfinished ratio and keeps a valid completed comparison period.
 
 ## Sales and booking evidence
 
