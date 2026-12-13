@@ -262,11 +262,20 @@ test('only snapshot reports may omit dates, including on add and refresh',async 
   expect(await saveArtifact(q,user,chat,id)).toBe(false);
   expect(await saveArtifact(q,user,chat,id,true)).toBe(false);
   expect((await artifactBoard(q,user,chat,id)).previewId).toBeUndefined();
-  const dated = await answer('/artifact totals',{report:'ok'});
+  const dated = await answer('/artifact totals',{report:'ok',multi:true});
   expect(await saveArtifact(q,user,chat,dated)).toBe(true);
-  await q`update app.run_event set data=data-'reportPeriod' where run_id=(select run_id from app.message where id=${dated})`;
+  await q`update app.run_event set data=data-'reportPeriod' where seq=(
+    select max(seq) from app.run_event where run_id=(select run_id from app.message where id=${dated})
+    and type='tool.completed')`;
+  expect(await artifactViews(q,user,chat,dated)).toEqual([]);
+  const hidden = await artifactBoard(q,user,chat,dated);
+  expect(hidden.views.some(v=>v.messageId===dated)).toBe(false);
+  expect(hidden.previewId).toBeUndefined();
+  await expect(pinArtifact(q,user,chat,dated,true)).rejects.toThrow();
   const snapshot = await answer('/artifact uploads',{report:'missing dates',reportName:'creative_uploads'});
   expect(await saveArtifact(q,user,chat,snapshot)).toBe(true);
+  expect((await artifactViews(q,user,chat)).some(v=>v.messageId===snapshot)).toBe(true);
+  await pinArtifact(q,user,chat,snapshot,true);
   for (const content of ['Add KPIs to this artifact','Refresh this artifact']) {
     await expect(artifactRequest(q,user,chat,{content,artifactSourceId:dated})).rejects.toThrow();
     expect((await artifactRequest(q,user,chat,{content,artifactSourceId:snapshot}))?.scope).toEqual([client]);

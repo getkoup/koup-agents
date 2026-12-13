@@ -84,11 +84,17 @@ export function completedReports(events: Event[], forContext = false) {
   return reports;
 }
 
-// Read all report events from the selected run (or a bounded set of recent runs
-// for a clarification). Never correlate calls across runs, cards or conversations.
-export async function reportHistory(q: Q, user: string, conversation: string, selection: {seq:number; forArtifact?:true} | {before:Date}) {
+export const REPORT_RUN_LIMIT = 12;
+type HistorySelection = {seq:number; forArtifact?:true} | {before:Date} | {runs:string[]; forArtifact:true};
+// Read one report run, a board batch, or recent runs for a clarification.
+// Never correlate calls across runs, cards or conversations.
+export async function reportHistory(q: Q, user: string, conversation: string, selection: HistorySelection) {
   const seq = 'seq' in selection ? selection.seq : null;
   const before = 'before' in selection ? selection.before : null;
+  const runs = 'runs' in selection ? selection.runs : [];
+  // Each accepted answer contains at most 1,000 report calls. Keep the board
+  // batch bounded without letting a large answer displace a sibling's events.
+  const eventLimit = 2000 * Math.max(1, Math.min(runs.length, REPORT_RUN_LIMIT));
   const events = await q<Event[]>`
     with candidates as (
       select r.id, k.client_id, k.client_scope
@@ -98,8 +104,9 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
         and app_private.tool_allowed(${user},r.agent_id,'report')
         and r.status='succeeded' and ((${seq}::bigint is not null and r.id=(
             select run_id from app.run_event where seq=${seq} and conversation_id=${conversation}))
-          or (${before}::timestamptz is not null and r.started_at<${before}))
-      order by r.started_at desc limit 12
+          or (${before}::timestamptz is not null and r.started_at<${before})
+          or r.id=any(${runs}::uuid[]))
+      order by r.started_at desc limit ${REPORT_RUN_LIMIT}
     )
     select e.seq,e.type,e.run_id,e.data,
       ((k.client_id is null or k.client_id::text=e.data->'input'->>'client_id')
@@ -107,6 +114,6 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
     from candidates k join app.run_event e on e.run_id=k.id
     where e.conversation_id=${conversation} and e.type in ('tool.started','tool.completed')
       and e.data->>'name'='report' and (${before}::timestamptz is null or e.created_at<${before})
-    order by e.seq limit 2000`;
+    order by e.seq limit ${eventLimit}`;
   return completedReports(events, 'before' in selection || selection.forArtifact === true);
 }

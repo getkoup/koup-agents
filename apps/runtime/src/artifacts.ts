@@ -1,7 +1,7 @@
 import { artifactIntent, GHL_REPORTS, isArtifactAnswer, type ArtifactView } from '@koup-agents/contracts';
 import { z } from 'zod';
 import type { Q } from './db.ts';
-import { reportHistory } from './report-events.ts';
+import { REPORT_RUN_LIMIT, reportHistory } from './report-events.ts';
 import { bad, isUuid, isoReq, notFound } from './util.ts';
 
 const missing = () => notFound('This artifact is unavailable in this chat.');
@@ -48,7 +48,16 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
       and app_private.card_access_ok(c)
     order by v.created_at desc, v.message_id desc`;
   const allowed = await permittedReports(q,user,chat,rows.flatMap(r => r.report_seqs.map(Number)));
-  const visible = rows.filter(row => row.report_seqs.every((seq:string) => allowed.get(Number(seq)) === row.run_id));
+  // Older views may predate the period requirement. Resolve the original
+  // events exactly as on save, without guessing dates from today's cutoff.
+  const runs = [...new Set(allowed.values())];
+  const verified = new Set<number>();
+  for (let i=0; i<runs.length; i+=REPORT_RUN_LIMIT) {
+    const reports = await reportHistory(q,user,chat,{runs:runs.slice(i,i+REPORT_RUN_LIMIT),forArtifact:true});
+    for (const report of reports) if (resolved(report)) verified.add(report.seq);
+  }
+  const visible = rows.filter(row => row.report_seqs.every((seq:string) =>
+    allowed.get(Number(seq)) === row.run_id && verified.has(Number(seq))));
   const roots = new Set(visible.filter(r => r.action === 'create').map(r => r.message_id));
   return visible.filter(r => roots.has(r.artifact_id)).map(r => ({
     messageId:r.message_id, artifactId:r.artifact_id, action:r.action, pinned:r.root_pinned,
