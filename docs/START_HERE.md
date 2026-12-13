@@ -17,7 +17,7 @@ Work in the standalone private [getkoup/koup-agents](https://github.com/getkoup/
    git log -1 --oneline
    ```
 
-3. Match the revision to the [#9 checkpoint](product-board/progress.md#calculation-rules). Central integration takes the coordinator’s verified prep commit. Keep the [Mango investigation and campaign follow-up](../apps/runtime/tests/performance-review-journey.test.ts) passing. Record evidence and gaps without customer data, secrets or transcripts.
+3. Match the revision to the [#9 checkpoint and synthetic walkthrough](product-board/progress.md#calculation-rules). Central integration includes verified prep through `cac6248`. Check [signed-in calculation approval and restore](../apps/runtime/tests/mango-investigation.test.ts) alongside the official reports. Keep the [Mango investigation and campaign follow-up](../apps/runtime/tests/performance-review-journey.test.ts) passing.
 
 ## What matters next
 
@@ -26,5 +26,7 @@ Use the [agreed capability order](product-board/capabilities.md) and [acceptance
 The latest [private source release at this checkpoint](RELEASES.md#version-record) was **v0.3.14** at `5b73ab7`. The [scripted performance review](product-board/progress.md#daily-performance-review) passed. Live model and data checks remain open under #3 and #4. No activation or deployment accompanied the release.
 
 **For v0.3.12 through v0.3.14**, apply migrations through 0017 and [replay all repeatables in order](RELEASES.md#version-record), including 30 then 90, before starting runtime or MCP.
+
+**For the #9 candidate**, any future rollout needs [migration 0018](../packages/db/migrations/0018_calculation_rules.sql) and all repeatables in order, including 30, [46](../packages/db/repeatable/46_calculations.sql) and 90, before either runtime or MCP starts. No rollout is authorized.
 
 Only the independent reviewer merges the approved commit locally. The coordinator handles [routine reviewed, non-force pushes and issue updates](product-board/release-process.md#approval-boundary) for this private repository. Rollout, provider actions and access changes require separate authorization.

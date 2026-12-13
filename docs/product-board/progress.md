@@ -4,9 +4,19 @@
 
 ## Calculation rules
 
-**13 December 2026 · [#9](https://github.com/getkoup/koup-agents/issues/9) · Building.** Central integration started on `integration/calculation-rules` at `5b73ab7`. The separate `integration/calculation-prep` branch started at `931da27`. Its shared definitions and worked examples passed six contract tests with 87 assertions at `91ab649`. Three builders cover approval history, authorized report execution and the chat and Settings editor.
+**13 December 2026 · [#9](https://github.com/getkoup/koup-agents/issues/9) · Building.** Central integration `integration/calculation-rules` started at `5b73ab7`. Prep started at `931da27`, with six contract tests and 87 assertions passing at `91ab649`. Central merges `c473e26` and `e284548` include prep through `cac6248` and preserve the shared Mango test setup.
 
-**Next combined check.** Use the verified prep commit to test the [Owner’s calculation](capabilities.md#teach-a-calculation) against the original measure. Compare an agency rule with a client exception. Check the second client and saved results stay unchanged, then verify reset, restore and revocation. Exercise the 0017 to 0018 upgrade and replay the ordered repeatables twice in disposable PGlite. Combined results are pending.
+**Try the [worked example](capabilities.md#teach-a-calculation) with synthetic clients.**
+
+1. As Owner, type “Use website+form CPL for the agency” and choose **Calculation** on the unsent draft. Check the note stays in chat. Alternatively, open **Settings → Reporting rules → Named calculations**. Choose **Agency** and the **Website + form cost per lead** preset. Check the name `website form cpl`.
+2. Choose **Review change**. For a new name, Before shows an all-source reference. After uses USD 120 of Meta spend divided by four website and two form leads on Meta account days. Expect **USD 20 per lead**, excluding eight DM leads. A source alone cannot prove qualification. Check the comparison and choose **Confirm and publish**.
+3. Select Mango. Ask “Show website form cpl for 1–7 December 2026. Explain the formula, dates and version.” Check the permitted inputs for that period. Preview numbers are synthetic. Ask separately for the official performance review and “Which campaigns?” to check both windows.
+4. Open the same name for Mango only. Select website leads alone and review the USD 30 example. Publish, then check another client still inherits the agency version and a saved report is unchanged. Try **Reset to agency version**, then **Restore** in history. Each confirmed change creates a new revision. A member can propose a change but only the Owner can publish it.
+5. In a new preview, try **Cost per attributed booking** with **Invalid** as the only status. Expect **No value** for a zero denominator. Leave without publishing.
+
+**Signed-in proof.** The [scripted Analyst journey](../../apps/runtime/tests/mango-investigation.test.ts) starts with a member proposal and signed Owner approval. With USD 240 spend, Mango’s cost per booking moves from USD 60 for four confirmed or showed bookings to USD 120 for two confirmed bookings. The second client stays at USD 30. Reset restores inheritance and rollback creates client v3. The saved official campaign report stays unchanged. After the override, the follow-up keeps the authorized campaign reference and starts a fresh session without the old calculation value.
+
+**Limits.** The [report checks](../../packages/mcp/test/performance-review.test.ts) keep the named result separate from official measures. [Chat history](../../apps/runtime/tests/performance-review.test.ts) keeps the exact client, dates, name, scope and version only while authorized and effective. A changed definition requires a fresh request. Check revoked access, missing inputs and zero denominators before sign-off. Static UI tests and synthetic tools cannot establish browser fit, live answers or source accuracy. [Schema prerequisites](../START_HERE.md#what-matters-next) apply before activation.
 
 ## Daily performance review
 
