@@ -102,7 +102,7 @@ async function route(req: NextRequest, path: string[]): Promise<Response> {
   }
 
   if (a === 'conversations') return conversations(req, user, path);
-  if (a === 'artifacts' && b === 'pinned' && m === 'GET') return json({ pins: [], more: false });
+  if (a === 'artifacts' && b === 'pinned' && m === 'GET') return json({ pins: [] });
   if (a === 'cards') return cards(req, user, path);
   if (a === 'board' && b === 'stream') return sse(req, 'board', null, (_id, ev) => ev.type !== 'card.updated' || canSeeClient(user, ev.card.clientId), (id) => id);
 

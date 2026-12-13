@@ -7,8 +7,17 @@ import { isHistoricalUpload, uploadSummary } from './artifactProse';
 
 export type ArtifactSnapshot = { views:ArtifactView[]; previewId?:string; checkingTabs:boolean };
 
-export function pinnedLinks(pins: ArtifactPin[], label: (id: string) => string) {
-  return pins.map(pin => ({ ...pin, agent:label(pin.agentId), href:`/c/${pin.conversationId}?artifact=${pin.messageId}` }));
+export function pinnedLinks(pins: ArtifactPin[], search: string, label: (id: string) => string, page = 0) {
+  const size = 40;
+  const query = search.trim().toLocaleLowerCase();
+  const matches = pins.filter(pin => !query || [pin.title,pin.conversationTitle,label(pin.agentId)]
+    .some(text => text.toLocaleLowerCase().includes(query)));
+  const current = page * size < matches.length ? page : 0;
+  const end = (current + 1) * size;
+  const shown = matches.slice(current * size,end).map(pin => ({
+    ...pin, agent:label(pin.agentId), href:`/c/${pin.conversationId}?artifact=${pin.messageId}`,
+  }));
+  return {shown, current, more:matches.length > end};
 }
 
 export function pinChange(view: ArtifactView, pinned: boolean) {

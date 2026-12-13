@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import type { ArtifactPin } from '@koup-agents/contracts';
+import { ARTIFACT_PIN_LIMIT, type ArtifactPin } from '@koup-agents/contracts';
 import { request } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { useAsync, useBoardEvents } from '@/lib/hooks';
@@ -18,11 +18,7 @@ export function PinnedLibrary() {
 
 function Library() {
   const [search, setSearch] = useState('');
-  const [term, setTerm] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => setTerm(search.trim()),250);
-    return () => clearTimeout(timer);
-  },[search]);
+  const [page, setPage] = useState(0);
   const [generation, setGeneration] = useState(0);
   const [hidden, setHidden] = useState(false);
   useBoardEvents(event => { if (event.type === 'board.resumed') setGeneration(n => n + 1); });
@@ -36,30 +32,26 @@ function Library() {
   },[]);
   return <div className="scroll-y h-full">
     <div className="mx-auto w-full max-w-[760px] px-5 pb-16 pt-6 md:pt-10">
-      <PageTitle sub="Only you can see these pins. Each opens the saved view in its original chat.">Pinned library</PageTitle>
+      <PageTitle sub={`Only you can see these pins. Search your ${ARTIFACT_PIN_LIMIT} most recent pinned views and open one in its original chat.`}>Pinned library</PageTitle>
       <div className="relative mb-5 mt-6">
         <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
         <Input type="search" aria-label="Search pinned views" placeholder="Search by title, chat or agent" maxLength={120} value={search}
-          onChange={e => setSearch(e.target.value)} className="!h-11 !rounded-xl !pl-9" />
+          onChange={e => { setSearch(e.target.value); setPage(0); }} className="!h-11 !rounded-xl !pl-9" />
       </div>
-      {!hidden && <PinPage key={generation + '/' + term} search={term} />}
+      {!hidden && <PinPage key={generation} search={search} page={page} onPage={setPage} />}
     </div>
   </div>;
 }
 
-function PinPage({ search }: {search:string}) {
+function PinPage({ search, page, onPage }: {search:string; page:number; onPage:(page:number) => void}) {
   const { label } = useAgentLabels();
-  const [pages, setPages] = useState<{before:string; messageId:string}[]>([]);
-  const page = pages.length;
-  const { data, error, reload } = useAsync(
-    () => request<{pins:ArtifactPin[]; more:boolean}>('GET','/artifacts/pinned',{query:{search,...pages.at(-1)}}),String(page));
+  const { data, error, reload } = useAsync(() => request<{pins:ArtifactPin[]}>('GET','/artifacts/pinned'),'pins');
   if (error) return <ErrorState error={error} onRetry={() => void reload()} />;
   if (!data) return <LoadingBlock />;
-  if (!data.pins.length && !page && !search) return <EmptyState icon="bookmark" title="No pins yet" className="mt-10">
+  if (!data.pins.length) return <EmptyState icon="bookmark" title="No recent pins available" className="mt-10">
     Choose <strong>Save as artifact</strong> on an answer, then <strong>Pin</strong> the view you want to keep here.
   </EmptyState>;
-  const shown = pinnedLinks(data.pins,label);
-  const last = data.pins.at(-1);
+  const {shown,more,current} = pinnedLinks(data.pins,search,label,page);
   return <>
     {shown.length ? <ul className="divide-y divide-line border-y border-line">
       {shown.map(pin => <li key={pin.messageId}>
@@ -74,10 +66,10 @@ function PinPage({ search }: {search:string}) {
         </Link>
       </li>)}
     </ul> : <p role="status" className="py-6 text-sm text-muted">No matching pins.</p>}
-    {(page > 0 || data.more) && <div className="mt-4 flex items-center justify-between gap-2">
-      <Button size="sm" disabled={!page} onClick={() => setPages(pages.slice(0,-1))}>Newer pins</Button>
-      <span className="text-xs text-muted">Page {page+1}</span>
-      <Button size="sm" disabled={!data.more} onClick={() => last && setPages([...pages,{before:last.createdAt,messageId:last.messageId}])}>Older pins</Button>
+    {(current > 0 || more) && <div className="mt-4 flex items-center justify-between gap-2">
+      <Button size="sm" disabled={!current} onClick={() => onPage(current-1)}>Newer pins</Button>
+      <span className="text-xs text-muted">Page {current+1}</span>
+      <Button size="sm" disabled={!more} onClick={() => onPage(current+1)}>Older pins</Button>
     </div>}
   </>;
 }

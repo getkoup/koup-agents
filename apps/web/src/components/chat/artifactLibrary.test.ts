@@ -28,9 +28,18 @@ test('private search links keep the original chat and pinned message even when a
     agentId:'account_analyst',createdAt:messages[4].createdAt};
   const pins = [pin,{...pin,conversationId:'chat-two',messageId:'6',conversationTitle:'Ideas',title:'Notes',agentId:'mother'}];
   const label = (id:string) => id==='mother' ? 'Mira' : 'Analyst';
-  equal(pinnedLinks(pins,label).map(p=>[p.agent,p.href]),[
+  equal(pinnedLinks(pins,'',label).shown.map(p=>[p.agent,p.href]),[
     ['Analyst','/c/chat-one?artifact=5'],['Mira','/c/chat-two?artifact=6'],
   ]);
+  const crowded = [...Array.from({length:81},(_,i)=>({...pin,messageId:'pin'+i})),pins[1]];
+  equal(pinnedLinks(crowded,'',label).more,true);
+  equal(pinnedLinks(crowded,'',label,2).shown.length,2);
+  for (const term of ['notes',' IDEAS ','Mira']) {
+    const result = pinnedLinks(crowded,term,label,2);
+    equal(result.shown.map(p=>p.href),['/c/chat-two?artifact=6']);
+    equal([result.current,result.more],[0,false]);
+  }
+  equal(pinnedLinks(crowded,'unknown',label).shown,[]);
   equal(pinChange({...view('6','4'),pinned:true,pinnedMessageId:'5'},true),
     {artifactId:'4',messageId:'6',previousMessageId:'5',pinned:true});
 });

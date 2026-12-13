@@ -11,6 +11,8 @@ export interface ArtifactView {
   reportSeqs: number[];
 }
 
+export const ARTIFACT_PIN_LIMIT = 120;
+
 export interface ArtifactPin {
   conversationId: string;
   conversationTitle: string;

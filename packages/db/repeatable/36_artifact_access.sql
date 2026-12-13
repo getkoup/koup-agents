@@ -37,13 +37,3 @@ returns boolean language sql stable set search_path=pg_catalog as $$
 $$;
 revoke all on function app_private.artifact_tools_allowed(app.card,uuid) from public;
 grant execute on function app_private.artifact_tools_allowed(app.card,uuid) to koup_agents_api;
-
--- Search only the same short title shown in the library, never the body.
-create or replace function app_private.artifact_title(content text)
-returns text language sql immutable set search_path=pg_catalog as $$
-  select coalesce(nullif(left(btrim(translate(regexp_replace(
-    split_part(btrim(left(content,240),E' \t\r\n'),chr(10),1),'^#{1,6}[[:space:]]+',''),
-    '*'||chr(96),'')),100),''),'Saved answer')
-$$;
-revoke all on function app_private.artifact_title(text) from public;
-grant execute on function app_private.artifact_title(text) to koup_agents_api;

@@ -34,10 +34,8 @@ const privateResult = (value: unknown) => json(value,200,{'cache-control':'priva
 
 export const chatRoutes: Route[] = [
   { method: 'GET', path: '/artifacts/pinned', auth: 'user', async handler(c) {
-    const options = z.object({search:z.string().trim().max(120).optional(),
-      before:z.string().datetime().optional(),messageId:z.string().uuid().optional()})
-      .strict().refine(o => !!o.before === !!o.messageId).parse(Object.fromEntries(c.url.searchParams));
-    return privateResult(await pinnedArtifacts(db(),c.user.id,options));
+    if (c.url.searchParams.size) throw bad('The pinned library uses your current account.');
+    return privateResult(await pinnedArtifacts(db(),c.user.id));
   } },
   { method: 'GET', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);

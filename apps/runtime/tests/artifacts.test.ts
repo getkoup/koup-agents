@@ -1,4 +1,5 @@
 import { beforeEach, expect, spyOn, test } from 'bun:test';
+import { ARTIFACT_PIN_LIMIT } from '@koup-agents/contracts';
 import { createApp } from '../src/app';
 import { COOKIE, signSession } from '../src/api/http';
 import type { Config } from '../src/config';
@@ -97,13 +98,13 @@ test('the chat shortcut promotes and pins one delivered answer without creating 
     await call(other,path + '/artifacts',404,{messageId:id,pin:true});
     await call(user,path + '/artifacts',200,{messageId:id,pin:true});
     await call(user,path + '/artifacts',200,{messageId:id});
-    expect(await call(other,'/artifacts/pinned',200)).toEqual({pins:[],more:false});
+    expect(await call(other,'/artifacts/pinned',200)).toEqual({pins:[]});
     await call(other,'/artifacts/pinned?userId=' + user,400);
     await call(user,'/artifacts/pinned?page=-1',400);
     await call(user,'/artifacts/pinned?messageId=' + id,400);
-    expect(await call(user,'/artifacts/pinned?search=wording',200)).toEqual({pins:[],more:false});
+    await call(user,'/artifacts/pinned?search=wording',400);
     expect(await call(user,'/artifacts/pinned',200)).toMatchObject({
-      pins:[{messageId:id,conversationId:chat,title:'Private answer'}],more:false,
+      pins:[{messageId:id,conversationId:chat,title:'Private answer'}],
     });
     expect(await state()).toEqual(before);
     expect(await q`select id from app.card where conversation_id=${chat}`).toHaveLength(1);
@@ -173,13 +174,13 @@ test('the library opens the pinned revision across private chats and keeps it th
     await pinArtifact(q,user,chat,note,true);
     await expect(pinArtifact(q,user,chat,note,true,revision)).rejects.toThrow();
     await expect(pinArtifact(q,user,sourceChat,root,true,note)).rejects.toThrow();
-    expect(await pinnedArtifacts(q,user)).toEqual({more:false,pins:[
+    expect(await pinnedArtifacts(q,user)).toEqual({pins:[
       {conversationId:different,conversationTitle:'Another',agentId:'account_analyst',
         title:'A plain snapshot',messageId:note,createdAt:expect.any(String)},
       {conversationId:sourceChat,conversationTitle:'Artifact test',agentId:'account_analyst',
         title:'Bookings',messageId:revision,createdAt:expect.any(String)},
     ]});
-    expect(await pinnedArtifacts(q,other)).toEqual({pins:[],more:false});
+    expect(await pinnedArtifacts(q,other)).toEqual({pins:[]});
     await expect(pinArtifact(q,other,sourceChat,root,false,revision)).rejects.toThrow();
     await q`update app.conversation set archived_at=now() where id=${different}`;
     expect((await pinnedArtifacts(q,user)).pins.map(p=>p.messageId)).toEqual([revision]);
@@ -196,7 +197,7 @@ test('the library opens the pinned revision across private chats and keeps it th
   }
 });
 
-test('search reaches older pins and pagination discloses no continuation for revoked pins',async () => {
+test('the bounded library exposes no IDs, counts or continuation for revoked pins',async () => {
   const older = await answer('Earlier answer',{reply:'## **Older match**\nPrivate body'});
   await saveArtifact(q,user,chat,older,true);
   await pinArtifact(q,user,chat,older,true);
@@ -204,25 +205,16 @@ test('search reaches older pins and pagination discloses no continuation for rev
   await saveArtifact(q,user,chat,report);
   await q`with newer as (
     insert into app.message(conversation_id,role,agent_id,run_id,card_id,content)
-      select conversation_id,role,agent_id,run_id,card_id,'Sensitive heading' from app.message cross join generate_series(1,41)
+      select conversation_id,role,agent_id,run_id,card_id,'Sensitive heading' from app.message cross join generate_series(1,81)
       where id=${report} returning id
     ) insert into app.artifact_view(message_id,conversation_id,artifact_id,action,pinned,pinned_message_id,report_seqs)
        select id,${chat},id,'create',true,id,report_seqs from newer cross join app.artifact_view where message_id=${report}`;
-  const page = await pinnedArtifacts(q,user);
-  expect(page.more).toBe(true);
-  expect(page.pins).toHaveLength(40);
-  const last = page.pins.at(-1)!;
-  const next = await pinnedArtifacts(q,user,{before:last.createdAt,messageId:last.messageId});
-  expect(next.more).toBe(false);
-  expect(next.pins.map(p=>p.title)).toEqual(['Sensitive heading','Older match']);
-  expect(new Set([...page.pins,...next.pins].map(p=>p.messageId)).size).toBe(42);
-  const result = await pinnedArtifacts(q,user,{search:' OLDER MATCH '});
-  expect(result.pins.map(p=>p.messageId)).toEqual([older]);
-  for (const search of ['analyst','artifact test']) expect((await pinnedArtifacts(q,user,{search})).more).toBe(true);
+  const {pins} = await pinnedArtifacts(q,user);
+  expect(pins).toHaveLength(82);
+  expect(pins.at(-1)?.messageId).toBe(older);
   await q`update app.source_connection set enabled=false where platform='ghl'`;
   try {
-    expect(await pinnedArtifacts(q,user)).toEqual(result);
-    expect(await pinnedArtifacts(q,user,{search:'sensitive'})).toEqual({pins:[],more:false});
+    expect(await pinnedArtifacts(q,user)).toEqual({pins:[pins.at(-1)!]});
   } finally { await q`update app.source_connection set enabled=true where platform='ghl'`; }
 },20000);
 
@@ -236,7 +228,7 @@ test('a denied pin reveals neither title nor ID and cannot be overwritten via it
   await q`insert into app.source_account_access(account_id,enabled,updated_by)
     select id,false,${user} from app_private.connection_inventory where client_id=${client} and platform='meta'`;
   try {
-    expect(await pinnedArtifacts(q,user)).toEqual({pins:[],more:false});
+    expect(await pinnedArtifacts(q,user)).toEqual({pins:[]});
     const board = await artifactBoard(q,user,chat,id);
     expect(board.previewId).toBeUndefined();
     expect(board.views.map(v=>[v.messageId,v.pinned,v.pinnedMessageId])).toEqual([[root,false,undefined]]);
@@ -502,6 +494,10 @@ test('pinning a directly linked older revision keeps it and its original in the 
   await pinArtifact(q,user,chat,root,true);
   const { views } = await artifactBoard(q,user,chat,revision);
   expect(views.filter(v => v.artifactId === root).map(v => [v.messageId,v.pinned])).toEqual([[revision,true],[root,true]]);
+  await q`update app.artifact_view set pinned=true,pinned_message_id=message_id where conversation_id=${chat} and action='create'`;
+  const {pins} = await pinnedArtifacts(q,user);
+  expect(pins).toHaveLength(ARTIFACT_PIN_LIMIT);
+  expect(pins.every(pin=>pin.title==='Later')).toBe(true);
 }, 60000);
 
 test('direct booking reads bind the resolved zone and recheck the Analyst and GHL grants, without record access',async () => {
