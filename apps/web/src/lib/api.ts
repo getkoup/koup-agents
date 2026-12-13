@@ -1,7 +1,7 @@
 import type {
   Agent, AgentId, AccessGroup, AccessLevel, AccessMatrixRow, Approval, ApprovalPower, AuditEntry, Card, CardDetail, ChatTask, CardKind,
   ChangeRequest, ChangeStatus, Client, ClientGroupMessage, Conversation, DailyRun, DailyRunSettings, ErrorCode, HardLimits, Health, KillSwitch,
-  Lane, Message, SessionInfo, Settings, User, UserRole, Uuid, WatchdogCheck, ApprovalStatus,
+  Lane, Message, ReportingRuleApproval, ReportingRuleDraft, ReportingRuleHistory, ReportingRulePreview, SessionInfo, Settings, User, UserRole, Uuid, WatchdogCheck, ApprovalStatus,
 } from '@koup-agents/contracts';
 
 /** Empty = same-origin /api (served by our proxy or mock). Set NEXT_PUBLIC_RUNTIME_URL to call the runtime directly. */
@@ -116,6 +116,11 @@ export const api = {
   dailyRuns: (date?: string) => get<{ dailyRuns: DailyRun[] }>('/daily-runs', { date }),
   startDailyRuns: (clientIds?: Uuid[]) => post<{ dailyRuns: DailyRun[] }>('/daily-runs', clientIds ? { clientIds } : {}),
   audit: (q?: { limit?: number; before?: number }) => get<{ entries: AuditEntry[] }>('/audit', q),
+
+  // Owner reporting defaults. Send only structured choices, never teaching text or chat history.
+  reportingRules: (expectedUserId: Uuid, scope: 'agency' | Uuid) => get<ReportingRuleHistory>('/reporting-rules', { expectedUserId, scope }),
+  previewReportingRule: (draft: ReportingRuleDraft) => post<ReportingRulePreview>('/reporting-rules/preview', draft),
+  publishReportingRule: (approval: ReportingRuleApproval) => post<ReportingRuleHistory>('/reporting-rules/publish', approval),
 };
 
 export function errorMessage(e: unknown): string {
