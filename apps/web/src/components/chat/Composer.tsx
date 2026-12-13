@@ -201,7 +201,7 @@ export const Composer = forwardRef<ComposerHandle, {
   };
   const choose = (command: string, complete: boolean) => {
     const name = '/' + command;
-    if (complete || command === 'teach' || command === 'suggest') fill(name + ' ');
+    if (complete || ['teach', 'suggest', 'artifact', 'dashboard'].includes(command)) fill(name + ' ');
     else void submit(name);
   };
   const canSend = !!text.trim() && !busy && !disabledReason;

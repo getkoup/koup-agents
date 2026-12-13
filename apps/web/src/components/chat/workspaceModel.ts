@@ -79,12 +79,12 @@ export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string,
     if (!answer) continue;
     const run = runs.get(m.id);
     const direct = reportLinks(run);
-    const links = direct.length ? direct : dailyReformat(run,summaries);
+    const links = answer.view || direct.length ? direct : dailyReformat(run,summaries);
     for (const period of new Set(direct.filter(l=>l.name==='client_summary' && l.period.includes(' – ')).map(l=>l.period))) {
       summaries.set(period,direct.filter(l=>l.name==='client_summary' && l.period===period));
     }
     if (!links.length) {
-      if (!isArtifactContent(m.content)) answers.delete(m.id);
+      if (!answer.view && !isArtifactContent(m.content)) answers.delete(m.id);
       continue;
     }
     const prompt = run?.userMessageId ? prompts.get(run.userMessageId) ?? '' : previous;
@@ -111,6 +111,7 @@ export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string,
       hideDeck:!primary && !upload && !showSummary};
     const title = kind==='tasks' ? 'Creative uploads' : primary?.name==='booking_breakdown' ? 'Booking breakdown' : answer.title;
     answers.set(m.id,{...answer,selection,title,kind:'Report'});
+    if (answer.view) continue; // Saved views are immutable. Only legacy previews replay update_of.
     // References belong only to successful calls on earlier turns. A revision's
     // number points back to the same root even after another specialist takes over.
     const targets = direct.map(link=>{
@@ -141,7 +142,7 @@ export function connectAnswers(answers: Map<string, Artifact>, runs: Map<string,
     });
   }
   for (const [id,a] of answers) {
-    if (!a.revision && !a.creativeUpdates?.length && (textOnly.has(id) ||
+    if (!a.view && !a.revision && !a.creativeUpdates?.length && (textOnly.has(id) ||
       (a.selection?.hideDeck && a.selection.links.every(l=>!isAdvertising(l) && l.name!=='client_summary')
         && !isArtifactContent(a.message.content)))) answers.delete(id);
   }

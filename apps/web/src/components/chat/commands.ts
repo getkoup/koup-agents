@@ -1,7 +1,9 @@
 import { isZone } from '../briefs/format';
-import type { AgentId, Client } from '@koup-agents/contracts';
+import { artifactIntent, type ArtifactAction, type AgentId, type Client } from '@koup-agents/contracts';
 
 export const COMMANDS = [
+  { name: 'artifact', icon: 'layers', help: 'Save the next answer as an artifact in this chat' },
+  { name: 'dashboard', icon: 'chart', help: 'Start a dashboard for a client' },
   { name: 'brief', icon: 'doc', help: 'Open client reports in the side panel' },
   { name: 'schedule', icon: 'calendar', help: 'Choose a client and a delivery time' },
   { name: 'status', icon: 'layers', help: 'Inspect running agents and handoffs' },
@@ -13,7 +15,7 @@ export const COMMANDS = [
 ] as const;
 
 export type Panel = 'brief' | 'status' | 'agents';
-type CommandResult = { panel: Panel; client?: string } | { href: string; coaching?: string } | { error: string };
+type CommandResult = { artifact: ArtifactAction; content: string } | { panel: Panel; client?: string } | { href: string; coaching?: string } | { error: string };
 type Scope = { clients: Client[]; clientId: string; agentId: AgentId };
 
 function exactClient(text: string, clients: Client[]) {
@@ -73,10 +75,44 @@ function schedule(input: string, scope: Scope, explicit: boolean): CommandResult
   return { href: '/briefs?' + query };
 }
 
+const dashboardHelp = 'Use /dashboard with one accessible client name or number, optionally --period 1, 7, 14 or 30 and --focus bookings, ads, sales or overview.';
+
+function dashboard(input: string, scope: Scope, focus?: string): CommandResult {
+  let days: string | undefined;
+  let title = input.trim().replace(/[.?!]+$/, '');
+  // Parse only trailing options. Never route a partial name, multiple clients or
+  // an unknown client to whichever account happens to be selected in chat.
+  const period = /(?:^|\s)(?:--period[= ]|period=|(?:for )?(?:the )?(?:last |past )?)(1|7|14|30)(?: days?)?$/i;
+  const subject = /(?:^|\s)(?:--focus[= ]|focus=|focus(?:ed|ing)? on |for |on )(bookings|ads|sales|overview)$/i;
+  for (let i=0; i<2; i++) {
+    const p = title.match(period);
+    const f = title.match(subject);
+    if (p && !days && /period| days?$/i.test(p[0])) days = p[1];
+    else if (f && !focus) focus = f[1];
+    else break;
+    title = title.slice(0,(p ?? f)!.index).trim();
+  }
+  const exact = title.replace(/^["']|["']$/g,'').toLowerCase();
+  const matches = scope.clients.filter(c => exact ? exactClient(exact,[c]) : c.id === scope.clientId);
+  if (matches.length !== 1) return { error: dashboardHelp };
+  const params = new URLSearchParams({new:'1', client:matches[0].id});
+  if (days) params.set('period',days);
+  if (focus) params.set('focus',focus.toLowerCase());
+  return { href:'/dashboards?' + params };
+}
+
 /** Commands open views and confirmation forms. No command executes a shell or writes a schedule. */
 export function parseCommand(text: string, scope: Scope, terminal = false): CommandResult | null {
   const input = text.trim();
   if (!input.startsWith('/') && !terminal) {
+    const artifact = artifactIntent(input);
+    if (artifact) {
+      const shortcut = /^(?:(?:can|could|would|will) you )?(?:please[ ,]+)?(?:create|make|build|generate)(?: me)? (?:a |a new )?(?:(bookings|ads|sales|overview) )?dashboard for (.+)$/i.exec(input);
+      if (shortcut && !/\b(?:artifact|(?:this|current) (?:chat|conversation)|in chat|here)\b/i.test(input)) {
+        return dashboard(shortcut[2], scope, shortcut[1]);
+      }
+      return { artifact, content: input };
+    }
     const requestedBrief = /\b(?:brief(?:ing)?s?|reports?|recap|summary)\b/i.test(input);
     const wantsDelivery = /\b(?:schedule|send|deliver|set up)\b/i.test(input);
     const recurring = routine.test(input);
@@ -88,6 +124,8 @@ export function parseCommand(text: string, scope: Scope, terminal = false): Comm
   }
   const [, name, rest = ''] = input.match(/^\/?(\S+)(?:\s+([\s\S]*))?$/) ?? [];
   switch (name?.toLowerCase()) {
+    case 'artifact': return rest ? { artifact: 'create', content: '/artifact ' + rest } : { error: 'Describe what to create after /artifact.' };
+    case 'dashboard': return dashboard(rest, scope);
     case 'brief': {
       const client = rest ? exactClient(rest, scope.clients) : scope.clients.find(c => c.id === scope.clientId);
       if (rest && !client) {

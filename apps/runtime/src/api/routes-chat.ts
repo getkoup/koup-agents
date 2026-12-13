@@ -1,3 +1,4 @@
+import { artifactRequest, artifactViews, pinArtifact, saveArtifact } from '../artifacts.ts';
 import { openWorkspace } from '../workspace.ts';
 import { openCreatives } from '../creative.ts';
 import { z } from 'zod';
@@ -9,14 +10,14 @@ import { emitRunEvent } from '../events.ts';
 import { db, type Q } from '../db.ts';
 import { subscribe, TOPIC } from '../hub.ts';
 import { mapConversation, mapMessage } from '../mappers.ts';
-import { bad, conflict, notFound, type Row } from '../util.ts';
+import { bad, conflict, isUuid, notFound, type Row } from '../util.ts';
 import { LiveStream } from './live.ts';
 import type { Ctx } from './http.ts';
 import type { Route } from './router.ts';
 
 async function ownConversation(c: Ctx): Promise<Row> {
   const id = c.params.id!;
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw notFound('No such conversation.');
+  if (!isUuid(id)) throw notFound('No such conversation.');
   const [r] = await db()`select * from app.conversation where id = ${id} and app_private.conversation_visible(${c.user.id},id)`;
   if (!r) throw notFound('No such conversation.');
   return r;
@@ -29,6 +30,28 @@ async function assertChatAgent(agentId: string, q: Q = db()): Promise<Row> {
 }
 
 export const chatRoutes: Route[] = [
+  { method: 'GET', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
+    const conv = await ownConversation(c);
+    return { views: await artifactViews(db(),c.user.id,conv.id) };
+  } },
+  { method: 'POST', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
+    const conv = await ownConversation(c);
+    const { messageId } = await c.body(z.object({messageId:z.string().uuid()}).strict());
+    return db().begin(async q => {
+      await lockConversation(q,conv.id,c.user.id);
+      if (!await saveArtifact(q,c.user.id,conv.id,messageId,true)) throw notFound('This answer cannot be saved.');
+      return { views: await artifactViews(q,c.user.id,conv.id) };
+    });
+  } },
+  { method: 'PATCH', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
+    const conv = await ownConversation(c);
+    const body = await c.body(z.object({artifactId:z.string().uuid(),pinned:z.boolean()}).strict());
+    return db().begin(async q => {
+      await lockConversation(q,conv.id,c.user.id);
+      await pinArtifact(q,c.user.id,conv.id,body.artifactId,body.pinned);
+      return { views: await artifactViews(q,c.user.id,conv.id) };
+    });
+  } },
   { method: 'GET', path: '/conversations/:id/reports/:seq', auth: 'user', handler: openWorkspace },
   { method: 'GET', path: '/conversations/:id/creatives/:seq', auth: 'user', handler: openCreatives },
   { method: 'GET', path: '/conversations', auth: 'user', async handler(c) {
@@ -86,7 +109,7 @@ export const chatRoutes: Route[] = [
 
   { method: 'POST', path: '/conversations/:id/messages', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
-    const body = await c.body(z.object({ content: z.string().min(1).max(8000), agentId: z.string().optional(), clientId: z.string().uuid().optional() }).strict());
+    const body = await c.body(z.object({ content: z.string().min(1).max(8000), artifactSourceId:z.string().uuid().optional(), agentId: z.string().optional(), clientId: z.string().uuid().optional() }).strict());
     return db().begin(async q => {
       const locked = await lockConversation(q,conv.id,c.user.id);
       const [pending] = await q`select count(distinct coalesce(root_card_id,id)) as n from app.card
@@ -97,26 +120,28 @@ export const chatRoutes: Route[] = [
       const targetId = locked.pinned_agent_id ?? body.agentId ?? 'mother';
       const target = await assertChatAgent(targetId,q);
 
+      const request = await artifactRequest(q,c.user.id,conv.id,body);
+      const clientId = body.clientId ?? (request?.scope?.length === 1 ? request.scope[0] : undefined);
       const [um] = await q`insert into app.message (conversation_id, role, author_user_id, content, created_at) values (${conv.id}, 'user', ${c.user.id}, ${body.content},clock_timestamp()) returning *`;
       if (locked.title === 'New chat') await q`update app.conversation set title = ${body.content.replace(/\s+/g, ' ').trim().slice(0, 60)}, updated_at = now() where id = ${conv.id}`;
       else await q`update app.conversation set updated_at = now() where id = ${conv.id}`;
       const userMessage = mapMessage(um!);
       await emitRunEvent(q,{ type:'message.created', message:userMessage },{conversationId:conv.id});
 
-      const door = await checkFrontDoor(q, { userId: c.user.id, agentId: targetId, clientId: body.clientId ?? null, intent: 'ask', via: 'api' });
+      const door = await checkFrontDoor(q, { userId: c.user.id, agentId: targetId, clientId: clientId ?? null, intent: 'ask', via: 'api' });
       if (!door.allowed) {
         const [am] = await q`insert into app.message (conversation_id, role, agent_id, content, created_at) values (${conv.id}, 'assistant', ${targetId}, ${door.reply},clock_timestamp()) returning *`;
         const assistantMessage = mapMessage(am!);
         await emitRunEvent(q,{type:'message.created', message:assistantMessage},{conversationId:conv.id});
         return Response.json({ userMessage, assistantMessage, cardId: null });
       }
-      const clientScope = body.clientId ? [body.clientId] : await userClientIds(q,c.user.id);
+      const clientScope = request?.scope?.length ? request.scope : clientId ? [clientId] : await userClientIds(q,c.user.id);
       const cardId = await createCard(q, {
-        kind: 'question', agentId: target.id, clientId: body.clientId ?? null, title: body.content.replace(/\s+/g, ' ').trim().slice(0, 100),
-        input: { text: body.content, messageId: um!.id }, origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
+        kind: 'question', agentId: target.id, clientId: clientId ?? null, title: body.content.replace(/\s+/g, ' ').trim().slice(0, 100),
+        input: { text: request?.text ?? body.content, messageId: um!.id, artifact: request?.artifact }, origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
         conversationId: conv.id, interactive: true, createdByUserId: c.user.id, actor: { kind: 'user', id: c.user.id },
       });
-      await audit(q, { actorKind: 'user', actorUserId: c.user.id, action: 'card_create', targetType: 'card', targetId: cardId, clientId: body.clientId ?? null, outcome: 'allowed', details: { agentId: targetId } });
+      await audit(q, { actorKind: 'user', actorUserId: c.user.id, action: 'card_create', targetType: 'card', targetId: cardId, clientId: clientId ?? null, outcome: 'allowed', details: { agentId: targetId } });
       return Response.json({ userMessage, cardId }, { status: 202 });
     });
   } },

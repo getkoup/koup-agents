@@ -17,10 +17,11 @@ import { Composer, MOTHER, usableAgent, type ComposerHandle } from './Composer';
 import { ActivityLine, WorkingMark } from './Activity';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
-import { connectAnswers } from './workspaceModel';
+import { artifactLibrary, canPromote } from './artifactLibrary';
+import { useArtifactViews } from './useArtifactViews';
 import { ArtifactPanel } from './ArtifactPanel';
 import { isHistoricalUpload, uploadSummary } from './artifactProse';
-import { answerArtifacts, artifactTimeline, availableTabs, closeTab, noTabs, openTab, type Artifact } from './artifacts';
+import { availableTabs, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
 import { stageCoaching } from './coachingDraft';
 import { parseCommand, type Panel } from './commands';
@@ -49,7 +50,7 @@ function reducer(s: ChatState, a: Action): ChatState {
 }
 
 /** Carries the first exchange of a new chat across the route change, so it does not flash a skeleton. */
-let handoff: { owner: string; id: Uuid; conversation: Conversation; state: ChatState; waitingCard: Uuid | null; agentId: AgentId; clientId: Uuid | '' } | null = null;
+let handoff: { pendingArtifact?: string; owner: string; id: Uuid; conversation: Conversation; state: ChatState; waitingCard: Uuid | null; agentId: AgentId; clientId: Uuid | '' } | null = null;
 
 const tmpMessage = (content: string, conversationId: string, userId: string): Message => ({
   id: `tmp-${Date.now()}`, conversationId, role: 'user', agentId: null, authorUserId: userId, runId: null, cardId: null, content, createdAt: new Date().toISOString(),
@@ -89,6 +90,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const [conversation, setConversation] = useState<Conversation | null>(initial?.conversation ?? null);
   const [loading, setLoading] = useState(!!conversationId && !initial);
   const [loadError, setLoadError] = useState<unknown>(null);
+  const {views,ready,saving,sync:syncArtifacts} = useArtifactViews(conversationId,setLoadError);
+  const [pendingArtifact,setPendingArtifact] = useState(initial?.pendingArtifact);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [replaying, setReplaying] = useState(!!conversationId);
   const [streamState, setStreamState] = useState<StreamState>('connecting');
@@ -117,6 +120,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   }, [conversationId]);
   const [waitingCard, setWaitingCard] = useState<Uuid | null>(initial?.waitingCard ?? null);
   useBoardEvents(ev => {
+    if (ev.type === 'board.resumed') void syncArtifacts();
     if (ev.type === 'board.resumed' || (ev.type === 'card.updated' && ev.card.conversationId === conversationId)) void syncTasks();
     // A queued card can be cancelled while hidden, before it emits any run event.
     if (ev.type === 'board.resumed' && waitingCard) {
@@ -149,6 +153,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     api.conversation(conversationId).then((r) => {
       if (closed) return;
       setConversation(r.conversation);
+      void syncArtifacts();
       setTasks(r.tasks ?? []);
       if (r.conversation.pinnedAgentId && !seeded) setAgentId(r.conversation.pinnedAgentId);
       // Replay rebuilds runs from seq 0; keep messages from the server.
@@ -179,19 +184,24 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
         }
         if (ev.type === 'run.started' && ev.agentId !== MOTHER && !readOnly) rememberConvAgent(conversationId, ev.agentId);
         if (seq > r.lastSeq && ev.type === 'message.created' && ev.message.role === 'assistant') void refreshConversations();
+        if (seq > r.lastSeq && ev.type === 'run.completed') {
+          if (ev.artifactSaved) void syncArtifacts();
+          if (ev.artifactSaved === false) toast('danger','Answer kept in chat. A new artifact view could not be verified.');
+        }
         dispatch({ t: 'event', ev, seq });
         if (seq === r.lastSeq) settle();
       }, (s) => { setStreamState(s); if (s === 'open' && !settled) { clearTimeout(timer); timer = setTimeout(settle, 5000); } }, () => {
         // A completed answer can predate the last received cursor when two
         // tabs post at once. Merge saved messages without clearing live text.
         void syncTasks();
+        void syncArtifacts();
         void api.conversation(conversationId).then(snapshot => {
           if (!closed) dispatch({t:'addMessages',msgs:snapshot.messages});
         }).catch(() => { /* keep the existing transcript through a network drop */ });
       });
     }).catch((e) => { if (!closed) { setLoadError(e); setLoading(false); } });
     return () => { closed = true; close?.(); clearTimeout(timer); };
-  }, [conversationId, refreshConversations, session, readOnly, loadAttempt, syncTasks]);
+  }, [conversationId, refreshConversations, session, readOnly, loadAttempt, syncTasks, syncArtifacts, toast]);
 
   // Keep the reader's place when a table, queued message or new attempt changes height.
   useLayoutEffect(() => {
@@ -226,7 +236,17 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     if (disabledReason || sending) return false;
     setSendError(null);
     const action = parseCommand(content, { agentId, clients, clientId }, terminal);
-    if (action) {
+    let artifactSourceId: string | undefined;
+    if (action && 'artifact' in action) {
+      content = action.content;
+      if (action.artifact !== 'create') {
+        if (panel !== 'artifacts' || !tabs.active || !views.some(v => v.messageId === tabs.active)) {
+          setSendError('Open the saved artifact you want to update first.');
+          return false;
+        }
+        artifactSourceId = tabs.active;
+      }
+    } else if (action) {
       if ('error' in action) { setSendError(action.error); return false; }
       if ('href' in action) {
         const suffix = action.coaching ? '&draft=' + stageCoaching(session.user.id, action.coaching) : '';
@@ -252,16 +272,18 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       const conv = fresh ? await api.createConversation(agentId === MOTHER ? {} : { pinnedAgentId: agentId }) : conversation;
       if (!conv) throw new Error('Wait for this conversation to finish loading.');
       const id = conv.id;
-      const res = await api.sendMessage(id, { content, agentId, ...(clientId ? { clientId } : {}) });
+      const res = await api.sendMessage(id, { content, agentId, artifactSourceId, ...(clientId ? { clientId } : {}) });
       const msgs = 'assistantMessage' in res ? [res.userMessage, res.assistantMessage] : [res.userMessage];
+      const pendingArtifact = action && res.cardId ? res.userMessage.id : undefined;
       if (fresh) {
         const state = reducer(emptyChat, { t: 'addMessages', msgs });
-        handoff = { id, owner: session.user.id, conversation: conv, state, waitingCard: res.cardId, agentId, clientId };
+        handoff = { id, pendingArtifact, owner: session.user.id, conversation: conv, state, waitingCard: res.cardId, agentId, clientId };
         setConversations((list) => [{ ...conv, title: content.slice(0, 60) }, ...list.filter((c) => c.id !== id)]);
         void refreshConversations();
         router.push('/c/' + id);
         return true;
       }
+      if (pendingArtifact) setPendingArtifact(pendingArtifact);
       dispatch({ t: 'addMessages', msgs });
       if (res.cardId) setWaitingCard(res.cardId);
       void syncTasks();
@@ -274,7 +296,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       setSendError(msg);
       return false;
     } finally { setSending(false); }
-  }, [disabledReason, sending, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
+  }, [disabledReason, sending, panel, tabs.active, views, conversationId, syncTasks, conversation, agentId, clientId, clients, agents, unavailable, router, toast, refreshConversations, setConversations, session.user.id]);
 
   const stop = useCallback(async () => {
     if (!conversationId || readOnly) return;
@@ -332,15 +354,26 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     return s;
   }, [chat]);
 
-  const delivered = useMemo(() => answerArtifacts(chat.messages, conversationId), [chat.messages, conversationId]);
-  const answers = useMemo(() => {
-    const eligible = new Map(delivered);
-    for (const [id, { message }] of eligible) {
-      if (isHandoff(message, runByMessage.get(id))) eligible.delete(id);
-    }
-    return connectAnswers(eligible,runByMessage,chat.messages);
-  }, [delivered, runByMessage,chat.messages]);
-  const catalog = useMemo(() => artifactTimeline(answers), [answers]);
+  const {answers,sources,timeline:catalog,latest} = useMemo(() =>
+    artifactLibrary(chat.messages,conversationId,runByMessage,views,ready && !replaying ? artifactParam : null),
+    [chat.messages,conversationId,runByMessage,views,ready,replaying,artifactParam]);
+  useEffect(() => {
+    if (!pendingArtifact) return;
+    const item = views.find(v => runByMessage.get(v.messageId)?.userMessageId === pendingArtifact && answers.has(v.messageId));
+    if (!item) return;
+    setPendingArtifact(undefined);
+    opener.current = artifactButton.current;
+    setTabs(previous => openTab(previous,item.messageId,answers));
+    setPanel('artifacts');
+  },[pendingArtifact,views,runByMessage,answers]);
+  const promote = async (id: string, trigger: HTMLButtonElement) => {
+    if (readOnly || saving) return;
+    const result = await syncArtifacts({messageId:id});
+    if (!result?.some(v => v.messageId === id)) return;
+    opener.current = trigger;
+    setTabs(previous => openTab(previous,id));
+    setPanel('artifacts');
+  };
   useEffect(() => {
     if (!artifactParam) { openedParam.current = null; return; }
     if (loading || replaying || !answers.size || artifactParam === openedParam.current) return;
@@ -350,13 +383,13 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       setPanel('board');
       return;
     }
-    const id = artifactParam === 'latest' ? catalog[0]?.message.id : artifactParam;
+    const id = artifactParam === 'latest' ? latest?.message.id : artifactParam;
     if (!id || !answers.has(id)) return;
     openedParam.current = artifactParam;
     opener.current = artifactButton.current;
-    setTabs(previous => openTab(previous, id));
+    setTabs(previous => openTab(previous, id, answers));
     setPanel('artifacts');
-  }, [artifactParam, answers, catalog, loading, replaying]);
+  }, [artifactParam, answers, latest, loading, replaying]);
   const currentTabs = availableTabs(tabs, answers);
   const board = panel === 'board';
   const visible = board || (panel === 'artifacts' && !!currentTabs.active);
@@ -369,7 +402,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const openAnswer = (id: string, trigger?: HTMLButtonElement) => {
     if (!answers.has(id)) return;
     if (trigger) opener.current = trigger;
-    setTabs(openTab(currentTabs, id));
+    setTabs(openTab(currentTabs, id, answers));
     setPanel('artifacts');
   };
 
@@ -417,7 +450,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
       <div className="flex min-w-0 flex-1 flex-col" inert={visible && !split}>
         <ChatHeader conversation={conversation} streamState={conversationId ? streamState : 'open'} agent={label(agentId)}>
           <ChatTools work={work} panel={toolPanel} toggle={toggle} running={live}>
-            {answers.size > 0 && <button type="button" ref={artifactButton} aria-label="Artifacts" title="Artifacts" aria-expanded={visible}
+            {catalog.length > 0 && <button type="button" ref={artifactButton} aria-label="Artifacts" title="Artifacts" aria-expanded={visible}
               onClick={e => {
                 if (board) { close(); return; }
                 opener.current = e.currentTarget;
@@ -426,7 +459,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
               className={cx('flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium', visible ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-hover hover:text-fg')}>
               <Icon name="layers" size={16} />
               <span className="hidden @lg:inline">Artifacts</span>
-              <span className="hidden rounded-md bg-sunken px-1.5 text-[11px] tabular-nums @lg:inline">{answers.size}</span>
+              <span className="hidden rounded-md bg-sunken px-1.5 text-[11px] tabular-nums @lg:inline">{catalog.length}</span>
             </button>}
           </ChatTools>
         </ChatHeader>
@@ -468,17 +501,20 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                     </div>
                   )}
                   {items.map(item => {
-                    if (item.kind === 'run') return <RunBlock key={item.run.runId} run={item.run} minimized={visible} routed={routedTo.has(item.run.cardId)} />;
+                    if (item.kind === 'run') return <RunBlock key={item.run.runId} run={item.run} routed={routedTo.has(item.run.cardId)} />;
                     if (item.kind === 'task') {
                       const task = item.task;
                       return <TaskStatus key={task.cardId} task={task} busy={!!retrying || sending}
                         onChange={!readOnly && (task.canRemove || (task.canRetry && !disabledReason && !running)) ? () => void changeTask(task) : undefined} />;
                     }
                     const m = item.message;
+                    const saved = answers.get(m.id)?.view ? answers.get(m.id) : undefined;
                     return <MessageBlock key={m.id} message={m} run={runByMessage.get(m.id)} routed={!!m.cardId && routedTo.has(m.cardId)}
-                      showActions={m.id === lastAssistantId} artifact={answers.get(m.id)}
+                      showActions={m.id === lastAssistantId} artifact={saved}
                       minimized={visible} current={visible && !board && currentTabs.active === m.id}
-                      onOpen={answers.has(m.id) ? button => openAnswer(m.id, button) : undefined} />;
+                      onPromote={!saved && ready && !disabledReason && !saving && canPromote(m,runByMessage.get(m.id))
+                        ? button => void promote(m.id,button) : undefined}
+                      onOpen={saved ? button => openAnswer(m.id, button) : undefined} />;
                   })}
                   {waiting && !live && (
                     <p className="flex items-center gap-2 text-[13.5px] text-muted" role="status"><WorkingMark /><span>Waiting for an agent to pick this up…</span></p>
@@ -500,7 +536,17 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
         )}
       </div>
       <ArtifactPanel board={board} timeline={catalog} onBoard={() => setPanel('board')}
-        runs={runByMessage} answers={answers} tabs={currentTabs} visible={visible} narrow={narrow} expanded={expanded}
+        actions={disabledReason ? undefined : {
+          busy:saving || sending, error:sendError,
+          promote, pin:(artifactId,pinned) => void syncArtifacts({artifactId,pinned}),
+          update:async content => {
+            if (!await send(content)) return false;
+            if (narrow || expanded) close();
+            toast('neutral','Requested a new view in chat');
+            return true;
+          },
+        }}
+        runs={sources} answers={answers} tabs={currentTabs} visible={visible} narrow={narrow} expanded={expanded}
         onExpand={() => setExpanded(value => !value)} onOpen={openAnswer} onClose={close}
         onRemove={id => {
           const next = closeTab(currentTabs, id);
@@ -620,8 +666,9 @@ function isHandoff(message: Message, run?: RunView) {
   return (message.agentId ?? run?.agentId) === MOTHER && !!run?.routes.length;
 }
 
-function MessageBlock({ message, run, routed, showActions, onOpen, artifact, minimized, current }: {
+function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, minimized, current }: {
   message: Message; run?: RunView; routed: boolean; showActions: boolean; artifact?: Artifact;
+  onPromote?: (button: HTMLButtonElement) => void;
   minimized: boolean; current: boolean; onOpen?: (button: HTMLButtonElement) => void;
 }) {
   const { session } = useApp();
@@ -663,6 +710,8 @@ function MessageBlock({ message, run, routed, showActions, onOpen, artifact, min
           {current ? 'Viewing ' : 'Open '}{kind}
         </button>}
         <div className={cx('flex flex-wrap items-center gap-0.5 transition-opacity', !showActions && 'sm:opacity-0 sm:focus-within:opacity-100 sm:group-hover:opacity-100')}>
+          {onPromote && <button type="button" onClick={e => onPromote(e.currentTarget)}
+            className="rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">Save as artifact</button>}
           <Copy text={text} />
           {!session.viewingAs && <Link href={aid && aid !== MOTHER ? '/settings/personal?suggest=&agent=' + encodeURIComponent(aid) : '/settings/personal'}
             aria-label={aid && aid !== MOTHER ? 'Suggest an improvement for ' + label(aid) : 'Teach ' + personal}
@@ -690,7 +739,7 @@ function TaskStatus({ task, onChange, busy }: { task: ChatTask; onChange?: () =>
   </div>;
 }
 
-function RunBlock({ run, routed, minimized }: { run: RunView; routed: boolean; minimized: boolean }) {
+function RunBlock({ run, routed }: { run: RunView; routed: boolean }) {
   const { label, personal } = useAgentLabels();
   const live = run.status === 'running';
   if (run.agentId === MOTHER && run.routes.length > 0 && !run.text.trim()) {
@@ -700,7 +749,7 @@ function RunBlock({ run, routed, minimized }: { run: RunView; routed: boolean; m
     <div data-role="assistant-live">
       <AnswerHeader agentId={run.agentId} routed={routed}  />
       <div className={cx(run.text && 'mb-2.5')}><ActivityLine run={run} /></div>
-      {run.text && <div className={cx(live && 'caret')}><Markdown text={run.text} live={live} artifact={minimized ? 'minimized' : undefined} /></div>}
+      {run.text && <div className={cx(live && 'caret')}><Markdown text={run.text} live={live} /></div>}
     </div>
   );
 }

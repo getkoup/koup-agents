@@ -124,7 +124,7 @@ export type StreamEvent =
   | { type: 'tool.started'; runId: Uuid; toolCallId: string | null; name: string; input: unknown }
   | { type: 'tool.completed'; runId: Uuid; toolCallId: string | null; name: string; isError: boolean; durationMs: number; outputPreview: string; ambiguous?: boolean; reportPeriod?: {from:string; to:string} }
   | { type: 'route'; runId: Uuid; fromAgentId: AgentId; toAgentId: AgentId; cardId: Uuid }
-  | { type: 'run.completed'; runId: Uuid; messageId: Uuid | null; tokens: Run['tokens']; durationMs: number }
+  | { type: 'run.completed'; artifactSaved?: boolean; runId: Uuid; messageId: Uuid | null; tokens: Run['tokens']; durationMs: number }
   | { type: 'run.failed'; runId: Uuid; error: string }
   | { type: 'card.updated'; card: Card }
   | { type: 'approval.updated'; approval: Approval }
@@ -180,3 +180,4 @@ export { matchingToolCalls } from './tool-calls';
 
 export * from './workspace';
 export * from './entities';
+export * from './artifacts';

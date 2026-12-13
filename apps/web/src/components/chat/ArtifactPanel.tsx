@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 're
 import { dateTime } from '@/lib/format';
 import { Icon } from '../icons';
 import { Markdown } from '../Markdown';
-import { cx, IconButton, useToast } from '../ui';
+import { Button, cx, IconButton, Input, Select, useToast } from '../ui';
 import { isHistoricalUpload } from './artifactProse';
 import { ArtifactCharts } from './AnswerTable';
 import { ReportBlock } from './ReportBlock';
@@ -14,7 +14,15 @@ import { useAgentLabels } from './useAgentLabels';
 import { ArtifactBoard, artifactIcons } from './ArtifactBoard';
 import styles from './ArtifactPanel.module.css';
 
+type Actions = {
+  busy: boolean;
+  error: string | null;
+  promote: (message: string, trigger: HTMLButtonElement) => void;
+  pin: (id: string, pinned: boolean) => void;
+  update: (content: string) => Promise<boolean>;
+};
 type Props = {
+  actions?: Actions;
   runs: ReadonlyMap<string, RunView>;
   answers: Map<string, Artifact>;
   tabs: ArtifactTabs;
@@ -30,7 +38,7 @@ type Props = {
   onClose: () => void;
 };
 
-export function ArtifactPanel({ runs, answers, tabs, timeline, board, onBoard, visible, narrow, expanded, onExpand, onOpen, onRemove, onClose }: Props) {
+export function ArtifactPanel({ runs, answers, actions, tabs, timeline, board, onBoard, visible, narrow, expanded, onExpand, onOpen, onRemove, onClose }: Props) {
   const { label } = useAgentLabels();
   const prefix = useId();
   const boardTitle = useRef<HTMLHeadingElement>(null);
@@ -101,11 +109,56 @@ export function ArtifactPanel({ runs, answers, tabs, timeline, board, onBoard, v
       {tabs.ids.map(id => (
         <div key={id} id={prefix + '-answer-' + id} aria-labelledby={prefix + '-tab-' + id}
           role="tabpanel" hidden={board || tabs.active !== id} tabIndex={0} className={cx(styles.page, 'scroll-y focus-ring-inset')}>
+          <ViewControls answer={answers.get(id)!} answers={answers} timeline={timeline} actions={actions} onOpen={onOpen} />
           <AnswerContent run={runs.get(id)} visible={visible && !board && tabs.active === id} answer={answers.get(id)!} />
         </div>
       ))}
     </aside>
   );
+}
+
+function ViewControls({ answer, answers, timeline, actions, onOpen }: Pick<Props,'answers'|'timeline'|'actions'|'onOpen'> & {answer:Artifact}) {
+  const [adding,setAdding] = useState(false);
+  const [text,setText] = useState('');
+  const {view,message} = answer;
+  if (!view) return <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs text-muted">
+    Preview of an earlier answer
+    {actions && <Button size="sm" disabled={actions.busy} onClick={e => actions.promote(message.id,e.currentTarget)}>Save as artifact</Button>}
+  </div>;
+  const history = timeline.find(item => item.view?.artifactId === view.artifactId)?.history ?? [];
+  const names = {create:'Original', add:'Added', refresh:'Refreshed'};
+  return <div className="space-y-2 border-b border-line px-4 py-3 text-xs">
+    <div className="flex flex-wrap items-center gap-2">
+      {history.length > 1 && <label className="min-w-0 flex-1 basis-48 text-muted">
+        Timeline · {history.length} views
+        <Select className="mt-1 w-full !text-xs" value={message.id} onChange={e => onOpen(e.target.value)}>
+          {history.map(id => {
+            const item = answers.get(id)!;
+            return <option key={id} value={id}>{names[item.view!.action]} · {dateTime(item.view!.createdAt)} · {item.title}</option>;
+          })}
+        </Select>
+      </label>}
+      {actions && <div className="flex flex-wrap gap-1">
+        <Button size="sm" aria-pressed={view.pinned} disabled={actions.busy}
+          onClick={() => actions.pin(view.artifactId,!view.pinned)}>{view.pinned ? 'Unpin' : 'Pin'}</Button>
+        <Button size="sm" disabled={actions.busy} aria-expanded={adding} onClick={() => setAdding(!adding)}>Add to artifact</Button>
+        {!!view.reportSeqs.length && <Button size="sm" disabled={actions.busy} title="Ask in chat using the same report inputs"
+          onClick={() => void actions.update('Refresh this artifact')}>Refresh</Button>}
+      </div>}
+    </div>
+    {actions && adding && <form className="flex gap-2" onSubmit={async e => {
+      e.preventDefault();
+      if (text.trim() && await actions.update('Add to this artifact: ' + text.trim())) {
+        setAdding(false);
+        setText('');
+      }
+    }}>
+      <Input autoFocus className="min-w-0 flex-1" aria-label="What to add" placeholder="What should the agent add?"
+        value={text} maxLength={7900} onChange={e => setText(e.target.value)} />
+      <Button type="submit" size="sm" disabled={actions.busy || !text.trim()}>Ask in chat</Button>
+    </form>}
+    {actions?.error && <p role="alert" className="text-danger">{actions.error}</p>}
+  </div>;
 }
 
 function AnswerContent({ answer: { message, kind, selection, revision, creativeUpdates }, run, visible }: { answer: Artifact; run?: RunView; visible: boolean }) {
