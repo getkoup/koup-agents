@@ -1,6 +1,16 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { canSuggest, proposalFor } from './feedback';
+import { canSuggest, proposalFor, reconcilePreference } from './feedback';
+
+test('a conflicted preference keeps deliberate edits and picks up other changes before retry', () => {
+  const original = {name:'Mira',style:'Balanced',instructions:'Compare yesterday'} as const;
+  const latest = {name:'Sam',style:'Detailed',instructions:'Keep the period'} as const;
+  const text = 'Separate DM leads';
+  deepStrictEqual(reconcilePreference(original,{...original,instructions:text},latest),{...latest,instructions:text});
+  deepStrictEqual(reconcilePreference(original,{...original,name:'Ray',style:'Concise'},latest),
+    {...latest,name:'Ray',style:'Concise'});
+  deepStrictEqual(reconcilePreference(original,{...original,instructions:''},latest),{...latest,instructions:''});
+});
 
 const assigned = { id: 'custom_example', kind: 'ai', accessGroup: 'analyst', enabled: true, myLevel: 1 } as const;
 

@@ -244,7 +244,10 @@ export const createSchema = z.object({
   tools: idList, handoffs: idList.default([]),
   toolsApproved: z.literal(true, { errorMap: () => ({ message: 'approve the skills before creating the agent' }) }),
 }).strict();
-export const suggestionSchema = z.object({ agentId: z.string().min(1).max(64), text: z.string().trim().min(5, 'must be at least 5 characters').max(2000) }).strict();
+export const suggestionSchema = z.object({
+  agentId: z.string().min(1).max(64), text: z.string().trim().min(5, 'must be at least 5 characters').max(2000),
+  expectedUserId: z.string().uuid().optional(),
+}).strict();
 export const reviewSchema = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('accept'), version, instructions: instructionsS, note: noteS, confirm: z.boolean().default(false) }).strict(),
   z.object({ decision: z.literal('decline'), note: noteS }).strict(),
@@ -706,10 +709,13 @@ export const studioRoutes: Route[] = [
   // Anyone who can use an agent can propose a shared improvement. The author always comes from the session.
   { method: 'GET', path: '/agent-suggestions', auth: 'user', async handler(c) {
     if (c.viewer) throw forbidden('Your suggestions are private while viewing another account.');
+    const expected = c.url.searchParams.get('expectedUserId');
+    if (expected !== null && expected !== c.user.id) throw forbidden('Your account changed. Reopen suggestions.');
     return { suggestions: await suggestions(db(), { userId: c.user.id, limit: limitOf(c, 30, 50) }) };
   } },
   { method: 'POST', path: '/agent-suggestions', auth: 'user', async handler(c) {
     const body = await c.body(suggestionSchema);
+    if (body.expectedUserId && body.expectedUserId !== c.user.id) throw forbidden('Your account changed. Reopen suggestions.');
     const text = cleanText('Your proposal', body.text);
     if (text.length < 5) throw bad('Use at least 5 characters for your proposal.');
     const q = db();

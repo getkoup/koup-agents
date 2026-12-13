@@ -11,7 +11,7 @@ import { ProposalList } from '../studio/Proposals';
 import { ChangeList } from '../studio/ReviewChange';
 import type { Suggestion as Proposal } from '../studio/api';
 import { withCorrection } from '../studio/instructions';
-import { canSuggest, proposalFor } from './feedback';
+import { canSuggest, proposalFor, reconcilePreference } from './feedback';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
 import { Button, Disclosure, ErrorState, Field, InlineError, Input, LoadingBlock, Notice, Section, Segmented, Select, Tag, Textarea, useToast } from '../ui';
@@ -104,7 +104,10 @@ function PreferenceForm({ history, teaching, profile, onSave }: {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   const [feedback, setFeedback] = useState('');
-  const dirty = draft.name !== initial.name || draft.style !== initial.style || draft.instructions !== initial.instructions;
+  const nameChanged = profile && draft.name.trim() !== initial.name;
+  const styleChanged = profile && draft.style !== initial.style;
+  const instructionsChanged = draft.instructions.trim() !== initial.instructions;
+  const dirty = nameChanged || styleChanged || instructionsChanged;
   const valid = draft.name.trim() && draft.name.length <= 40 && draft.instructions.length <= 4000;
   const save = async () => {
     if (busy || !valid || !dirty) return;
@@ -131,6 +134,7 @@ function PreferenceForm({ history, teaching, profile, onSave }: {
         try {
           const latest = await request<PreferenceHistory>('GET', '/persona/history', {query:{clientId}});
           if (latest.userId !== userId || latest.clientId !== clientId) throw new Error('Account changed. Reopen preferences.');
+          setDraft(reconcilePreference(initial, draft, latest.persona));
           onSave(latest);
           setFailure('Another tab saved changes. Your draft is intact. Compare with the latest version before saving.');
         } catch (error) { setFailure(errorMessage(error)); }
@@ -167,9 +171,11 @@ function PreferenceForm({ history, teaching, profile, onSave }: {
         )}
       </Field>
       {fromChat && <Notice icon="edit">{draft.instructions !== initial.instructions ? 'Review the correction from chat. It takes effect when you save.' : 'This preference is already saved.'}</Notice>}
-      {draft.instructions.trim() !== initial.instructions && (
-        <Disclosure label="Compare with saved instructions">
-          <ChangeList changes={[{ field: 'instructions', label: 'Personal instructions', before: initial.instructions, after: draft.instructions.trim() }]} />
+      {dirty && (
+        <Disclosure label="Compare with saved preferences">
+          {nameChanged && <p className="text-sm">Agent name · {initial.name} → {draft.name.trim()}</p>}
+          {styleChanged && <p className="text-sm">Response style · {initial.style} → {draft.style}</p>}
+          {instructionsChanged && <ChangeList changes={[{ field: 'instructions', label: 'Personal instructions', before: initial.instructions, after: draft.instructions.trim() }]} />}
         </Disclosure>
       )}
       {failure && <InlineError>{failure}</InlineError>}
@@ -215,7 +221,7 @@ export function Suggestion({ initial, initialAgent, active }: { initial: string;
     setBusy(true);
     setFailure('');
     try {
-      await request('POST', '/agent-suggestions', { body: proposal });
+      await request('POST', '/agent-suggestions', { body: {...proposal, expectedUserId:session.user.id} });
       setText('');
       setSubmitted((n) => n + 1);
       toast('ok', 'Submitted for Owner review');
@@ -247,13 +253,14 @@ export function Suggestion({ initial, initialAgent, active }: { initial: string;
           </form>
         )}
       </Section>
-      {active && <MySuggestions key={submitted} />}
+      {active && <MySuggestions key={submitted} userId={session.user.id} />}
     </>
   );
 }
 
-function MySuggestions() {
-  const { data, error, loading, reload } = useAsync(() => request<{ suggestions: Proposal[] }>('GET', '/agent-suggestions'), 'my-suggestions');
+function MySuggestions({ userId }: { userId: string }) {
+  const { data, error, loading, reload } = useAsync(() => request<{ suggestions: Proposal[] }>(
+    'GET', '/agent-suggestions', {query:{expectedUserId:userId}}), userId);
   return (
     <Section title="My suggestions" description="Up to 30 submissions, pending first. The Owner can restore a shared version in the specialist’s version history."
       actions={<Button size="sm" disabled={loading} onClick={() => void reload()}>Refresh</Button>}>

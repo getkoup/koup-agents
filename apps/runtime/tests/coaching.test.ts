@@ -242,9 +242,12 @@ test('a named suggestion is pending, author-scoped and cannot grant tools or be 
   const proposal = { agentId:'account_analyst', text:'Keep DM leads separate.' };
   await call(user, '/agent-suggestions', 'POST', {...proposal, tools:['query_data']}, 400);
   await call(user, '/agent-suggestions', 'POST', {...proposal, userId:owner}, 400);
+  await call(other, '/agent-suggestions', 'POST', {...proposal, expectedUserId:user}, 403);
+  await call(other, '/agent-suggestions?expectedUserId=' + user, 'GET', undefined, 403);
   await call(other, '/agent-suggestions', 'POST', {...proposal, agentId:'meta_manager'}, 403);
-  const { suggestion } = await call<{suggestion:{id:string}}>(user, '/agent-suggestions', 'POST', proposal);
+  const { suggestion } = await call<{suggestion:{id:string}}>(user, '/agent-suggestions', 'POST', {...proposal,expectedUserId:user});
   expect(suggestion).toMatchObject({ ...proposal, person:'Member', status:'pending', version:null });
+  expect(await call(user, '/agent-suggestions?expectedUserId=' + user)).toMatchObject({suggestions:[{id:suggestion.id}]});
   expect(await call<unknown>(other, '/agent-suggestions')).toEqual({suggestions:[]});
   const path = '/studio/suggestions/' + suggestion.id + '/review';
   const decision = {decision:'decline', note:'Need better evidence'};

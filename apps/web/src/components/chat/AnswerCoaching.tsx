@@ -10,7 +10,7 @@ import { Preferences, Suggestion } from '../settings/PersonalAgent';
 import { Button, ErrorState, Field, InlineError, LoadingBlock, Modal, Notice, Segmented, Textarea, useToast } from '../ui';
 import { answerDraft, visitCoachingTab, type CoachingTab } from './coachingDraft';
 
-type Answer = { message: Message; selectedClient: string; question?: string };
+type Answer = { message: Message; preview: string; selectedClient: string; question?: string };
 
 export function AnswerCoaching(props: Answer) {
   const [open, setOpen] = useState(false);
@@ -26,7 +26,7 @@ export function AnswerCoaching(props: Answer) {
   </>;
 }
 
-function CoachingDialog({ message, question, selectedClient, close }: Answer & { close: () => void }) {
+function CoachingDialog({ message, preview, question, selectedClient, close }: Answer & { close: () => void }) {
   const { clientById, killSwitch } = useApp();
   const toast = useToast();
   const [draft, setDraft] = useState(() => answerDraft(question));
@@ -68,7 +68,7 @@ function CoachingDialog({ message, question, selectedClient, close }: Answer & {
     {loadError ? <ErrorState compact error={loadError} onRetry={() => void reload()} /> : !data ? <LoadingBlock /> :
       <div className="space-y-4">
         <blockquote className="line-clamp-2 break-words border-l-2 border-line-strong pl-3 text-[13px] text-muted">
-          {message.content.slice(0,220)}
+          {preview.slice(0,220)}
         </blockquote>
         <Segmented size="sm" label="Correction scope" value={draft.tab} onChange={choose}
           options={[{id:'chat',label:'Just this chat'},{id:'personal',label:'Private'},{id:'team',label:'Team review'}]} />

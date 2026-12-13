@@ -729,7 +729,7 @@ function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, ar
           {onPromote && <button type="button" onClick={e => onPromote(e.currentTarget)}
             className="rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">Save as artifact</button>}
           <Copy text={text} />
-          {!session.viewingAs && <AnswerCoaching message={message} selectedClient={selectedClient} question={question} />}
+          {!session.viewingAs && <AnswerCoaching message={message} preview={text} selectedClient={selectedClient} question={question} />}
         </div>
       </div>
     </div>
