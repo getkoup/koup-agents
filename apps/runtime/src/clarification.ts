@@ -11,7 +11,8 @@ export interface Clarification {
 
 // Called under the conversation lock, before inserting the new user message.
 // Bind an explicit repeat to the immediately preceding single-client question.
-// It may still be queued. Never snapshot its data or filters on the new card.
+// It may still be queued. An opaque equality check keeps the prior card ID,
+// results and filters out of the new card's agent-readable input.
 export async function repeatReportSource(q: Q, user: string, chat: string, body: {
   content: string; clientId?: string; repeatFromClientId?: string; artifactSourceId?: string;
 }) {
@@ -19,8 +20,8 @@ export async function repeatReportSource(q: Q, user: string, chat: string, body:
   if (!from || !clientId || from === clientId || body.artifactSourceId) return;
   const target = /^(?:\/artifact\s+)?(?:(?:can|could|would) you )?(?:please[, ]+)?(?:(?:(?:do|show|run) )?(?:the )?same(?: report)?|repeat(?: that| it| the report)?) (?:for|on|with) (.+)$/i.exec(body.content.trim())?.[1];
   if (!target) return;
-  const [row] = await q<{id:string; name:string; ordinal:number}[]>`
-    select c.id, r.name, r.ordinal from app.card c
+  const [row] = await q<{binding:string; name:string; ordinal:number}[]>`
+    select md5(c.id::text) as binding, r.name, r.ordinal from app.card c
     join app.client_roster r on r.client_id=${clientId}
     join app.user_client_access u on u.client_id=r.client_id and u.user_id=${user}
     where c.conversation_id=${chat} and c.acting_user_id=${user} and c.client_id=${from}
@@ -33,7 +34,7 @@ export async function repeatReportSource(q: Q, user: string, chat: string, body:
   if (!row) return;
   const normalize = (text: string) => text.normalize('NFC').toLowerCase().match(/[\p{L}\p{M}\p{N}_]+/gu)?.join(' ');
   const name = normalize(row.name);
-  if (target.replace(/[.!?]+$/, '') === '#' + row.ordinal || (name && normalize(target) === name)) return row.id;
+  if (target.replace(/[.!?]+$/, '') === '#' + row.ordinal || (name && normalize(target) === name)) return row.binding;
 }
 
 type Answer = {
@@ -59,7 +60,7 @@ async function previousAnswers(q: Q, card: Row, skip: 0 | 1) {
       -- Use the same (created_at,id) tuple as the dispatcher, without
       -- truncating timestamps to JS milliseconds. Cardless refusals count too.
       select root.id,m.author_user_id,left(m.content,2000) as question,root.client_id,
-        case when ${skip}=0 and root.id::text=a.repeat_of and root.client_id<>a.target
+        case when ${skip}=0 and md5(root.id::text)=a.repeat_of and root.client_id<>a.target
           and root.client_scope=array[root.client_id] then a.target end as repeat_for
       from anchor a
       join app.message m on m.conversation_id=${chat} and m.role='user' and m.created_at<=a.sent

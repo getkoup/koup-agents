@@ -339,8 +339,10 @@ test('confirmed repeat waits for the preceding report and carries only verified 
   const source = await ask(chat,'Private previous question with a contact id','mother',[client]);
   const body = { content:'Do the same for Second.', clientId:second, repeatFromClientId:client };
   const repeatOf = await repeatReportSource(q,user,chat,body);
-  expect(repeatOf).toBe(source.id);
+  expect(repeatOf).toBeDefined();
   const next = await ask(chat,body.content,'mother',[second],repeatOf);
+  expect(JSON.stringify(next.input)).not.toContain(source.id);
+  expect(JSON.stringify(next.input)).not.toContain(client);
   expect(await followupContext(q,next)).toEqual({});
   const future = await ask(chat,'Future report','account_analyst',[client]);
   await tool(await answer(future),{ ...campaign, offset:44 });
@@ -415,10 +417,12 @@ test('no cross-client report without a matching confirmed repeat of the last eli
   ]) expect(await repeatReportSource(q,user,chat,{...body,...override})).toBeUndefined();
   expect(await repeatReportSource(q,other,chat,body)).toBeUndefined();
   expect(await repeatReportSource(q,user,different,body)).toBeUndefined();
+  const oldBinding = await repeatReportSource(q,user,chat,body);
+  expect(oldBinding).toBeDefined();
   expect(await followupContext(q,await ask(chat,body.content,'mother',[second]))).toEqual({});
   const declined = await ask(chat,'Other turn','account_analyst',[client]);
   await answer(declined,'','cancelled');
-  expect(await followupContext(q,await ask(chat,body.content,'mother',[second],source.id))).toEqual({});
+  expect(await followupContext(q,await ask(chat,body.content,'mother',[second],oldBinding))).toEqual({});
   const multi = await ask(chat,'Across clients','account_analyst');
   await tool(await answer(multi),campaign);
   expect(await repeatReportSource(q,user,chat,body)).toBeUndefined();
