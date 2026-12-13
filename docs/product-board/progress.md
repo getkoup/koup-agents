@@ -2,13 +2,23 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Pricing coverage
+
+**13 December 2026 · Local candidate · #3 and #4 Building.** Synthetic tests only. No live reconciliation, model run or activation.
+
+- [Booking, campaign and creative reports](../../packages/mcp/test/pricing-coverage.test.ts) distinguish unavailable data, no observed bookings, no prices, partial pricing and fully priced bookings including $0. A legacy zero with no prices leaves value and return unknown. Partial return covers priced bookings only. Zero spend leaves the ratio unavailable. DM is a subset and unmatched bookings stay separate.
+- [Chat follow-ups](../../apps/runtime/tests/pricing-followups.test.ts) recheck access and carry parameters only. A client-local created count has no prices. A UTC breakdown excluding cancellations answers a different question. Expected booking value and Square receipts stay separate.
+- [Cost per booking](../../packages/mcp/test/client-summary-unfinished.test.ts) requires each window to have finished in UTC. The 36-hour Meta cutoff already blocks realistic sync times. A future-dated sync reproduced the gap. The candidate withholds the unfinished ratio and keeps a valid completed comparison period.
+
 ## Sales and booking evidence
 
-**13 December 2026 · Local candidate · #3 and #4 Building.** The [signed-in Mango test](../../apps/runtime/tests/mango-investigation.test.ts) uses a scripted runner, real dispatcher, scoped tool calls and synthetic data. With flexible queries off, the Denver comparison survives the evidence and campaign follow-ups. Revoking reports removes the reference. Losing Mango access hides the chat. Campaign matching and provider memory are outside this test.
+**13 December 2026 · [v0.3.9](../RELEASES.md#version-record).** Private GitHub `main` and the annotated tag (object `d1fc032adb4f8dc0498851f0a13cf571558cb6de`) were verified at `76f9ce7eadb059f117aefc7855181f3d5a65c060`. Independent review, 561 isolated tests, five typechecks, both builds and 484 local links passed. Recovery from `.run/releases/v0.3.9-ZtS14Z/v0.3.9.bundle` passed strict Git integrity checks and matched 373 of 373 files. No activation or deployment accompanied the release.
+
+The [signed-in Mango test](../../apps/runtime/tests/mango-investigation.test.ts) uses a scripted runner, real dispatcher, scoped tool calls and synthetic data. With flexible queries off, the Denver comparison survives the evidence and campaign follow-ups. Revoking reports removes the reference. Losing Mango access hides the chat. Campaign matching and provider memory are outside this test.
 
 - [Chat](../../packages/mcp/test/speed-to-lead.test.ts) matches contacts within each GHL location. For two locations sharing an external ID, the correct first outbound was automation after 12 minutes. The two-minute staff signal belonged to the other location. The search starts at contact creation and ends at the report’s UTC cutoff, up to three extra days within a 92-day cap.
 - [Briefs](../../apps/runtime/tests/brief-response.test.ts) count the first outbound `app` event with a non-null sender from creation up to, but excluding, 72 elapsed hours. Chat uses the same signal for its staff subset. This counts contacts with staff-linked activity. GHL sync time, copy age, authorship, delivery and reading remain unknown. Brief labels can repeat across locations and briefs omit exclusion counts. Scheduling and saved snapshots are unchanged.
-- [Selected statuses](../../packages/mcp/test/platform-status-boundary.test.ts) compare matched plus unmatched bookings with [pinned Platform readers](../../packages/mcp/test/platform-status-boundary.reference.ts) on synthetic New York days. All six statuses gave 12 bookings, USD 588 and three unpriced. Confirmed and showed gave six, USD 430 and two unpriced. Around midnight the cohorts agreed. On a separate day, a structured booking with no stored price added no value on either side. Agents counted it as unpriced while Platform excluded it from price review. Whether sync can produce this row is unknown.
+- [Selected statuses](../../packages/mcp/test/platform-status-boundary.test.ts) compare matched plus unmatched bookings with [pinned Platform readers](../../packages/mcp/test/platform-status-boundary.reference.ts) on synthetic New York days. All six statuses gave 12 bookings, USD 588 and three unpriced. Confirmed and showed gave six, USD 430 and two unpriced. Around midnight the cohorts agreed. On a separate day, a structured booking with no stored price added no value on either side. Agents counted it as unpriced while Platform excluded it from price review. See the [sync trace and limits](roadmap.md#5-one-definition-for-booking-value-and-collected-money).
 
 **Before activation.** Reapply [30_views.sql](../../packages/db/repeatable/30_views.sql) then [90_grants.sql](../../packages/db/repeatable/90_grants.sql) before either runtime or MCP starts on this version. Two passes on an in-memory v0.3.8 fixture preserved the prior columns and grants. The internal reply key stays outside MCP results. No live upgrade or deployment was performed.
 
@@ -38,7 +48,7 @@ All 520 isolated tests passed (228 runtime, 184 web, 104 MCP, 4 release and inst
 
 The [Mango fixture](../../packages/mcp/test/daily-analysis.test.ts) showed one more creation and one fewer remaining booking on the client’s calendar. UTC remaining bookings were unchanged. The [chat instructions](../../apps/runtime/tests/daily-analysis-prompt.test.ts) distinguish those clocks, require evidence for figures and keep automated reviews separate. All 506 isolated tests passed (214 runtime, 184 web, 104 MCP, 4 release and installer), plus five typechecks, offline Next.js production and in-memory MCP builds and 444 local links. No live source or model checks, activation or deployment accompanied this release.
 
-**Open in [#4](https://github.com/getkoup/koup-agents/issues/4).** An explicit range ending on an unfinished UTC day can still show partial-day cost per booking when spend and bookings are available. Treat that figure as provisional. The [summary checks](../../packages/mcp/test/reports.test.ts) cover suppression of booking changes on unfinished dates. Platform parity remains open.
+**Follow-up in [#4](https://github.com/getkoup/koup-agents/issues/4).** The [summary checks](../../packages/mcp/test/reports.test.ts) cover suppression of booking changes on unfinished dates. See [pricing coverage](#pricing-coverage) for the separate cost-per-booking check with a future sync timestamp. Platform parity remains open.
 
 ## Daily DM bookings
 

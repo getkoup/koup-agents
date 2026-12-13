@@ -2,7 +2,7 @@
 
 [Open the board](index.html) · [Founder decisions](README.md) · [Implementation map](architecture.md) · [Data rules](access-and-data.md) · [Incident guide](operations.md)
 
-These examples cover behavior through [v0.3.8](progress.md#platform-fixture-evidence) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
+These examples cover behavior through [v0.3.9](progress.md#sales-and-booking-evidence) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
 
 ## First priority · a useful conversation
 
@@ -93,7 +93,7 @@ Check Batch B’s [access summary](../../apps/web/src/components/settings/Access
 
 **Current evidence.** A permitted appointments query can show service and category even when price is unavailable. It cannot explain a failed parse or verify a vehicle or deposit. An exact campaign match identifies the stored winner. Agents cannot tell whether another channel also had a signal. Conflicting stored IDs at the same level stay unallocated.
 
-**Open difference.** The [selected-status and agency-day fixture](progress.md#sales-and-booking-evidence) isolates a structured booking with no stored price. Check whether sync can produce that combination before changing the unpriced count.
+**Open difference.** The schema permits a structured booking with null cents. In the [synthetic 2025 case](progress.md#sales-and-booking-evidence), neither side adds value. Agents counts the price as unknown and Advanced Analytics excludes it from price review. At Platform `22600e62`, `salesCommissionsV2.ts` requires a unique valid price, including a genuine $0. `analyticsMatchingSync.ts` writes status and price together and starts at creations on 1 January 2026. The read-only trace found no current sync path for this case. Historical, out-of-band and live prevalence remain unknown.
 
 **Decision, 13 December 2026.** Platform owns one versioned business definition for booking value, expected revenue, verified collections and booking-to-ad attribution. Every authorized surface, Mira included, reuses the Platform booking note parser and attribution rules. Koup Agents keeps no second copy of them. Booking-derived value and verified collections stay separate measures, each reported with its source and coverage. Never add overlapping measures together. Never show missing data as zero. Never call either measure total revenue. Every answer can show permission-checked evidence for the metric, the record and the match. State confidence with observable labels such as exact, inferred, signal and unmatched. Do not invent a score.
 

@@ -4,7 +4,7 @@
 
 ## Product intent
 
-**13 December 2026 · [v0.3.8 released](progress.md#platform-fixture-evidence).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) remain open. The candidate checks [sales follow-up timing and booking status evidence](progress.md#sales-and-booking-evidence). Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [v0.3.9 released](progress.md#sales-and-booking-evidence).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) remain open. The candidate checks [pricing coverage, chat follow-ups and unfinished periods](progress.md#pricing-coverage). Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
 ## First acceptance scenario
 
