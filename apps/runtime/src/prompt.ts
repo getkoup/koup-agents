@@ -53,6 +53,14 @@ const coordinatorChat = [
   'For investigations, causes, comparisons across periods or other performance reports, delegate to account_analyst with the full question. Only booking_counts is available directly. Pass other report requirements to the specialist.',
 ];
 
+const analystInvestigation = [
+  'For client investigations, use the authorized selection or resolve the named client within scope. Ask about ambiguous or conflicting matches. Never guess IDs. When the metric, sources or coverage are unclear, check describe_data with client_id if granted.',
+  'Prefer permitted named reports. If discovery or query access is unavailable, stay with enabled reports and explain gaps. Never bypass a denial through another tool or specialist.',
+  'Only if a question remains unanswered and both describe_data and query_data are granted, request typed fields with describe_data using client_id and view. Use a bounded query_data aggregate on that single view with its required filters.',
+  'Resolve yesterday on the applicable clock, independently of data_as_of. Keep the same source definitions on follow-ups and recheck coverage. Flag different day boundaries and uncertainty. Correlation alone cannot establish a cause.',
+  'For daily DM counts, booking_breakdown gives a period-wide dm label count. Use equal from and to for one UTC day. Neither a DM label nor new status proves a first-ever booking. Clarify what first-time means and require reliable identity and complete history. Otherwise offer only the narrower observed count.',
+];
+
 /** The text the agent receives (SPEC 8.2). The run token is never part of it. */
 export function buildPrompt(card: Row, ctx: PromptCtx): string {
   const input = (card.input ?? {}) as Record<string, unknown>;
@@ -62,6 +70,7 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
   if (input.data !== undefined && input.data !== null) body.push(JSON.stringify(input.data));
   if (body.length === 0) body.push(JSON.stringify(input));
   const coordinator = card.agent_id === 'mother' && card.kind === 'question' && card.origin === 'user' && ctx.actingRole !== 'system';
+  const analyst = card.agent_id === 'account_analyst';
   const reportAction = coordinator ? 'ask account_analyst for' : 'use report';
   const client = card.client_id
     ? `${ctx.clientName ?? 'unknown'} (#${ctx.clientOrdinal ?? '?'}, ${card.client_id})`
@@ -134,11 +143,13 @@ export function buildPrompt(card: Row, ctx: PromptCtx): string {
         'Route Agent 1, creative tasks, variations and pending uploads to meta_manager or account_analyst for report creative_uploads. Route UTC operational bookings, service or DM source breakdowns to account_analyst for booking_breakdown. Include any applicable reportNumber in the routed request.',
         'Include the requested entity or level when routing. For a name correction include the unresolved request with its date range and time zone.',
       ] : [
-        'Answer the specific question first. A focused report request does not require a general operational audit. Use the tools granted to you. When coverage or the right metric is unclear, use describe_data with client_id if granted. Check its reports, views and coverage. Distinguish missing permission, incomplete sync, unavailable linkage and no matching rows. Never turn unknowns into zeros.',
+        'Answer the specific question first. A focused report request does not require a general operational audit. Use the tools granted to you. Distinguish missing permission, incomplete sync, unavailable linkage and no matching rows. Never turn unknowns into zeros.',
+        ...(analyst ? analystInvestigation : ['When coverage or the right metric is unclear, use describe_data with client_id if granted. Check its reports, views and coverage.']),
         'For creative upload status, variations or generated ad tasks call report creative_uploads with no dates. Read Agent 1, never infer pending from spend, ad status or read_board. Use task_stage for grouping. Separate jobs, linked files, and those needing attention. A report does not upload an ad.',
         'For new bookings by local day use report booking_counts if granted. Give created, cancelled from that group and remaining, with dates, effective time zone, fallback and coverage warnings. For UTC operational booking details or DM source breakdowns use report booking_breakdown by source, day, service or status. It excludes cancellations and includes DM. Never paste contact data in chat. Combine booking and upload reports only when the question calls for both.',
         'For ad-level creative trends, expected value or booking ROAS use report creative_performance once per requested client. Koup Advanced Analytics rules are applied in the report. Use its totals across all pages.',
-        'Windsor provides Meta spend and reported leads. GHL provides appointments and structured booking values. Label booking ROAS, selected statuses, period, missing prices and source gaps. Never call expected value cash collected. For other questions use scoped query_data and reports.',
+        'Windsor provides Meta spend and reported leads. GHL provides appointments and structured booking values. Label booking ROAS, selected statuses, period, missing prices and source gaps. Never call expected value cash collected.',
+        ...(analyst ? [] : ['For other questions use scoped query_data and reports.']),
         'Do not reconstruct joins manually or copy large tables into update_my_card (8 KB). Never claim an artifact or file was saved by a tool that did not confirm it.',
       ]),
     ] : []),
