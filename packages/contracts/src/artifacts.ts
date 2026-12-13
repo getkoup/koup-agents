@@ -1,0 +1,24 @@
+// Decide from the user's request only. Output format and tool calls never imply intent.
+export type ArtifactAction = 'create' | 'add' | 'refresh';
+
+export interface ArtifactView {
+  artifactId: string; // Original assistant message
+  messageId: string;  // This view's assistant message
+  action: ArtifactAction;
+  pinned: boolean;
+  createdAt: string;
+  reportSeqs: number[];
+}
+
+export function artifactIntent(text: string): ArtifactAction | undefined {
+  const request = text.trim();
+  if (/^\/artifact\s+\S/i.test(request)) return 'create';
+  const phrase = request.toLowerCase().replace(/\s+/g, ' ')
+    .replace(/^(?:(?:can|could|would|will) you )?(?:please[ ,]+)?/, '').replace(/[?.!]+$/, '');
+  if (/\b(?:not|never|no|without|instead|unless|if|whether|maybe|or|example|instructions?|tutorial|sql|database)\b|n['’]t\b/.test(phrase)) return;
+  if (/^refresh (?:this|that|the|my|the current) artifact$/.test(phrase)) return 'refresh';
+  if (/^(?:add .+ (?:to|in)|add to|update|revise) (?:this|that|the|my|the same|the current) artifact(?:$|[ :,])/.test(phrase)) return 'add';
+  const create = /^(?:create|make|build|generate|save)(?: me)? (?:an? |a new |another )?(?:(?:bookings|ads|sales|overview|interactive) )?(artifact|dashboard|view)(.*)$/.exec(phrase);
+  if (create && /^(?:$|[:,]| (?:for|of|in|with|showing|that|from|on|using|to show|about|here|please)\b)/.test(create[2]!)) return 'create';
+  if (/^(?:turn|make|save|show|put) (?:this|that|it|the (?:answer|report|table|results?)) (?:into|as|in) an? (?:artifact|dashboard|view)$/.test(phrase)) return 'create';
+}

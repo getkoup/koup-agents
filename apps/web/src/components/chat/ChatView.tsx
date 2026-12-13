@@ -226,7 +226,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     if (disabledReason || sending) return false;
     setSendError(null);
     const action = parseCommand(content, { agentId, clients, clientId }, terminal);
-    if (action) {
+    if (action && 'artifact' in action) content = action.content;
+    else if (action) {
       if ('error' in action) { setSendError(action.error); return false; }
       if ('href' in action) {
         const suffix = action.coaching ? '&draft=' + stageCoaching(session.user.id, action.coaching) : '';

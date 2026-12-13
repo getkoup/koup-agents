@@ -68,3 +68,34 @@ test('a draft is scoped to the sender and consumed by the review form', () => {
   clearCoaching(id);
   equal(readCoaching('me', id), '');
 });
+
+test('only explicit chat requests create an artifact, including terminal commands', () => {
+  for (const text of ['Please create an artifact for bookings', 'Build a view of sales', 'Could you make me a dashboard here?',
+    'Turn this into an artifact', 'Create a dashboard for Harbor Tint in this chat', '/artifact create a dashboard for Harbor Tint']) {
+    equal(parse(text), {artifact:'create', content:text});
+  }
+  equal(parse('artifact weekly sales',true),{artifact:'create',content:'/artifact weekly sales'});
+  for (const text of ['Show me a table', 'What is an artifact?', 'Can I create a view?', 'How do I create an artifact?',
+    'Create a view in SQL','Create a dashboard example','Create a dashboard or a table','Create a dashboard if needed',
+    'Don’t create an artifact', 'Please do not make a dashboard', 'Create a report without an artifact', 'Create an artifact? No thanks',
+    'Explain “create a dashboard for Harbor Tint”', 'Create a dashboard template', 'Add a column', 'Refresh the report']) {
+    equal(parse(text),null,text);
+  }
+  equal(parse('Add KPIs to this artifact'), {artifact:'add',content:'Add KPIs to this artifact'});
+  equal(parse('Refresh this artifact'), {artifact:'refresh',content:'Refresh this artifact'});
+});
+
+test('dashboard shortcuts prefill one authorized client and bounded options', () => {
+  equal(parse('/dashboard "Harbor Tint"'), {href:'/dashboards?new=1&client=a'});
+  equal(parse('dashboard #4 --focus ads --period 7',true), {href:'/dashboards?new=1&client=a&period=7&focus=ads'});
+  equal(parse('Create a dashboard for West Port for the last 14 days focused on sales'), {href:'/dashboards?new=1&client=b&period=14&focus=sales'});
+  equal(parse('Please create a bookings dashboard for Harbor Tint'), {href:'/dashboards?new=1&client=a&focus=bookings'});
+  equal(parse('/dashboard West Port period=1 focus=overview'), {href:'/dashboards?new=1&client=b&period=1&focus=overview'});
+  for (const text of ['/artifact','/dashboard Unknown','/dashboard West Port --period 11','/dashboard West Port --focus other',
+    'Create a dashboard for Harbor Tint and West Port','Create a dashboard for West']) {
+    const result = parse(text);
+    ok(result && 'error' in result,text);
+  }
+  const duplicate = parseCommand('/dashboard West Port',{clients:[...clients,client('c',6,'West Port')],clientId:'a',agentId:'mother'});
+  ok(duplicate && 'error' in duplicate);
+});
