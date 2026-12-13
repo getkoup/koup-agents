@@ -12,6 +12,8 @@ Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for
 
 ## Released source
 
+**13 December 2026 · [v0.3.12](product-board/progress.md#shared-chat-workflows) · `d0fa9da`.** [#6 · Shared chat workflows](https://github.com/getkoup/koup-agents/issues/6) is closed as Released. Owners can [teach, test and restore a phrase and steps](product-board/program.md#shared-chat-workflows) for the agency or one client. No activation or deployment.
+
 **13 December 2026 · [v0.3.11](product-board/progress.md#owner-teaching) · `b73e791`.** [#5 · Owner teaching](https://github.com/getkoup/koup-agents/issues/5) is closed as Released. Owners can preview, publish and restore shared reporting defaults from chat or Settings. Minor mobile layout and focus polish remains tracked on #5. No activation or deployment.
 
 **13 December 2026 · [v0.3.10](product-board/progress.md#pricing-coverage) · `dfceaf7`.** Pricing coverage, scoped chat follow-ups and unfinished-window checks passed independent review. Private refs and recovery were verified. No activation or deployment.

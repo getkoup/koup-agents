@@ -2,9 +2,11 @@
 
 [Open the board](index.html) · [Founder decisions](README.md) · [Implementation map](architecture.md) · [Data rules](access-and-data.md) · [Incident guide](operations.md)
 
-These examples cover behavior through [v0.3.11](progress.md#owner-teaching) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
+These examples cover behavior through [v0.3.12](progress.md#shared-chat-workflows) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
 
 ## First priority · a useful conversation
+
+**13 December 2026 · [#6 Released](https://github.com/getkoup/koup-agents/issues/6).** [Shared chat workflows](program.md#shared-chat-workflows) let the Owner teach Mira and the Account Analyst how to answer a matching question. The steps guide the answer within existing permissions. A client override applies only when that client is explicitly selected.
 
 **13 December 2026 · [#5 Released](https://github.com/getkoup/koup-agents/issues/5).** [Owner teaching](program.md#product-intent) covers report order, separate permitted Square collections and a DM booking subset. It leaves calculations, grants and private preferences unchanged. General skill editing remains outside this release.
 

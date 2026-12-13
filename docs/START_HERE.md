@@ -1,10 +1,10 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · GitHub handoff.** At release, private [getkoup/koup-agents](https://github.com/getkoup/koup-agents) `main` and the annotated [v0.3.11 tag](RELEASES.md#version-record) were verified at `b73e791`. See [Owner teaching, checks and recovery](product-board/progress.md#owner-teaching). No activation or deployment accompanied the release.
+**13 December 2026 · GitHub handoff.** At release, private [getkoup/koup-agents](https://github.com/getkoup/koup-agents) `main` and the annotated [v0.3.12 tag](RELEASES.md#version-record) were verified at `d0fa9da`. See [shared chat workflows, checks and recovery](product-board/progress.md#shared-chat-workflows). No activation or deployment accompanied the release.
 
-**Building [#6 · Shared chat workflows](https://github.com/getkoup/koup-agents/issues/6).** See the [Owner walkthrough](product-board/program.md#shared-chat-workflows) and [checks and rollout prerequisites](product-board/progress.md#shared-chat-workflows). The v0.3.12 candidate awaits certification.
+**Before starting the v0.3.12 runtime or MCP**, apply migrations through 0017 and [replay all repeatables in order](RELEASES.md#version-record), including 30 then 90.
 
-**#3 and #4 · Testing.** Both await live verification. Check the [live project](https://github.com/orgs/getkoup/projects/3) and [rollout prerequisites](RELEASES.md#version-record). Keep the prior runtime on pre-0016 databases.
+**#3 and #4 · Testing.** Both await live verification. Check the [live project](https://github.com/orgs/getkoup/projects/3).
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
@@ -13,6 +13,7 @@
 | [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) | Testing | [First acceptance scenario](product-board/program.md#first-acceptance-scenario) |
 | [#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) | Testing | [Reporting roadmap](product-board/roadmap.md) and [data definitions](product-board/access-and-data.md) |
 | [#5 · Teach Mira a shared reporting rule, preview it and undo it](https://github.com/getkoup/koup-agents/issues/5) | Closed · Released | [Owner walkthrough](product-board/program.md#product-intent) |
+| [#6 · Shared chat workflows](https://github.com/getkoup/koup-agents/issues/6) | Closed · Released | [Teach, test and restore a workflow](product-board/program.md#shared-chat-workflows) |
 
 ## Resume a session
 
@@ -24,7 +25,7 @@ These commands read local Git state without contacting GitHub.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD main 'v0.3.11^{}' origin/main
+git rev-parse HEAD main 'v0.3.12^{}' origin/main
 git rev-list --left-right --count main...HEAD
 git tag --list 'v*' --sort=-version:refname
 ```

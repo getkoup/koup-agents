@@ -4,7 +4,7 @@
 
 ## Product intent
 
-**13 December 2026 · [v0.3.11 released](progress.md#owner-teaching).** [#5 · Owner teaching](https://github.com/getkoup/koup-agents/issues/5) is closed. [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) are in Testing pending live verification. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [v0.3.12 released](progress.md#shared-chat-workflows).** [#6 · Shared chat workflows](#shared-chat-workflows) and [#5 · Owner reporting defaults](progress.md#owner-teaching) are closed as Released. [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) and [#4 reporting parity](https://github.com/getkoup/koup-agents/issues/4) are in Testing pending live verification. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
 1. As Owner, type “Show booking value first, then Square collections separately. Break out DM bookings.” in chat and choose **Report defaults**. The note stays in the local draft. You can also start in **Settings → Reporting rules**.
 2. Select the agency or one permitted client. In chat, choose **Use these choices** to apply the suggestion to the draft. Edit the display order, whether to include permitted Square collections separately, and whether to break out DM bookings. Review the synthetic before and after, then confirm publication. Only the selected settings are shared. `/teach` stays private.
@@ -13,11 +13,11 @@
 ## Shared chat workflows
 
 1. As Owner, type “When I say ‘do daily analysis’, compare yesterday’s bookings with the previous day, check cancellations, and suggest one action.” Choose **Workflow** in the composer. The original note stays in your local chat draft. You can also start in **Settings → Agents & skills → Chat workflows**.
-2. Choose the agency or one permitted client. Use the suggested phrase and steps or enter them yourself. Edit them and try “Do daily analysis!” and “Do daily analysis for Tuesday” as local examples. Only the first matches. The whole question must match after ignoring case, extra spaces and final periods, question marks or exclamation marks. Examples show guidance without calling a model or reading reports.
+2. Select the agency or one permitted client. Choose **Use this phrase and steps** or enter them yourself. Edit them and try “Do daily analysis!” and “Do daily analysis for Tuesday” as local examples. Only the first matches. The whole question must match after ignoring case, extra spaces and final periods, question marks or exclamation marks. Examples show guidance without calling a model or reading reports.
 3. Choose **Review change**, check the scope and before and after, then confirm publication. Mira and the Account Analyst receive the steps on matching new chat questions, including authorized questions Mira routes to the Analyst. The current request, existing access and evidence rules take priority. Steps cannot authorize actions, change calculations or schedule work. Private `/teach`, team `/suggest` and report defaults stay separate.
 4. Select one client explicitly in chat to use its version instead of the agency workflow. A name in the message cannot select an override. Remove that version to inherit from the agency, or restore a version from history. Both require review and confirmation and create a new revision. Try the phrase again in chat.
 
-Each scope allows 20 active phrases. History shows the latest 20 revisions for a phrase. See [candidate checks and limits](progress.md#shared-chat-workflows).
+Each scope allows 20 active phrases. History shows the latest 20 revisions for a phrase. **Cancel** during review discards editor edits. The original chat draft stays local. See [release checks and limits](progress.md#shared-chat-workflows).
 
 ## First acceptance scenario
 
