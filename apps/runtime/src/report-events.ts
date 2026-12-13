@@ -106,12 +106,13 @@ export function completedReports(events: Event[], forContext = false) {
 
 // Report grants can change independently of conversation access. Check all
 // references together, including the additional grants used by connected reads.
-export async function permittedReports(q: Q, user: string, chat: string, seqs: number[], recipient?: string) {
+export async function permittedReports(q: Q, user: string, chat: string, seqs: number[], recipient?: string, repeatFor?: string | null) {
   const allowed = new Map<number,string>();
   if (!seqs.length) return allowed;
   const rows = await q<{seq:string;run_id:string}[]>`
     select e.seq,e.run_id from app.run_event e join app.run r on r.id=e.run_id
-    join app.user_client_access u on u.user_id=${user} and u.client_id::text=e.data->'input'->>'client_id'
+    join app.user_client_access u on u.user_id=${user}
+      and (u.client_id::text=e.data->'input'->>'client_id' or u.client_id=${repeatFor ?? null}::uuid)
     where e.seq=any(${seqs}::bigint[]) and e.conversation_id=${chat} and e.type='tool.started'
       and e.data->>'name'=case when r.agent_id='mother' then 'booking_counts' else 'report' end
       and app_private.tool_allowed(${user},r.agent_id,e.data->>'name')
@@ -135,7 +136,9 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
             case when e.data->'input'->>'entity'='contact' then 'ghl' else 'meta' end)
         when e.data->'input'->>'name'=any(${GHL_REPORTS}::text[]) then app_private.connection_complete(u.client_id,'ghl')
         when e.data->'input'->>'name'='creative_uploads' then app_private.artifact_upload_allowed(${user},r.agent_id,u.client_id)
-        else true end`;
+        else true end
+    -- For a repeat, both distinct client grants must pass the same source checks.
+    group by e.seq,e.run_id having count(*)=${repeatFor ? 2 : 1}`;
   for (const row of rows) allowed.set(Number(row.seq),row.run_id);
   return allowed;
 }

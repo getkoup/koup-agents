@@ -4,9 +4,10 @@ import type { Agent, AgentId, Client, Uuid } from '@koup-agents/contracts';
 import { GROUP_LABEL } from '@/lib/format';
 import { useAgentLabels } from './useAgentLabels';
 import { COMMANDS } from './commands';
+import { searchClients } from './clientMatches';
 import { Icon } from '../icons';
 import { cx, MenuLabel, MenuPanel, MenuSeparator, Spinner, usePlacementSpace, usePopover } from '../ui';
-import { FOCUS_COMPOSER, readDraft, writeDraft } from './convMeta';
+import { FOCUS_COMPOSER, pendingDraft, readDraft, writeDraft } from './convMeta';
 
 export const MOTHER = 'mother' as AgentId;
 
@@ -26,32 +27,35 @@ function Pill({ children, open, ...rest }: React.ComponentProps<'button'> & { op
   );
 }
 
-export function AgentPicker({ agents, value, onChange, disabled }: { agents: Agent[]; value: AgentId; onChange: (id: AgentId) => void; disabled?: boolean }) {
+export function AgentPicker({ agents, value, onChange, disabled, pinned }: { agents: Agent[]; value: AgentId; onChange: (id: AgentId) => void; disabled?: boolean; pinned: boolean }) {
   const pop = usePopover<HTMLDivElement>();
   const { place, space } = usePlacementSpace(pop.triggerRef, pop.open, 380);
-  const { personal } = useAgentLabels();
+  const { personal, label } = useAgentLabels();
   const ai = useMemo(() => agents.filter((a) => a.kind === 'ai' && a.accessGroup && a.id !== MOTHER), [agents]);
   const usable = ai.filter(usableAgent);
   const locked = ai.filter((a) => !usableAgent(a));
-  const current = ai.find((a) => a.id === value);
+  const title = label(value);
   const pick = (id: AgentId) => { onChange(id); pop.close(); pop.triggerRef.current?.focus(); };
 
   return (
     <div className="min-w-0">
-      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} aria-label={`Agent: ${value === MOTHER ? personal : current?.name ?? value}`}>
-        <Icon name={value === MOTHER ? 'sparkle' : 'bot'} size={14} className="shrink-0" />
-        <span className="truncate">{value === MOTHER ? personal : current?.name ?? value}</span>
+      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open}
+        aria-label={pinned ? 'Pinned to ' + title + '. Start a new chat with another agent' : 'Agent: ' + title}>
+        <Icon name={pinned ? 'lock' : value === MOTHER ? 'sparkle' : 'bot'} size={14} className="shrink-0" />
+        <span className="truncate">{title}</span>
         <Icon name="chevronDown" size={12} className="shrink-0 text-faint" />
       </Pill>
       {pop.open && (
         <MenuPanel panelRef={pop.ref} label="Choose an agent" style={{ maxHeight: Math.min(460, space) }}
           className={cx('absolute left-0 max-h-[min(460px,60dvh)] w-[min(360px,calc(100vw-3rem))] overflow-y-auto', place === 'up' ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]')}>
+          {pinned && <MenuLabel>Pinned to {title}. Choosing another agent starts a new chat. Your draft stays here.</MenuLabel>}
           <div role="listbox" aria-label="Agent">
-            <AgentOption selected={value === MOTHER} onPick={() => pick(MOTHER)} title={personal} hint="Your personal agent coordinates the specialists you can use." icon="sparkle" autoFocus={value === MOTHER} />
+            <AgentOption selected={value === MOTHER} onPick={() => pick(MOTHER)} title={personal} hint="Your personal agent coordinates the specialists you can use." icon="sparkle" autoFocus={value === MOTHER}
+              level={pinned && value !== MOTHER ? 'New chat' : undefined} />
             {usable.length > 0 && <><MenuSeparator /><MenuLabel>Ask an agent directly</MenuLabel></>}
             {usable.map((a) => (
               <AgentOption key={a.id} selected={a.id === value} onPick={() => pick(a.id)} title={a.name} hint={a.description} autoFocus={a.id === value}
-                level={a.myLevel === 2 ? 'Ask + assign' : 'Ask only'} />
+                level={(pinned && a.id !== value ? 'New chat · ' : '') + (a.myLevel === 2 ? 'Ask + assign' : 'Ask only')} />
             ))}
             {locked.length > 0 && <><MenuSeparator /><MenuLabel>Not available to you</MenuLabel></>}
             {locked.map((a) => (
@@ -76,7 +80,7 @@ function AgentOption({ selected, onPick, title, hint, level, icon, autoFocus }: 
       className={cx('flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-hover focus-visible:bg-hover', selected && 'bg-hover/70')}>
       <Icon name={icon ?? 'bot'} size={14} className="mt-[3px] shrink-0 text-muted" />
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2"><span className="text-[13.5px] text-fg">{title}</span>{level && <span className="shrink-0 text-[11.5px] text-faint">{level}</span>}</span>
+        <span className="flex flex-wrap items-baseline gap-x-2"><span className="text-[13.5px] text-fg">{title}</span>{level && <span className="text-[11.5px] text-faint">{level}</span>}</span>
         <span className="line-clamp-2 block text-[12px] leading-snug text-muted">{hint}</span>
       </span>
       {selected && <Icon name="check" size={14} className="mt-[3px] shrink-0" />}
@@ -90,16 +94,15 @@ export function ClientPicker({ clients, value, onChange, disabled }: { clients: 
   const [q, setQ] = useState('');
   useEffect(() => { if (!pop.open) setQ(''); }, [pop.open]);
   const current = clients.find((c) => c.id === value);
-  const list = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return s ? clients.filter((c) => c.name.toLowerCase().includes(s) || String(c.ordinal) === s.replace('#', '')) : clients;
-  }, [clients, q]);
+  const { list, unique } = useMemo(() => searchClients(clients, q), [clients, q]);
+  const title = current && clients.some(c => c.id !== value && c.name.toLowerCase() === current.name.toLowerCase())
+    ? '#' + current.ordinal + ' · ' + current.name : current?.name;
   const pick = (id: Uuid | '') => { onChange(id); pop.close(); pop.triggerRef.current?.focus(); };
   return (
     <div className="min-w-0">
-      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} aria-label={`Client scope: ${current ? current.name : 'all my clients'}`}>
+      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} aria-label={`Client scope: ${title ?? 'all my clients'}`}>
         <Icon name="users" size={14} />
-        <span className="truncate">{current ? current.name : 'All my clients'}</span>
+        <span className="truncate">{title ?? 'All my clients'}</span>
         <Icon name="chevronDown" size={12} className="shrink-0 text-faint" />
       </Pill>
       {pop.open && (
@@ -109,7 +112,12 @@ export function ClientPicker({ clients, value, onChange, disabled }: { clients: 
             <div className="flex items-center gap-2 border-b border-line px-2.5 pb-1.5 pt-1">
               <Icon name="search" size={14} className="text-faint" />
               <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a client" aria-label="Find a client"
-                onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); (e.currentTarget.closest('[role=menu]')?.querySelector('[role=option]') as HTMLElement | null)?.focus(); } if (e.key === 'Enter' && list[0]) pick(list[0].id); }}
+                onKeyDown={e => {
+                  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  if (unique) pick(unique.id);
+                  else pop.ref.current?.querySelector<HTMLElement>('[role=option]')?.focus();
+                }}
                 className="h-7 w-full bg-transparent text-[13.5px] outline-none placeholder:text-faint" />
             </div>
           )}
@@ -137,12 +145,13 @@ function ClientOption({ selected, onPick, label, hint, ordinal }: { selected: bo
 export interface ComposerHandle { focus: () => void; setText: (t: string) => void }
 
 export const Composer = forwardRef<ComposerHandle, {
-  draftKey: string;
+  draftKey: string; pinned: boolean;
   agents: Agent[]; clients: Client[]; agentId: AgentId; onAgent: (id: AgentId) => void; clientId: Uuid | ''; onClient: (id: Uuid | '') => void;
-  onSend: (text: string, terminal: boolean) => Promise<boolean>; onStop: () => void; busy: boolean; running: boolean;
+  onSend: (text: string, terminal: boolean, onPost: () => void) => Promise<boolean>; onStop: () => void; busy: boolean; running: boolean;
   disabledReason?: string | null; autoFocus?: boolean; placeholder?: string;
-}>(function Composer({ draftKey, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder }, ref) {
+}>(function Composer({ draftKey, pinned, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder }, ref) {
   const [text, setText] = useState('');
+  const posting = useRef<{ original: string; next: string } | null>(null);
   const [terminal, setTerminal] = useState(false);
   const [menu, setMenu] = useState(false);
   const [highlight, setHighlight] = useState(0);
@@ -155,7 +164,8 @@ export const Composer = forwardRef<ComposerHandle, {
 
   const update = (value: string, offerCommands = false) => {
     setText(value);
-    writeDraft(draftKey, value);
+    if (posting.current) posting.current.next = value;
+    writeDraft(draftKey, posting.current ? pendingDraft(posting.current.original, value) : value);
     setMenu(offerCommands && (/^\/\w*$/.test(value) || terminal && /^\w+$/.test(value)));
     setHighlight(0);
   };
@@ -191,11 +201,20 @@ export const Composer = forwardRef<ComposerHandle, {
 
   const submit = async (value: string) => {
     if (!value.trim() || busy || disabledReason) return;
-    update('');
-    const ok = await onSend(value.trim(), terminal);
-    if (!ok && ta.current) {
-      const followUp = ta.current.value;
-      update(followUp ? value + '\n' + followUp : value);
+    setMenu(false);
+    const ok = await onSend(value.trim(), terminal, () => {
+      posting.current = { original: value, next: '' };
+      setText('');
+    });
+    const post = posting.current;
+    posting.current = null;
+    if (ok) {
+      // Don't clear a newer draft written by another tab.
+      const stored = readDraft(draftKey);
+      if (stored === (post ? pendingDraft(post.original, post.next) : text)) writeDraft(draftKey, post?.next ?? '');
+      if (!post) setText('');
+    } else if (post) {
+      setText(pendingDraft(post.original, post.next));
     }
     ta.current?.focus();
   };
@@ -227,7 +246,7 @@ export const Composer = forwardRef<ComposerHandle, {
       {terminal && <div className="flex items-center justify-between px-4 pt-3 font-mono text-xs">
         <span className="text-accent">koup ›</span><span className="text-muted">Koup commands only</span>
       </div>}
-      <textarea ref={ta} rows={1} value={text} maxLength={8000} aria-label={terminal ? 'Koup terminal command' : 'Message'} disabled={!!disabledReason} readOnly={busy && draftKey.includes(':new:')}
+      <textarea ref={ta} rows={1} value={text} maxLength={8000} aria-label={terminal ? 'Koup terminal command' : 'Message'} disabled={!!disabledReason} readOnly={busy && (!posting.current || draftKey.includes(':new:'))}
         aria-autocomplete="list" aria-controls={showMenu ? menuId : undefined} aria-activedescendant={showMenu ? menuId + '-' + highlight : undefined}
         placeholder={disabledReason ?? (terminal ? 'Type / for commands' : running ? 'Queue a follow-up or type /' : placeholder)}
         onChange={e => update(e.target.value, true)}
@@ -251,7 +270,7 @@ export const Composer = forwardRef<ComposerHandle, {
         }}
         className={cx('block max-h-[230px] min-h-[62px] w-full resize-none bg-transparent px-4 pb-1 text-[16px] leading-relaxed text-fg outline-none placeholder:text-muted focus-visible:outline-none disabled:cursor-not-allowed sm:text-[15px]', terminal ? 'pt-2 font-mono' : 'pt-4')} />
       <div className="relative flex items-center gap-0.5 px-2 pb-2 pt-1">
-        <AgentPicker agents={agents} value={agentId} onChange={onAgent} disabled={busy || !!disabledReason} />
+        <AgentPicker agents={agents} value={agentId} pinned={pinned} onChange={onAgent} disabled={busy || !!disabledReason} />
         <ClientPicker clients={clients} value={clientId} onChange={onClient} disabled={busy || !!disabledReason} />
         <div className="ml-auto flex shrink-0 items-center gap-1 pl-1">
           {text.length > 7000 && <span className="tabular absolute bottom-full right-3 bg-surface px-1 text-xs text-warn">{8000 - text.length} left</span>}

@@ -30,6 +30,12 @@ export function writeDraft(conversationId: string | undefined, text: string) {
   try { if (text) localStorage.setItem(draftKey(conversationId), text); else localStorage.removeItem(draftKey(conversationId)); } catch { /* ignore */ }
 }
 
+/** Until the POST succeeds, both the outgoing message and any new typing
+ * belong to this draft, including when the user navigates away mid-send. */
+export function pendingDraft(outgoing: string, next: string) {
+  return next ? outgoing + '\n' + next : outgoing;
+}
+
 /** Cross-component signals (shortcuts). */
 export const FOCUS_COMPOSER = 'ka:focus-composer';
 export const focusComposer = () => window.dispatchEvent(new Event(FOCUS_COMPOSER));
