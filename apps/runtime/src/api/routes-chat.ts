@@ -34,9 +34,10 @@ const privateResult = (value: unknown) => json(value,200,{'cache-control':'priva
 
 export const chatRoutes: Route[] = [
   { method: 'GET', path: '/artifacts/pinned', auth: 'user', async handler(c) {
-    const {page} = z.object({page:z.coerce.number().int().min(0).max(10000).default(0)})
-      .strict().parse(Object.fromEntries(c.url.searchParams));
-    return privateResult(await pinnedArtifacts(db(),c.user.id,page));
+    const options = z.object({search:z.string().trim().max(120).optional(),
+      before:z.string().datetime().optional(),messageId:z.string().uuid().optional()})
+      .strict().refine(o => !!o.before === !!o.messageId).parse(Object.fromEntries(c.url.searchParams));
+    return privateResult(await pinnedArtifacts(db(),c.user.id,options));
   } },
   { method: 'GET', path: '/conversations/:id/artifacts', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);

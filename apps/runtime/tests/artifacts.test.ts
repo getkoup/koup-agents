@@ -100,6 +100,8 @@ test('the chat shortcut promotes and pins one delivered answer without creating 
     expect(await call(other,'/artifacts/pinned',200)).toEqual({pins:[],more:false});
     await call(other,'/artifacts/pinned?userId=' + user,400);
     await call(user,'/artifacts/pinned?page=-1',400);
+    await call(user,'/artifacts/pinned?messageId=' + id,400);
+    expect(await call(user,'/artifacts/pinned?search=wording',200)).toEqual({pins:[],more:false});
     expect(await call(user,'/artifacts/pinned',200)).toMatchObject({
       pins:[{messageId:id,conversationId:chat,title:'Private answer'}],more:false,
     });
@@ -193,6 +195,36 @@ test('the library opens the pinned revision across private chats and keeps it th
     chat = sourceChat;
   }
 });
+
+test('search reaches older pins and pagination discloses no continuation for revoked pins',async () => {
+  const older = await answer('Earlier answer',{reply:'## **Older match**\nPrivate body'});
+  await saveArtifact(q,user,chat,older,true);
+  await pinArtifact(q,user,chat,older,true);
+  const report = await answer('/artifact numbers',{report:'ok'});
+  await saveArtifact(q,user,chat,report);
+  await q`with newer as (
+    insert into app.message(conversation_id,role,agent_id,run_id,card_id,content)
+      select conversation_id,role,agent_id,run_id,card_id,'Sensitive heading' from app.message cross join generate_series(1,41)
+      where id=${report} returning id
+    ) insert into app.artifact_view(message_id,conversation_id,artifact_id,action,pinned,pinned_message_id,report_seqs)
+       select id,${chat},id,'create',true,id,report_seqs from newer cross join app.artifact_view where message_id=${report}`;
+  const page = await pinnedArtifacts(q,user);
+  expect(page.more).toBe(true);
+  expect(page.pins).toHaveLength(40);
+  const last = page.pins.at(-1)!;
+  const next = await pinnedArtifacts(q,user,{before:last.createdAt,messageId:last.messageId});
+  expect(next.more).toBe(false);
+  expect(next.pins.map(p=>p.title)).toEqual(['Sensitive heading','Older match']);
+  expect(new Set([...page.pins,...next.pins].map(p=>p.messageId)).size).toBe(42);
+  const result = await pinnedArtifacts(q,user,{search:' OLDER MATCH '});
+  expect(result.pins.map(p=>p.messageId)).toEqual([older]);
+  for (const search of ['analyst','artifact test']) expect((await pinnedArtifacts(q,user,{search})).more).toBe(true);
+  await q`update app.source_connection set enabled=false where platform='ghl'`;
+  try {
+    expect(await pinnedArtifacts(q,user)).toEqual(result);
+    expect(await pinnedArtifacts(q,user,{search:'sensitive'})).toEqual({pins:[],more:false});
+  } finally { await q`update app.source_connection set enabled=true where platform='ghl'`; }
+},20000);
 
 test('a denied pin reveals neither title nor ID and cannot be overwritten via its still-visible original', async () => {
   const root = await answer('/artifact bookings',{report:'ok'});

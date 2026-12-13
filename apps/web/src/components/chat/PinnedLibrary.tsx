@@ -17,8 +17,12 @@ export function PinnedLibrary() {
 }
 
 function Library() {
-  const [page, setPage] = useState(0);
   const [search, setSearch] = useState('');
+  const [term, setTerm] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setTerm(search.trim()),250);
+    return () => clearTimeout(timer);
+  },[search]);
   const [generation, setGeneration] = useState(0);
   const [hidden, setHidden] = useState(false);
   useBoardEvents(event => { if (event.type === 'board.resumed') setGeneration(n => n + 1); });
@@ -35,24 +39,27 @@ function Library() {
       <PageTitle sub="Only you can see these pins. Each opens the saved view in its original chat.">Pinned library</PageTitle>
       <div className="relative mb-5 mt-6">
         <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
-        <Input type="search" aria-label="Search pinned views" placeholder="Search by title, chat or agent" value={search}
+        <Input type="search" aria-label="Search pinned views" placeholder="Search by title, chat or agent" maxLength={120} value={search}
           onChange={e => setSearch(e.target.value)} className="!h-11 !rounded-xl !pl-9" />
       </div>
-      {!hidden && <PinPage key={page + '/' + generation} page={page} search={search} onPage={setPage} />}
+      {!hidden && <PinPage key={generation + '/' + term} search={term} />}
     </div>
   </div>;
 }
 
-function PinPage({ page, search, onPage }: {page:number; search:string; onPage:(page:number) => void}) {
+function PinPage({ search }: {search:string}) {
   const { label } = useAgentLabels();
+  const [pages, setPages] = useState<{before:string; messageId:string}[]>([]);
+  const page = pages.length;
   const { data, error, reload } = useAsync(
-    () => request<{pins:ArtifactPin[]; more:boolean}>('GET','/artifacts/pinned',{query:{page}}),String(page));
+    () => request<{pins:ArtifactPin[]; more:boolean}>('GET','/artifacts/pinned',{query:{search,...pages.at(-1)}}),String(page));
   if (error) return <ErrorState error={error} onRetry={() => void reload()} />;
   if (!data) return <LoadingBlock />;
-  if (!data.pins.length && !page && !data.more) return <EmptyState icon="bookmark" title="No pins yet" className="mt-10">
+  if (!data.pins.length && !page && !search) return <EmptyState icon="bookmark" title="No pins yet" className="mt-10">
     Choose <strong>Save as artifact</strong> on an answer, then <strong>Pin</strong> the view you want to keep here.
   </EmptyState>;
-  const shown = pinnedLinks(data.pins,search,label);
+  const shown = pinnedLinks(data.pins,label);
+  const last = data.pins.at(-1);
   return <>
     {shown.length ? <ul className="divide-y divide-line border-y border-line">
       {shown.map(pin => <li key={pin.messageId}>
@@ -66,11 +73,11 @@ function PinPage({ page, search, onPage }: {page:number; search:string; onPage:(
           <Icon name="chevron" size={16} className="shrink-0 text-faint" />
         </Link>
       </li>)}
-    </ul> : <p role="status" className="py-6 text-sm text-muted">No matching pins{page || data.more ? ' on this page' : ''}.</p>}
+    </ul> : <p role="status" className="py-6 text-sm text-muted">No matching pins.</p>}
     {(page > 0 || data.more) && <div className="mt-4 flex items-center justify-between gap-2">
-      <Button size="sm" disabled={!page} onClick={() => onPage(page-1)}>Newer pins</Button>
+      <Button size="sm" disabled={!page} onClick={() => setPages(pages.slice(0,-1))}>Newer pins</Button>
       <span className="text-xs text-muted">Page {page+1}</span>
-      <Button size="sm" disabled={!data.more} onClick={() => onPage(page+1)}>Older pins</Button>
+      <Button size="sm" disabled={!data.more} onClick={() => last && setPages([...pages,{before:last.createdAt,messageId:last.messageId}])}>Older pins</Button>
     </div>}
   </>;
 }

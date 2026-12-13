@@ -28,11 +28,9 @@ test('private search links keep the original chat and pinned message even when a
     agentId:'account_analyst',createdAt:messages[4].createdAt};
   const pins = [pin,{...pin,conversationId:'chat-two',messageId:'6',conversationTitle:'Ideas',title:'Notes',agentId:'mother'}];
   const label = (id:string) => id==='mother' ? 'Mira' : 'Analyst';
-  for (const query of ['weekly',' BOOKINGS ','analyst']) {
-    equal(pinnedLinks(pins,query,label).map(p=>p.href),['/c/chat-one?artifact=5']);
-  }
-  equal(pinnedLinks(pins,'mira',label).map(p=>p.href),['/c/chat-two?artifact=6']);
-  equal(pinnedLinks(pins,'unknown',label),[]);
+  equal(pinnedLinks(pins,label).map(p=>[p.agent,p.href]),[
+    ['Analyst','/c/chat-one?artifact=5'],['Mira','/c/chat-two?artifact=6'],
+  ]);
   equal(pinChange({...view('6','4'),pinned:true,pinnedMessageId:'5'},true),
     {artifactId:'4',messageId:'6',previousMessageId:'5',pinned:true});
 });
