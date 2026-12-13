@@ -2,6 +2,21 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Analyst evidence
+
+**13 December 2026 · Building locally.** #3 continues the comparison into “Which campaigns?” with the same client, periods, time zone and filters. #4 adds [versioned money definitions](../../packages/mcp/src/money.ts) and [synthetic reconciliation tests](../../packages/mcp/test/analytics-parity.test.ts) for prices, clocks, statuses, attribution and Square collections. Platform parity remains unverified.
+
+- **Focused checks.** Six reconciliation tests passed with 50 assertions at `126a09c`. After the definitions landed, a text check mistook a warning about Square for a collection metric. At `cc65749` the test checks keys, measures and amounts directly. All 25 booking, reconciliation and [money definition](../../packages/mcp/test/money-definitions.test.ts) tests passed with 328 assertions.
+- **Source constraint.** Platform `22600e6` defines `agency_ghl_appointment.deleted` as non-null with a default of false. A synthetic null falls outside that contract. Production deletion handling is unchanged.
+
+## Booking comparisons
+
+**13 December 2026 · [v0.3.2](../RELEASES.md#version-record).** Private GitHub `main` and the annotated tag were verified at `27d6de41901bc50cd23ffb6e7bbfa27fe7c87cca`. The local Git bundle includes the complete history. Comparisons are opt-in. Direct booking counts still use one period.
+
+- **Checks.** All 463 synthetic tests passed (201 runtime, 184 web, 74 MCP, 4 installer and release), along with five workspace typechecks, the in-memory MCP build and offline Next.js production build.
+- **Follow-up.** Both `Asia/Kathmandu` periods survived a 500-character tool preview and an authorized follow-up. Revoking GHL access, either agent’s report grant or Mother’s routing permission blocked reuse in all four cases.
+- **Limits.** No live source or model was used. The release did not activate or deploy a service.
+
 ## Analyst discovery
 
 **13 December 2026 · [v0.3.1](../RELEASES.md#version-record) · Permitted Analyst discovery and guidance only.** Private `main` and annotated tag `v0.3.1` were verified at `6147dcb3359bccab46638e7cce9c637de96c1341` (tag object `a7e105879934b5ea802087863c0d884421cb04b6`). Source and Git bundle verified. The inspection copy matched 353/353 blobs and file modes.

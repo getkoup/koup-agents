@@ -43,6 +43,7 @@ Open prints a new temporary folder. Use that path for inspection. Each invocatio
 | `v0.2.0` | `a590032` | Batch A through migration `0013`. [Review the final A build and merge the verified version locally](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A8ee9c6f0-fadd-4e6e-9ec6-59873c6f4b54) passed. |
 | `v0.3.0` | `5984e27` | [Batch B](#batch-b-release-notes) through migration `0015` and repeatable SQL `36`. Local tag and verified bundle. |
 | `v0.3.1` | `6147dcb` | 13 December 2026 · [Permitted Analyst discovery and guidance](product-board/progress.md#analyst-discovery). Private push and Git bundle verified. No UI, SOUL, schema or grant changes. |
+| `v0.3.2` | `27d6de4` | 13 December 2026 · [Opt-in booking comparisons](product-board/progress.md#booking-comparisons). Direct counts unchanged. Private push and complete-history Git bundle verified. |
 
 ## Recovery and limits
 
@@ -59,7 +60,7 @@ Check the tagged commit against the table. Tags and bundles do not restore clien
 
 ## Releasing a batch
 
-1. Follow the [release process](product-board/release-process.md). Record the integrated commit, automated results, Fable checks and independent verdict. Include schema and profile dependencies and any external limitations.
+1. Follow the [release process](product-board/release-process.md). Record the integrated commit, automated results, applicable Fable checks and independent verdict. Include schema and profile dependencies and any external limitations.
 2. Only the independent release reviewer may fast-forward local `main` to the exact reviewed commit after all checks pass. Give each release a new annotated `vMAJOR.MINOR.PATCH` tag. Never move an existing tag. Keep unreleased work on integration branches.
 3. Back up the tag. Confirm the listed SHA and open a fresh copy. Record the version in this guide. For defects, preserve the original tag and make a new corrective release.
 4. The coordinator handles [routine non-force pushes](product-board/release-process.md#approval-boundary) of reviewed `main` and new version tags to private `getkoup/koup-agents`, plus related status, evidence and closure updates, without repeated confirmation.

@@ -1,15 +1,15 @@
 # START HERE · Koup Agents
 
-**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` and the annotated [v0.3.1 tag](RELEASES.md#version-record) were verified at `6147dcb`. The patch covers permitted Analyst discovery and guidance only. Deployment was not verified.
+**13 December 2026 · GitHub handoff.** In the private [getkoup/koup-agents repository](https://github.com/getkoup/koup-agents), `main` and the annotated [v0.3.2 tag](RELEASES.md#version-record) were verified at `27d6de4`. Booking comparisons are opt-in. Direct counts are unchanged. No activation or deployment accompanied the release.
 
-**Resume #3 · Building.** Compare bookings with the previous period, then check that “Which campaigns?” preserves the client, dates, time zone and filters. See the [patch evidence](product-board/progress.md#analyst-discovery) and [live project](https://github.com/orgs/getkoup/projects/3).
+**Resume #3 and #4 · Building.** For #3, check that “Which campaigns?” carries forward the client, both periods, time zone and filters. For #4, trace each money measure to its source and reconcile booking value and Square collections separately. See the [current work](product-board/progress.md#analyst-evidence) and [live project](https://github.com/orgs/getkoup/projects/3).
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
 | [#1 · Verify v0.3.0](https://github.com/getkoup/koup-agents/issues/1) | Closed · Released | [Release evidence and polish](product-board/progress.md#batch-b-at-5984e27) |
 | [#2 · Decisions and restart guide](https://github.com/getkoup/koup-agents/issues/2) | Closed · Released | [Ten product decisions](product-board/README.md#ten-product-decisions) and [earlier founder choices](product-board/README.md#direction-confirmed-by-the-founder) |
 | [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) | Building | [First acceptance scenario](product-board/program.md#first-acceptance-scenario) |
-| [#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) | Backlog | [Reporting roadmap](product-board/roadmap.md) and [data definitions](product-board/access-and-data.md) |
+| [#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) | Building | [Reporting roadmap](product-board/roadmap.md) and [data definitions](product-board/access-and-data.md) |
 
 ## Resume a session
 
@@ -21,7 +21,7 @@ These commands read local Git state without contacting GitHub.
 
 ```sh
 git status --short --branch
-git rev-parse HEAD main 'v0.3.1^{}' origin/main
+git rev-parse HEAD main 'v0.3.2^{}' origin/main
 git rev-list --left-right --count main...HEAD
 git tag --list 'v*' --sort=-version:refname
 ```
