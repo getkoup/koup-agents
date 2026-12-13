@@ -5,6 +5,7 @@ import { preferenceEdit, preferenceHistory, savePreference } from '../preference
 import { bad, forbidden, isUuid, notFound } from '../util.ts';
 import { effectiveAccess } from '../effective-access.ts';
 import { json } from './http.ts';
+import { reportingRuleRoutes } from './routes-reporting-rules.ts';
 import type { Route } from './router.ts';
 
 async function grantTarget(userId: string, isOwner: boolean) {
@@ -65,4 +66,5 @@ export const personalRoutes: Route[] = [
     });
     return {ok:true};
   }},
+  ...reportingRuleRoutes,
 ];
