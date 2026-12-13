@@ -5,9 +5,10 @@ import { GROUP_LABEL } from '@/lib/format';
 import { useAgentLabels } from './useAgentLabels';
 import { COMMANDS } from './commands';
 import { searchClients } from './clientMatches';
+import { PickerMenu } from './PickerMenu';
 import { Icon } from '../icons';
-import { cx, MenuLabel, MenuPanel, MenuSeparator, Spinner, usePlacementSpace, usePopover } from '../ui';
-import { FOCUS_COMPOSER, pendingDraft, readDraft, writeDraft } from './convMeta';
+import { cx, MenuLabel, MenuSeparator, Portal, Spinner, usePlacementSpace, usePopover } from '../ui';
+import { FOCUS_COMPOSER, pendingDraft, readDraft, submitDraft, writeDraft } from './convMeta';
 
 export const MOTHER = 'mother' as AgentId;
 
@@ -29,7 +30,6 @@ function Pill({ children, open, ...rest }: React.ComponentProps<'button'> & { op
 
 export function AgentPicker({ agents, value, onChange, disabled, pinned }: { agents: Agent[]; value: AgentId; onChange: (id: AgentId) => void; disabled?: boolean; pinned: boolean }) {
   const pop = usePopover<HTMLDivElement>();
-  const { place, space } = usePlacementSpace(pop.triggerRef, pop.open, 380);
   const { personal, label } = useAgentLabels();
   const ai = useMemo(() => agents.filter((a) => a.kind === 'ai' && a.accessGroup && a.id !== MOTHER), [agents]);
   const usable = ai.filter(usableAgent);
@@ -40,21 +40,20 @@ export function AgentPicker({ agents, value, onChange, disabled, pinned }: { age
   return (
     <div className="min-w-0">
       <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open}
-        aria-label={pinned ? 'Pinned to ' + title + '. Start a new chat with another agent' : 'Agent: ' + title}>
+        title={title} aria-label={pinned ? 'Pinned to ' + title + '. Start a new chat with another agent' : 'Agent: ' + title}>
         <Icon name={pinned ? 'lock' : value === MOTHER ? 'sparkle' : 'bot'} size={14} className="shrink-0" />
         <span className="truncate">{title}</span>
         <Icon name="chevronDown" size={12} className="shrink-0 text-faint" />
       </Pill>
       {pop.open && (
-        <MenuPanel panelRef={pop.ref} label="Choose an agent" style={{ maxHeight: Math.min(460, space) }}
-          className={cx('absolute left-0 max-h-[min(460px,60dvh)] w-[min(360px,calc(100vw-3rem))] overflow-y-auto', place === 'up' ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]')}>
+        <Portal><PickerMenu pop={pop} kind="agent">
           {pinned && <MenuLabel>Pinned to {title}. Choosing another agent starts a new chat. Your draft stays here.</MenuLabel>}
           <div role="listbox" aria-label="Agent">
-            <AgentOption selected={value === MOTHER} onPick={() => pick(MOTHER)} title={personal} hint="Your personal agent coordinates the specialists you can use." icon="sparkle" autoFocus={value === MOTHER}
+            <AgentOption selected={value === MOTHER} onPick={() => pick(MOTHER)} title={personal} hint="Your personal agent coordinates the specialists you can use." icon="sparkle"
               level={pinned && value !== MOTHER ? 'New chat' : undefined} />
             {usable.length > 0 && <><MenuSeparator /><MenuLabel>Ask an agent directly</MenuLabel></>}
             {usable.map((a) => (
-              <AgentOption key={a.id} selected={a.id === value} onPick={() => pick(a.id)} title={a.name} hint={a.description} autoFocus={a.id === value}
+              <AgentOption key={a.id} selected={a.id === value} onPick={() => pick(a.id)} title={a.name} hint={a.description}
                 level={(pinned && a.id !== value ? 'New chat · ' : '') + (a.myLevel === 2 ? 'Ask + assign' : 'Ask only')} />
             ))}
             {locked.length > 0 && <><MenuSeparator /><MenuLabel>Not available to you</MenuLabel></>}
@@ -68,19 +67,19 @@ export function AgentPicker({ agents, value, onChange, disabled, pinned }: { age
               </div>
             ))}
           </div>
-        </MenuPanel>
+        </PickerMenu></Portal>
       )}
     </div>
   );
 }
 
-function AgentOption({ selected, onPick, title, hint, level, icon, autoFocus }: { selected: boolean; onPick: () => void; title: string; hint: string; level?: string; icon?: string; autoFocus?: boolean }) {
+function AgentOption({ selected, onPick, title, hint, level, icon }: { selected: boolean; onPick: () => void; title: string; hint: string; level?: string; icon?: string }) {
   return (
-    <button type="button" role="option" aria-selected={selected} onClick={onPick} autoFocus={autoFocus}
+    <button type="button" role="option" aria-selected={selected} onClick={onPick}
       className={cx('flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-hover focus-visible:bg-hover', selected && 'bg-hover/70')}>
       <Icon name={icon ?? 'bot'} size={14} className="mt-[3px] shrink-0 text-muted" />
       <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-baseline gap-x-2"><span className="text-[13.5px] text-fg">{title}</span>{level && <span className="text-[11.5px] text-faint">{level}</span>}</span>
+        <span className="flex flex-wrap items-baseline gap-x-2"><span className="min-w-0 break-words text-[13.5px] text-fg">{title}</span>{level && <span className="text-[11.5px] text-faint">{level}</span>}</span>
         <span className="line-clamp-2 block text-[12px] leading-snug text-muted">{hint}</span>
       </span>
       {selected && <Icon name="check" size={14} className="mt-[3px] shrink-0" />}
@@ -90,7 +89,6 @@ function AgentOption({ selected, onPick, title, hint, level, icon, autoFocus }: 
 
 export function ClientPicker({ clients, value, onChange, disabled }: { clients: Client[]; value: Uuid | ''; onChange: (id: Uuid | '') => void; disabled?: boolean }) {
   const pop = usePopover<HTMLDivElement>();
-  const { place, space } = usePlacementSpace(pop.triggerRef, pop.open, 380);
   const [q, setQ] = useState('');
   useEffect(() => { if (!pop.open) setQ(''); }, [pop.open]);
   const current = clients.find((c) => c.id === value);
@@ -100,33 +98,32 @@ export function ClientPicker({ clients, value, onChange, disabled }: { clients: 
   const pick = (id: Uuid | '') => { onChange(id); pop.close(); pop.triggerRef.current?.focus(); };
   return (
     <div className="min-w-0">
-      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} aria-label={`Client scope: ${title ?? 'all my clients'}`}>
-        <Icon name="users" size={14} />
+      <Pill ref={pop.triggerRef} disabled={disabled} aria-haspopup="listbox" aria-expanded={pop.open} onClick={pop.toggle} open={pop.open} title={title ?? 'All my clients'} aria-label={`Client scope: ${title ?? 'all my clients'}`}>
+        <Icon name="users" size={14} className="shrink-0" />
         <span className="truncate">{title ?? 'All my clients'}</span>
         <Icon name="chevronDown" size={12} className="shrink-0 text-faint" />
       </Pill>
       {pop.open && (
-        <MenuPanel panelRef={pop.ref} label="Client scope" style={{ maxHeight: Math.min(420, space) }}
-          className={cx('absolute left-0 flex max-h-[min(420px,60dvh)] w-[min(320px,calc(100vw-3rem))] flex-col', place === 'up' ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]')}>
+        <Portal><PickerMenu pop={pop} kind="client">
           {clients.length > 8 && (
-            <div className="flex items-center gap-2 border-b border-line px-2.5 pb-1.5 pt-1">
+            <div className="flex shrink-0 items-center gap-2 border-b border-line px-2.5 pb-1.5 pt-1">
               <Icon name="search" size={14} className="text-faint" />
-              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a client" aria-label="Find a client"
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a client" aria-label="Find a client"
                 onKeyDown={e => {
                   if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
                   e.preventDefault();
                   if (unique) pick(unique.id);
                   else pop.ref.current?.querySelector<HTMLElement>('[role=option]')?.focus();
                 }}
-                className="h-7 w-full bg-transparent text-[13.5px] outline-none placeholder:text-faint" />
+                className="h-8 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-faint sm:text-[13.5px]" />
             </div>
           )}
-          <div role="listbox" aria-label="Client" className="min-h-0 flex-1 overflow-y-auto pt-1">
+          <div role="listbox" aria-label="Client" className="scroll-y min-h-0 pt-1">
             {!q && <ClientOption selected={!value} onPick={() => pick('')} label="All my clients" hint={`${clients.length} client${clients.length === 1 ? '' : 's'} you can see`} />}
             {list.map((c) => <ClientOption key={c.id} selected={c.id === value} onPick={() => pick(c.id)} label={c.name} ordinal={c.ordinal} />)}
             {list.length === 0 && <p className="px-2.5 py-3 text-[13px] text-muted">No client matches “{q}”.</p>}
           </div>
-        </MenuPanel>
+        </PickerMenu></Portal>
       )}
     </div>
   );
@@ -136,7 +133,7 @@ function ClientOption({ selected, onPick, label, hint, ordinal }: { selected: bo
     <button type="button" role="option" aria-selected={selected} onClick={onPick}
       className={cx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13.5px] outline-none hover:bg-hover focus-visible:bg-hover', selected && 'bg-hover/70')}>
       {ordinal !== undefined && <span className="tabular w-6 shrink-0 text-right text-[12px] text-faint">{ordinal}</span>}
-      <span className="min-w-0 flex-1"><span className="block truncate">{label}</span>{hint && <span className="block text-[12px] text-muted">{hint}</span>}</span>
+      <span className="min-w-0 flex-1"><span className="block break-words">{label}</span>{hint && <span className="block text-[12px] text-muted">{hint}</span>}</span>
       {selected && <Icon name="check" size={14} className="shrink-0" />}
     </button>
   );
@@ -202,20 +199,7 @@ export const Composer = forwardRef<ComposerHandle, {
   const submit = async (value: string) => {
     if (!value.trim() || busy || disabledReason) return;
     setMenu(false);
-    const ok = await onSend(value.trim(), terminal, () => {
-      posting.current = { original: value, next: '' };
-      setText('');
-    });
-    const post = posting.current;
-    posting.current = null;
-    if (ok) {
-      // Don't clear a newer draft written by another tab.
-      const stored = readDraft(draftKey);
-      if (stored === (post ? pendingDraft(post.original, post.next) : text)) writeDraft(draftKey, post?.next ?? '');
-      if (!post) setText('');
-    } else if (post) {
-      setText(pendingDraft(post.original, post.next));
-    }
+    await submitDraft({ draftKey, text, posting, setText }, value, onPost => onSend(value.trim(), terminal, onPost));
     ta.current?.focus();
   };
   const choose = (command: string, complete: boolean) => {

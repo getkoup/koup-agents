@@ -36,6 +36,27 @@ export function pendingDraft(outgoing: string, next: string) {
   return next ? outgoing + '\n' + next : outgoing;
 }
 
+// A cancelled confirmation never reaches onPost. Keep the original draft
+// visible and stored until an accepted turn actually starts posting.
+export async function submitDraft({ draftKey, text, posting, setText }: {
+  draftKey: string; text: string; posting: { current: { original: string; next: string } | null }; setText: (value: string) => void;
+}, value: string, send: (onPost: () => void) => Promise<boolean>) {
+  const ok = await send(() => {
+    posting.current = { original: value, next: '' };
+    setText('');
+  });
+  const post = posting.current;
+  posting.current = null;
+  if (ok) {
+    // Don't clear a newer draft written by another tab.
+    const stored = readDraft(draftKey);
+    if (stored === (post ? pendingDraft(post.original, post.next) : text)) writeDraft(draftKey, post?.next ?? '');
+    if (!post) setText('');
+  } else if (post) {
+    setText(pendingDraft(post.original, post.next));
+  }
+}
+
 /** Cross-component signals (shortcuts). */
 export const FOCUS_COMPOSER = 'ka:focus-composer';
 export const focusComposer = () => window.dispatchEvent(new Event(FOCUS_COMPOSER));
