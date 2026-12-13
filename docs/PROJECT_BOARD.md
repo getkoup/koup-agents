@@ -6,15 +6,15 @@
 
 Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
 
-**13 December 2026 · Work resumed. Batch B release blocked on Library titles.** At this checkpoint `integration/usability-b` combined B1–B4 at `cf5d01d16e38c9ab85833af28794c41c49d7c8dc`, 63 local commits ahead of `main`. The candidate was unmerged and unreleased. No `v0.3.0` tag existed.
+**13 December 2026 · Batch B is in local testing.** The test app runs `integration/usability-b` at `5984e27` (B1–B4). The candidate remains unmerged and unpushed. There is no `v0.3.0` tag.
 
-- **#1 · Batch B.** The independent review found title errors despite 436 passing isolated tests. The B4 owner is correcting them. The integrator will submit a new candidate for [affected checks and fresh review](product-board/progress.md#batch-b-in-integration).
-- **#2 · Session continuity.** [Start here](START_HERE.md) links the decisions, issue keys and checks after a reset.
-- **#3 and #4 · Next priority.** Prove [permitted discovery and reporting parity](product-board/program.md#first-acceptance-scenario). Fable delivered the Advanced Analytics audit and a [roadmap](product-board/roadmap.md) update separately, pending incorporation. The four C branches were planning only at `6f4d047`.
+- **#1 · Building.** [445 isolated tests and 170 rollback checks passed](product-board/progress.md#batch-b-in-integration). The scoped recheck passed for Library titles and queue ordering. Fable is checking desktop and phone workflows and layouts. Astra’s final independent review is pending.
+- **#2 · Building.** The candidate includes the [restart guide and decisions](START_HERE.md) from `d6945fa`.
+- **#3 and #4 · Backlog.** The [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf) landed in `94c094b`. C1 was reused for Batch B’s queue fix only. [Permitted discovery and reporting parity](product-board/program.md#first-acceptance-scenario) remain planned.
 
 ## Released source
 
-Local `main` and `v0.2.0` point to `a590032`. The approved push to the verified [private repository](https://github.com/getkoup/koup-agents) included `main` and tags `v0.1.0`, `v0.1.1` and `v0.2.0`. The private project is linked. Future GitHub changes and publication require exact approval. No deployment is authorized. See [releases and recovery](RELEASES.md).
+Local `main`, `origin/main` and `v0.2.0` point to `a590032`. The approved push to the verified [private repository](https://github.com/getkoup/koup-agents) included `main` and tags `v0.1.0`, `v0.1.1` and `v0.2.0`. The private project is linked. Future GitHub changes and publication require exact approval. No deployment is authorized. See [releases and recovery](RELEASES.md).
 
 ### Batch A · 13 December 2026
 

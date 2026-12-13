@@ -1,10 +1,10 @@
 # START HERE · Koup Agents
 
-**Check the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live status, assignees and next actions.** Work resumed after the 13 December 2026 pause. Older handoffs are historical. The [repository board](PROJECT_BOARD.md#current-work) records the latest documented checkpoint and links to detailed evidence.
+**13 December 2026 · Batch B `5984e27` is running locally for testing only.** It remains unmerged, untagged and unpushed. Both `main` and `origin/main` remain at `v0.2.0` (`a590032`). Check the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live status and the [repository board](PROJECT_BOARD.md#current-work) for the dated checkpoint.
 
 | Existing issue | 13 Dec snapshot | Read next |
 | --- | --- | --- |
-| [#1 · Verify the v0.3.0 candidate](https://github.com/getkoup/koup-agents/issues/1) | Building | [Title findings and remaining checks](product-board/progress.md#batch-b-in-integration) |
+| [#1 · Verify the v0.3.0 candidate](https://github.com/getkoup/koup-agents/issues/1) | Building | [Test results and remaining checks](product-board/progress.md#batch-b-in-integration) |
 | [#2 · Decisions and restart guide](https://github.com/getkoup/koup-agents/issues/2) | Building | [Ten product decisions](product-board/README.md#ten-product-decisions) and [earlier founder choices](product-board/README.md#direction-confirmed-by-the-founder) |
 | [#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) | Backlog | [First acceptance scenario](product-board/program.md#first-acceptance-scenario) |
 | [#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) | Backlog | [Reporting roadmap](product-board/roadmap.md) and [data definitions](product-board/access-and-data.md) |
@@ -26,7 +26,7 @@ git tag --list 'v*' --sort=-version:refname
 
 ## What matters next
 
-At the `cf5d01d` checkpoint, the first unfinished step was correcting Library titles and rechecking the replacement candidate. Look for a later dated verdict on #1 before acting.
+Resume **#1** with Fable’s desktop and phone visual and functional checks. The scoped code recheck passed. The independent Astra reviewer still needs to decide whether the exact candidate can merge. C1 was used for Batch B’s queue ordering fix. Discovery work remains in the backlog.
 
 Start with an everyday question. “How did Mango do yesterday, why did bookings change, and what should I do today?” Mira should discover permitted data, explain the dates and gaps, and carry the evidence into a follow-up. Saving and sharing can come later.
 

@@ -2,15 +2,15 @@
 
 [Open the board](index.html) · [Founder decisions](README.md) · [Implementation map](architecture.md) · [Data rules](access-and-data.md) · [Incident guide](operations.md)
 
-The following work is proposed. The [delivery record](../PROJECT_BOARD.md) tracks existing work. Ship one small, reversible change at a time. Review each against the examples below before starting its dependent work.
+These examples cover released behavior, the [Batch B candidate in local testing](progress.md#batch-b-in-integration) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
 
 ## First priority · a useful conversation
 
 ### 1. Everyday replies and direct reports
 
-**Today.** The [runtime prompt](../../apps/runtime/src/prompt.ts) encourages natural conversation. The installed [Mother instructions](../../hermes/souls/mother.md) start with context lookup and emphasize delegation. [Tool definitions](../../packages/db/src/seed-data.ts) give the coordinator routing abilities. The [report implementation](../../packages/mcp/src/reports.ts) already knows how to count bookings. Giving Mira unrestricted access to every underlying record would defeat existing skill controls.
+**Released in `v0.2.0`.** The [runtime prompt](../../apps/runtime/src/prompt.ts) and [Mother instructions](../../hermes/souls/mother.md) let Mira answer ordinary questions without tools and use [booking counts](../../packages/mcp/src/reports.ts) directly for one authorized client. The report counts non-deleted creations in the stated time zone, with cancellations and remaining bookings from that group. Deletions appear separately. The UTC operational series still excludes cancellations. Investigations go to the Analyst.
 
-**First deliverable.** Make the personal agent answer ordinary questions without reading client records. Then support one direct named report for booking counts. Ask the model to select a permitted report and supply typed parameters. Let the server resolve the user, permitted specialist capability, client, period, filters and scope. Reuse the existing report infrastructure and successful-event history. Add an explicit all-created measure with cancellations and a named time zone. The existing UTC series excludes cancellations and must keep its original meaning. If permission was withdrawn or data is incomplete, stop or qualify the result. Keep the discovery and flexible-query tools independent. Add other reports only after the first one can be traced through chat, artifacts, settings and audit.
+**Next.** Prove [permitted discovery and reporting parity](program.md#first-acceptance-scenario). Keep server checks on the person, [tool grants](../../packages/db/src/seed-data.ts), client, period and filters. If permission was withdrawn or data is incomplete, stop or qualify the result. Keep discovery and flexible queries independent. Trace each report through chat, artifacts, settings and audit before expanding access.
 
 ```mermaid
 flowchart TD
@@ -58,9 +58,9 @@ A turn needs the original request, selected client IDs, resolved period and time
 
 - **Correction.** “Compare campaigns, bookings and spend Dec 9–11 for Mangoo.” → “Mango Hand Car Wash.” Keep the requested dates, campaign level and measures. Resolve an allowed match or ask a short clarification. Handle a specialist reply, a paraphrased refusal and a queued correction. Current [clarification](../../apps/runtime/src/clarification.ts) depends on message order and wording.
 - **Switch.** With Mango selected, “Do the same for The Wash” asks for confirmation before changing the client. Declining keeps Mango selected. Accepting rechecks the target and carries only the question and filters. If names are ambiguous, offer only eligible choices.
-- **Queue.** “Add revenue” arriving before the campaign result should bind to the intended completed turn. Resolve references after the predecessor finishes, excluding unrelated parallel work. [Report history](../../apps/runtime/src/report-events.ts) currently has a bounded lookback. A queued turn’s timestamp can precede the result it needs.
+- **Queue.** “Add revenue” arriving before the campaign result should bind to the intended completed turn. Resolve references from [report history](../../apps/runtime/src/report-events.ts) after the predecessor finishes, excluding unrelated parallel work. In Batch B, check that replies and denials follow their questions even when timestamps tie or the clock moves backwards.
 - **Plain formatting.** “Make that a table” uses authorized evidence already available, without inventing data or saving an artifact. Ordinary Markdown tables remain readable and static on phones.
-- **Direct chat.** A pinned specialist must be visible in the composer. Offer an explicit new chat if a different specialist is needed. The [current picker](../../apps/web/src/components/chat/ChatView.tsx) can select an agent that the [send route](../../apps/runtime/src/api/routes-chat.ts) rejects.
+- **Direct chat.** In Batch B, check that the [picker](../../apps/web/src/components/chat/ChatView.tsx) shows the pinned specialist and offers a new chat for a different specialist. The [send route](../../apps/runtime/src/api/routes-chat.ts) must preserve the original chat’s assignment.
 - **Revocation.** Keep general chat independent of client records when feasible. Preserve the existing conservative conversation guard until a turn and all its dependencies can be proved safe independently. Hiding one cell never sanitizes a free-text summary.
 
 ### 3. Save, pin, refresh and coach
@@ -77,7 +77,7 @@ Keep the side panel optional. Show a takeaway in chat. Reserve drill-down for ve
 
 ### 4. Access, Settings and connected apps
 
-Build an effective-access summary before expanding the settings tree. For one person and client, show available reports, query access, specialist grants, limits, assignment authority and approval power. Show what a proposed edit would hide, pause or cancel. Present job title separately from authority.
+Check Batch B’s [access summary](../../apps/web/src/components/settings/AccessSummary.tsx) against actual permissions for one person and client. Verify available reports, query access, specialist grants, limits, assignment authority and approval power. Show what a proposed edit would hide, pause or cancel. Present job title separately from authority.
 
 | Actor | Proposed check |
 | --- | --- |
@@ -136,4 +136,4 @@ Begin with isolated deployments and a verified identity provider. Prove separati
 
 ## Definition of done for each implementation
 
-Record the behavior, responsible module, permission implications, rollback path, tests and reviewer in the [delivery board](../PROJECT_BOARD.md). Include a positive case and a denied case using different people. Verify accessibility and desktop and phone layouts for app UI changes. Record the user’s workflow result against the exact build. Update this guide when behavior moves from proposal to implemented.
+Record the behavior, responsible module, permission implications, rollback path, tests and reviewer in the [delivery record](progress.md). Include a positive case and a denied case using different people. Record Fable’s delegated desktop and phone checks for accessibility, layout and workflows against the exact build. Update this guide when behavior moves from proposal to implemented.

@@ -4,23 +4,23 @@
 
 ## Batch B in integration
 
-**#1 · `a590032..cf5d01d` · 13 December 2026.** The project item was Building. **Release acceptance was blocked.** Independent review found that linked refreshes and reformats could reuse misleading historical upload titles and that some legitimate titles were suppressed.
-
-The B4 owner started a correction. Check both outcomes on the replacement commit. An unsupported historical claim must stay out of the title across linked revisions. A supported title must remain visible. The integrator reruns affected checks, Fable repeats the Library workflows and Astra reviews the exact changes afresh.
+**13 December 2026 · #1 Building · Local test candidate `5984e271192d113b97c289a01576eb40c2125007`.** Release acceptance is pending. The operator and reviewers reported the following results for this revision.
 
 | Stage | Evidence at this revision |
 | --- | --- |
-| Compile and build | Passed. Frozen install, five workspace typechecks, offline Next production build and MCP build. |
-| Isolated tests | 436/436 passed. 190 runtime, 180 web including cards and 66 selected MCP, release and installer tests combined. |
-| Local operator and HTTP | Operator checks were underway. No final HTTP result recorded for this revision. |
-| Fable visual | Pending on desktop and phone. Recheck pickers, correction drafts, Settings and the Library. |
-| Fable functional | Pending. Complete the four workflows below, especially phone Library navigation. |
-| Independent Astra review | Title findings on `cf5d01d`. No PASS. |
-| Merged | No. The four feature tips below are integrated only on the candidate. |
+| Compile and build | Passed all five workspace typechecks and both Next.js and MCP builds with frozen dependencies. |
+| Isolated tests | 445/445 passed. 195 runtime, 184 web including cards and 66 selected MCP, Hermes and release tests combined. |
+| HTTP integration | 170/170 FakeRunner checks passed, including queues and artifacts. Rollback confirmed. Services were idle after the checks. No provider call. |
+| Running | Active locally for testing. The operator matched all 352 tracked files and the compiled assets to `5984e27`. |
+| Scoped independent code recheck | PASS on `d14c930..5984e27` for both objections. Unknown or unsupported historical claims stay out of Library titles. Regression tests cover replies and denials following their questions even when the clock moves backwards. |
+| Fable visual | Underway on desktop and phone. Check pickers, correction drafts, Settings and the Library. |
+| Fable functional | Underway on both sizes. Complete the four workflows below, including phone Library navigation and legitimate titles after linked refreshes and reformats. |
+| Final independent Astra review | Pending. The release reviewer must consider Fable’s results and any objections before deciding on this exact commit. |
+| Merged | No. Local `main` remains at `a590032` (`v0.2.0`). |
 | Tagged | No `v0.3.0` tag. |
-| Running | Unverified for `cf5d01d`. See the [earlier test build](#earlier-batch-b-evidence). |
+| Pushed | No. `origin/main` remains at `a590032`. |
 
-| Feature and tip | What to check | Boundary to preserve |
+| Feature and earlier integration point | What to check | Boundary to preserve |
 | --- | --- | --- |
 | [B1 · Chat](../../apps/web/src/components/chat/ClientConfirmation.tsx) · `eefdd4f` | Cancel keeps the draft and selection. Confirm a queued repeat once with the same dates and filters. Check retry, streaming and the picker on a phone. | Offer eligible choices for ambiguous names. Carry no previous client results. Switching a pinned specialist offers a new chat. |
 | [B2 · Coaching](../AGENT_SETTINGS.md) · `e7ae6ba` | Correct a specialist answer, cancel without losing the draft, then preview, save and restore a private instruction. | Check account and client scope. A named team suggestion needs Owner review and grants no access. |
@@ -32,8 +32,10 @@ The B4 owner started a correction. Check both outcomes on the replacement commit
 ### Earlier Batch B evidence
 
 - `6f4d047` had 405 isolated tests, five typechecks, both builds and 170 rolled-back HTTP checks with FakeRunner. The test runner simulated agent responses.
-- `b9edb28` was the last observed local test build, with 428 isolated tests and 170 rolled-back HTTP checks. Before interruption Fable checked client confirmation at both widths and phone chat. The phone Library flow was unfinished. A test artifact may remain.
-- `9b62380` had 429 tests and an independent runtime review pass. Later changes addressed historical upload titles (`d017044`) and delayed link cleanup (`4328c72`). The earlier results cannot certify `cf5d01d`.
+- `b9edb28` ran locally with 428 isolated tests and 170 rolled-back HTTP checks. Before interruption Fable checked client confirmation at both widths and phone chat. The phone Library flow was unfinished. A test artifact may remain.
+- `9b62380` had 429 tests and an independent runtime review pass. Later changes addressed historical upload titles (`d017044`) and delayed link cleanup (`4328c72`).
+- `cf5d01d` was 63 commits ahead of `main`. Frozen install, five typechecks, offline Next and MCP builds and 436/436 isolated tests passed (190 runtime, 180 web, 66 selected MCP, release and installer tests). Review blocked release because linked refreshes and reformats could revive misleading upload titles or suppress legitimate titles. No final HTTP or Fable result was recorded for that revision.
+- The replacement included [Library title checks](../../apps/runtime/tests/artifacts.test.ts) through `5a2c769` and [chat ordering checks](../../apps/runtime/tests/coaching.test.ts) through `0d3e334`. C1 was reused only for Batch B’s ordering fix. Report discovery remains planned.
 
 ## Batch A at a590032
 
@@ -48,7 +50,7 @@ The B4 owner started a correction. Check both outcomes on the replacement commit
 | Independent review | PASS | The independent Astra reviewer approved the exact candidate. See the [version record](../RELEASES.md#version-record). |
 | Merged | Yes | The reviewer merged `a590032` into local `main`. |
 | Tagged | Yes | The reviewer created annotated tag `v0.2.0` at the same commit. The source bundle was verified. |
-| Running | Unverified at release | See the [last observed build](#earlier-batch-b-evidence) for the later local test app. |
+| Running | Unverified at release | See the [Batch B checkpoint](#batch-b-in-integration) for the later local test app. |
 
 Local migrations reached `0013`, with updated repeatable SQL and an earlier approved profile refresh. GHL freshness is unverified. Square remains unavailable. See [recovery limits](../RELEASES.md#batch-a-release-notes).
 
