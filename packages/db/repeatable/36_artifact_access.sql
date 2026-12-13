@@ -8,21 +8,31 @@ $$;
 revoke all on function app_private.artifact_upload_allowed(uuid,text,uuid) from public;
 grant execute on function app_private.artifact_upload_allowed(uuid,text,uuid) to koup_agents_api;
 
--- Text can also summarize flexible queries or other specialist tools. A
--- flexible query has no saved row provenance, so check the card's whole scope
--- for disconnected accounts. Named report evidence is checked separately.
+-- A flexible query has no row provenance. Require positive coverage for
+-- its whole original scope, even when a deleted mapping or inactive account
+-- has disappeared from the inventory. Unknown views fail closed.
+create or replace function app_private.artifact_query_allowed(c app.card, source_view text)
+returns boolean language sql stable security definer set search_path=pg_catalog as $$
+  select coalesce(bool_and(coalesce(case
+    when source_view in ('source_accounts','campaigns','ad_sets','ads','ad_creatives','ad_daily','leads') then ads
+    when source_view in ('messages','appointments','opportunities','daily_bookings') then bookings
+    when source_view='contacts' then bookings and meta
+    when source_view in ('clients','attribution') then bookings and ads
+    else false end,false)),false)
+  from unnest(case when c.client_id is null then c.client_scope else array[c.client_id] end) cid
+  left join app_private.connection_coverage coverage on coverage.client_id=cid
+$$;
+revoke all on function app_private.artifact_query_allowed(app.card,text) from public;
+grant execute on function app_private.artifact_query_allowed(app.card,text) to koup_agents_api;
+
+-- Named report evidence is checked separately.
 create or replace function app_private.artifact_tools_allowed(c app.card, rid uuid)
 returns boolean language sql stable set search_path=pg_catalog as $$
   select not exists (
     select from app.run_event e
-    where e.run_id=rid and e.type='tool.started' and e.data->>'name' not in ('booking_counts','report')
+    where e.run_id=rid and e.type='tool.started' and coalesce(e.data->>'name','') not in ('booking_counts','report')
       and (not app_private.tool_allowed(c.acting_user_id,c.agent_id,e.data->>'name')
-        or (e.data->>'name'='query_data' and exists(
-          select from app_private.connection_inventory i
-          where not i.available and (c.client_id is null or i.client_id=c.client_id)
-            and (c.client_scope is null or i.client_id=any(c.client_scope))
-            and exists(select from app.user_client_access u where u.user_id=c.acting_user_id and u.client_id=i.client_id)
-        )))
+        or (e.data->>'name'='query_data' and not app_private.artifact_query_allowed(c,e.data->'input'->>'view')))
   )
 $$;
 revoke all on function app_private.artifact_tools_allowed(app.card,uuid) from public;

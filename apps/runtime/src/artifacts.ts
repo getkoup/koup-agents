@@ -30,6 +30,8 @@ export async function artifactViews(q: Q, user: string, chat: string, message?: 
     where (select app_private.conversation_visible(${user},${chat}))
       and c.status not in ('failed','cancelled') and app_private.card_access_ok(c)
       and app_private.artifact_tools_allowed(c,r.id)
+      and not exists(select from app.run_event e where e.run_id=r.id and e.type='tool.started'
+        and e.data->>'name' in ('report','booking_counts') and not (e.seq=any(v.report_seqs)))
     order by v.created_at desc, v.message_id desc`;
   const allowed = await permittedReports(q,user,chat,rows.flatMap(r => r.report_seqs.map(Number)));
   // Older views may predate the period requirement. Resolve the original
@@ -89,6 +91,7 @@ export async function artifactBoard(q: Q, user: string, chat: string, link: stri
     select m.id,m.run_id,m.content from app.message m join app.run r on r.id=m.run_id and r.card_id=m.card_id
     join app.card c on c.id=r.card_id and c.conversation_id=m.conversation_id and c.acting_user_id=${user}
     where m.id=${link} and m.conversation_id=${chat} and m.role='assistant' and r.status='succeeded'
+      and c.status not in ('failed','cancelled')
       and app_private.conversation_visible(${user},m.conversation_id) and app_private.card_access_ok(c)
       and r.agent_id=m.agent_id and r.agent_id=c.agent_id and app_private.artifact_tools_allowed(c,r.id)
       and not exists(select from app.artifact_view where message_id=m.id)

@@ -362,6 +362,46 @@ test('a text answer based on a flexible query still requires its tool and connec
   }
 });
 
+test('query pins require positive coverage even when the last source disappears from inventory',async () => {
+  const ads = await answer('Campaigns'), bookings = await answer('Appointments');
+  for (const [id,view] of [[ads,'campaigns'],[bookings,'appointments']] as const) {
+    await q`insert into app.run_event(run_id,conversation_id,type,data)
+      select run_id,conversation_id,'tool.started',${JSON.stringify({name:'query_data',input:{view}})}::jsonb
+      from app.message where id=${id}`;
+    expect(await saveArtifact(q,user,chat,id,true)).toBe(true);
+    await pinArtifact(q,user,chat,id,true);
+  }
+  const pins = async () => (await pinnedArtifacts(q,user)).pins.map(p=>p.messageId);
+  expect(await pins()).toEqual([bookings,ads]);
+  try {
+    await pg.exec('reset role');
+    await q`update src.agency_source_account set status='inactive' where client_id=${client}`;
+    await pg.exec('set role koup_agents_api');
+    expect(await pins()).toEqual([bookings]);
+    await expect(pinArtifact(q,user,chat,ads,false)).rejects.toThrow();
+    await pg.exec('reset role');
+    await q`update src.agency_integration_mapping set provider='disconnected' where client_id=${client}`;
+    await pg.exec('set role koup_agents_api');
+    expect(await pins()).toEqual([]);
+    expect(await saveArtifact(q,user,chat,bookings,true)).toBe(false);
+  } finally {
+    await pg.exec('reset role');
+    await q`update src.agency_source_account set status='active' where client_id=${client}`;
+    await q`update src.agency_integration_mapping set provider='ghl' where client_id=${client}`;
+    await pg.exec('set role koup_agents_api');
+  }
+  expect(await pins()).toEqual([bookings,ads]);
+});
+
+test('missing references cannot turn a saved report into a text-only snapshot',async () => {
+  const id = await answer('/artifact bookings',{report:'ok'});
+  expect(await saveArtifact(q,user,chat,id)).toBe(true);
+  await pinArtifact(q,user,chat,id,true);
+  await q`update app.artifact_view set report_seqs='{}' where message_id=${id}`;
+  expect(await artifactBoard(q,user,chat,id)).toEqual({views:[]});
+  expect((await pinnedArtifacts(q,user)).pins).toEqual([]);
+});
+
 test('only snapshot reports may omit dates, including on add and refresh',async () => {
   const id = await answer('/artifact totals',{report:'missing dates'});
   expect(await saveArtifact(q,user,chat,id)).toBe(false);
