@@ -7,6 +7,7 @@ const total=/^(?:grand total|total|all|all clients|all bookings|all leads|all co
 const clientHeader=/^(?:client|account)(?: name)?$/;
 const groupHeader=/^(?:source|status|service|day)$/;
 const months='january february march april may june july august september october november december'.split(' ');
+const dailyCount=/^\+?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.0+)?$/;
 // Allow known measures alongside a dimension. Unknown columns could be
 // additional groupings, which must never be silently dropped by a drill-down.
 const measure=/^(?:#|no\.?|rank|bookings|appointments|contacts|leads|total|count|spend|impressions|clicks|revenue|(?:booking |expected )?value|cost|cpl|cpa|cac|roas|ctr|cpc|cpm|conversion rate|booking rate|goal|share|%|unpriced|budget|daily budget|cost per (?:lead|booking)|booking roas)(?: \([a-z$%]+\))?$/;
@@ -36,7 +37,7 @@ function coversPeriod(headers:string[],period:string) {
   if (extra!==undefined || !to || typeof reportPeriod(from,to)==='string') return false;
   const start=Date.parse(from),end=Date.parse(to);
   if (headers.length!==(end-start)/86_400_000+1) return false;
-  const days=new Set(headers);
+  const days=new Set(headers.map(h=>h.replace(/ 0([1-9])$/,' $1')));
   for(let t=start;t<=end;t+=86_400_000) {
     const date=new Date(t);
     if(days.delete(date.toISOString().slice(0,10))) continue;
@@ -145,7 +146,7 @@ export function rowTargets(conversation:string,links:Link[],headers:string[],val
   const dates:string[]=[];
   for(const [i,h] of labels.entries()){
     if(clientHeader.test(h) || groupHeader.test(h) || measure.test(h)) continue;
-    if(!client || link.name!=='client_summary' || dimensions.length || !/^\d+$/.test(values[i].trim())) return [];
+    if(!client || link.name!=='client_summary' || dimensions.length || !dailyCount.test(values[i].trim())) return [];
     dates.push(h);
   }
   const daily=dates.length>0;

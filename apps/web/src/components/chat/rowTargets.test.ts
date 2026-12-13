@@ -74,6 +74,24 @@ test('only actual daily count columns for the full saved period allow a period-w
   equal(resolve(['Client','Dec 31','Jan 1','Total'],['Sample','1','2','3'],undefined,
     [{...days,period:'2025-12-31 – 2026-01-01'}])[0]?.kind,'bookings');
 });
+test('daily View and Bookings accept formatted counts and padded days without guessing malformed values',()=>{
+  const days={...client,period:'2026-12-09 – 2026-12-10'};
+  for (const column of [undefined,3]) {
+    const target=(day:string,count:string)=>resolve(['Client',day,'Dec 10','Bookings'],
+      ['Sample',count,'2','1,252'],column,[days]);
+    for (const day of ['Dec 9','Dec 09','December 09','2026-12-09']) {
+      for (const count of ['1250','1,250','1250.0','1,250.00','+1,250']) {
+        equal(target(day,count),[{kind:'bookings',mode:'rows',dimension:undefined,key:undefined}]);
+      }
+    }
+    for (const count of ['1,25','1,,250','-1250','1250.1','1,250.','1 250x','1,250%','—','']) {
+      equal(target('Dec 09',count),[]);
+    }
+    for (const day of ['Dec 009','Dec 00','Dec 08','Region 09','Dec 10','2026-12-32']) {
+      equal(target(day,'1,250'),[]);
+    }
+  }
+});
 test('implicit and explicit ad levels must agree on the same saved scope in either order',()=>{
   const implicit={...link,level:undefined};
   const ad={...link,level:'ad',seq:20};
