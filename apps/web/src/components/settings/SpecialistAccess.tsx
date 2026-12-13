@@ -27,7 +27,7 @@ export function SpecialistAccess({ person, userId, edit }: { person: string; use
   if (error || !data) return <ErrorState compact error={error} onRetry={() => void reload()} />;
   return (
     <>
-      <p className="mb-3 text-[13px] text-muted">Built-in specialists inherit group access. Custom agents need an individual assignment. Select a specialist to review its tools.</p>
+      <p className="mb-3 text-[13px] text-muted">Built-in specialists inherit group access. Custom agents need an individual assignment. Open a specialist to review individual skill limits.</p>
       <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
         {data.agents.map((a) => (
           <li key={a.id}>
@@ -89,8 +89,8 @@ function SpecialistEditor({ agent, userName, path, edit, onSaved, onClose }: {
           </Select>}
         </Field>
         <div>
-          <h3 className="text-[13.5px] font-medium">Available tools</h3>
-          <p className="mt-1 text-[12.5px] text-muted">Only permitted tasks can use these tools. Client access and approval rules still apply.</p>
+          <h3 className="text-[13.5px] font-medium">Individual skill limits</h3>
+          <p className="mt-1 text-[12.5px] text-muted">Uncheck a skill to block it for this person. Checked skills still require the right access level, client and approvals.</p>
         </div>
         {agent.tools.length === 0 ? <p className="text-[13px] text-muted">No tools configured.</p> : (
           <ul className="grid gap-3">

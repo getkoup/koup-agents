@@ -18,13 +18,13 @@ type Tab = 'overview' | 'setup' | 'skills' | 'general' | 'history' | 'proposals'
 const same = (a: unknown, b: unknown) => (Array.isArray(a) && Array.isArray(b) ? [...a].sort().join() === [...b].sort().join() : a === b);
 const EFFORT_LABEL: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Highest' };
 
-export function AgentDetailView({ id, openSetup, onBack, onChanged }: { id: string; openSetup: boolean; onBack: () => void; onChanged: () => void }) {
+export function AgentDetailView({ id, section, onBack, onChanged }: { id: string; section: string | null; onBack: () => void; onChanged: () => void }) {
   const { refreshAgents } = useApp();
   const toast = useToast();
   const now = useNow(1000);
   const { data, error, loading, reload } = useAsync(() => studioApi.agent(id), id);
   useLiveReload(reload);
-  const [tab, setTab] = useState<Tab>(openSetup ? 'setup' : 'overview');
+  const [tab, setTab] = useState<Tab>(section === 'setup' || section === 'history' ? section : 'overview');
   const [draft, setDraft] = useState<ConfigPatch>({});
   const [reviewing, setReviewing] = useState(false);
   const [restore, setRestore] = useState<Revision | null>(null);
@@ -91,7 +91,7 @@ export function AgentDetailView({ id, openSetup, onBack, onChanged }: { id: stri
           {tab === 'skills' && <Skills data={data} config={config} set={set} />}
           {tab === 'general' && <General data={data} config={config} set={set} />}
           {tab === 'history' && (
-            <Block title="Version history" sub="Every saved change. Restoring adds a new version, so nothing is lost." className="!mt-6">
+            <Block title="Version history" sub="Up to 30 recent versions. Restoring adds a new version and keeps the earlier ones." className="!mt-6">
               {!data.revisions.length && <p className="border-y border-line py-8 text-center text-[13px] text-faint">{policy.reason ?? 'No changes yet. Your first edit starts the history.'}</p>}
               <ul className="divide-y divide-line border-y border-line empty:hidden">
                 {data.revisions.map((r) => <RevisionRow key={r.id} r={r} now={now} current={r.version === data.version} canRestore={policy.instructions && !dirty} onRestore={() => setRestore(r)} />)}
@@ -158,7 +158,7 @@ function Overview({ data, now }: { data: AgentDetail; now: number }) {
       {ai && <div className="mt-6"><DayChart days={data.days} /></div>}
       <Block title="Details">
         <Facts rows={[
-          ['Hands work to', agent.id === 'mother' ? 'Specialists the requester can access' : config.handoffs.length ? data.handoffChoices.filter((h) => config.handoffs.includes(h.id)).map((h) => h.name).join(', ') : 'Nobody'],
+          ['Hands work to', agent.id === 'mother' ? 'Specialists the requester can access' : data.handsTo.join(', ') || 'Nobody'],
           ['Receives from', data.receivesFrom.map((r) => r.name).join(', ') || 'Nobody directly'],
           ...(agent.accessGroup ? [['People with access', <span key="p">{data.people} <Link href="/settings/people" className="text-muted underline decoration-line-strong underline-offset-2 hover:text-fg">Manage access</Link></span>] as [string, React.ReactNode], ['Team', GROUP_LABEL[agent.accessGroup]] as [string, React.ReactNode]] : []),
           ...(ai ? [['Model', `${config.model ?? 'Not set'}${config.reasoningEffort ? `, ${(EFFORT_LABEL[config.reasoningEffort] ?? config.reasoningEffort).toLowerCase()} effort` : ''}`] as [string, React.ReactNode], ['Last run', timeAgo(agent.lastRunAt, now)] as [string, React.ReactNode]] : []),
@@ -186,7 +186,7 @@ function Skills({ data, config, set }: EditorProps) {
       {policy.reason && <Notice icon="lock" className="mb-5">{policy.reason}</Notice>}
       {policy.handoffs && (
         <Block className="!mt-0" title="Handoffs" right={<Tag>{config.handoffs.length} selected</Tag>}
-          sub="The person asking must also have access to the receiving agent.">
+          sub={data.agent.id === 'client_liaison' ? 'Only incoming client messages can trigger these handoffs.' : 'The person asking must also have access to the receiving agent.'}>
           <div className="rounded-xl border border-line bg-surface px-4 py-3.5">
             {handoff && <div className="flex items-center justify-between gap-3">
               <span className="text-[13.5px] font-medium">{handoff.label}</span>

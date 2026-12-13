@@ -221,3 +221,60 @@ test('coordinator analytics keep attempts separate from cards and redact private
   });
   expect(JSON.stringify(result)).not.toContain('private ');
 });
+
+describe('settings directory', () => {
+  const member = { id: '00000000-0000-4000-8000-000000000003', canAdmin: false, canKillSwitch: false };
+  const agent = {
+    id: 'account_analyst', name: 'Analyst', kind: 'ai', level: 1, enabled: true, access_group: 'analyst',
+    tools: ['handoff', 'query_data'], allowed: ['handoff'], instructions: 'Shared rule', running: '2',
+    recipients: ['sales_manager', 'custom_off', 'custom_unassigned', 'operator'],
+  };
+  const others = [
+    { ...agent, id: 'sales_manager', name: 'Sales', recipients: [], allowed: [] },
+    { ...agent, id: 'custom_off', name: 'Off', enabled: false, level: 0 },
+    { ...agent, id: 'custom_unassigned', name: 'Unassigned', level: 0 },
+    { ...agent, id: 'operator', name: 'Operator', kind: 'human' },
+  ];
+  async function read(path: string, rows: typeof agent[], user = member) {
+    setDbForTests((async () => rows) as unknown as Sql);
+    const route = studioRoutes.find((r) => r.path === path)!;
+    return route.handler({ user } as never, {} as never);
+  }
+  test('personal roster filters unassigned roles, disabled skills and handoffs requiring assignment access', async () => {
+    const coordinator = { ...agent, id: 'mother', name: 'Coordinator', tools: ['route_to_agent'], allowed: ['route_to_agent'] };
+    const result = await read('/agent-capabilities', [coordinator, agent, ...others]);
+    expect(result).toMatchObject({ agents: [
+      { myHandoffs: ['Analyst', 'Sales'] },
+      { name: 'Analyst', counts: { running: 2 }, myLevel: 1, tools: [{ label: 'Hand work to others', allowed: true }], myHandoffs: ['Sales'] },
+      { name: 'Sales', tools: [], myHandoffs: [] },
+    ] });
+    expect(JSON.stringify(result)).not.toMatch(/Shared rule|query_data|Unassigned|Operator|custom_off/);
+  });
+  test('creative transfers require the built-in submission skill and recipient access', async () => {
+    const image = { ...agent, id: 'image_ads', name: 'Images', level: 2, tools: ['submit_creative'], allowed: ['submit_creative'] };
+    const qc = { ...agent, id: 'qc_agent', name: 'QC', level: 2, tools: ['submit_qc'], allowed: ['submit_qc'] };
+    const reviewer = { ...agent, id: 'qc_reviewer', name: 'Reviewer', level: 2, kind: 'human' };
+    expect(await read('/agent-capabilities', [image, qc, reviewer])).toMatchObject({
+      agents: [{ myHandoffs: ['QC'] }, { myHandoffs: ['Images', 'Reviewer'] }],
+    });
+    expect(await read('/agent-capabilities', [{ ...image, allowed: [] }, qc, { ...reviewer, level: 1 }])).toMatchObject({
+      agents: [{ myHandoffs: [] }, { myHandoffs: ['Images'] }],
+    });
+    expect(await read('/agent-capabilities', [image, { ...qc, level: 0 }, reviewer])).toMatchObject({ agents: [{ myHandoffs: [] }] });
+  });
+  test('liaison handoffs are for incoming client messages only, even with both grants', async () => {
+    const liaison = { ...agent, id: 'client_liaison', tools: ['handoff'] };
+    const rows = [liaison, others[0]!];
+    expect(await read('/agent-capabilities', rows)).toMatchObject({ agents: [{ tools: [], myHandoffs: [] }, {}] });
+    expect(await read('/studio/directory', rows, { ...member, canAdmin: true })).toMatchObject({
+      agents: [{ tools: [{ allowed: false }], handsTo: ['Sales'], myHandoffs: [] }, {}],
+    });
+  });
+  test('admin can inspect configuration without acquiring any of the configured skills or routes', async () => {
+    const result = await read('/studio/directory', [{ ...agent, allowed: [] }, ...others], { ...member, canAdmin: true });
+    expect(result).toMatchObject({ agents: [
+      { instructions: 'Shared rule', tools: [{ allowed: false }, { allowed: false }], handsTo: ['Sales', 'Off', 'Unassigned', 'Operator'], myHandoffs: [] },
+      {}, { enabled: false }, { custom: true }, { kind: 'human' },
+    ] });
+  });
+});

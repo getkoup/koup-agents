@@ -70,8 +70,9 @@ export function LiveText({ agent, className, showInstances = true }: { agent: St
 export function Stats({ items, loading }: { items: { label: string; value: number | string; hint?: string; tone?: Tone }[]; loading?: boolean }) {
   return (
     <div className="@container">
-      <dl className={cx('grid grid-cols-2 overflow-hidden rounded-2xl border border-line bg-surface @lg:grid-cols-3',
-        items.length === 6 ? '@3xl:grid-cols-6' : '@2xl:grid-cols-5')}>
+      <dl className={cx('grid overflow-hidden rounded-2xl border border-line bg-surface',
+        items.length === 3 ? 'grid-cols-3' : 'grid-cols-2 @lg:grid-cols-3',
+        items.length === 6 && '@3xl:grid-cols-6', items.length === 5 && '@2xl:grid-cols-5')}>
         {items.map((s) => (
           <div key={s.label} className="-mb-px -mr-px border-b border-r border-line px-4 py-3.5">
             <dt className="text-[12.5px] text-muted">{s.label}</dt>

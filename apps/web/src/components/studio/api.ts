@@ -1,4 +1,4 @@
-import type { AccessGroup, AgentKind, CardKind, CardStatus } from '@koup-agents/contracts';
+import type { AccessGroup, AccessLevel, AgentKind, CardKind, CardStatus } from '@koup-agents/contracts';
 import { request } from '@/lib/api';
 
 export type LiveState = 'off' | 'paused' | 'working' | 'queued' | 'waiting' | 'idle';
@@ -42,13 +42,15 @@ export interface Suggestion {
 }
 export interface AgentDetail {
   agent: StudioAgent; config: AgentConfig; policy: Policy; version: number; updatedAt: string | null; people: number; models: string[]; tools: ToolState[];
-  handoffChoices: AgentOption[]; receivesFrom: { id: string; name: string }[]; revisions: Revision[]; suggestions: Suggestion[]; days: StudioDay[]; active: WorkItem[]; recent: WorkItem[];
+  handoffChoices: AgentOption[]; handsTo: string[]; receivesFrom: { id: string; name: string }[]; revisions: Revision[]; suggestions: Suggestion[]; days: StudioDay[]; active: WorkItem[]; recent: WorkItem[];
 }
 export interface ChangeResult { saved: boolean; version: number | null; changes: FieldChange[]; warnings: string[]; needsToolApproval: boolean; revisionId: string | null }
 export interface DirectoryAgent {
-  id: string; name: string; description: string; kind: AgentKind; accessGroup: AccessGroup | null; enabled: boolean; custom: boolean; templateName: string | null;
-  model: string | null; reasoningEffort: string | null; maxTurns: number; instructions: string; version: number; updatedAt: string | null;
-  tools: (ToolInfo & { reserved: boolean })[]; handsTo: string[];
+  id: string; name: string; description: string; kind: AgentKind; accessGroup: AccessGroup | null; enabled: boolean; custom: boolean;
+  myLevel: AccessLevel; counts: { running: number }; tools: (ToolInfo & { reserved: boolean; allowed: boolean })[]; myHandoffs: string[];
+  // Only the admin directory includes the shared configuration.
+  templateName?: string | null; model?: string | null; reasoningEffort?: string | null; maxTurns?: number;
+  instructions?: string; version?: number; updatedAt?: string | null; handsTo?: string[];
 }
 
 const at = (id: string) => encodeURIComponent(id);
@@ -64,5 +66,5 @@ export const studioApi = {
   suggestions: (query: { status?: Suggestion['status']; agentId?: string } = {}) => request<{ suggestions: Suggestion[] }>('GET', '/studio/suggestions', { query }),
   review: (id: string, body: { decision: 'accept'; version: number; instructions: string; note?: string; confirm: boolean } | { decision: 'decline'; note?: string }) =>
     request<ChangeResult>('POST', `/studio/suggestions/${at(id)}/review`, { body }),
-  directory: () => request<{ agents: DirectoryAgent[] }>('GET', '/studio/directory'),
+  directory: (admin: boolean) => request<{ agents: DirectoryAgent[] }>('GET', admin ? '/studio/directory' : '/agent-capabilities'),
 };
