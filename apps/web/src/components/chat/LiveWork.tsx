@@ -10,7 +10,7 @@ import { useOpenCard } from '../cards/CardDrawer';
 import { Icon } from '../icons';
 import { cx, Dot, ErrorState, IconButton, LoadingBlock, SectionLabel, Tag } from '../ui';
 import { progressLabel } from './Activity';
-import { bookingSourceLabel, type ChatState, type RunView } from './runs';
+import { bookingSourceLabel, directAnswerLabel, type ChatState, type RunView } from './runs';
 import { useAgentLabels } from './useAgentLabels';
 
 function isActive(c: Card) {
@@ -41,7 +41,7 @@ export function useMyWork() {
 
 type Work = ReturnType<typeof useMyWork>;
 
-function TaskRow({ card, run, current }: { card?: Card; run?: RunView; current?: string }) {
+function TaskRow({ card, run, current, history }: { card?: Card; run?: RunView; current?: string; history?: ChatState }) {
   const { label } = useAgentLabels();
   const openCard = useOpenCard();
   const task = card ?? run;
@@ -49,7 +49,7 @@ function TaskRow({ card, run, current }: { card?: Card; run?: RunView; current?:
   const live = task.status === 'running';
   const status = live ? 'In progress' : task.status === 'waiting_child' ? 'Waiting on a specialist'
     : task.status === 'interrupted' ? 'Stopped' : task.status === 'failed' ? 'Couldn’t finish' : STATUS_LABEL[task.status];
-  const bookingSource = bookingSourceLabel(run);
+  const description = bookingSourceLabel(run) ?? (history && run && directAnswerLabel(history,run));
   const otherChat = card?.conversationId && card.conversationId !== current;
   return (
     <div className="border-b border-line py-2.5 last:border-b-0">
@@ -61,7 +61,7 @@ function TaskRow({ card, run, current }: { card?: Card; run?: RunView; current?:
           <Icon name="chevron" className="shrink-0 text-faint group-hover:text-fg" size={13} />
         </span>
         {card && <span className="mt-1 line-clamp-2 break-words text-[12.5px] text-muted">{card.clientName && card.clientName + ' · '}{card.title}</span>}
-        {bookingSource && <span className="mt-1 block text-xs text-muted">{bookingSource}</span>}
+        {description && <span className="mt-1 block text-xs text-muted">{description}</span>}
         {live && run?.status === 'running' && <span className="mt-1 block text-xs text-muted">{progressLabel(run)}</span>}
       </button>
       {otherChat && <Link href={'/c/' + card.conversationId} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">Open chat <Icon name="arrowRight" size={12} /></Link>}
@@ -128,7 +128,8 @@ export function ActivityPanel({ work, chat, conversationId, close }: { work: Wor
         </section>}
         {!!history.length && <details className="border-t border-line pt-3">
           <summary className="cursor-pointer text-muted hover:text-fg">Earlier activity in this chat</summary>
-          {history.slice(0, limit).map(run => <TaskRow key={run.runId} run={run} />)}
+          {history.slice(0, limit).map(run => <TaskRow key={run.runId} run={run}
+            history={work.cards.some(card => card.id === run.cardId) ? undefined : chat} />)}
           {history.length > limit && <button type="button" className="py-2 text-xs text-muted hover:underline" onClick={() => setLimit(n => n + 8)}>Show earlier activity</button>}
         </details>}
       </div>

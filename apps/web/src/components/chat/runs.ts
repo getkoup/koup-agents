@@ -1,9 +1,10 @@
-import { matchingToolCalls, type AgentId, type Message, type StreamEvent, type Uuid } from '@koup-agents/contracts';
+import { artifactIntent, matchingToolCalls, type AgentId, type Message, type StreamEvent, type Uuid } from '@koup-agents/contracts';
 
 interface ToolView { reportPeriod?: {from:string;to:string}; seq?: number; key: string; toolCallId: string | null; name: string; input: unknown; status: 'running' | 'done' | 'error' | 'interrupted'; durationMs?: number; outputPreview?: string; ambiguous?: boolean }
 export interface RouteView { fromAgentId: AgentId; toAgentId: AgentId; cardId: Uuid }
 export interface RunView {
   userMessageId?: Uuid; resuming?: boolean;
+  lastTextSeq?: number; delivery?: { id: Uuid; seq: number }; directMessageId?: Uuid;
   runId: Uuid; cardId: Uuid; agentId: AgentId; agentName: string; model: string; seq: number;
   text: string; tools: ToolView[]; routes: RouteView[];
   status: 'running' | 'done' | 'failed' | 'interrupted'; messageId: Uuid | null; error?: string; durationMs?: number;
@@ -19,6 +20,22 @@ export function bookingSourceLabel(run?: RunView) {
   }
 }
 
+// A delivered message alone can mark a run done. Only describe a complete,
+// tool-free turn, never a routed specialist or another attempt at the question.
+export function directAnswerLabel(chat: ChatState, run: RunView) {
+  if (!run.directMessageId || run.messageId !== run.directMessageId || !run.userMessageId ||
+      run.status !== 'done' || run.error || run.resuming || run.tools.length || run.routes.length) return;
+  const question = chat.messages.find(m => m.id === run.userMessageId);
+  const answer = chat.messages.find(m => m.id === run.directMessageId);
+  if (question?.role !== 'user' || !question.authorUserId || !question.content.trim() || artifactIntent(question.content) ||
+      answer?.role !== 'assistant' || answer.conversationId !== question.conversationId ||
+      answer.runId !== run.runId || answer.cardId !== run.cardId || answer.agentId !== run.agentId ||
+      !answer.content.trim() || answer.content.trim() === '(no answer)' || answer.content.trim() !== run.text.trim()) return;
+  if (chat.order.some(id => id !== run.runId && (chat.runs[id].userMessageId === run.userMessageId ||
+      chat.runs[id].routes.some(route => route.cardId === run.cardId)))) return;
+  return 'Answered directly';
+}
+
 // Cancelled or interrupted streams don't always emit a completion for each tool.
 function finishTools(run: RunView): ToolView[] {
   return run.tools.map(t => t.status === 'running' ? { ...t, status: 'interrupted' } : t);
@@ -27,6 +44,12 @@ function finishTools(run: RunView): ToolView[] {
 export function applyEvent(state: ChatState, ev: StreamEvent, seq: number): ChatState {
   switch (ev.type) {
     case 'message.created': {
+      // During replay the transcript already contains the saved answer. Keep
+      // its stream receipt even when the message itself is deduplicated.
+      const m = ev.message;
+      if (m.role === 'assistant' && m.runId && state.runs[m.runId]?.lastTextSeq === seq - 1) {
+        state = patchRun(state,m.runId,r => ({...r,delivery:{id:m.id,seq}}));
+      }
       if (state.messages.some((m) => m.id === ev.message.id)) return state;
       const messages = [...state.messages.filter(m => !(ev.message.role === 'user' && m.id.startsWith('tmp-') && m.content === ev.message.content)), ev.message].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
       const runs = { ...state.runs };
@@ -38,7 +61,8 @@ export function applyEvent(state: ChatState, ev: StreamEvent, seq: number): Chat
       const run: RunView = { userMessageId: ev.userMessageId, resuming: ev.resuming, runId: ev.runId, cardId: ev.cardId, agentId: ev.agentId, agentName: ev.agentName, model: ev.model, seq, text: '', tools: [], routes: [], status: 'running', messageId: null };
       return { ...state, runs: { ...state.runs, [ev.runId]: run }, order: [...state.order, ev.runId] };
     }
-    case 'text.delta': return patchRun(state, ev.runId, (r) => ({ ...r, text: r.text + ev.text }));
+    case 'text.delta': return patchRun(state, ev.runId, (r) => ({ ...r, text: r.text + ev.text,
+      lastTextSeq: seq === (r.lastTextSeq ?? r.seq) + 1 ? seq : undefined }));
     case 'tool.started':
       return patchRun(state, ev.runId, (r) => ({ ...r, tools: [...r.tools, { seq, key: `${ev.toolCallId ?? ev.name}:${r.tools.length}`, toolCallId: ev.toolCallId, name: ev.name, input: ev.input, status: 'running' }] }));
     case 'tool.completed':
@@ -54,7 +78,11 @@ export function applyEvent(state: ChatState, ev: StreamEvent, seq: number): Chat
         return { ...r, tools };
       });
     case 'route': return patchRun(state, ev.runId, (r) => ({ ...r, routes: [...r.routes, { fromAgentId: ev.fromAgentId, toAgentId: ev.toAgentId, cardId: ev.cardId }] }));
-    case 'run.completed': return patchRun(state, ev.runId, (r) => ({ ...r, status: 'done', tools: finishTools(r), messageId: ev.messageId ?? r.messageId, durationMs: ev.durationMs, tokens: ev.tokens }));
+    case 'run.completed': return patchRun(state, ev.runId, (r) => ({ ...r, status: 'done', tools: finishTools(r),
+      // A gap could hide a tool call, even if it was just another chat's event.
+      directMessageId: r.delivery && r.delivery.seq === seq - 1 && r.delivery.id === ev.messageId &&
+        ev.artifactSaved === undefined && r.status !== 'interrupted' && r.status !== 'failed' ? ev.messageId : undefined,
+      messageId: ev.messageId ?? r.messageId, durationMs: ev.durationMs, tokens: ev.tokens }));
     case 'run.failed': return patchRun(state, ev.runId, (r) => ({ ...r, status: 'failed', tools: finishTools(r), error: ev.error }));
     default: return state;
   }
