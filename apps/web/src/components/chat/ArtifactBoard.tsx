@@ -17,6 +17,9 @@ export function ArtifactBoard({ timeline, board, tabs, onOpen, label }: {
 }) {
   const [query, setQuery] = useState('');
   const [onlyPinned,setOnlyPinned] = useState(false);
+  if (!timeline.length) return <section hidden={!board} aria-label="Artifacts in this chat" className={styles.page}>
+    <p className={cx(styles.timeline,'text-sm text-muted')} role="status">No artifacts have been saved in this conversation.</p>
+  </section>;
   const search = query.trim().toLocaleLowerCase();
   const groups = new Map<string, Artifact[]>();
   for (const item of timeline) {

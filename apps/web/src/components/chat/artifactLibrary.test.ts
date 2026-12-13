@@ -46,7 +46,7 @@ test('only a delivered answer can be promoted and saved text survives without a 
 });
 
 test('one board entry and one tab per artifact retain newest-first views and original evidence', () => {
-  const views = [view('6'),view('5','4'),view('4')];
+  const views = [view('4'),view('6'),view('5','4')];
   const {answers,timeline} = artifactLibrary(messages,'chat',runs,views,null);
   equal(timeline.map(t => t.history),[['6'],['5','4']]);
   equal(answers.get('4')?.selection?.links.map(l => l.seq),[4]);
@@ -64,7 +64,12 @@ test('earlier links preview eligible originals without promoting or changing the
   equal(preview.answers.get('3')?.message,messages[2]);
   equal(preview.answers.get('3')?.view,undefined);
   equal(preview.timeline.map(t => t.message.id),['6']);
-  equal(artifactLibrary(messages,'chat',runs,[],'latest').latest?.message.id,'5');
-  equal(artifactLibrary(messages,'chat',runs,[],'board').timeline.map(t => t.message.id),['5','4','3','2']);
+  for (const link of ['latest','board']) {
+    const empty = artifactLibrary(messages,'chat',runs,[],link);
+    equal(empty.latest,undefined);
+    equal(empty.timeline,[]);
+    equal(empty.answers.size,0);
+    equal(artifactLibrary(messages,'chat',runs,[view('2')],link).latest?.message.id,'2');
+  }
   equal(artifactLibrary(messages,'chat',runs,[],'unknown').answers.size,0);
 });

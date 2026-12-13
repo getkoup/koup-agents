@@ -25,9 +25,9 @@ export function artifactLibrary(messages: Message[], chat: string | undefined, r
   }
   connectAnswers(answers,sources,messages);
   const groups = new Map<string, Artifact[]>();
-  for (const view of views) {
-    const item = answers.get(view.messageId);
-    if (!item || !answers.has(view.artifactId)) continue;
+  for (const item of artifactTimeline(answers)) {
+    const view = item.view!;
+    if (!answers.has(view.artifactId)) { answers.delete(view.messageId); continue; }
     const group = groups.get(view.artifactId) ?? [];
     group.push(item);
     groups.set(view.artifactId,group);
@@ -36,22 +36,19 @@ export function artifactLibrary(messages: Message[], chat: string | undefined, r
     ...group[0], title: answers.get(root)!.title, history: group.map(item => item.message.id),
   }));
 
-  // Pre-migration links are previews, never a write or a reason to catalogue
-  // the conversation. Keep the historical report-replay rules for those links.
-  if (link && !saved.has(link) && (link !== 'board' && link !== 'latest' || !timeline.length)) {
+  // Only a direct link to a specific earlier answer can request a preview.
+  // The board and latest links never infer entries from ordinary chat.
+  if (link && !saved.has(link) && messages.some(m => m.id === link && m.conversationId === chat)) {
     const historic = answerArtifacts(messages.filter(m => {
       const run = runs.get(m.id);
       return !run || (run.status === 'done' && !run.routes.length);
     }),chat);
-    const prior = connectAnswers(historic,runs,messages);
-    const preview = link === 'board' ? artifactTimeline(prior) : link === 'latest'
-      ? artifactTimeline(prior).slice(0,1) : prior.has(link) ? [prior.get(link)!] : [];
-    for (const item of preview) {
-      answers.set(item.message.id,item);
-      const run = runs.get(item.message.id);
-      if (run) sources.set(item.message.id,run);
+    const preview = connectAnswers(historic,runs,messages).get(link);
+    if (preview) {
+      answers.set(link,preview);
+      const run = runs.get(link);
+      if (run) sources.set(link,run);
     }
-    return { answers, sources, timeline:link === 'board' ? preview : timeline, latest:timeline[0] ?? preview[0] };
   }
   return { answers, sources, timeline, latest:timeline[0] };
 }
