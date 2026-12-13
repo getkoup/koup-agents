@@ -6,6 +6,8 @@
 
 Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live work status. This checkpoint preserves evidence for the [existing issues](START_HERE.md). Owner summaries belong on those issues.
 
+**[#7 · Turn a corrected answer into a reviewed improvement for future chats](https://github.com/getkoup/koup-agents/issues/7) · Building.** [Review a revised reply](product-board/program.md#review-a-corrected-answer), edit the wording, then choose whether to save it privately or send a separate proposal to the Owner.
+
 **[#3 · Permitted data discovery](https://github.com/getkoup/koup-agents/issues/3) · Testing.** Live validation is pending. The isolated tests cover [pricing follow-ups](../apps/runtime/tests/pricing-followups.test.ts) with current permissions and the original report parameters.
 
 **[#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) · Testing.** Check [pricing coverage and unfinished periods](product-board/progress.md#pricing-coverage). Live parity remains open. See the [reporting roadmap](product-board/roadmap.md#5-one-definition-for-booking-value-and-collected-money) and [Advanced Analytics audit](../output/pdf/advanced-analytics-reporting-audit.pdf).

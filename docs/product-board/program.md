@@ -19,6 +19,17 @@
 
 Each scope allows 20 active phrases. History shows the latest 20 revisions for a phrase. **Cancel** during review discards editor edits. The original chat draft stays local. See [release checks and limits](progress.md#shared-chat-workflows).
 
+## Review a corrected answer
+
+Check [#7](progress.md#correction-review) on desktop and phone with a signed-in member, synthetic clients and a scripted runner.
+
+1. Ask “Do daily analysis”. Choose **Correct answer**, enter “Start with the largest change and finish with one action.” and choose **Apply in this chat**. Wait for the revised reply, reload and open **Review for next time** on that reply.
+2. End the scripted revision with “For next time: Lead with the largest change. End with one action.” Check that choosing either wording is deliberate and that you can edit it. Close without saving and verify nothing changed for future chats. Repeat with a one-off reply without the line. Only your own correction should be offered.
+3. Choose **Review private preference**, check the client and wording, then **Save privately**. Compare a new chat for that client with another client and another member. Check that switching tabs keeps separate drafts.
+4. Try **Prepare team proposal** separately. Check the specialist and text before **Submit for review**. The Owner sees your name and proposal. Test decline, then preview, acceptance and rollback on a second submission.
+
+Repeat with a routed Analyst reply. Check that the routing acknowledgement, revoked access and View as never expose a lesson.
+
 ## First acceptance scenario
 
 “How did Mango do yesterday, why did bookings change, and what should I do today?” Use the same question to check discovery (#3) and parity with Platform (#4).

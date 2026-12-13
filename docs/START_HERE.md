@@ -14,6 +14,7 @@
 | [#4 · Reporting parity](https://github.com/getkoup/koup-agents/issues/4) | Testing | [Reporting roadmap](product-board/roadmap.md) and [data definitions](product-board/access-and-data.md) |
 | [#5 · Teach Mira a shared reporting rule, preview it and undo it](https://github.com/getkoup/koup-agents/issues/5) | Closed · Released | [Owner walkthrough](product-board/program.md#product-intent) |
 | [#6 · Shared chat workflows](https://github.com/getkoup/koup-agents/issues/6) | Closed · Released | [Teach, test and restore a workflow](product-board/program.md#shared-chat-workflows) |
+| [#7 · Review a corrected answer](https://github.com/getkoup/koup-agents/issues/7) | Building | [Signed-in checks](product-board/program.md#review-a-corrected-answer) and [candidate handoff](product-board/progress.md#correction-review) |
 
 ## Resume a session
 

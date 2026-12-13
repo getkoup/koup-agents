@@ -2,6 +2,12 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
+## Correction review
+
+**[#7 · Building](https://github.com/getkoup/koup-agents/issues/7) after v0.3.12.** The [signed-in scenario](program.md#review-a-corrected-answer) uses an optional final line in the existing correction reply. The [wording filter](../../apps/runtime/tests/correction-proposal.test.ts) can reject a suggestion and cannot guarantee that text is private. Review it before sharing. Opening the editor saves nothing.
+
+The [delivery checks](../../apps/runtime/tests/correction-lesson.test.ts) recheck the original answer, route, recipient and current access. The [scripted journey](../../apps/runtime/tests/correction-learning.test.ts) and [editor tests](../../apps/web/src/components/chat/coachingReview.test.tsx) cover separate private and team choices. Live model behavior remains unverified. Independent review, browser checks and release are pending. No new migration or activation. The [0017 and repeatable prerequisites](#shared-chat-workflows) still apply.
+
 ## Shared chat workflows
 
 **13 December 2026 · [v0.3.12](../RELEASES.md#version-record) · [#6 closed as Released](https://github.com/getkoup/koup-agents/issues/6).** At release, local and private GitHub `main` and the annotated tag (object `b8311b8522615c3c7ec093e7b4fbf76a936d3750`) resolved to `d0fa9da221698f9784cc22597d6ca6da37e1a84e`. Independent review and the stale-session recheck passed. All checks used synthetic data. No live model, activation or deployment.
