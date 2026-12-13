@@ -6,6 +6,7 @@ import { callFn, type Tx } from './db';
 import { squarePayments } from './square';
 import { adBreakdown } from './ad-breakdown';
 import { ToolError } from './errors';
+import { adMoney, bookingBreakdownMoney } from './money';
 
 export type ReportArgs = z.infer<typeof TOOL_SPECS.report.schema>;
 
@@ -110,7 +111,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     if (a.statuses || !['source','day','status','service'].includes(dimension)) throw new ToolError('INVALID','Group bookings by source, status, service or day.');
     const result = await bookingOverview(tx,{clientId:a.client_id,from,to,dimension:dimension as BookingDimension,offset:a.offset ?? 0,limit:Math.min(a.limit ?? 20,25)});
     if (!result) throw new ToolError('NOT_FOUND','Complete GHL connection required for booking details.');
-    return { ...result, basis:'GHL created UTC, non-deleted excluding cancelled. amount is expected USD from structured prices. missing counts unpriced bookings. Empty key means unlabeled. DM is included, based only on DM, DM lead or direct message source labels. Use totals and groups in chat. Users can choose Save as artifact for details.' };
+    return { ...result, basis:'GHL created UTC, non-deleted excluding cancelled. amount is expected USD from structured prices. missing counts unpriced bookings. Empty key means unlabeled. DM is included, based only on DM, DM lead or direct message source labels. Use totals and groups in chat. Users can choose Save as artifact for details.', definitions: bookingBreakdownMoney };
   }
   if (a.name === 'ad_breakdown') return adBreakdown(tx, { ...a, from, to });
   if (a.name !== 'creative_performance' && (a.offset !== undefined || a.statuses !== undefined)) {
@@ -140,6 +141,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
         ...result, offset: a.offset ?? 0,
         ...(result.sources.metaComplete ? {} : {totals:observed(result.totals),rows:result.rows.map(observed)}),
         basis: 'Advanced Analytics Meta ads with spend, leads or attributed bookings. Windsor DM conversations, website leads or instant forms. Exact GHL ad matches by booking creation day. bookingValue sums structured prices in USD, not collections. Unpriced bookings add no value. Totals cover every page.',
+        definitions: adMoney('creative_performance'),
       };
     }
     case 'client_summary': return clientSummary(ctx);

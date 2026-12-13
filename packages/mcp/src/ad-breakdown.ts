@@ -2,6 +2,7 @@ import { BOOKING_STATUSES, type BookingStatus } from '@koup-agents/contracts';
 import { metaReportScope, metaSpendCurrency } from '@koup-agents/db';
 import type { Tx } from './db';
 import { ToolError } from './errors';
+import { adMoney } from './money';
 
 const groups = {
   campaign: { id: 'campaign_id', entity: 'campaigns', parent: 'source_account_id', budget: 'e.daily_budget',
@@ -102,5 +103,6 @@ export async function adBreakdown(tx: Tx, args: {
     totalRows: r.n, offset, nextOffset: offset + r.rows.length < r.n ? offset + r.rows.length : null,
     totals: scope.sources.visibleMetaAccounts ? metrics(r.totals, available, currency, complete) : null, unmatched: available ? bookingAmounts(r.unmatched) : null,
     rows: r.rows.map(row => metrics(row, available, currency, complete)),
+    definitions: adMoney('ad_breakdown'),
   };
 }
