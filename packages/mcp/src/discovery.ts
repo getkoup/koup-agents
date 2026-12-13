@@ -33,7 +33,7 @@ async function sourceCoverage(tx: Tx, client_id: string, report: boolean) {
   const info = await callFn(tx,'client_info',{client_id});
   // Only a uniform, recognized location clock identifies a client day. Leave
   // requested zones and fallbacks to the booking report itself.
-  const [clock] = scope.sources.ghlComplete ? await tx<{zone:string; yesterday:string}[]>`
+  const [clock] = report && scope.sources.ghlComplete ? await tx<{zone:string; yesterday:string}[]>`
     select z.name as zone, to_char((statement_timestamp() at time zone z.name)::date-1,'YYYY-MM-DD') as yesterday
     from koup_data.booking_clocks b join pg_catalog.pg_timezone_names z on lower(z.name)=lower(b.timezone)
     where b.client_id=${client_id} and (z.name='UTC' or
@@ -48,7 +48,7 @@ async function sourceCoverage(tx: Tx, client_id: string, report: boolean) {
   };
 }
 
-function permittedReports(access: Access, coverage?: Coverage) {
+async function permittedReports(tx: Tx, access: Access, coverage?: Coverage) {
   if (!access.report) return {};
   const ghl = !coverage || coverage.ghlComplete;
   const meta = !coverage || coverage.metaConnectionsComplete;
@@ -67,6 +67,13 @@ function permittedReports(access: Access, coverage?: Coverage) {
     return !GHL_REPORTS.includes(name) || ghl;
   });
   const offered = Object.fromEntries(permitted);
+  if (coverage && !spend && !ghl) {
+    // With daily facts unavailable, client_summary still uses the configured
+    // goal. Check only its presence, leaving the value to the dated report.
+    const [goal] = await tx`select 1 from koup_data.clients
+      where client_id=${coverage.client_id} and daily_booking_goal is not null`;
+    if (goal) offered.client_summary = 'Daily booking goal only. Actual bookings, Meta spend and leads are unavailable.';
+  }
   if (offered.record_list) offered.record_list += ' ' + entities.join(', ') + '.';
   return offered;
 }
@@ -109,7 +116,7 @@ export async function describeData(tx: Tx, args: {client_id?: string; view?: str
     access,
     scope:coverage ? 'Use only this client. Recheck access for every follow-up.'
       : 'Potential options only. Resolve an authorized client_id from context or resolve_client if granted. Clarify ambiguous names and repeat describe_data with client_id.',
-    reports:permittedReports(access,coverage),
+    reports:await permittedReports(tx,access,coverage),
     ...(access.report ? {reportGuide:'Prefer an enabled report. Supply name and client_id. For a requested period pass both from and to (inclusive YYYY-MM-DD, 1–92 days). Most dated reports default to 7 days ending data_as_of or UTC yesterday if absent. Never silently substitute that cutoff for yesterday. Compare like dates, clocks and statuses. Changes alone cannot establish cause.'} : {}),
     coverage,
     sources:{
@@ -118,7 +125,7 @@ export async function describeData(tx: Tx, args: {client_id?: string; view?: str
       ghl:!coverage || coverage.ghlComplete
         ? 'GHL appointments. Connections cannot prove sync, copy age or full history. DM labels and new status cannot establish first-time bookings. Clarify the definition and require stable identity and verified history. Offer observed DM counts separately. Structured prices are expected USD only. Keep unpriced bookings and collections separate.'
         : 'GHL locations missing or incomplete. Full booking totals and first-time history unavailable.',
-      koup:'timezone is the agency clock for attributed booking creation. clientTimezone and clientYesterday need one verified GHL clock. data_as_of is the global ad cutoff. Missing coverage or an unobserved local cohort is unknown. A measured subset can be zero.',
+      koup:'timezone is the agency clock for attributed booking creation. clientTimezone and clientYesterday need report access and one verified GHL clock. data_as_of is the global ad cutoff. Missing coverage or an unobserved local cohort is unknown. A measured subset can be zero.',
       ...(access.report && (!coverage || coverage.attributionAvailable) ? {attribution:'Exact Meta matches require the same client, appointment, contact and owned hierarchy at the requested level. Conflicting IDs cannot receive credit at that level. Booking ROAS divides expected bookingValue by covered positive USD spend.'} : {}),
       ...(access.report && access.uploads ? {agent1:'Agent 1 tasks, variations, files and upload status.'} : {}),
       ...(access.report ? {square:'Assignment alone cannot verify collections. Check dated coverage and keep currencies separate.'} : {}),

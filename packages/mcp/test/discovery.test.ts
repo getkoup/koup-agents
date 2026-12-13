@@ -115,6 +115,37 @@ test('revocation removes reports, then all data options, then discovery itself',
   await expect(discover()).rejects.toThrow('ACCESS_DENIED');
 });
 
+test('query-only discovery never reads the internal booking clock after report revocation', async () => {
+  await f.setup("update src.agency_integration_mapping set timezone='America/Denver'");
+  expect((await discover()).coverage.clientTimezone).toBe('America/Denver');
+  await f.setup(`
+    insert into app.specialist_access(user_id,agent_id,disabled_tools) values (md5('user')::uuid,'analyst','{report}');
+    revoke select on koup_data.booking_clocks from koup_ai_runtime`);
+  const catalog = await discover();
+  expect(catalog.access).toMatchObject({query:true,report:false});
+  expect(catalog.coverage).toMatchObject({ghlComplete:true,clientTimezone:null,clientYesterday:null});
+  expect(names(catalog)).toContain('appointments');
+  expect(names(catalog)).not.toContain('booking_clocks');
+  await expect(report('booking_counts','2025-03-09')).rejects.toThrow('ACCESS_DENIED');
+});
+
+test('report-only discovery retains the client goal when both delivery and booking sources are off', async () => {
+  await f.setup(`
+    update app.source_connection set enabled=false where platform in ('meta','ghl');
+    insert into app.specialist_access(user_id,agent_id,disabled_tools) values (md5('user')::uuid,'analyst','{query_data}')`);
+  expect((await discover()).reports).toEqual({});
+  await f.setup(`insert into src.agency_client_settings(client_id,daily_booking_goal) values ('${client}',10)`);
+  expect(await report('client_summary','2025-03-09')).toMatchObject({bookings:{actual:null,goal:10},spend:null,leads:null});
+  const catalog = await discover();
+  expect(catalog.views).toEqual([]);
+  expect(catalog.reports).toEqual({client_summary:expect.stringMatching(/goal.*only.*bookings.*spend.*leads.*unavailable/i)});
+  await f.setup("update app.specialist_access set disabled_tools='{report}'");
+  const queryOnly = await discover();
+  expect(queryOnly.reports).toEqual({});
+  await f.setup("update src.agency_client_settings set daily_booking_goal=null");
+  expect(await discover()).toEqual(queryOnly);
+});
+
 test('a missing location suppresses full GHL options while supported Meta delivery survives', async () => {
   await f.setup(`
     insert into src.agency_integration_mapping(id,client_id,provider) values (md5('second')::uuid,'${client}','ghl');
