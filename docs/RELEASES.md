@@ -2,9 +2,19 @@
 
 [Project board](PROJECT_BOARD.md) · [Release process](product-board/release-process.md) · [Feature sequence](product-board/program.md) · [Operating guide](product-board/operations.md)
 
+## Batch B release notes
+
+**13 December 2026 · `v0.3.0` · `a590032..5984e27`.** Independent Astra review passed all 73 commits and 98 changed files. The reviewer fast-forwarded local `main` to `5984e271192d113b97c289a01576eb40c2125007`, verified a clean tree and created annotated tag `v0.3.0`. [Final review evidence](product-board/progress.md#batch-b-at-5984e27) includes the delegated smoke checks. [Certify and merge the verified v0.3.0 release locally](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A8b517775-42ab-42bb-8db8-6686249a4943).
+
+- **Scope.** Client switching and chat continuity, corrections and private preferences, effective access and source status, and private Library pins. The tagged source includes the original restart guide and reporting audit. These release notes and the updated handoff came later.
+- **Checks.** Five typechecks, frozen Next.js and MCP builds, 445/445 isolated tests and 170/170 rollback-only HTTP checks passed. Fable found no blockers during [desktop and phone checks](product-board/progress.md#fable-qa-and-follow-ups). GHL freshness remains unknown and Square collections unavailable.
+- **Backup.** The reviewer verified complete Git history in `.run/releases/v0.3.0-2zSEjQ/v0.3.0.bundle` in the release checkout. An independent inspection copy matched all 352 tracked files and their Git modes.
+- **Recovery.** Local development had migrations `0014` and `0015` and repeatable SQL `36`. Returning to `v0.2.0` restores source only. It leaves the database, SQL functions, installed profiles and running services unchanged. See [recovery limits](#recovery-and-limits).
+- **Publication.** The test app ran `5984e27` locally. No push or deployment followed. Private `origin/main` remained at `a590032`. Further GitHub changes require exact approval.
+
 ## Batch A release notes
 
-**13 December 2026 · `v0.2.0` · `9fc0f02..a590032`.** After a PASS, the independent Astra reviewer merged the exact candidate into local `main` and created the annotated tag at `a5900325be72bdde500c6c4d096863e5276490a8`. The source bundle was verified. The [approved private push](PROJECT_BOARD.md#released-source) included all three tags below. The [local test app](product-board/progress.md#earlier-batch-b-evidence) was observed separately.
+**13 December 2026 · `v0.2.0` · `9fc0f02..a590032`.** After a PASS, the independent Astra reviewer merged the exact candidate into local `main` and created the annotated tag at `a5900325be72bdde500c6c4d096863e5276490a8`. The source bundle was verified. The [approved private push](PROJECT_BOARD.md#released-source) included the three tags through `v0.2.0`. The [local test app](product-board/progress.md#earlier-batch-b-evidence) was observed separately.
 
 - **Changes.** Direct authorized booking counts, local calendar days, follow-ups that retain permitted context and a separate audited chat read for Owner support. See the [project board](PROJECT_BOARD.md).
 - **Checks.** All 334 tests passed across runtime (137), web (131) and selected MCP, installer and release tests (66 combined). All five workspaces passed typechecking. The MCP and production web builds with frozen dependencies passed, as did follow-up and privacy checks. Fable completed the delegated desktop and phone checks. The user did not personally test this release. See [detailed results](product-board/progress.md#batch-a-at-a590032).
@@ -31,6 +41,7 @@ Open prints a new temporary folder. Use that path for inspection. Each invocatio
 | `v0.1.0` | `b31c5a4` | Pre-program baseline, migrations through 0010, reviewed local chat, specialist workflows, saved artifacts, dashboards, settings and product decisions. No claim of live external execution. |
 | `v0.1.1` | `9fc0f02` | Release listing, isolated source copies, diff and backup. Two tests with 20 assertions, strict TypeScript and [independent review](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3Ab29f44ce-963c-402a-b66b-b783b3a9e59b) passed. |
 | `v0.2.0` | `a590032` | Batch A through migration `0013`. [Review the final A build and merge the verified version locally](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A8ee9c6f0-fadd-4e6e-9ec6-59873c6f4b54) passed. |
+| `v0.3.0` | `5984e27` | [Batch B](#batch-b-release-notes) through migration `0015` and repeatable SQL `36`. Local tag and verified bundle. |
 
 ## Recovery and limits
 

@@ -6,7 +6,7 @@
 
 ## Ten product decisions
 
-**13 December 2026 · Founder direction.** These decisions guide future work. The [release record](../RELEASES.md) and [candidate checks](progress.md) show what has been delivered and tested. The final column gives an example to verify.
+**13 December 2026 · Founder direction.** These decisions guide future work. The [release record](../RELEASES.md) and [verification evidence](progress.md) show what has been delivered and tested. The final column gives an example to verify.
 
 | Decision | Expected behavior | Check |
 | --- | --- | --- |

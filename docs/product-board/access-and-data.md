@@ -37,7 +37,7 @@ flowchart TD
 
 The API checks `can_kill_switch` for Owner authority and `can_admin` for administration. A job title is descriptive. Since `v0.2.0`, [View as](../../apps/runtime/src/api/routes-support.ts) starts with permissions, layout and activity counts. Entry and exit are audited. One eligible chat requires a separate logged read. The read-only snapshot expires after five minutes and excludes linked reports and live updates.
 
-**Access boundaries.** Flexible record queries stay blocked when disabled, even if an enabled standard report can give a count. Admins retain client management, with separate Owner delegation for group assignment. See the [candidate checks](progress.md#batch-b-in-integration) for the B3 permission and connection summaries.
+**Access boundaries.** Flexible record queries stay blocked when disabled, even if an enabled standard report can give a count. Admins retain client management, with separate Owner delegation for group assignment. See the [v0.3.0 checks](progress.md#batch-b-at-5984e27) for the B3 permission and connection summaries.
 
 **Dashboard changes for implementation.** Any creator can share their own dashboard with selected teammates. Only the Owner can choose everyone eligible. Viewing and editing a shared page are distinct grants. Neither grant expands access to clients, tools or private chats. The existing implementation in the table above still limits sharing to the Owner.
 

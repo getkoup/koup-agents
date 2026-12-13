@@ -4,7 +4,7 @@
 
 ## Product intent
 
-Finish verification of the combined B candidate first. Then prioritize chat intelligence and permitted data discovery. Follow with investigations, responsive chat, memory, agent controls, skills, workflows and connectors. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
+**13 December 2026 · [Batch B released locally as v0.3.0](../RELEASES.md#batch-b-release-notes).** [#3 permitted discovery](https://github.com/getkoup/koup-agents/issues/3) began locally after release with permission-aware `describe_data` for the Analyst. Period comparisons are still planned. [#4 definitions and parity](https://github.com/getkoup/koup-agents/issues/4) will check the same answers against Platform. Artifacts, dashboards and sharing are secondary. Commercialization, voice and autonomous writes are outside this phase.
 
 ## First acceptance scenario
 
@@ -29,7 +29,6 @@ These are planning options only. They set no release dates, tags or GitHub miles
 
 | Proposal | Outcome to prove |
 | --- | --- |
-| v0.3 | Finish B1–B4 with a reviewed candidate and desktop and phone evidence. |
 | v0.4 | Answer the first scenario with traceable data discovery and Platform calculations (C1, C2). |
 | v0.5 | Reconcile specialist evidence, explain gaps and keep investigations cancellable (D4, E3). |
 | v0.6 | Carry safe follow-ups and editable, scoped memory across routine work (B1, B2, C3). |

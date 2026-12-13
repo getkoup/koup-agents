@@ -2,7 +2,7 @@
 
 [Open the board](index.html) · [Founder decisions](README.md) · [Implementation map](architecture.md) · [Data rules](access-and-data.md) · [Incident guide](operations.md)
 
-These examples cover released behavior, the [Batch B candidate in local testing](progress.md#batch-b-in-integration) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
+These examples cover behavior through the [local v0.3.0 release](progress.md#batch-b-at-5984e27) and planned work. Check the [delivery record](../PROJECT_BOARD.md) for status. Ship one small, reversible change at a time.
 
 ## First priority · a useful conversation
 
@@ -10,7 +10,7 @@ These examples cover released behavior, the [Batch B candidate in local testing]
 
 **Released in `v0.2.0`.** The [runtime prompt](../../apps/runtime/src/prompt.ts) and [Mother instructions](../../hermes/souls/mother.md) let Mira answer ordinary questions without tools and use [booking counts](../../packages/mcp/src/reports.ts) directly for one authorized client. The report counts non-deleted creations in the stated time zone, with cancellations and remaining bookings from that group. Deletions appear separately. The UTC operational series still excludes cancellations. Investigations go to the Analyst.
 
-**Next.** Prove [permitted discovery and reporting parity](program.md#first-acceptance-scenario). Keep server checks on the person, [tool grants](../../packages/db/src/seed-data.ts), client, period and filters. If permission was withdrawn or data is incomplete, stop or qualify the result. Keep discovery and flexible queries independent. Trace each report through chat, artifacts, settings and audit before expanding access.
+**13 December 2026 · #3 started locally.** Check what the Analyst can discover through `describe_data` under the person’s [tool grants](../../packages/db/src/seed-data.ts) and client scope. Keep discovery and flexible queries independent. If permission was withdrawn or data is incomplete, stop or qualify the result. Use the [same scenario](program.md#first-acceptance-scenario) for #4 reporting parity.
 
 ```mermaid
 flowchart TD

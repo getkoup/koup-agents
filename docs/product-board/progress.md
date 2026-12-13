@@ -2,22 +2,22 @@
 
 [Start here and find the live issues](../START_HERE.md) · [Release checkpoint](../PROJECT_BOARD.md#current-work) · [Release process](release-process.md) · [Baseline](#baseline-at-63fc9a0)
 
-## Batch B in integration
+## Batch B at 5984e27
 
-**13 December 2026 · #1 Building · Local test candidate `5984e271192d113b97c289a01576eb40c2125007`.** Release acceptance is pending. The operator and reviewers reported the following results for this revision.
+**13 December 2026 · [Local release `v0.3.0`](../RELEASES.md#batch-b-release-notes) · `5984e271192d113b97c289a01576eb40c2125007`.** This record was updated after tagging. [#3 permitted discovery](program.md#first-acceptance-scenario) began locally after release with Analyst `describe_data` permission checks. Period comparisons and #4 parity remain planned. See the [separate GitHub snapshot](../START_HERE.md).
 
 | Stage | Evidence at this revision |
 | --- | --- |
 | Compile and build | Passed all five workspace typechecks and both Next.js and MCP builds with frozen dependencies. |
 | Isolated tests | 445/445 passed. 195 runtime, 184 web including cards and 66 selected MCP, Hermes and release tests combined. |
 | HTTP integration | 170/170 FakeRunner checks passed, including queues and artifacts. Rollback confirmed. Services were idle after the checks. No provider call. |
-| Running | Active locally for testing. The operator matched all 352 tracked files and the compiled assets to `5984e27`. |
+| Running | The operator verified `5984e27` in the local test app, matching all 352 tracked files and compiled assets. No deployment. |
 | Scoped independent code recheck | PASS on `d14c930..5984e27` for both objections. Unknown or unsupported historical claims stay out of Library titles. Regression tests cover replies and denials following their questions even when the clock moves backwards. |
 | Fable visual | Passed for the views checked at 1536×960 and 375×812. The saved answer, four-column booking table, pickers, Settings and Library were readable. See [limits and polish](#fable-qa-and-follow-ups). |
 | Fable functional | No blockers found. Cancelling a correction kept the draft. Library reopened the exact pinned revision. Fable checked access explanations, read-only preview and return to Owner, then verified all changes were undone. |
-| Final independent Astra review | Pending. The release reviewer must consider Fable’s results and any objections before deciding on this exact commit. |
-| Merged | No. Local `main` remains at `a590032` (`v0.2.0`). |
-| Tagged | No `v0.3.0` tag. |
+| Final independent Astra review | PASS on `a590032..5984e27`. No blockers. The reviewer accepted Fable’s delegated checks. [Certify and merge the verified v0.3.0 release locally](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A8b517775-42ab-42bb-8db8-6686249a4943). |
+| Merged | The independent reviewer fast-forwarded local `main` to `5984e27` and verified a clean tree. |
+| Tagged | Annotated `v0.3.0` at the same commit. The [complete bundle](../RELEASES.md#batch-b-release-notes) was verified. An inspection copy matched 352/352 files and modes. |
 | Pushed | No. `origin/main` remains at `a590032`. |
 
 | Feature and earlier integration point | Broader acceptance checks | Boundary to preserve |
@@ -33,12 +33,12 @@
 
 **Fable tested `5984e27` on the founder’s behalf.** [Verify the exact v0.3.0 candidate as Maya on desktop and phone](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A48757e2a-3482-4891-a8e6-6d0365a7b10c). The run used synthetic data. For client switching, Fable tested only Cancel on the phone. It preserved the draft and selection. Fable sent no message, applied no correction, opened no private chat and changed no permissions.
 
-**Limits.** Fable closed and reopened the report and loaded its deep link directly. Browser Back/Forward was untested. Some phone Activity and card checks relied on accessibility and page text. Fable inspected the first 20 mappings, left switches untouched and could not observe a disabled source.
+**Limits.** Fable reopened the report and loaded its deep link directly. Browser Back/Forward and live preference changes were untested. Some phone Activity and card checks relied on accessibility and page text. Fable inspected the first 20 mappings, left switches untouched and could not observe a disabled source.
 
 **Minor follow-ups for [#1](https://github.com/getkoup/koup-agents/issues/1).**
 
 - **B3 · Square.** Reconcile “Access required” and “Access unverified” across Connections, Account and Access. An enabled switch must still make missing read access clear.
-- **B3 with B1 · Specialist count, verification underway.** Compare View as (11) with Access and the picker (8 each) for the same person and scope. Reconcile or explain the difference against grants. No access violation was established.
+- **B3 with B1 · Label human roles separately.** View as showed 11 because it included three human assignment roles (Creative Team Manager, Video Editors and QC Reviewer) alongside the eight AI specialists in Access and the picker. Review confirmed no extra access. Chat accepts only AI agents, and assignments require a separate grant.
 - **B4 · Library time.** Label the event and time zone. Verify the displayed time against that event after pinning.
 - **B2 · Correction quote.** Show the quoted table or clearly indicate its omission so the user can identify the answer.
 - **B1 and B4 · Phone labels.** At 375 px, make the agent, client and full pin title identifiable even when shortened.
@@ -49,7 +49,7 @@
 - `b9edb28` ran locally with 428 isolated tests and 170 rolled-back HTTP checks. Before interruption Fable checked client confirmation at both widths and phone chat. The phone Library flow was unfinished. A test artifact may remain.
 - `9b62380` had 429 tests and an independent runtime review pass. Later changes addressed historical upload titles (`d017044`) and delayed link cleanup (`4328c72`).
 - `cf5d01d` was 63 commits ahead of `main`. Frozen install, five typechecks, offline Next and MCP builds and 436/436 isolated tests passed (190 runtime, 180 web, 66 selected MCP, release and installer tests). Review blocked release because linked refreshes and reformats could revive misleading upload titles or suppress legitimate titles. No final HTTP or Fable result was recorded for that revision.
-- The replacement included [Library title checks](../../apps/runtime/tests/artifacts.test.ts) through `5a2c769` and [chat ordering checks](../../apps/runtime/tests/coaching.test.ts) through `0d3e334`. C1 was reused only for Batch B’s ordering fix. Report discovery remains planned.
+- The replacement included [Library title checks](../../apps/runtime/tests/artifacts.test.ts) through `5a2c769` and [chat ordering checks](../../apps/runtime/tests/coaching.test.ts) through `0d3e334`. C1 was reused only for Batch B’s ordering fix.
 
 ## Batch A at a590032
 
@@ -64,7 +64,7 @@
 | Independent review | PASS | The independent Astra reviewer approved the exact candidate. See the [version record](../RELEASES.md#version-record). |
 | Merged | Yes | The reviewer merged `a590032` into local `main`. |
 | Tagged | Yes | The reviewer created annotated tag `v0.2.0` at the same commit. The source bundle was verified. |
-| Running | Unverified at release | See the [Batch B checkpoint](#batch-b-in-integration) for the later local test app. |
+| Running | Unverified at release | See the [Batch B checkpoint](#batch-b-at-5984e27) for the later local test app. |
 
 Local migrations reached `0013`, with updated repeatable SQL and an earlier approved profile refresh. GHL freshness is unverified. Square remains unavailable. See [recovery limits](../RELEASES.md#batch-a-release-notes).
 
@@ -85,7 +85,7 @@ Local migrations reached `0013`, with updated repeatable SQL and an earlier appr
 
 ## Batch B at handoff
 
-These earlier branch results predate the [combined candidate](#batch-b-in-integration). The next actions below were recorded at that handoff.
+These earlier branch results predate the [local release](#batch-b-at-5984e27). The next actions below were recorded at that handoff.
 
 | Feature | Status | Next action |
 | --- | --- | --- |
