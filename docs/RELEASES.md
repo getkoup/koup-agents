@@ -37,3 +37,9 @@ Check the tagged commit against the table. Tags and bundles do not restore clien
 1. Verify the integrated commit and record the independent review and applicable user checks on the board. Include schema and profile dependencies and any external limitations.
 2. Fast-forward local main to the accepted target. Give each release a new annotated `vMAJOR.MINOR.PATCH` tag. Never move an existing tag. Keep unreleased work on integration branches.
 3. Back up the tag. Confirm the listed SHA and open a fresh copy. Record the version in this guide. For defects, preserve the original tag and make a new corrective release.
+
+## Installed Hermes instructions
+
+Run `bun run hermes:install --check-instructions` from the checkout that will be used. It only lists differences. After confirming the target and backing up custom work, the explicit `--instructions-only` install mode changes existing Koup profiles. It creates a private `SOUL.md.backup-<id>` in each affected profile before writing anything and prints the suffix when it finishes. Check the list again after installation. The command leaves the scheduler, configuration, environment files and existing provider sessions alone.
+
+A source rollback does not change these profiles. For a matching historical instruction set, compare against the backup files first. Restoring an external profile is a separate operation requiring explicit approval. If a write fails, check the affected profiles against the backup set before retrying. Instruction refresh replaces files per profile and is not a transaction across profiles.

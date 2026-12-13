@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 // Idempotent installer for the koup-* Hermes profiles (SPEC section 8.1).
 //
+//   bun hermes/install.ts --check-instructions   list changed Koup profile instructions only
+//   bun hermes/install.ts --instructions-only    back up and update only existing Koup instructions
 //   bun hermes/install.ts                 create or update the 10 agent profiles + koup-scheduler
 //   bun hermes/install.ts --with-cron     also create the two Hermes cron jobs (needs the owner's OK)
 //   bun hermes/install.ts --no-park       do not write gateway.parked
@@ -10,6 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, chmodSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { instructionsFor, syncInstructions } from './instructions.ts';
 import { AGENT_PROFILES, SCHEDULER_PROFILE } from './agents.ts';
 
 const REPO = resolve(dirname(new URL(import.meta.url).pathname), '..');
@@ -106,7 +109,7 @@ function install(): void {
     const cfg = render(readFileSync(join(HERE, 'config.template.yaml'), 'utf8'), {
       model: a.model, timezone: TIMEZONE, maxTurns: a.maxTurns, reasoning: a.reasoning, bunBin: BUN_BIN, repo: REPO,
     });
-    const soul = render(readFileSync(join(HERE, 'souls/_common.md'), 'utf8'), { name: a.name }) + '\n' + readFileSync(join(HERE, `souls/${a.agentId}.md`), 'utf8');
+    const soul = instructionsFor(a);
     const changed = [
       writeIfChanged(join(dir, 'config.yaml'), cfg),
       writeIfChanged(join(dir, 'SOUL.md'), soul),
@@ -145,4 +148,8 @@ function install(): void {
   }
 }
 
-if (args.has('--uninstall')) uninstall(); else install();
+if (args.has('--check-instructions') || args.has('--instructions-only')) {
+  if (args.size !== 1) throw new Error('Choose a single instruction mode.');
+  console.log(syncInstructions(PROFILES_DIR, args.has('--instructions-only')));
+} else if (args.has('--uninstall')) uninstall();
+else install();
