@@ -12,7 +12,7 @@ export const VIEWS: View[] = [
     c('daily_booking_goal', 'numeric', 'Daily booking goal'), c('budget', 'numeric', 'Budget'), c('currency', 'text', 'Account currency'),
     c('reporting_timezone', 'text', 'GHL booking day timezone'), c('attribution_available', 'bool', 'All ad and GHL connections available for linking'),
     c('meta_complete', 'bool', 'All Meta connections available'), c('ghl_complete', 'bool', 'All GHL locations available')] },
-  { name: 'source_accounts', description: 'Connected ad and CRM accounts.', requires: [], columns: [
+  { name: 'source_accounts', description: 'Enabled ad accounts and sync times.', requires: [], columns: [
     c('id', 'uuid', 'Source account id'), CID, c('platform', 'text', 'Platform'), c('data_provider', 'text', 'Data provider'), c('connector', 'text', 'Connector'),
     c('external_account_id', 'text', 'External account id'), c('external_account_name', 'text', 'External account name'), c('status', 'text', 'Status'), c('last_synced_at', 'timestamptz', 'Last sync')] },
   { name: 'campaigns', description: 'Ad campaigns.', requires: [], columns: [
@@ -54,7 +54,7 @@ export const VIEWS: View[] = [
     c('booking_value_cents', 'numeric', 'Structured GHL appointment price in cents. Null if unpriced. This is expected booking value, never proof of payment.')] },
   { name: 'opportunities', description: 'Sales pipeline opportunities.', requires: ['client_id'], columns: [
     c('id', 'uuid', 'Opportunity id'), CID, c('contact_id', 'uuid', 'Contact id'), c('status', 'text', 'open, won, lost, abandoned'), c('pipeline_id', 'text', 'Pipeline'),
-    c('pipeline_stage_id', 'text', 'Stage'), c('monetary_value', 'numeric', 'Value'), c('currency', 'text', 'Currency'), c('source', 'text', 'Source'),
+    c('pipeline_stage_id', 'text', 'Stage'), c('monetary_value', 'numeric', 'Deal value. A won deal does not verify a payment.'), c('currency', 'text', 'Currency'), c('source', 'text', 'Source'),
     c('won_at', 'timestamptz', 'Won at'), c('updated_at', 'timestamptz', 'Last updated')] },
   { name: 'attribution', description: 'Which campaign and ad led to which appointment.', requires: ['client_id'], columns: [
     CID, c('contact_id', 'uuid', 'Contact id'), c('appointment_id', 'uuid', 'Appointment id'), c('source', 'text', 'Source'), c('match_level', 'text', 'Match level'),

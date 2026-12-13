@@ -26,6 +26,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   if (a.level && a.name !== 'ad_breakdown' && !(a.name === 'creative_performance' && a.level === 'ad')) {
     throw new ToolError('INVALID', 'Use ad_breakdown with the requested level for campaign, ad set or ad metrics.');
   }
+  if (a.stale_days !== undefined && a.name!=='stuck_opportunities') throw new ToolError('INVALID','Only stuck_opportunities accepts stale_days.');
   if (a.entity && a.name!=='record_list') throw new ToolError('INVALID','Only record_list accepts entity.');
   if (a.name === 'creative_uploads') {
     const dimension = a.dimension ?? 'stage';
@@ -39,7 +40,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     const tasks = await uploadRecords(tx,{...scope,dimension:'stage',key:stage==='all'?undefined:stage,
       offset:a.offset ?? 0,limit:Math.min(a.limit ?? 8,12)});
     return { ...result, groupNextOffset:result.nextOffset, taskStage:stage, offset:tasks.offset, nextOffset:tasks.nextOffset,
-      basis:'Agent 1 current snapshot. total counts creative tasks. amount counts linked files. in_queue alone means pending upload. Only active jobs need attention. Uploaded includes verified jobs closed after review. Production and untracked are separate. Aggregates cover all stages. Rows use taskStage. More groups and file details are available in the artifact.',
+      basis:'Agent 1 current snapshot. total counts creative tasks. amount counts linked files. in_queue alone means pending upload. Only active jobs need attention. Uploaded includes verified jobs closed after review. Production and untracked are separate. Aggregates cover all stages. Rows use taskStage. Use these counts in chat. Users can choose Save as artifact for details.',
       rows:tasks.rows.map(({id,title,variation,offer,files,upload,stage,verification,due})=>({id,title,variation,offer,files,upload,stage,verification,due})) };
   }
   if (a.task_stage || (a.dimension && a.name !== 'booking_breakdown')) throw new ToolError('INVALID','Choose dimensions and stage for the correct report.');
@@ -55,12 +56,25 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     const [source] = await tx`select name,ghl_complete,meta_complete from koup_data.clients where client_id=${a.client_id}`;
     if (!source || !(a.entity==='contact'?source.ghl_complete:source.meta_complete))
       throw new ToolError('NOT_FOUND','Source is unavailable or incomplete.');
-    const page = await entityRecords(tx,{clientId:a.client_id,entity:a.entity,from,to,offset:a.offset??0,limit:Math.min(a.limit??10,20)});
-    // Contact fields and form answers are read on demand by the permitted viewer.
-    const personal = a.entity==='contact' || a.entity==='lead';
-    return {client:maskDigits(source.name),from,to,name:a.name,entity:a.entity,offset:page.offset,nextOffset:page.nextOffset,
-      basis:'The app shows the paged table and View details. Summarize briefly. Do not paste IDs, contacts or a duplicate table. Leads are individual form submissions, separate from platform lead totals.',
-      rows:page.rows.map(r=>personal ? {kind:r.kind} : {id:r.id,name:r.title,summary:r.subtitle})};
+    const offset = a.offset ?? 0, limit = Math.min(a.limit ?? 10,20);
+    const base = {client:maskDigits(source.name),from,to,name:a.name,entity:a.entity,offset};
+    if (a.entity==='contact' || a.entity==='lead') {
+      // The chat only needs daily counts. Keep individual records behind the separate viewer permission check.
+      const events = a.entity==='contact' ? 'koup_data.contacts' : 'koup_data.leads';
+      const stamp = a.entity==='contact' ? 'created_at' : 'occurred_at';
+      const days = await q<{day:string; count:number}>(tx,
+        `select to_char(${stamp} at time zone 'UTC','YYYY-MM-DD') as day,count(*)::int as count
+         from ${events} where client_id=$1 and ${stamp}>=($2::date::timestamp at time zone 'UTC')
+           and ${stamp}<(($3::date+1)::timestamp at time zone 'UTC') group by 1 order by 1`,
+        [a.client_id,from,to]);
+      return {...base,total:days.reduce((sum,r)=>sum+r.count,0),rows:days.slice(offset,offset+limit),
+        nextOffset:offset+limit<days.length ? offset+limit : null,
+        basis:'Total across the whole period. Rows count contacts created or individual form submissions by UTC day. Form submissions differ from Meta reported leads. Keep personal details private. Users can choose Save as artifact for details.'};
+    }
+    const page = await entityRecords(tx,{clientId:a.client_id,entity:a.entity,from,to,offset,limit});
+    return {...base,nextOffset:page.nextOffset,
+      basis:'List names and relevant figures in chat. Follow nextOffset for additional rows. Users can choose Save as artifact for details.',
+      rows:page.rows.map(r=>({id:r.id,name:r.title,summary:r.subtitle}))};
   }
   const ctx: Ctx = { tx, cid: a.client_id, from, to, dataAsOf, currency: info.currency, cities: info.service_area_cities ?? [], client: info.client, limit: a.limit ?? 20 };
   if (a.name === 'booking_breakdown') {
@@ -68,7 +82,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
     if (a.statuses || !['source','day','status','service'].includes(dimension)) throw new ToolError('INVALID','Group bookings by source, status, service or day.');
     const result = await bookingOverview(tx,{clientId:a.client_id,from,to,dimension:dimension as BookingDimension,offset:a.offset ?? 0,limit:Math.min(a.limit ?? 20,25)});
     if (!result) throw new ToolError('NOT_FOUND','Complete GHL connection required for booking details.');
-    return { ...result, basis:'GHL created UTC, non-deleted excluding cancelled. amount is expected USD from structured prices. missing counts unpriced bookings. Empty key means unlabeled. DM is included, based only on DM, DM lead or direct message source labels. View opens records in chat.' };
+    return { ...result, basis:'GHL created UTC, non-deleted excluding cancelled. amount is expected USD from structured prices. missing counts unpriced bookings. Empty key means unlabeled. DM is included, based only on DM, DM lead or direct message source labels. Use totals and groups in chat. Users can choose Save as artifact for details.' };
   }
   if (a.name === 'ad_breakdown') return adBreakdown(tx, { ...a, from, to });
   if (a.name !== 'creative_performance' && (a.offset !== undefined || a.statuses !== undefined)) {
@@ -76,7 +90,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   }
   switch (a.name) {
     case 'square_payments':
-      if (a.limit !== undefined || a.stale_days !== undefined) throw new ToolError('INVALID','Square totals accept client and dates only.');
+      if (a.limit !== undefined) throw new ToolError('INVALID','Square totals accept client and dates only.');
       return squarePayments(tx, a.client_id, period);
     case 'creative_performance': {
       const result = await creativeReport(tx, {
@@ -99,7 +113,7 @@ export async function runReport(tx: Tx, a: ReportArgs) {
   }
 }
 
-// Leads = conversations for DM campaigns, instant forms otherwise. Bookings = appointments created in the range (UTC days, the agency
+// Reported leads select the DM, website or instant-form counter. Bookings = appointments created in the range (UTC days, the agency
 // reporting timezone) that are not deleted and not cancelled: the same rule as koup-platform's daily report (dailyReportSync.ts).
 async function periodTotals(c: Ctx, from: string, to: string) {
   const [p] = await q<{ spend: string; leads: string }>(c.tx,
