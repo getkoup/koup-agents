@@ -1,6 +1,7 @@
 import { z } from 'zod/v4';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
+import { squareMoney } from './money';
 
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const gaps = {
@@ -44,5 +45,6 @@ export async function squarePayments(tx: Tx, client_id: string, period?: {from:s
   return {
     ...period, ...source, rows: rows ?? null,
     basis: 'Production Square only. COMPLETED payments including tips and tax less COMPLETED refunds, each on its own location-local creation day. Fees are not deducted. Separate currencies. No ad, campaign or booking link. Empty rows mean no completed events observed. Never assume zero with incomplete coverage.',
+    definitions: squareMoney,
   };
 }
