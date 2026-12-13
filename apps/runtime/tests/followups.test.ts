@@ -6,7 +6,7 @@ import { buildPrompt } from '../src/prompt';
 import type { Row } from '../src/util';
 import { reportFixture } from './report-fixture';
 
-const { q, user, other, client, second, different } = reportFixture();
+const { pg, q, user, other, client, second, different } = reportFixture();
 const period = {from:'2026-12-09',to:'2026-12-11'};
 const campaign = {client_id:client,name:'ad_breakdown',level:'campaign' as const,statuses:['confirmed','showed'],limit:15,offset:30};
 
@@ -294,4 +294,31 @@ test('ordinary sessions require the same effective client set, and retry checkpo
   expect((await session({...retry,client_scope:[second]})).resume).toBeNull();
   await q`update app.owner_options set access_revision=access_revision+1`;
   expect((await session(retry)).recovery).toEqual({resumed:false,tools:[]});
+});
+
+test('an unavailable source cannot strand dispatch or restore a report through a session or retry',async()=>{
+  const chat = await conversation();
+  const first = await ask(chat,'Bookings','account_analyst');
+  await tool(await answer(first),{name:'booking_breakdown',client_id:client});
+  const next = await ask(chat,'Show as a table','account_analyst');
+  const { fingerprint, pendingKey } = await sessionForRun(q,next,1);
+  await q`insert into app.agent_session(conversation_id,agent_id,hermes_session_id,access_fingerprint)
+    values (${chat},'account_analyst','known-session',${fingerprint})`;
+  const ready = await sessionForRun(q,next,1);
+  expect(ready.resume).toBe('known-session');
+  expect(ready.followup?.recentReports).toHaveLength(1);
+  await pg.exec('reset role; revoke select on app_private.connection_inventory from koup_agents_api; set role koup_agents_api');
+  try {
+    await expect(followupContext(q,next)).rejects.toThrow(/permission denied/);
+    const fresh = await sessionForRun(q,next,1);
+    expect(fresh.resume).toBeNull();
+    expect(fresh.followup).toBeUndefined();
+    expect(fresh.chatSession).toBe(true);
+    await q`update app.agent_session set access_fingerprint=${pendingKey} where conversation_id=${chat}`;
+    const retry = await sessionForRun(q,{...next,attempts:2},1);
+    expect(retry.resume).toBeNull();
+    expect(retry.recovery).toEqual({resumed:false,tools:[]});
+  } finally {
+    await pg.exec('reset role; grant select on app_private.connection_inventory to koup_agents_api; set role koup_agents_api');
+  }
 });

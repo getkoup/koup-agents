@@ -1,5 +1,6 @@
+import { followupContext } from './clarification.ts';
 import type { Q } from './db.ts';
-import type { Row } from './util.ts';
+import { log, type Row } from './util.ts';
 
 // Two roster questions can have different captured scopes (for example an
 // artifact and a full-roster question). A session contains prior tool results,
@@ -19,7 +20,22 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number) {
   // AI handoffs run in the background pool but still answer in this chat.
   const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
   const retry = chatSession && (card.attempts > 1 || card.last_error === 'kill_switch');
-  const [saved] = chatSession ? await q`select hermes_session_id from app.agent_session
+  // Optional source checks can fail independently of the local chat database.
+  // Resolve them before registering a run. Never bypass a failed check by
+  // resuming a session that could contain the very same report.
+  let followup: Awaited<ReturnType<typeof followupContext>> | undefined;
+  if (chatSession) {
+    try {
+      followup = await followupContext(q,card);
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error ? error.code : undefined;
+      log('dispatcher','Follow-up authorization unavailable, starting with a fresh session', {
+        cardId:card.id, error:error instanceof Error ? error.name : 'unknown',
+        sqlState:typeof code==='string' && /^[A-Z0-9]{5}$/.test(code) ? code : undefined,
+      });
+    }
+  }
+  const [saved] = followup ? await q`select hermes_session_id from app.agent_session
     where conversation_id=${card.conversation_id} and agent_id=${card.agent_id}
       and access_fingerprint=${retry ? pendingKey : fingerprint}
       and app_private.conversation_visible(${card.acting_user_id},conversation_id)` : [];
@@ -31,5 +47,5 @@ export async function sessionForRun(q: Q, card: Row, configVersion: number) {
     and e.type='tool.completed' and e.data->'isError'='false'::jsonb
     and coalesce(e.data->'ambiguous','false'::jsonb)='false'::jsonb order by e.seq desc limit 24` : [];
   const recovery = retry ? { resumed: !!resume, tools: prior.reverse().map(r => String(r.name).slice(0,64)) } : undefined;
-  return { user, fingerprint, pendingKey, chatSession, recovery, resume };
+  return { user, fingerprint, pendingKey, chatSession, followup, recovery, resume };
 }
