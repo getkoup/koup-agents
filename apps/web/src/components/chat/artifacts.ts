@@ -120,6 +120,15 @@ export function closeTab(tabs: ArtifactTabs, id: Uuid): ArtifactTabs {
   return { ids, active };
 }
 
+// Never replace an entry that Back or another navigation has already changed.
+export function closedArtifactHref(href: string, chat: string, opened: {param:string; group?:string}, closingGroup?: string) {
+  if (closingGroup && closingGroup !== opened.group) return;
+  const url = new URL(href);
+  if (url.pathname !== '/c/' + chat || url.searchParams.get('artifact') !== opened.param) return;
+  url.searchParams.delete('artifact');
+  return url.pathname + url.search + url.hash;
+}
+
 // Replay can reveal that a saved message was a routing notice rather than an answer.
 export function availableTabs(tabs: ArtifactTabs, answers: ReadonlyMap<Uuid, Artifact>): ArtifactTabs {
   if (tabs.ids.every(id => answers.has(id))) return tabs;
