@@ -1,6 +1,10 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { AGENT_TOOLS } from '@koup-agents/db/seed-data';
+import { z } from 'zod/v4';
 import { callFn } from '../src/db';
+import * as reports from '../src/reports';
+import { TOOL_SPECS } from '../src/schemas';
+import { runTool } from '../src/tools';
 import { client, other, reportFixture } from './report-fixture';
 
 let f: Awaited<ReturnType<typeof reportFixture>>;
@@ -42,10 +46,10 @@ test('upgraded and seeded coordinators offer the same narrow read when flexible 
   await expect(check('query_data')).rejects.toThrow(/ACCESS_DENIED/);
 });
 
-test.each(['report','query_data','describe_data'])('a stray %s grant cannot expand Mother’s powers', async tool => {
+test.each(['report','query_data','describe_data'] as const)('a stray %s grant cannot expand Mother’s powers', async tool => {
   await f.setup(`insert into app.agent_tool values ('mother','${tool}')`);
   expect(await tools()).not.toContain(tool);
-  await expect(check(tool)).rejects.toThrow(/ACCESS_DENIED/);
+  await expect(runTool(f.tx, tool, { client_id:client, name:'booking_counts' })).rejects.toThrow(/ACCESS_DENIED/);
 });
 
 test.each([
@@ -68,7 +72,7 @@ test.each([
   expect(await tools()).toContain('booking_counts');
   await f.setup(sql);
   expect(await tools()).not.toContain('booking_counts');
-  await expect(check()).rejects.toThrow(/ACCESS_DENIED/);
+  await expect(runTool(f.tx, 'booking_counts', { client_id:client })).rejects.toThrow(/ACCESS_DENIED/);
 });
 
 test.each([
@@ -84,5 +88,40 @@ test.each([
 ] as const)('a previously authorized read fails after %s', async (_, sql, error) => {
   expect(await check()).toEqual({ ok:true });
   await f.setup(sql);
-  await expect(check()).rejects.toThrow(error);
+  await expect(runTool(f.tx, 'booking_counts', { client_id:client })).rejects.toThrow(error);
+});
+
+test('the coordinator can request only one named calculation, without routing or a query grant', async () => {
+  // Keep real run-token, grant, client and source checks. Stand in for the
+  // shared calculation to observe exactly which report reaches it.
+  const target: { runReport(...args: Parameters<typeof reports.runReport>): Promise<unknown> } = reports;
+  const result = { from:'2025-03-09', to:'2025-03-09', timezone:'America/New_York',
+    totals:{ created:4, cancelled:1, remaining:3, deleted:0 }, warning:'Coverage unverified' };
+  const run = spyOn(target, 'runReport').mockResolvedValue(result);
+  try {
+    const input = { client_id:client, from:result.from, to:result.to, timezone:result.timezone };
+    expect(await runTool(f.tx, 'booking_counts', input)).toEqual(result);
+    await runTool(f.tx, 'booking_counts', { client_id:client });
+    expect(run.mock.calls.map(([, args]) => args)).toEqual([
+      { ...input, name:'booking_counts' }, { client_id:client, name:'booking_counts' },
+    ]);
+    await expect(runTool(f.tx,'booking_counts',{ client_id:other })).rejects.toThrow(/NOT_FOUND/);
+    expect(run).toHaveBeenCalledTimes(2);
+  } finally { run.mockRestore(); }
+});
+
+test('MCP advertises only the narrow inputs and dispatch rejects substituted reports, filters and identities', async () => {
+  const schema = TOOL_SPECS.booking_counts.schema;
+  const json = z.toJSONSchema(schema, { io:'input' });
+  expect(Object.keys(json.properties ?? {}).sort()).toEqual(['client_id','from','timezone','to']);
+  expect(json.additionalProperties).toBe(false);
+  for (const invalid of [
+    { name:'record_list', entity:'contact' }, { name:'booking_counts' }, { view:'appointments' },
+    { statuses:['confirmed'] }, { update_of:7 }, { user_id:other }, { client_id:undefined },
+    { client_id:'First' }, { from:'yesterday' }, { timezone:'+05:00' }, { timezone:'Bad/Zone' },
+  ]) {
+    const input = { client_id:client, ...invalid };
+    expect(schema.safeParse(input).success).toBe(false);
+    await expect(runTool(f.tx, 'booking_counts', input)).rejects.toMatchObject({ code:'INVALID' });
+  }
 });

@@ -3,12 +3,18 @@ import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
 import { queryData, type QueryArgs } from './query';
 import { runReport, type ReportArgs } from './reports';
-import { SQL_TOOLS, type ToolName } from './schemas';
+import { SQL_TOOLS, TOOL_SPECS, type ToolName } from './schemas';
 
 const MAX_CHARS = 20_000;
 
 export async function runTool(tx: Tx, name: ToolName, args: Record<string, unknown>): Promise<unknown> {
   if (SQL_TOOLS.has(name)) return callFn(tx, name, args);
+  if (name === 'booking_counts') {
+    const input = TOOL_SPECS.booking_counts.schema.safeParse(args);
+    if (!input.success) throw new ToolError('INVALID', 'Use client_id and optional from, to and timezone only.');
+    await callFn(tx, 'check_tool', { tool: name, client_id: input.data.client_id });
+    return runReport(tx, { ...input.data, name: 'booking_counts' });
+  }
   await callFn(tx, 'check_tool', { tool: name }); // the agent must hold this tool; raises ACCESS_DENIED otherwise
   switch (name) {
     case 'list_clients': return { clients: await listClients(tx, null) };
