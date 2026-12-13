@@ -62,7 +62,10 @@ const put = <T>(path: string, body: unknown) => request<T>('PUT', path, { body }
 const del = <T>(path: string) => request<T>('DELETE', path);
 
 export type ApprovalWithChange = Approval & { changeRequest: ChangeRequest };
-export type AccessPut = { agentLevels: Record<AccessGroup, AccessLevel>; clientOrdinals: number[]; role?: UserRole; approvalPower?: ApprovalPower; canAdmin?: boolean };
+export type AccessPut = {
+  expectedVersion?: string; agentLevels?: Record<AccessGroup, AccessLevel>; clientOrdinals: number[];
+  role?: UserRole; approvalPower?: ApprovalPower; canAdmin?: boolean; active?: boolean;
+};
 export type SendResult = { userMessage: Message; cardId: Uuid } | { userMessage: Message; assistantMessage: Message; cardId: null };
 
 export const api = {
@@ -107,7 +110,7 @@ export const api = {
   patchLimits: (b: Partial<HardLimits>) => patch<Settings>('/settings/limits', b),
   patchDailyRun: (b: { clientLimit?: number; clientIds?: Uuid[] | null }) => patch<Settings>('/settings/daily-run', b),
   killSwitch: (b: { enabled: boolean; reason?: string }) => post<KillSwitch>('/settings/kill-switch', b),
-  access: () => get<{ rows: AccessMatrixRow[] }>('/access'),
+  access: () => get<{ rows: AccessMatrixRow[]; adminCanAssign?: boolean }>('/access'),
   putAccess: (userId: Uuid, b: AccessPut) => put<AccessMatrixRow>(`/access/users/${userId}`, b),
   createUser: (b: { handle: string; displayName: string; role: UserRole }) => post<User>('/users', b),
   dailyRuns: (date?: string) => get<{ dailyRuns: DailyRun[] }>('/daily-runs', { date }),

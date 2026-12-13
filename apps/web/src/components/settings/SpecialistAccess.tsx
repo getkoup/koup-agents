@@ -5,11 +5,13 @@ import { errorMessage, request } from '@/lib/api';
 import { LEVEL_LABEL } from '@/lib/format';
 import { useAsync } from '@/lib/hooks';
 import { Icon } from '../icons';
-import { Button, Checkbox, ErrorState, Field, InlineError, LoadingBlock, Modal, Select, Tag, useToast } from '../ui';
+import { Button, Checkbox, ErrorState, Field, InlineError, LoadingBlock, Modal, Notice, Select, Tag, useToast } from '../ui';
 
 interface Specialist {
   id: string;
   name: string;
+  enabled: boolean;
+  defaultLevel: AccessLevel;
   level: AccessLevel;
   inherited: boolean;
   configuredLevel: AccessLevel | null;
@@ -17,7 +19,8 @@ interface Specialist {
   disabledTools: string[];
 }
 type Overrides = { agents: Specialist[] };
-const label = (tool: string) => tool.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
+const label = (tool: string) => tool === 'report' ? 'Run standard reports' : tool === 'query_data' ? 'Run flexible queries and open report records'
+  : tool.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
 
 export function SpecialistAccess({ person, userId, edit }: { person: string; userId: string; edit: boolean }) {
   const path = `/user-agents/${encodeURIComponent(userId)}`;
@@ -35,9 +38,9 @@ export function SpecialistAccess({ person, userId, edit }: { person: string; use
               className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left hover:bg-hover">
               <span className="min-w-0 flex-1">
                 <span className="block text-[13.5px] font-medium">{a.name}</span>
-                <span className="block text-[12px] text-muted">{a.inherited ? (a.id.startsWith('custom_') ? 'Not assigned' : 'Group default') : 'Individual override'}{a.disabledTools.length > 0 ? ` · ${a.disabledTools.length} restricted` : ''}</span>
+                <span className="block text-[12px] text-muted">{a.inherited ? (a.id.startsWith('custom_') ? 'Not assigned' : 'Group default') : 'Individual override'}{a.tools.some(t => a.disabledTools.includes(t)) && ' · Skill limits'}</span>
               </span>
-              <Tag tone={a.level > 0 ? 'ok' : 'lock'}>{LEVEL_LABEL[a.level]}</Tag>
+              <Tag tone={a.level > 0 ? 'ok' : 'lock'}>{a.enabled === false ? 'Disabled' : LEVEL_LABEL[a.level]}</Tag>
               <Icon name="chevron" className="shrink-0 text-muted" size={14} />
             </button>
           </li>
@@ -61,6 +64,10 @@ function SpecialistEditor({ agent, userName, path, edit, onSaved, onClose }: {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const dirty = level !== initialLevel || agent.disabledTools.length !== disabled.size || agent.disabledTools.some((s) => !disabled.has(s));
+  const nextLevel = level === '' ? agent.defaultLevel : Number(level);
+  const reduced = nextLevel < agent.level;
+  const blocked = (tool: string) => agent.level > 0 && agent.tools.includes(tool) && !agent.disabledTools.includes(tool)
+    && (nextLevel === 0 || disabled.has(tool));
 
   const save = async () => {
     if (!edit || busy || !dirty) return;
@@ -82,6 +89,15 @@ function SpecialistEditor({ agent, userName, path, edit, onSaved, onClose }: {
         {edit && <Button variant="primary" disabled={!dirty} busy={busy} onClick={() => void save()}>Save specialist</Button>}</>}>
       <div className="space-y-4">
         {error && <InlineError>{error}</InlineError>}
+        {edit && dirty && (reduced || agent.tools.some(blocked)) && <Notice tone="warn" title="What changes">
+          {reduced && 'Work that needs a higher level can be cancelled. '}
+          {reduced && nextLevel === 0 && 'Losing this specialist can hide entire chats. '}
+          {blocked('report') && agent.id === 'account_analyst' && 'Direct booking counts will stop. Briefs will pause until access is restored and they are resumed. '}
+          {blocked('report') && ['sales_manager', 'meta_manager'].includes(agent.id) && 'Briefs will hide this specialist’s figures. '}
+          {blocked('report') && 'Report links from this specialist may stop opening. '}
+          {blocked('query_data') && 'Flexible queries and contact details through this specialist will be blocked. '}
+          Other specialists keep their own permissions. Written answers are not erased.
+        </Notice>}
         <Field label="Access level">
           {(id) => <Select id={id} disabled={!edit || busy} value={level} onChange={(e) => setLevel(e.target.value)}>
             <option value="">{agent.id.startsWith('custom_') ? 'Not assigned' : 'Use group default'}</option>

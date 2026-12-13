@@ -1,21 +1,23 @@
 'use client';
 import { useState } from 'react';
 import type { AccessGroup, AccessLevel, AccessMatrixRow, ApprovalPower, UserRole } from '@koup-agents/contracts';
-import { api, errorMessage, request } from '@/lib/api';
+import { api, ApiRequestError, errorMessage, request } from '@/lib/api';
 import { GROUP_LABEL, GROUPS, LEVEL_LABEL, ROLE_LABEL, ROLES } from '@/lib/format';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Avatar, Button, Checkbox, cx, Disclosure, ErrorState, Field, InlineError, Input, LoadingBlock, Modal, Notice, plainName, Select, Switch, Tag, useToast } from '../ui';
 import { Icon } from '../icons';
 import { SpecialistAccess } from './SpecialistAccess';
+import { AccessSummary } from './AccessSummary';
+import { POWER_LABEL } from './effectiveAccess';
 
-export const POWER_LABEL: Record<ApprovalPower, string> = { none: 'Cannot approve', own_clients: 'Own clients', all: 'All clients' };
 const MEMBER_ROLES = ROLES.filter((r) => r !== 'owner' && r !== 'system');
 const LEVELS: AccessLevel[] = [0, 1, 2];
 const GROUP_DEFAULTS = GROUPS.filter((g) => g !== 'front');
 
 export function OwnAccess() {
-  const { session, clients, agents } = useApp();
+  const { session, clients, agents, mock } = useApp();
+  if (!mock) return <AccessSummary key={session.user.id} userId={session.user.id} />;
   const mine = new Set(session.clientIds);
   const specialists = agents.filter((a) => a.accessGroup && a.id !== 'mother');
   return (
@@ -54,9 +56,9 @@ export function PeopleAccess({ admin }: { admin: boolean }) {
 }
 
 function PeopleDirectory() {
-  const { session, switchUser } = useApp();
+  const { session, mock, switchUser } = useApp();
   const owner = session.user.canKillSwitch && !session.viewingAs;
-  const { data, error, loading, reload } = useAsync(() => api.access(), 'access');
+  const { data, error, loading, set, reload } = useAsync(api.access, session.user.id);
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
@@ -124,7 +126,7 @@ function PeopleDirectory() {
               </div>
               {selected && (
                 <div id={panel} className="fade-in mb-4 rounded-xl border border-line bg-sunken/40 p-3 @md:p-4">
-                  {own ? <OwnAccess /> : <PersonEditor key={JSON.stringify(row)} row={row} owner={owner} onDirty={setDirty} saved={() => void reload()} />}
+                  {own ? <OwnAccess /> : <PersonEditor key={JSON.stringify([row, mock])} row={row} owner={owner} adminCanAssign={!!data.adminCanAssign} onDirty={setDirty} saved={() => void reload()} />}
                 </div>
               )}
             </li>
@@ -132,8 +134,8 @@ function PeopleDirectory() {
         })}
         {!visible.length && <li className="py-6 text-center text-[13px] text-muted">No matching teammates.</li>}
       </ul>
-      {owner ? <AdminPolicy /> : !session.viewingAs && (
-        <Notice icon="lock">You can edit other teammates’ client permissions{session.adminCanAssign ? ' and specialist group assignments' : ''}. The Owner controls roles, tools and approvals.</Notice>
+      {owner ? <AdminPolicy enabled={!!data.adminCanAssign} onChanged={adminCanAssign => set(prev => prev && { ...prev, adminCanAssign })} /> : !session.viewingAs && (
+        <Notice icon="lock">You can edit other teammates’ client permissions{data.adminCanAssign ? ' and specialist group assignments' : ''}. The Owner controls roles, tools and approvals.</Notice>
       )}
       {adding && owner && (
         <AddPerson open onClose={() => setAdding(false)} onAdded={(id) => { setAdding(false); setSearch(''); setOpen(id); void reload(); }} />
@@ -142,19 +144,15 @@ function PeopleDirectory() {
   );
 }
 
-function AdminPolicy() {
-  const { data, error, loading, set, reload } = useAsync(api.session, 'admin-assignment-policy');
-  const enabled = !!data?.adminCanAssign;
+function AdminPolicy({ enabled, onChanged }: { enabled: boolean; onChanged: (next: boolean) => void }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
-  if (error) return <ErrorState compact error={error} onRetry={() => void reload()} />;
-  if (loading || !data) return <LoadingBlock rows={1} />;
   const save = async (next: boolean) => {
-    if (busy || !data.user.canKillSwitch || data.viewingAs) return;
+    if (busy) return;
     setBusy(true);
     try {
       await request('PUT', '/admin-assign', { body: { enabled: next } });
-      set((previous) => previous ? { ...previous, adminCanAssign: next } : null);
+      onChanged(next);
       toast('ok', next ? 'Admins can assign agent groups' : 'Agent assignments restricted to the Owner');
     } catch (e) {
       toast('danger', errorMessage(e));
@@ -166,24 +164,24 @@ function AdminPolicy() {
     <div className="flex items-center justify-between gap-4 rounded-xl border border-line bg-surface p-4">
       <div>
         <h3 className="text-[13.5px] font-medium">Let Admins assign agent groups</h3>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-muted">Applies to other teammates only. Individual skill limits and account connections stay with the Owner.</p>
+        <p className="mt-1 text-[12.5px] leading-relaxed text-muted">Admins can already manage other teammates’ clients. This switch only adds group assignments. The Owner keeps control of individual skills and connections.</p>
       </div>
-      <Switch checked={enabled} disabled={busy || !data.user.canKillSwitch || !!data.viewingAs} onChange={(v) => void save(v)} label="Let Admins assign agent groups" />
+      <Switch checked={enabled} disabled={busy} onChange={(v) => void save(v)} label="Let Admins assign agent groups" />
     </div>
   );
 }
 
-const groups = ['Clients', 'Agents', 'Role'] as const;
+const groups = ['Access', 'Clients', 'Agents', 'Role'] as const;
 type Panel = (typeof groups)[number];
 interface Draft { levels: Record<AccessGroup, AccessLevel>; clients: number[]; role: UserRole; power: ApprovalPower; admin: boolean; active:boolean }
 const draftOf = (r: AccessMatrixRow): Draft => ({ levels: { ...r.agentLevels }, clients: [...r.clientOrdinals], role: r.user.role, power: r.user.approvalPower, admin: r.user.canAdmin, active:r.user.active });
 
-function PersonEditor({ row, owner, onDirty, saved }: { row: AccessMatrixRow; owner: boolean; onDirty: (value: boolean) => void; saved: () => void }) {
-  const { session } = useApp();
-  const editable = !session.viewingAs && !row.user.canKillSwitch && row.user.id !== session.user.id;
-  const canAssign = editable && (owner || !!session.adminCanAssign);
+function PersonEditor({ row, owner, adminCanAssign, onDirty, saved }: { row: AccessMatrixRow; owner: boolean; adminCanAssign: boolean; onDirty: (value: boolean) => void; saved: () => void }) {
+  const { session, mock, clients } = useApp();
+  const editable = !session.viewingAs && !row.user.canKillSwitch && row.user.role !== 'owner' && row.user.id !== session.user.id;
+  const canAssign = editable && (owner || adminCanAssign);
   const person = plainName(row.user.displayName);
-  const [tab, setTab] = useState<Panel>('Clients');
+  const [tab, setTab] = useState<Panel>(mock ? 'Clients' : 'Access');
   const [draft, updateDraft] = useState(() => draftOf(row));
   const setDraft = (value: Draft) => {
     onDirty(JSON.stringify(value) !== JSON.stringify(base));
@@ -191,28 +189,37 @@ function PersonEditor({ row, owner, onDirty, saved }: { row: AccessMatrixRow; ow
   };
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
+  const [stale, setStale] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const toast = useToast();
   const base = draftOf(row);
   const dirty = JSON.stringify(draft) !== JSON.stringify(base);
   const removed = row.clientOrdinals.filter((id) => !draft.clients.includes(id));
+  const reducedGroups = GROUP_DEFAULTS.filter(group => draft.levels[group] < base.levels[group]);
+  const lostGroups = reducedGroups.filter(group => draft.levels[group] === 0);
+  const deactivating = base.active && !draft.active;
+  const adminRemoved = base.admin && !draft.admin;
+  const approvalReduced = base.power !== draft.power && (base.power === 'all' || draft.power === 'none');
+  const workAffected = deactivating || removed.length > 0 || reducedGroups.length > 0;
   const save = async () => {
-    if (!editable || saving || !dirty) return;
+    if (!editable || saving || !dirty || stale) return;
     setSaving(true);
     setFailure('');
     try {
-      await request('PUT', `/access/users/${row.user.id}`, { body: {
+      await api.putAccess(row.user.id, {
+        expectedVersion: row.version,
         clientOrdinals: draft.clients,
         ...(canAssign && GROUP_DEFAULTS.some((group) => draft.levels[group] !== base.levels[group]) ? { agentLevels: draft.levels } : {}),
         ...(owner && base.role !== draft.role ? { role: draft.role } : {}),
         ...(owner && base.power !== draft.power ? { approvalPower: draft.power } : {}),
         ...(owner && base.active !== draft.active ? { active:draft.active } : {}),
         ...(owner && base.admin !== draft.admin ? { canAdmin: draft.admin } : {}),
-      } });
+      });
       toast('ok', `Saved access for ${person}`);
       onDirty(false);
       saved();
     } catch (e) {
+      setStale(e instanceof ApiRequestError && e.status === 409);
       setFailure(errorMessage(e));
     } finally {
       setSaving(false);
@@ -221,18 +228,22 @@ function PersonEditor({ row, owner, onDirty, saved }: { row: AccessMatrixRow; ow
   };
   return (
     <div className="space-y-4">
-      <div className="flex gap-1 border-b border-line">
-        {groups.map((g) => (
+      <div className="flex flex-wrap gap-1 border-b border-line">
+        {groups.filter(g => !mock || g !== 'Access').map((g) => (
           <button key={g} type="button" aria-pressed={g === tab} onClick={() => setTab(g)}
-            className={cx('-mb-px border-b-2 px-3 py-2 text-[13px] font-medium', g === tab ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-fg')}>{g}</button>
+            className={cx('-mb-px border-b-2 px-2 py-2 text-[13px] font-medium', g === tab ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-fg')}>{g}</button>
         ))}
       </div>
+      {tab === 'Access' && <>
+        {dirty && <Notice>These are the saved permissions. Review the effect of your edits before saving.</Notice>}
+        <AccessSummary key={String(adminCanAssign)} userId={row.user.id} />
+      </>}
       {tab === 'Clients' && <ClientGrants selected={draft.clients} editable={editable && !saving} onChange={(clients) => setDraft({ ...draft, clients })} />}
       {tab === 'Agents' && (
         <div className="space-y-4">
           <div>
             <h3 className="text-[13.5px] font-medium">Group defaults</h3>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-muted">Assigning work and approving a change are separate permissions.</p>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-muted">An individual override takes priority over its group. Assigning work and approving a change are separate permissions.</p>
           </div>
           <ul className="divide-y divide-line">
             {GROUP_DEFAULTS.map((group) => (
@@ -252,36 +263,53 @@ function PersonEditor({ row, owner, onDirty, saved }: { row: AccessMatrixRow; ow
       )}
       {tab === 'Role' && (
         <div className="grid gap-4 @md:grid-cols-2">
-          <Field label="Team role">
-            {(id) => <Select id={id} disabled={!owner || saving} value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value as UserRole })}>
+          <Field label="Job title" hint="Client, specialist and approval permissions are set separately.">
+            {(id) => <Select id={id} disabled={!owner || !editable || saving} value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value as UserRole })}>
               {MEMBER_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </Select>}
           </Field>
-          <Field label="Approval rights">
-            {(id) => <Select id={id} disabled={!owner || saving} value={draft.power} onChange={(e) => setDraft({ ...draft, power: e.target.value as ApprovalPower })}>
+          <Field label="Approval rights" hint="Both levels require access to the client.">
+            {(id) => <Select id={id} disabled={!owner || !editable || saving} value={draft.power} onChange={(e) => setDraft({ ...draft, power: e.target.value as ApprovalPower })}>
               {(Object.keys(POWER_LABEL) as ApprovalPower[]).map((p) => <option key={p} value={p}>{POWER_LABEL[p]}</option>)}
             </Select>}
           </Field>
           <div className="flex items-center justify-between gap-4 @md:col-span-2">
             <div><p className="text-[13.5px] font-medium">Administrator</p><p className="text-[12.5px] text-muted">Can manage client access and inspect connections.</p></div>
-            <Switch checked={draft.admin} disabled={!owner || saving} onChange={(v) => setDraft({ ...draft, admin: v })} label={`Admin rights for ${person}`} />
+            <Switch checked={draft.admin} disabled={!owner || !editable || saving} onChange={(v) => setDraft({ ...draft, admin: v })} label={`Admin rights for ${person}`} />
           </div>
           {owner && <div className="flex items-center justify-between gap-4 border-t border-line pt-4 @md:col-span-2">
-            <div><p className="text-[13.5px] font-medium">Active account</p><p className="text-[12.5px] text-muted">Turning this off blocks sign-in, stops current work and pauses scheduled briefs.</p></div>
-            <Switch checked={draft.active} disabled={saving} onChange={(v) => setDraft({ ...draft, active: v })} label={`Active account for ${person}`} />
+            <div><p className="text-[13.5px] font-medium">Active account</p><p className="text-[12.5px] text-muted">Turning this off blocks account access and pauses scheduled briefs.</p></div>
+            <Switch checked={draft.active} disabled={!editable || saving} onChange={(v) => setDraft({ ...draft, active: v })} label={`Active account for ${person}`} />
           </div>}
         </div>
       )}
       {failure && <InlineError>{failure}</InlineError>}
-      {editable && dirty && (
+      {stale && <Button onClick={() => { setDraft(base); setFailure(''); setStale(false); saved(); }}>Discard draft and reload</Button>}
+      {editable && dirty && !stale && (
         <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-          <Button busy={saving} variant="primary" onClick={() => removed.length || (base.active && !draft.active) ? setConfirm(true) : void save()}>Save access</Button>
+          <Button busy={saving} variant="primary" onClick={() => workAffected || adminRemoved || approvalReduced ? setConfirm(true) : void save()}>Save access</Button>
           <Button disabled={saving} variant="ghost" onClick={() => { setDraft(base); setFailure(''); }}>Discard</Button>
         </div>
       )}
-      <Modal open={confirm} onClose={() => { if (!saving) setConfirm(false); }} title={!draft.active && base.active ? "Deactivate account?" : "Remove client access?"}
-        description={!draft.active && base.active ? `This will sign ${person} out, cancel their open work and pause their briefs. Restoring access does not resume paused schedules.` : `${person} will lose access to ${removed.length} ${removed.length === 1 ? 'client' : 'clients'}. This may also interrupt work and pause scheduled briefs.`}
-        footer={<><Button variant="ghost" disabled={saving} onClick={() => setConfirm(false)}>Cancel</Button><Button variant="danger" busy={saving} onClick={() => void save()}>{!draft.active && base.active ? 'Deactivate account' : 'Remove access'}</Button></>} />
+      <Modal open={confirm} onClose={() => { if (!saving) setConfirm(false); }} title={deactivating ? 'Deactivate account?' : 'Reduce access?'}
+        description={deactivating ? `${person} will lose access to this workspace while the account is inactive.` : `Review what will change for ${person}.`}
+        footer={<><Button variant="ghost" disabled={saving} onClick={() => setConfirm(false)}>Cancel</Button><Button variant="danger" busy={saving} onClick={() => void save()}>{deactivating ? 'Deactivate account' : 'Save changes'}</Button></>}>
+        <ul className="list-disc space-y-2 pl-4 text-[13px] leading-relaxed">
+          {removed.length > 0 && <li className="break-words">
+            Reports, queries and approvals will be blocked for {removed.slice(0, 3).map(id => clients.find(c => c.ordinal === id)?.name ?? `#${id}`).join(', ')}
+            {removed.length > 3 && ` and ${removed.length - 3} more`}. A chat that includes a removed client can be hidden in full.
+          </li>}
+          {reducedGroups.length > 0 && <li>
+            New defaults for {reducedGroups.map(g => `${GROUP_LABEL[g]} (${LEVEL_LABEL[draft.levels[g]]})`).join(', ')}. Individual overrides still apply.
+            {lostGroups.length > 0 && ' Losing a specialist can hide entire chats that used it.'}
+          </li>}
+          {adminRemoved && <li>Admin tools, including team access and Connections, will be unavailable. Personal client grants are separate.</li>}
+          {approvalReduced && <li>{draft.power === 'none' ? 'This person will no longer be able to approve changes.' : 'This person will no longer be able to approve elevated changes.'}</li>}
+          {workAffected && <li>Work that loses required access can be cancelled and pending proposals blocked.</li>}
+          {(deactivating || removed.length > 0 || lostGroups.includes('analyst')) && <li>Losing account, client or Account Analyst report access stops direct booking counts and pauses affected briefs. Resume them manually after restoring access.</li>}
+          {(lostGroups.includes('meta') || lostGroups.includes('sales')) && <li>Losing Meta Manager or Sales Manager reporting hides the corresponding brief sections.</li>}
+        </ul>
+      </Modal>
     </div>
   );
 }
@@ -344,7 +372,7 @@ function AddPerson({ open, onClose, onAdded }: { open: boolean; onClose: () => v
         {err && <InlineError>{err}</InlineError>}
         <Field label="Display name">{(id) => <Input id={id} data-autofocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Priya" />}</Field>
         <Field label="Handle" hint="Use a unique lowercase handle.">{(id) => <Input id={id} maxLength={32} value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase())} placeholder="priya" />}</Field>
-        <Field label="Role">{(id) => <Select id={id} value={role} onChange={(e) => setRole(e.target.value as UserRole)}>{MEMBER_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select>}</Field>
+        <Field label="Job title" hint="Set client, specialist and approval permissions separately.">{(id) => <Select id={id} value={role} onChange={(e) => setRole(e.target.value as UserRole)}>{MEMBER_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</Select>}</Field>
         <button type="submit" hidden />
       </form>
     </Modal>
