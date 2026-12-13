@@ -3,8 +3,9 @@ import { clearCoaching, readCoaching } from '../chat/coachingDraft';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import type { Persona } from '@koup-agents/contracts';
-import { errorMessage, request } from '@/lib/api';
+import type { Persona, PreferenceHistory } from '@koup-agents/contracts';
+import { ApiRequestError, errorMessage, request } from '@/lib/api';
+import { dateTime } from '@/lib/format';
 import { useAsync } from '@/lib/hooks';
 import { ProposalList } from '../studio/Proposals';
 import { ChangeList } from '../studio/ReviewChange';
@@ -16,7 +17,6 @@ import { Icon } from '../icons';
 import { Button, Disclosure, ErrorState, Field, InlineError, Input, LoadingBlock, Notice, Section, Segmented, Select, Tag, Textarea, useToast } from '../ui';
 
 const styles: Persona['style'][] = ['Concise', 'Balanced', 'Detailed'];
-const defaultAgent: Persona = { name: 'Personal agent', style: 'Balanced', instructions: '' };
 
 export function PersonalAgent() {
   const query = useSearchParams();
@@ -45,7 +45,7 @@ function Coaching() {
       <Segmented size="sm" label="Who should this help?" className="mb-5" value={view} onChange={setView}
         options={[{ id: 'personal', label: 'My preferences' }, { id: 'shared', label: 'Team suggestions' }]} />
       <div hidden={view !== 'personal'}>
-        <Preferences initial={session.persona ?? defaultAgent} teaching={!shared && query.has('teach') ? draft : ''} />
+        <Preferences teaching={!shared && query.has('teach') ? draft : ''} />
       </div>
       <div hidden={view !== 'shared'}>
         <Suggestion initial={shared ? draft : ''} initialAgent={query.get('agent')} active={view === 'shared'} />
@@ -54,8 +54,48 @@ function Coaching() {
   );
 }
 
-function Preferences({ initial, teaching }: { initial: Persona; teaching: string }) {
-  const { setPersona, isAdmin } = useApp();
+// Each visited scope keeps its own edit, including unsaved /teach wording.
+export function Preferences({ teaching, answerClient }: { teaching: string; answerClient?: string | null }) {
+  const { session, clients } = useApp();
+  const [scope, setScope] = useState(answerClient ?? '');
+  const [visited, setVisited] = useState([scope]);
+  const choices = clients.filter(c => session.clientIds.includes(c.id) && (answerClient === undefined || c.id === answerClient));
+  if (session.viewingAs) return null;
+  return <>
+    <Field label="Private scope" hint="Only your questions in this workspace. Client instructions take priority when that client is selected.">
+      {id => <Select id={id} value={scope} onChange={e => {
+        const next = e.target.value;
+        setScope(next);
+        if (!visited.includes(next)) setVisited([...visited, next]);
+      }}>
+        <option value="">All my chats</option>
+        {choices.map(c => <option key={c.id} value={c.id}>{c.name} only</option>)}
+        {scope && !choices.some(c => c.id === scope) && <option disabled value={scope}>Client unavailable</option>}
+      </Select>}
+    </Field>
+    {visited.map(id => <div key={id} hidden={scope !== id} className="mt-4">
+      {id && !choices.some(c => c.id === id) ? <Notice>Choose an available scope.</Notice> :
+        <PreferenceScope clientId={id || null} teaching={teaching} profile={!id && answerClient === undefined} />}
+    </div>)}
+  </>;
+}
+
+function PreferenceScope({ clientId, teaching, profile }: { clientId: string | null; teaching: string; profile: boolean }) {
+  const { session } = useApp();
+  const { data, error, reload, set } = useAsync(() =>
+    request<PreferenceHistory>('GET', '/persona/history', {query:{clientId}}), clientId ?? 'default');
+  if (error) return <ErrorState compact error={error} onRetry={() => void reload()} />;
+  if (!data) return <LoadingBlock />;
+  if (data.userId !== session.user.id || data.clientId !== clientId) return <InlineError>Account changed. Reopen preferences.</InlineError>;
+  return <PreferenceForm history={data} teaching={teaching} profile={profile} onSave={saved => set(() => saved)} />;
+}
+
+function PreferenceForm({ history, teaching, profile, onSave }: {
+  history: PreferenceHistory; teaching: string; profile: boolean; onSave: (saved: PreferenceHistory) => void;
+}) {
+  const { setPersona, isAdmin, clientById } = useApp();
+  const { persona:initial, userId, clientId, version } = history;
+  const scope = clientId ? clientById(clientId)?.name ?? 'this client' : 'all your chats';
   const toast = useToast();
   const [draft, setDraft] = useState<Persona>(() => ({
     ...initial, instructions: withCorrection(initial.instructions, teaching),
@@ -63,27 +103,45 @@ function Preferences({ initial, teaching }: { initial: Persona; teaching: string
   const [fromChat, setFromChat] = useState(!!teaching);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
+  const [feedback, setFeedback] = useState('');
   const dirty = draft.name !== initial.name || draft.style !== initial.style || draft.instructions !== initial.instructions;
   const valid = draft.name.trim() && draft.name.length <= 40 && draft.instructions.length <= 4000;
   const save = async () => {
     if (busy || !valid || !dirty) return;
     setBusy(true);
     setFailure('');
+    setFeedback('');
     try {
-      const saved = await request<Persona>('PATCH', '/persona', { body: { name: draft.name.trim(), style: draft.style, instructions: draft.instructions.trim() } });
-      setPersona(saved);
-      setDraft(saved);
+      const saved = await request<PreferenceHistory>('PATCH', '/persona', { body: {
+        expected:{ userId, clientId, version }, instructions:draft.instructions.trim(),
+        ...(profile && {name:draft.name.trim(), style:draft.style}),
+      } });
+      onSave(saved);
+      // Updating the app session restarts chat replay. Inline saves only
+      // change instructions, fetched afresh on opening either editor.
+      if (profile) setPersona(saved.persona);
+      setDraft(saved.persona);
       setFromChat(false);
-      toast('ok', 'Saved for your future questions');
+      const message = !saved.persona.instructions && initial.instructions
+        ? 'Removed from future questions for ' + scope : 'Saved privately for ' + scope;
+      setFeedback(message);
+      toast('ok', message);
     } catch (e) {
-      setFailure(errorMessage(e));
+      if (e instanceof ApiRequestError && e.status === 409) {
+        try {
+          const latest = await request<PreferenceHistory>('GET', '/persona/history', {query:{clientId}});
+          if (latest.userId !== userId || latest.clientId !== clientId) throw new Error('Account changed. Reopen preferences.');
+          onSave(latest);
+          setFailure('Another tab saved changes. Your draft is intact. Compare with the latest version before saving.');
+        } catch (error) { setFailure(errorMessage(error)); }
+      } else setFailure(errorMessage(e));
     } finally {
       setBusy(false);
     }
   };
   return (
     <form onSubmit={(e) => { e.preventDefault(); void save(); }} className="space-y-5 pb-6">
-      <div className="flex items-center gap-3 rounded-xl border border-line bg-surface p-4">
+      {profile && <><div className="flex items-center gap-3 rounded-xl border border-line bg-surface p-4">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><Icon name="sparkle" size={22} /></span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-semibold">{draft.name.trim() || initial.name}</p>
@@ -100,10 +158,10 @@ function Preferences({ initial, teaching }: { initial: Persona; teaching: string
             {styles.map((style) => <option key={style}>{style}</option>)}
           </Select>}
         </Field>
-      </div>
-      <Field label="Personal instructions" hint="Use /teach in chat to add a preference. Edit or remove it here. These instructions apply only to your questions." error={draft.instructions.length > 4000 ? 'Shorten your instructions to 4,000 characters.' : null}>
+      </div></>}
+      <Field label="Personal instructions" hint="Edit or remove any line before saving. Earlier versions stay in your private history." error={draft.instructions.length > 4000 ? 'Shorten your instructions to 4,000 characters.' : null}>
         {(id) => (
-          <Textarea id={id} disabled={busy} aria-invalid={draft.instructions.length > 4000} value={draft.instructions} rows={6} maxLength={4000}
+          <Textarea id={id} disabled={busy} aria-invalid={draft.instructions.length > 4000} value={draft.instructions} rows={profile ? 6 : 4} maxLength={4000}
             placeholder="Start with changes in bookings. Include the comparison period and flag missing evidence."
             onChange={(e) => { setDraft({ ...draft, instructions: e.target.value }); setFromChat(false); }} />
         )}
@@ -115,16 +173,32 @@ function Preferences({ initial, teaching }: { initial: Persona; teaching: string
         </Disclosure>
       )}
       {failure && <InlineError>{failure}</InlineError>}
+      {!dirty && feedback && <p role="status" className="text-sm text-muted">{feedback}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" type="submit" disabled={!valid || !dirty} busy={busy}>Save preferences</Button>
-        <Button variant="ghost" disabled={!dirty || busy} onClick={() => { setDraft(initial); setFromChat(false); setFailure(''); }}>Discard</Button>
+        <Button variant="primary" type="submit" disabled={!valid || !dirty} busy={busy}>{!draft.instructions.trim() && initial.instructions ? 'Remove instructions' : 'Save privately'}</Button>
+        <Button variant="ghost" disabled={!dirty || busy} onClick={() => { setDraft(initial); setFromChat(false); setFailure(''); setFeedback(''); }}>Discard</Button>
+        {!!draft.instructions && <Button variant="ghost" disabled={busy} onClick={() => { setDraft({...draft,instructions:''}); setFromChat(false); }}>Clear text</Button>}
         <span className="tabular ml-auto text-[12px] text-muted">{draft.instructions.length.toLocaleString()} / 4,000</span>
       </div>
+      {!!history.previous.length && <Disclosure label="Private instruction history" meta={' · v' + version}>
+        <p className="mb-2 text-[13px] text-muted">Up to 10 previous versions for {scope}. Preview a version, then save to restore its instructions.</p>
+        <ul className="divide-y divide-line">
+          {history.previous.map(item => <li key={item.version} className="py-2">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="text-xs text-muted">{item.version ? 'v' + item.version + ' · ' + dateTime(item.createdAt) : 'Original instructions'}</span>
+              <Button size="sm" disabled={busy || item.instructions === draft.instructions} onClick={() => {
+                setDraft({...draft,instructions:item.instructions}); setFromChat(false); setFeedback('');
+              }}>Preview restore</Button>
+            </div>
+            <p className="mt-1 whitespace-pre-wrap break-words text-[13px]">{item.instructions || 'No instructions'}</p>
+          </li>)}
+        </ul>
+      </Disclosure>}
     </form>
   );
 }
 
-function Suggestion({ initial, initialAgent, active }: { initial: string; initialAgent: string | null; active: boolean }) {
+export function Suggestion({ initial, initialAgent, active }: { initial: string; initialAgent: string | null; active: boolean }) {
   const { agents, session, refreshAgents } = useApp();
   useEffect(() => { if (active) void refreshAgents(); }, [active, refreshAgents]);
   const [submitted, setSubmitted] = useState(0);
@@ -165,7 +239,7 @@ function Suggestion({ initial, initialAgent, active }: { initial: string; initia
                 {choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </Select>}
             </Field>
-            <Field label="Proposed change" hint="The Owner sees your name and this text. Leave out client details and personal information." error={tooShort ? 'Use at least 5 characters.' : null}>
+            <Field label="Proposed change" hint={`The Owner sees ${session.user.displayName} and this text. Leave out client details and personal information.`} error={tooShort ? 'Use at least 5 characters.' : null}>
               {(id) => <Textarea id={id} disabled={busy} required aria-invalid={tooShort} rows={3} maxLength={1000} value={text} placeholder="Count staffed minutes when checking first replies." onChange={(e) => setText(e.target.value)} />}
             </Field>
             {failure && <InlineError>{failure}</InlineError>}
@@ -181,7 +255,7 @@ function Suggestion({ initial, initialAgent, active }: { initial: string; initia
 function MySuggestions() {
   const { data, error, loading, reload } = useAsync(() => request<{ suggestions: Proposal[] }>('GET', '/agent-suggestions'), 'my-suggestions');
   return (
-    <Section title="My suggestions" description="Up to 30 submissions, with pending suggestions first."
+    <Section title="My suggestions" description="Up to 30 submissions, pending first. The Owner can restore a shared version in the specialist’s version history."
       actions={<Button size="sm" disabled={loading} onClick={() => void reload()}>Refresh</Button>}>
       {error ? <ErrorState compact error={error} onRetry={() => void reload()} /> : !data ? <LoadingBlock /> :
         <ProposalList items={data.suggestions} showAgent />}

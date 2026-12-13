@@ -25,6 +25,7 @@ import { uploadSummary } from './artifactProse';
 import { artifactNavigation, artifactPanelState, closeTab, noTabs, openTab, type Artifact } from './artifacts';
 import { normalizeAlignedTables } from './alignedTables';
 import { stageCoaching } from './coachingDraft';
+import { AnswerCoaching } from './AnswerCoaching';
 import { parseCommand, type Panel } from './commands';
 import { useAgentLabels } from './useAgentLabels';
 import { useMyWork } from './LiveWork';
@@ -358,6 +359,8 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     for (const msg of chat.messages) if (msg.runId && chat.runs[msg.runId] && !m.has(msg.id)) m.set(msg.id, chat.runs[msg.runId]);
     return m;
   }, [chat]);
+  const questions = useMemo(() => new Map(chat.messages.filter(m => m.role === 'user' && m.authorUserId === session.user.id)
+    .map(m => [m.id, m.content])), [chat.messages, session.user.id]);
   // Agents that Mother handed a question to in this conversation.
   const routedTo = useMemo(() => {
     const s = new Set<string>();
@@ -522,6 +525,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                     const m = item.message;
                     const saved = answers.get(m.id)?.view ? answers.get(m.id) : undefined;
                     return <MessageBlock key={m.id} message={m} run={runByMessage.get(m.id)} routed={!!m.cardId && routedTo.has(m.cardId)}
+                      selectedClient={clientId} question={questions.get(runByMessage.get(m.id)?.userMessageId ?? '')}
                       showActions={m.id === lastAssistantId} artifact={saved} historicalUpload={oldUploads.has(m.id)}
                       minimized={visible} current={visible && !board && currentTabs.active === m.id}
                       onPromote={!saved && ready && !disabledReason && !saving && canPromote(m,runByMessage.get(m.id))
@@ -678,8 +682,9 @@ function isHandoff(message: Message, run?: RunView) {
   return (message.agentId ?? run?.agentId) === MOTHER && !!run?.routes.length;
 }
 
-function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, historicalUpload, minimized, current }: {
+function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, historicalUpload, minimized, current, selectedClient, question }: {
   message: Message; run?: RunView; routed: boolean; showActions: boolean; artifact?: Artifact;
+  selectedClient: string; question?: string;
   historicalUpload: boolean;
   onPromote?: (button: HTMLButtonElement) => void;
   minimized: boolean; current: boolean; onOpen?: (button: HTMLButtonElement) => void;
@@ -724,11 +729,7 @@ function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, ar
           {onPromote && <button type="button" onClick={e => onPromote(e.currentTarget)}
             className="rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg">Save as artifact</button>}
           <Copy text={text} />
-          {!session.viewingAs && <Link href={aid && aid !== MOTHER ? '/settings/personal?suggest=&agent=' + encodeURIComponent(aid) : '/settings/personal'}
-            aria-label={aid && aid !== MOTHER ? 'Suggest an improvement for ' + label(aid) : 'Teach ' + personal}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-fg">
-            <Icon name="sparkle" size={13} />{aid && aid !== MOTHER ? 'Suggest improvement' : 'Teach ' + personal}
-          </Link>}
+          {!session.viewingAs && <AnswerCoaching message={message} selectedClient={selectedClient} question={question} />}
         </div>
       </div>
     </div>

@@ -42,6 +42,20 @@ beforeAll(async () => {
   await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
 });
 
+afterAll(() => restore?.());
+
+async function call<T = PreferenceHistory>(as: string, path: string, method = 'GET', body?: object, status = 200) {
+  const res = await app.handle(new Request('http://localhost/api' + path, {
+    method, headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, as), 'content-type': 'application/json' },
+    body: body && JSON.stringify(body),
+  }), { requestIP: () => null, timeout() {} });
+  expect(res.status, method + ' ' + path).toBe(status);
+  if (method === 'GET' && path.startsWith('/persona') && status === 200) expect(res.headers.get('cache-control')).toContain('no-store');
+  return await res.json() as T;
+}
+const edit = (clientId: string | null, version: number, instructions: string) =>
+  ({ instructions, expected: { userId: user, clientId, version } });
+
 const correction = 'Always show DM leads separately.';
 const ask = (content: string, clientId: string = client) => call<{cardId:string;userMessage:{id:string}}>(
   user, '/conversations/' + chat + '/messages', 'POST', {content, agentId:'account_analyst', clientId}, 202);
@@ -113,19 +127,6 @@ test('answer action checks the exact run, chat, person, client and report grants
   await q`update app.run set status='failed' where id=${run}`;
   await call(user, path, 'POST', body, 404);
 });
-afterAll(() => restore?.());
-
-async function call<T = PreferenceHistory>(as: string, path: string, method = 'GET', body?: object, status = 200) {
-  const res = await app.handle(new Request('http://localhost/api' + path, {
-    method, headers: { cookie: COOKIE + '=' + signSession(cfg.sessionSecret, as), 'content-type': 'application/json' },
-    body: body && JSON.stringify(body),
-  }), { requestIP: () => null, timeout() {} });
-  expect(res.status, method + ' ' + path).toBe(status);
-  if (method === 'GET' && path.startsWith('/persona') && status === 200) expect(res.headers.get('cache-control')).toContain('no-store');
-  return await res.json() as T;
-}
-const edit = (clientId: string | null, version: number, instructions: string) =>
-  ({ instructions, expected: { userId: user, clientId, version } });
 
 test('persona preserves existing text, protects newer saves and restores into a fresh private version', async () => {
   const original = { name:'Mira', style:'Balanced', instructions:'Keep this private' };
@@ -188,4 +189,25 @@ test('a named suggestion is pending, author-scoped and cannot grant tools or be 
   expect(await call(user, '/agent-suggestions')).toMatchObject({suggestions:[{status:'declined',reviewNote:decision.note}]});
   expect(await q`select instructions,app_private.agent_level(${user},id) as level from app.agent where id='account_analyst'`)
     .toMatchObject([{instructions:'',level:1}]);
+});
+
+test('Owner preview, confirmation and restore preserve the specialist grants and the author’s review record', async () => {
+  const proposal = { agentId:'meta_manager', text:'Separate messaging campaigns.' };
+  const { suggestion } = await call<{suggestion:{id:string}}>(user, '/agent-suggestions', 'POST', proposal);
+  const path = '/studio/suggestions/' + suggestion.id + '/review';
+  const decision = {decision:'accept', version:0, instructions:'Show DM and forms separately.', note:'Use source labels.'};
+  const state = () => q`select instructions, config_version, app_private.agent_level(${user},id) as level,
+    array(select tool from app.agent_tool where agent_id=a.id) as tools from app.agent a where id='meta_manager'`;
+  const initial = await state();
+  await call(owner, path, 'POST', {...decision, tools:['query_data']}, 400);
+  expect(await call(owner, path, 'POST', decision)).toMatchObject({saved:false, needsToolApproval:false});
+  expect(await state()).toEqual(initial);
+  expect(await call(owner, path, 'POST', {...decision, confirm:true})).toMatchObject({saved:true, version:2});
+  expect(await state()).toEqual([{...initial[0],instructions:decision.instructions,config_version:2}]);
+  const revert = '/studio/agents/meta_manager/revert';
+  await call(user, revert, 'POST', {version:2, toVersion:1, confirm:true}, 403);
+  expect(await call(owner, revert, 'POST', {version:2, toVersion:1, confirm:true})).toMatchObject({saved:true, version:3});
+  expect(await state()).toEqual([{...initial[0],config_version:3}]);
+  const { suggestions } = await call<{suggestions:object[]}>(user, '/agent-suggestions');
+  expect(suggestions).toContainEqual(expect.objectContaining({id:suggestion.id, version:2, status:'accepted', reviewNote:decision.note}));
 });
