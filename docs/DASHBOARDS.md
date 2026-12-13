@@ -4,7 +4,7 @@
 
 Go to **Dashboards → New dashboard**, or open your scheduled brief and choose **Create dashboard**. Pick the client, report and period. A dashboard opens with current data. A scheduled brief keeps a private dated copy. The two use the same reporting code.
 
-From chat, type `/dashboard` with a client name or roster number, for example `/dashboard #1 --period 7 --focus bookings`. You can also ask “Create a bookings dashboard for [client name] for the last 7 days”. Check the client and period in the form before saving. You can choose 1, 7, 14 or 30 days. Refresh recomputes that many days through the current data cutoff and compares them with the preceding period.
+Type `/dashboard` to open the form. To prefill it, add a client name or roster number, for example `/dashboard #1 --period 7 --focus bookings`. You can also ask “Create a bookings dashboard for [client name] for the last 7 days”. Check the client and period in the form before saving. You can choose 1, 7, 14 or 30 days. Refresh recomputes that many days through the current data cutoff and compares them with the preceding period.
 
 The same client, focus and period reopens your existing layout and retains its audience. Check the audience label before sharing a link. **Only me** withdraws sharing, and **Remove** deletes that layout for everyone. Neither changes the underlying client data, conversations or saved briefs.
 
@@ -26,6 +26,8 @@ A dashboard never shares private chat messages or a person's saved brief. A read
 Daily bookings use GHL creation dates in UTC and exclude deleted or cancelled appointments. The expected value sums structured prices from the included appointments. Missing prices reduce coverage. A known zero price counts as priced. Expected value cannot confirm a payment.
 
 A campaign comparison uses the Agency reporting timezone, its chosen booking statuses and exact ad attribution. For a fair comparison use the same dates and status set, check unassigned bookings, and distinguish spend per booking across the client from cost per attributed booking.
+
+If Meta delivery is incomplete, the dashboard identifies partial results and withholds cost comparisons. An absent spend account or invalid currency leaves the ad section unavailable. Other permitted sections remain usable.
 
 ## Code path
 

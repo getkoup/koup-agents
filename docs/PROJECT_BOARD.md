@@ -8,41 +8,48 @@ Use this board to see what changed, what comes next and how each change was chec
 - [Agent settings · skills, activity and coaching](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:e7d607aba7d8a0b88c621c4a16a76092081e700fdf6760435e23bd8aaaf2c61d)
 - [Chat and artifacts · explicit creation, pins and refresh](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/mcp:launch:263461e0dbf81d770cd2e7bb3394a013d77a9e02a560df9147bdecf2869fde55)
 
-## In progress
+## Local implementation
 
-| ID | Work | Evidence required for acceptance |
+| ID | What changed | Checks and decisions |
 | --- | --- | --- |
-| DATA-1 | Trace representative chat requests from the original question through the available tools and data. Resolve missing campaign value and identify Square payment coverage. | Reproducible examples, source and period, separate booking value and payment totals, unpriced and unmatched records, no double counting or cross-client data |
-| SET-1 | Make the agent roster, system and custom counts, live instances, capabilities and coaching understandable in Settings. | Clear owner controls, accurate user-specific access, read-only previews, tested edits and history |
-| CHAT-1 / CHAT-2 | Explicit creation, promotion, pinning and refresh in a single panel. | Verify ordinary tables stay in chat and successful report references still enforce current grants. |
-| DASH-1 | Add dashboards to briefs and chat. | Tested four accounts and a private dashboard on desktop and mobile. Recheck stale sharing and quota fixes, then test the chat command. |
+| DATA-1 | [Reporting rules and payment evidence](DATA_ACCURACY.md) | The saved follow-up used an ad-level tool for a campaign question. The revised campaign, ad set and ad paths reconcile on the scoped example. The shared calculation reports unmatched and unpriced bookings separately. |
+| DATA-2 | Source discovery and follow-ups | Revisions retain dates, page, statuses and level. Partial spend lacks cost ratios. Lead quality requires both GHL and Meta. Tested revoked grants, unknown currencies, late sync, legitimate empty periods and a 51-stage pipeline. |
+| SET-1 | [Agent directory and skills](AGENT_SETTINGS.md) | Checked different visible counts in Owner and member sessions. Live counts reflect active instances. Team-wide counts belong to the Owner. |
+| SET-2 | [Personal preferences and shared coaching](AGENT_SETTINGS.md) | Private drafts and reviewed improvements stay separate. A shared change creates a restorable version. Access stays under human control. |
+| CHAT-1 | [Ordinary chat and explicit artifacts](ARTIFACTS.md) | A normal table stays in chat. Explicit requests and saved replies enter the board. The user confirmed ordinary tables stayed in chat and a saved pin survived reopening. |
+| CHAT-2 | Artifact updates | Connected views retain their report references. Tests cover full refresh, newly revoked grants, source visibility, older links and snapshots without dates. A failed or incomplete refresh leaves the previous view intact. |
+| DASH-1 | [Dashboards and sharing](DASHBOARDS.md) | The chat command and a scheduled brief can open the creation form. Private layouts require an Owner action to share. Only eligible workspace viewers can read them. An old sharing draft cannot restore revoked access. Losing client access frees layout quota. |
+| EXT-1 | [Connector checklist](DASHBOARDS.md#adding-a-connector) | Reuse scoped, read-only mappings and source checks. Push delivery is a future integration. |
+| QA-1 | Four real local sign-in sessions | HTTP checks exercise the actual session routes, a deterministic agent runner, separate conversations, access removal, view-only mode, dashboard recipients and redaction. The test rolls back its database changes. |
+| QA-2 | Integration checks | Inspected chat, the artifact board, agent counts and dashboard layouts on desktop and mobile in T3 Code. Rechecked live replay with concurrent subscriptions. See the integration notes below. |
 
-## Next
+## Open items
 
-| ID | Depends on | Deliverable |
+| Area | Status | Decision |
 | --- | --- | --- |
-| DATA-2 | DATA-1 | Help agents discover allowed sources, choose a report, explain gaps and refine a query using the same requested client and dates. Cover follow-ups and partial source coverage. |
-| SET-2 | SET-1 | Improve personal and specialist replies with inspectable preferences and reviewed shared changes. No learning step grants permissions. |
-| EXT-1 | DATA-1 | Keep new data sources easy to add. Document the smallest tested path for Square, Meta and a future push integration. Keep credentials server-side. |
-| QA-2 | Each integrated change | Verify login, conversation continuity, access boundaries, desktop and mobile layouts, and production build. Record independent review, user checks and release decisions. |
-
-## Done
-
-| Baseline | Result |
-| --- | --- |
-| 128ef2f | Plain chat tables, conditional details and a searchable timeline with one active chart per artifact. 202 tests passed. Desktop, mobile and user click-through confirmed. |
-| QA-1 · e8ae039 | Replaced fabricated sessions with the actual sign-in endpoint for four roles. 109 HTTP checks passed with rollback, including private chat, simulated replies, read-only previews and access changes. |
+| Square ledger | Source access required | All four mapped tables exist. The source role cannot select the required columns. Keep amounts unavailable until an authorized database owner grants those reads and a reconciliation is possible. |
+| Measurement | Partial coverage | An end-day sync can be incomplete. Show observed counts with coverage and withhold ratios. Exact Meta matches omit inferred DM attribution. |
+| Team deployment | Local only | The app still uses a local identity picker. Authenticated identity and deployment review are needed before exposing it to a team. No public dashboards, external push, deployment or Git publication. |
+| Model behavior | Verification limit | Automated chat uses a controlled runner and real HTTP and database paths. No paid conversation runs or model training were performed. |
 
 ## Integration notes · December 13
 
-- DATA-1 found that the payment tables exist but the configured reporting role cannot read them. Keep the read-only protection. Missing access must be visible in Settings and in responses.
-- Follow-ups preserve the original campaign status filter and period in f245b88. A payment summary cannot authorize opening other client records.
-- Dashboard development started in 7d453a8 and 01cc035. The initial review found that an old sharing dialog could restore withdrawn access and that hidden layouts used up the quota. The corrections in 1717d11 keep the draft revision and count accessible layouts. Price coverage was added in 46d7b13.
-- Keep reviewed work and commits local, as requested. Do not publish, push or deploy.
+- The original baseline `128ef2f` retains normal chat tables and one active chart per artifact. The local changes are isolated in commits. `20f8302` starts this board.
+- Dashboard design started in `7d453a8` and `01cc035`. Review fixes in `1717d11` protect withdrawn audiences and correct the quota. `81786de` shares Meta coverage and currency checks between dashboards and briefs.
+- Data reporting through `6063215` and agent setup through `b737e31` had separate reviews. `aee7d45` connects the source checks to daily summaries. `5809924` covers source gaps in lead quality and dashboard regressions.
+- The local Agents database runs the new migrations and repeatable views. The protected source remains read-only. Source verification reports the expected Square access warnings. The project has no configured Git remote. Keep commits local.
 
-## Decisions and release notes
+## Reproduce the checks
 
-- Start with the local Agents application. Platform owns its data definitions. Production sources and the protected copy stay read-only.
-- Preserve the distinction between expected booking value, settled payments and actual refunds. Show missing coverage explicitly. No campaign allocation without evidence.
-- Keep permissions on the server. Sharing a layout must never grant data access or expose private chat content.
-- Use one bounded change and one review at a time per workstream. Keep a local commit for each reversible step. The repository has no configured remote. Record PRs and merge results only when they exist.
+Run these commands from the Agents repository. The upload check needs the configured local database. The reporting and artifact fixtures run in memory.
+
+```sh
+bun run typecheck
+bun --filter @koup-agents/web test
+bun --filter @koup-agents/runtime test
+bun test packages/mcp/test/{creative,entities,reports}.test.ts packages/db/test/uploads.test.ts
+bun apps/runtime/tests/personal.integration.ts
+bun --filter @koup-agents/web build
+```
+
+Run the integration script only on the local development database when the workspace is idle. Keep the test runner separate from real provider work. Build the web app while the local Next process is stopped so its assets stay consistent.
