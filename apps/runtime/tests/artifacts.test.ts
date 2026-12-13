@@ -426,6 +426,39 @@ test('missing references cannot turn a saved report into a text-only snapshot',a
   expect((await pinnedArtifacts(q,user)).pins).toEqual([]);
 });
 
+test('a different live account cannot authorize an explicitly filtered snapshot',async () => {
+  const [original] = await q`select id from app_private.connection_inventory where client_id=${client} and platform='meta'`;
+  const extra = crypto.randomUUID();
+  await pg.exec('reset role');
+  await q`insert into src.agency_source_account values (${extra},${client},'facebook','New account','active')`;
+  await pg.exec('set role koup_agents_api');
+  try {
+    for (const [view,column,op,value] of [
+      ['campaigns','source_account_id','eq',original!.id],
+      ['source_accounts','id','in',[original!.id,extra]],
+    ]) {
+      const id = await answer('Show the matching account');
+      const input = {view,filters:[{column,op,value}]};
+      await q`insert into app.run_event(run_id,conversation_id,type,data)
+        select run_id,conversation_id,'tool.started',${JSON.stringify({name:'query_data',input})}::jsonb
+        from app.message where id=${id}`;
+      expect(await saveArtifact(q,user,chat,id,true)).toBe(true);
+      await pinArtifact(q,user,chat,id,true);
+    }
+    expect((await pinnedArtifacts(q,user)).pins).toHaveLength(2);
+    await pg.exec('reset role');
+    await q`update src.agency_source_account set status='inactive' where id=${original!.id}`;
+    await pg.exec('set role koup_agents_api');
+    expect(await pinnedArtifacts(q,user)).toEqual({pins:[]});
+    expect(await artifactViews(q,user,chat)).toEqual([]);
+  } finally {
+    await pg.exec('reset role');
+    await q`update src.agency_source_account set status='active' where id=${original!.id}`;
+    await q`delete from src.agency_source_account where id=${extra}`;
+    await pg.exec('set role koup_agents_api');
+  }
+});
+
 test('only snapshot reports may omit dates, including on add and refresh',async () => {
   const id = await answer('/artifact totals',{report:'missing dates'});
   expect(await saveArtifact(q,user,chat,id)).toBe(false);

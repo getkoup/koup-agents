@@ -42,7 +42,7 @@ No historical chats are rewritten. A direct link to an earlier unsaved answer op
 
 The [private library](../apps/runtime/src/pinned-artifacts.ts) at `GET /artifacts/pinned` excludes archived chats and blocks Owner preview. It checks the 120 most recently saved pinned views across visible conversations and returns only authorized summaries. The browser searches this list before splitting it into pages of 40. Search terms stay local. The library returns a short title and link metadata. It never returns the answer body, report inputs or counts of inaccessible pins. Older views remain available in their original chats while access permits.
 
-Each fetch rechecks the person, chat, client, specialist, tools and report sources, including record permissions and upload visibility. Flexible queries do not store individual row references. They require current coverage for the relevant sources across the original card scope. An unknown view or missing scope fails closed. A revoked view stays saved and cannot be opened or used as an update source while access is missing.
+Each fetch rechecks the person, chat, client, specialist, tools and report sources, including record permissions and upload visibility. Flexible queries require current coverage for the relevant sources across the original card scope. Explicit account filters using `eq` or `in` also require each named account to remain available. For unfiltered queries, the stored evidence cannot identify every account that supplied a historical row. An unknown view or missing scope fails closed. A revoked view stays saved and cannot be opened or used as an update source while access is missing.
 
 ## Verification
 
