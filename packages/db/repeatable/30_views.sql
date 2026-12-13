@@ -24,6 +24,11 @@ select sa.id, sa.client_id, sa.platform, sa.data_provider, sa.connector, sa.exte
 from src.agency_source_account sa
 where sa.id = any ({{S_ACCOUNTS}});
 
+-- Windsor uses facebook_leads for form submissions and facebook for ad delivery.
+create or replace view koup_data.meta_spend_accounts with (security_barrier) as
+select id,client_id,last_synced_at from koup_data.source_accounts
+where lower(platform) in ('facebook','meta') and data_provider='windsor' and connector='facebook';
+
 create or replace view koup_data.campaigns with (security_barrier) as
 select c.id, sa.client_id, c.source_account_id, c.external_id, c.name, c.objective, c.campaign_type, c.status, c.daily_budget
 from src.agency_campaign c

@@ -45,7 +45,7 @@ test('creative tools retain nulls for incomplete sources and compute ratios over
   const report = async (available:boolean) => {
     let part = 0;
     const sums = {spend:'300',value:'100',leads:4,bookings:2,unpriced:1};
-    const tx = Object.assign(async () => ++part===1 ? [{reporting_timezone:'UTC',attribution_available:available}] :
+    const tx = Object.assign(async () => ++part===1 ? [{reporting_timezone:'UTC',meta_complete:true,ghl_complete:available,attribution_available:available,accounts:1,unsynced:0,oldest:new Date('2026-12-13')}] :
       [{...sums, n:2, currencies:['USD'], ads:[{...sums,id:'x',name:'Ad'}]}],
       {unsafe:async () => [{r:{data_as_of:'2026-12-11'}}]}) as unknown as Tx;
     return JSON.parse(serialize(await runTool(tx, 'report', args)));

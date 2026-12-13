@@ -248,3 +248,56 @@ test('private lists give chat full-period counts and UTC daily pages without ind
   expect(second).toMatchObject({total:3,nextOffset:null,rows:[{day:'2025-03-09',count:2}]});
   expect(await report({...args,entity:'lead'})).toMatchObject({total:1,rows:[{day:'2025-03-08',count:1}]});
 });
+
+test('unknown currency on any nonzero spend blocks both Meta reports, even with a USD roster', async () => {
+  const both = [{level:'campaign'}, {name:'creative_performance'}];
+  try {
+    await f.setup("update src.agency_ad_performance_daily set currency=null where date='2025-03-08'");
+    for (const args of both) await expect(report(args)).rejects.toThrow(/missing or unrecognized currency/);
+    await f.setup("update src.agency_ad_performance_daily set currency=null");
+    for (const args of both) await expect(report(args)).rejects.toThrow(/missing or unrecognized currency/);
+  } finally {
+    await f.setup("update src.agency_ad_performance_daily set currency='USD'");
+  }
+});
+
+test('never-synced and stale spend accounts cannot turn missing daily rows into zeros', async () => {
+  const empty = {from:'2025-03-01',to:'2025-03-02'};
+  const both = [{level:'campaign'}, {name:'creative_performance'}];
+  try {
+    for (const args of both) {
+      const fresh = await report({...args,...empty});
+      expect(fresh).toMatchObject({sources:{metaComplete:true,metaSync:'synced'},totals:{spend:0,leads:0}});
+      expect(fresh.warning).toBeUndefined();
+      const stale = await report({...args,from:'2025-03-12',to:'2025-03-13'});
+      expect(stale).toMatchObject({sources:{metaComplete:false,metaSync:'behind'},totals:{spend:null,leads:null}});
+      expect(stale.warning).toContain('end day');
+    }
+    await f.setup("update src.agency_source_account set last_synced_at=null where id=md5('meta')::uuid");
+    for (const args of both) {
+      const missing = await report({...args,...empty});
+      expect(missing).toMatchObject({sources:{metaComplete:false,metaSync:'unsynced'},totals:{spend:null,leads:null}});
+      expect(missing.warning).toContain('never synced');
+      const observed = await report(args);
+      expect(observed.totals).toMatchObject({spend:100,leads:8,bookingRoas:null});
+    }
+    expect(await runTool(f.tx,'describe_data',{client_id:client})).toMatchObject({
+      coverage:{metaSync:'unsynced',unsyncedMetaAccounts:1,oldestMetaSync:null}});
+  } finally {
+    await f.setup("update src.agency_source_account set last_synced_at='2025-03-11' where id=md5('meta')::uuid");
+  }
+});
+
+test('Google and lead-form-only accounts cannot establish Meta spend or attribution coverage', async () => {
+  try {
+    for (const [platform,connector] of [['google','google_ads'],['facebook','facebook_leads']]) {
+      await f.setup(`update src.agency_source_account set platform='${platform}',connector='${connector}' where id=md5('meta')::uuid`);
+      const unavailable = {visibleMetaAccounts:0,metaSync:'unavailable',metaComplete:false,ghlComplete:true,attributionAvailable:false};
+      expect(await runTool(f.tx,'describe_data',{client_id:client})).toMatchObject({coverage:unavailable});
+      expect(await report({level:'campaign'})).toMatchObject({sources:unavailable,totals:null,rows:[]});
+      expect(await report({name:'creative_performance'})).toMatchObject({sources:unavailable,totals:{spend:null,bookings:null},rows:[]});
+    }
+  } finally {
+    await f.setup("update src.agency_source_account set platform='facebook',connector='facebook' where id=md5('meta')::uuid");
+  }
+});

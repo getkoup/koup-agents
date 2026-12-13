@@ -1,3 +1,5 @@
+import { MetaSpendError } from '@koup-agents/db';
+
 export type ErrorCode = 'ACCESS_DENIED' | 'NOT_FOUND' | 'INVALID' | 'LIMIT' | 'KILL_SWITCH' | 'TOKEN_INVALID';
 const CODES: ReadonlySet<string> = new Set(['ACCESS_DENIED', 'NOT_FOUND', 'INVALID', 'LIMIT', 'KILL_SWITCH', 'TOKEN_INVALID']);
 
@@ -11,6 +13,7 @@ export class ToolError extends Error {
 /** Maps a thrown value (including Postgres errors raised as P0001 'CODE: text') to a ToolError. */
 export function toToolError(err: unknown): ToolError {
   if (err instanceof ToolError) return err;
+  if (err instanceof MetaSpendError) return new ToolError('INVALID', err.message, {cause:err});
   const e = err as { code?: string; message?: string } | null;
   const m = /^([A-Z_]+): ([\s\S]*)$/.exec(e?.message ?? '');
   if (e?.code === 'P0001' && m && CODES.has(m[1]!)) return new ToolError(m[1] as ErrorCode, m[2]!, { cause: err });

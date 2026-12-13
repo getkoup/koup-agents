@@ -39,8 +39,9 @@ export async function reportFixture() {
         now()+interval '5 minutes' from app.card;
     insert into app.setting(key,value) values ('data_as_of','"2025-03-09"');
     insert into src.agency_setting(id,reporting_timezone) values (2,'UTC'),(1,'America/New_York');
-    insert into src.agency_source_account(id,client_id,platform,status)
-      values (md5('meta')::uuid,'${client}','facebook','active'),(md5('other')::uuid,'${other}','facebook','active');
+    insert into src.agency_source_account(id,client_id,platform,status,data_provider,connector,last_synced_at)
+      values (md5('meta')::uuid,'${client}','facebook','active','windsor','facebook','2025-03-11'),
+             (md5('other')::uuid,'${other}','facebook','active','windsor','facebook','2025-03-11');
     insert into src.agency_integration_mapping(id,client_id,provider) values (md5('ghl')::uuid,'${client}','ghl');
     reset role; set session authorization koup_ai_runtime;
   `);
