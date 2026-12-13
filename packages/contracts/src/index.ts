@@ -2,6 +2,19 @@ export type UserRole = 'system' | 'owner' | 'ops_manager' | 'account_manager' | 
 export type ApprovalPower = 'none' | 'own_clients' | 'all';
 export type AccessGroup = 'front' | 'analyst' | 'meta' | 'creative' | 'sales' | 'liaison' | 'success';
 export type AccessLevel = 0 | 1 | 2;
+export const DASHBOARD_PERIODS = [1, 7, 14, 30] as const;
+export const DASHBOARD_FOCUS = ['overview', 'bookings', 'ads', 'sales'] as const;
+export interface Dashboard {
+  id: string;
+  clientId: string;
+  clientName: string;
+  period: typeof DASHBOARD_PERIODS[number];
+  focus: typeof DASHBOARD_FOCUS[number];
+  revision: number;
+  mine: boolean;
+  everyone: boolean;
+  recipients: string[];
+}
 export type AgentId = `custom_${string}` | 'mother' | 'account_analyst' | 'meta_manager' | 'creative_head' | 'creative_team_manager' | 'image_ads' | 'video_editor'
   | 'qc_agent' | 'qc_reviewer' | 'sales_manager' | 'client_liaison' | 'safety_check' | 'safety_reviewer' | 'account_success';
 export type AgentKind = 'ai' | 'human' | 'code';

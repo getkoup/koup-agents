@@ -3,7 +3,7 @@
 //
 // Access is checked when a schedule is saved, when a run starts, again before a copy is stored, and every time a copy is opened.
 import { z } from 'zod';
-import type { User } from '@koup-agents/contracts';
+import type { Dashboard, User } from '@koup-agents/contracts';
 import type { Ctx } from './api/http.ts';
 import type { Route } from './api/router.ts';
 import { audit } from './audit.ts';
@@ -331,7 +331,7 @@ export function buildResponse(rows: { contact: string; createdAt: string; minute
 interface Access { ok: boolean; client: boolean; analyst: boolean; meta: boolean; sales: boolean }
 
 /** Current grants. `report` is the tool each specialist uses to read these numbers, so a disabled tool also counts as no access. */
-async function briefAccess(q: Q, userId: string, clientId: string): Promise<Access> {
+export async function briefAccess(q: Q, userId: string, clientId: string): Promise<Access> {
   const [r] = await q`
     select u.active and u.role <> 'system' as person,
            exists (select from app.user_client_access a where a.user_id = u.id and a.client_id = ${clientId}) as client,
@@ -404,6 +404,29 @@ async function buildContent(b: Row, access: Access, previousTo: string | null): 
   const response = await optional<ResponseData>('response', b.include_sales, access.sales, sources.ghl,
     async (tx) => ({ state: 'ready', ...await readResponse(tx, clientId, period) }));
   return { version: 1, clientName: client.name, period, headline: headline(bookings, period.days), unchangedData: previousTo === period.to, bookings, ads, response };
+}
+
+/** Same metrics as a scheduled brief, computed as the reader. Never open the creator's saved copy. */
+export async function dashboardContent(layout: Dashboard, userId: string) {
+  const q = db();
+  const access = await briefAccess(q, userId, layout.clientId);
+  if (!access.ok) throw notFound();
+  const { focus, clientId } = layout;
+  const content = await buildContent({
+    id: layout.id, user_id: userId, client_id: clientId, period_days: layout.period,
+    include_meta: focus === 'overview' || focus === 'ads', include_sales: focus === 'overview' || focus === 'sales',
+  }, access, null);
+  const now = await briefAccess(q, userId, clientId);
+  if (!now.ok) throw notFound();
+  const safe = redact(content, { ...now, sources: await availableSources(q, clientId) });
+  const hidden = {state:'unavailable', reason:'off', message:'Outside this view.'} as const;
+  if (focus === 'ads' || focus === 'sales') {
+    safe.bookings = hidden;
+    safe.headline = focus === 'ads' ? 'Campaign performance' : 'Sales follow-up';
+  }
+  if (focus !== 'overview' && focus !== 'ads') safe.ads = hidden;
+  if (focus !== 'overview' && focus !== 'sales') safe.response = hidden;
+  return safe;
 }
 
 /** Runs one claimed report as its recipient. Never throws: the outcome is stored on the report. */
