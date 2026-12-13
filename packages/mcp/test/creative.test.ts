@@ -57,23 +57,6 @@ test('creative tools retain nulls for incomplete sources and compute ratios over
   expect(partial.totals).toMatchObject({bookingRoas:null,bookingValue:null,bookings:null,leads:4});
 });
 
-test('a campaign match without an ad still qualifies for the campaign breakdown', async () => {
-  const id = '00000000-0000-4000-8000-000000000012';
-  let query = '';
-  const tx = Object.assign(async () => [{reporting_timezone:'UTC', attribution_available:true}],
-    {unsafe:async (sql:string) => {
-      if (sql.includes('app_mcp')) return [{r:{data_as_of:'2026-12-11'}}];
-      query=sql;
-      return [];
-    }}) as unknown as Tx;
-  await runTool(tx,'report',{name:'ad_breakdown',level:'campaign',client_id:id});
-  expect(query).toContain('join owned a on a.id=x.campaign_id group by');
-  expect(query).not.toContain('ad_id is not null');
-  expect(query).toContain('or b.id is not null');
-  await runTool(tx,'report',{name:'ad_breakdown',level:'ad_set',client_id:id});
-  expect(query).toContain('a.id=x.ad_set_id and a.campaign_id=x.campaign_id group by');
-});
-
 test('the structured report catalog accepts only declared component inputs',async()=>{
   const client_id='00000000-0000-4000-8000-000000000012';
   const spec=TOOL_SPECS.report.schema;

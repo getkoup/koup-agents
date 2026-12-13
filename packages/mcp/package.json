@@ -16,6 +16,7 @@
     "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/bun": "latest",
     "typescript": "^5.9.0"
   }

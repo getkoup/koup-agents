@@ -77,17 +77,21 @@ function bookingBase(tx: Tx, a: BookingArgs, ad?: AdScope) {
   // An exact campaign match need not resolve an individual ad. Use the same
   // ownership test as ad_breakdown for the specific hierarchy level requested.
   const ownership = !ad ? null : ad.level==='campaign'
-    ? tx`x.campaign_id=${ad.adId} and exists(select from koup_data.campaigns c where c.client_id=x.client_id and c.id=x.campaign_id)`
+    ? tx`x.campaign_id=${ad.adId} and exists(select from koup_data.campaigns c
+        join koup_data.source_accounts s on s.client_id=c.client_id and s.id=c.source_account_id and s.platform in ('facebook','meta')
+        where c.client_id=x.client_id and c.id=x.campaign_id)`
     : ad.level==='ad_set'
-    ? tx`x.ad_set_id=${ad.adId} and exists(select from koup_data.ad_sets s where s.client_id=x.client_id
-         and s.id=x.ad_set_id and s.campaign_id=x.campaign_id)`
+    ? tx`x.ad_set_id=${ad.adId} and exists(select from koup_data.ad_sets g
+        join koup_data.campaigns c on c.client_id=g.client_id and c.id=g.campaign_id
+        join koup_data.source_accounts s on s.client_id=c.client_id and s.id=c.source_account_id and s.platform in ('facebook','meta')
+        where g.client_id=x.client_id and g.id=x.ad_set_id and g.campaign_id=x.campaign_id)`
     : tx`x.ad_id=${ad.adId} and exists(select from koup_data.ads d
         join koup_data.campaigns c on c.client_id=d.client_id and c.id=d.campaign_id
         join koup_data.source_accounts s on s.client_id=c.client_id and s.id=c.source_account_id and s.platform in ('facebook','meta')
         where d.client_id=x.client_id and d.id=x.ad_id and d.campaign_id=x.campaign_id and d.ad_set_id=x.ad_set_id)`;
   const eligible = ad ? tx`not b.deleted and b.status=any(${[...ad.statuses]}::text[])
-    and exists(select from koup_data.attribution x where x.client_id=b.client_id and x.appointment_id=b.id
-        and x.source='meta' and x.match_level='exact' and ${ownership})`
+    and exists(select from koup_data.meta_booking_matches x where x.client_id=b.client_id and x.appointment_id=b.id
+        and x.contact_id=b.contact_id and ${ownership})`
     : tx`not coalesce(b.deleted,false) and b.status <> 'cancelled'`;
   return tx`select b.*, coalesce(lower(btrim(b.analytics_lead_source)),'') as label,
     coalesce(case ${a.dimension}::text when 'service' then regexp_replace(app_private.mask_text(btrim(b.analytics_service),null),${groupDigits},'[number]','g') when 'status' then b.status

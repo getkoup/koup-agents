@@ -50,7 +50,7 @@ export const TOOL_SPECS = {
       task_stage: z.enum(['in_queue','need_attention','uploaded','production','untracked','all']).optional(),
       update_of: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       entity: z.enum(['lead','contact','campaign','ad_set','ad']).optional(),
-      name: z.enum(['record_list','creative_uploads','booking_breakdown','creative_performance', 'client_summary', 'ad_breakdown', 'speed_to_lead', 'appointment_outcomes', 'stuck_opportunities', 'lead_quality', 'lead_sources']),
+      name: z.enum(['square_payments','record_list','creative_uploads','booking_breakdown','creative_performance', 'client_summary', 'ad_breakdown', 'speed_to_lead', 'appointment_outcomes', 'stuck_opportunities', 'lead_quality', 'lead_sources']),
       client_id: uuid, from: date.optional(), to: date.optional(), level: z.enum(['ad', 'ad_set', 'campaign']).optional(),
       offset: z.number().int().min(0).max(1000000).optional(), statuses: z.array(z.enum(BOOKING_STATUSES)).min(1).max(6).optional(),
       limit: z.number().int().min(1).max(50).optional(), stale_days: z.number().int().min(1).max(365).optional(),

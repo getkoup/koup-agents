@@ -15,7 +15,7 @@ create foreign table if not exists src.client (id uuid, slug text, name text, st
   server koup_copy options (schema_name 'public', table_name 'client');
 create foreign table if not exists src.agency_client_settings (client_id uuid, daily_booking_goal integer, budget numeric, hidden boolean)
   server koup_copy options (schema_name 'public', table_name 'agency_client_settings');
-create foreign table if not exists src.agency_setting (reporting_timezone text, campaign_cpl_warning_threshold numeric, campaign_cpl_critical_threshold numeric)
+create foreign table if not exists src.agency_setting (reporting_timezone text, campaign_cpl_warning_threshold numeric, campaign_cpl_critical_threshold numeric, id integer)
   server koup_copy options (schema_name 'public', table_name 'agency_setting');
 create foreign table if not exists src.agency_source_account (id uuid, client_id uuid, data_provider text, platform text, connector text,
     external_account_id text, external_account_name text, status text, last_synced_at timestamptz)
@@ -23,7 +23,7 @@ create foreign table if not exists src.agency_source_account (id uuid, client_id
 create foreign table if not exists src.agency_campaign (id uuid, source_account_id uuid, external_id text, name text, objective text,
     campaign_type text, status text, daily_budget numeric)
   server koup_copy options (schema_name 'public', table_name 'agency_campaign');
-create foreign table if not exists src.agency_ad_group (id uuid, campaign_id uuid, external_id text, name text, status text, daily_budget numeric)
+create foreign table if not exists src.agency_ad_group (id uuid, campaign_id uuid, external_id text, name text, status text, daily_budget numeric, destination_type text)
   server koup_copy options (schema_name 'public', table_name 'agency_ad_group');
 create foreign table if not exists src.agency_ad (id uuid, ad_group_id uuid, external_id text, name text, status text)
   server koup_copy options (schema_name 'public', table_name 'agency_ad');

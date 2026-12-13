@@ -59,7 +59,7 @@ export function serialize(result: unknown): string {
   if (key === 'rows' && Array.isArray(obj.rows)) {
     if (typeof obj.row_count === 'number') obj.row_count = arr.length;
     if (typeof obj.nextOffset === 'number') obj.nextOffset -= obj.rows.length - arr.length;
-    else if (typeof obj.totalAds === 'number' && typeof obj.offset === 'number') obj.nextOffset = obj.offset + arr.length;
+    else if ((typeof obj.totalAds === 'number' || typeof obj.totalRows === 'number') && typeof obj.offset === 'number') obj.nextOffset = obj.offset + arr.length;
   }
   return JSON.stringify({ ...obj, [key]: arr });
 }
