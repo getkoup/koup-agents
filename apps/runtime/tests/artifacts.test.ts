@@ -197,6 +197,67 @@ test('the library opens the pinned revision across private chats and keeps it th
   }
 });
 
+test('the Library never indexes an old summary or ad inference, even after a linked refresh',async () => {
+  const reports = {report:'ok',reportName:'client_summary',extra:'ad_breakdown'} as const;
+  const root = await answer('Did you not check the agent tax manager for Mango?',{
+    ...reports,handoff:true,reply:'There is nothing outstanding.\nPrivate details',
+  });
+  expect(await saveArtifact(q,user,chat,root,true)).toBe(true);
+  await pinArtifact(q,user,chat,root,true);
+  async function check(id:string) {
+    expect(await pinnedArtifacts(q,user)).toEqual({pins:[{
+      conversationId:chat,conversationTitle:'Artifact test',messageId:id,agentId:'account_analyst',
+      title:'Creative uploads',createdAt:expect.any(String),
+    }]});
+    expect(await pinnedArtifacts(q,other)).toEqual({pins:[]});
+  }
+  await check(root);
+  const revision = await answer('Refresh this artifact',{...reports,source:root,reply:'Everything is clear for Mango.'});
+  expect(await saveArtifact(q,user,chat,revision)).toBe(true);
+  await pinArtifact(q,user,chat,root,true,revision,root);
+  await check(revision);
+  await q`update app.source_connection set enabled=false where platform='meta'`;
+  try { expect(await pinnedArtifacts(q,user)).toEqual({pins:[]}); }
+  finally { await q`update app.source_connection set enabled=true where platform='meta'`; }
+});
+
+test('a same-period daily reformat cannot validate uploads or relabel a normal booking answer',async () => {
+  await answer('Client summary',{report:'ok',reportName:'client_summary'});
+  const input = {view:'daily_bookings',filters:[{column:'metric_date',op:'between',value:[period.from,period.to]}]};
+  for (const [prompt,reply] of [
+    ['Pending uploads for Mango by day','Nothing outstanding for Mango.'],
+    ['Reformat by day','There are **no pending uploads** for Mango.'],
+    ['Show bookings by day','## Daily bookings\nPrivate details exclude pending uploads.'],
+  ] as const) {
+    const id = await answer(prompt,{reply});
+    await q`insert into app.run_event(run_id,conversation_id,type,data)
+      select run_id,conversation_id,'tool.started',${JSON.stringify({name:'query_data',input})}::jsonb from app.message where id=${id}`;
+    await q`insert into app.run_event(run_id,conversation_id,type,data)
+      select run_id,conversation_id,'tool.completed','{"name":"query_data","isError":false}' from app.message where id=${id}`;
+    expect(await saveArtifact(q,user,chat,id,true)).toBe(true);
+    await pinArtifact(q,user,chat,id,true);
+  }
+  const result = await pinnedArtifacts(q,user);
+  expect(result.pins.map(p=>p.title)).toEqual(['Daily bookings','Creative uploads','Creative uploads']);
+  expect(JSON.stringify(result)).not.toContain('Mango');
+});
+
+test('only an authorized tracker report can substantiate an upload title and unrelated ad titles survive',async () => {
+  for (const [prompt,reportName,reply] of [
+    ['Show pending uploads for Mango','client_summary','There are no pending uploads for Mango.'],
+    ['Ads waiting to be uploaded','creative_performance','None left'],
+    ['Compare campaigns without the upload queue','ad_breakdown','**Campaign results**'],
+    ['Show pending uploads','creative_uploads','## Pending uploads by team'],
+  ] as const) {
+    const id = await answer(prompt,{report:'ok',reportName,reply});
+    expect(await saveArtifact(q,user,chat,id,true)).toBe(true);
+    await pinArtifact(q,user,chat,id,true);
+  }
+  expect((await pinnedArtifacts(q,user)).pins.map(p=>p.title)).toEqual([
+    'Pending uploads by team','Campaign results','Creative uploads','Creative uploads',
+  ]);
+});
+
 test('the bounded library exposes no IDs, counts or continuation for revoked pins',async () => {
   const older = await answer('Earlier answer',{reply:'## **Older match**\nPrivate body'});
   await saveArtifact(q,user,chat,older,true);

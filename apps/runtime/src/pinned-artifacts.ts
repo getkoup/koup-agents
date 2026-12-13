@@ -3,6 +3,12 @@ import { artifactViews } from './artifacts.ts';
 import type { Q } from './db.ts';
 import { isoReq } from './util.ts';
 
+// Match the old tracker requests in workspaceModel, including the common
+// "tax manager" transcription. A negated upload comparison is still an ad
+// report. An upload claim in the title itself needs evidence either way.
+const tracker = String.raw`\m(agent (task|tax) manager|pending (ad |creative )?uploads?|pending to be uploaded|waiting (for|to be) upload(ed)?|upload (queue|tracker|status|tasks?)|ads? (to upload|pending upload)|uploads? (are |still )?pending)\M`;
+const comparison = String.raw`\m(compare|comparison|campaigns?|ad sets?|performance|roas|spend|without|exclude|except|ignore|skip|no|not|never|don't|don’t|versus|vs|instead of)\M`;
+
 // The candidate window never depends on the search term. A revoked title
 // cannot affect which openable pins match a search. Expose no skipped IDs,
 // counts or pagination hints. Resolve titles only after checking both views.
@@ -29,14 +35,40 @@ export async function pinnedArtifacts(q: Q, user: string) {
   }
   const pins: ArtifactPin[] = [];
   if (allowed.length) {
+    // Only the authorized revision and original can affect its title. Even
+    // a same-period daily query cannot verify the queue. Avoid searching the
+    // transcript or returning the prompt, original lead or report details.
     const rows = await q`
-      select c.id,c.title,v.message_id,v.created_at,m.agent_id,left(m.content,240) as lead
-      from app.artifact_view v join app.conversation c on c.id=v.conversation_id
-      join app.artifact_view root on root.message_id=v.artifact_id and root.pinned and root.pinned_message_id=v.message_id
-      join app.message m on m.id=v.message_id and m.conversation_id=c.id
-      where v.message_id=any(${allowed}::uuid[]) and c.user_id=${user} and c.archived_at is null
-        and app_private.conversation_visible(${user},c.id)
-      order by v.created_at desc,v.message_id desc limit ${ARTIFACT_PIN_LIMIT}`;
+      with selected as (
+        select c.id,c.title,v.message_id,v.created_at,v.artifact_id
+        from app.artifact_view v join app.conversation c on c.id=v.conversation_id
+        join app.artifact_view root on root.message_id=v.artifact_id and root.conversation_id=c.id
+          and root.pinned and root.pinned_message_id=v.message_id
+        where v.message_id=any(${allowed}::uuid[]) and c.user_id=${user} and c.archived_at is null
+          and app_private.conversation_visible(${user},c.id)
+        order by v.created_at desc,v.message_id desc limit ${ARTIFACT_PIN_LIMIT}
+      ), titles as (
+        select a.id,a.agent_id, left(a.content,240) as lead,
+          (regexp_replace(split_part(regexp_replace(left(a.content,240),'^[[:space:]]+',''),chr(10),1),
+             '[*_#\`[:space:]]+',' ','g') ~* ${tracker}
+            or (question.content ~* ${tracker}
+              and regexp_replace(question.content,'did you not check|why not','','gi') !~* ${comparison}))
+          and not exists(select from app.run_event e where e.seq=any(v.report_seqs)
+            and e.run_id=a.run_id and e.conversation_id=v.conversation_id and e.type='tool.started'
+            and e.data->>'name'='report' and e.data->'input'->>'name'='creative_uploads') as historical
+        from (select message_id from selected union select artifact_id from selected) ids
+        join app.artifact_view v on v.message_id=ids.message_id
+        join app.message a on a.id=v.message_id and a.conversation_id=v.conversation_id and a.role='assistant'
+        join app.card k on k.id=a.card_id and k.conversation_id=a.conversation_id and k.acting_user_id=${user}
+        join app.card root_card on root_card.id=coalesce(k.root_card_id,k.id) and root_card.conversation_id=k.conversation_id
+          and root_card.acting_user_id=k.acting_user_id and app_private.card_access_ok(root_card)
+        join app.message question on question.id::text=root_card.input->>'messageId' and question.conversation_id=a.conversation_id
+          and question.role='user' and question.author_user_id=k.acting_user_id
+      )
+      select s.id,s.title,s.message_id,s.created_at,pin.agent_id,
+        case when pin.historical or original.historical then 'Creative uploads' else pin.lead end as lead
+      from selected s join titles pin on pin.id=s.message_id join titles original on original.id=s.artifact_id
+      order by s.created_at desc,s.message_id desc`;
     for (const row of rows) {
       const first = row.lead.trim().split('\n',1)[0].replace(/^#{1,6}\s+|[*`]/g,'').trim();
       pins.push({conversationId:row.id, conversationTitle:row.title, messageId:row.message_id,
