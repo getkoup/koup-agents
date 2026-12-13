@@ -42,6 +42,8 @@ export function reportFixture() {
     if (!grants?.api || grants.ai) throw Error('Square permission helper must be API-only before repeatable 90');
     await q`insert into src.agency_square_connection values (md5('seller')::uuid,'production','active')`;
     await q`insert into src.agency_square_location(id,client_id,connection_id) values ('sample',${client},md5('seller')::uuid)`;
+    // Named calculation rechecks. Without approved history every pin is refused.
+    await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/46_calculations.sql', import.meta.url)).text());
     await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/90_grants.sql', import.meta.url)).text());
     await q`insert into app.app_user(id,handle,display_name,role) values
       (${user},'member','Member','account_manager'),(${other},'other','Other','account_manager')`;
