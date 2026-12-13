@@ -9,15 +9,25 @@ grant select, insert, update, delete on all tables in schema app to koup_agents_
 grant usage, select on all sequences in schema app to koup_agents_api;
 grant select on all tables in schema koup_data to koup_agents_api;
 grant execute on all functions in schema app_private to koup_agents_api;
--- Reporting rule and chat workflow histories are append-only for the API: select
--- and insert only. Some partial fixtures replay these grants without the tables,
--- so only revoke when each exists. The MCP role never reads either.
+-- Reporting rule, chat workflow and calculation histories (revisions,
+-- suggestions and decisions) are append-only for the API: select and insert
+-- only. Some partial fixtures replay these grants without the tables, so only
+-- revoke when each exists. The MCP role never reads any of them directly.
 do $$ begin
   if to_regclass('app.reporting_rule_revision') is not null then
     revoke update, delete, truncate on app.reporting_rule_revision from koup_agents_api;
   end if;
   if to_regclass('app.chat_workflow_revision') is not null then
     revoke update, delete, truncate on app.chat_workflow_revision from koup_agents_api;
+  end if;
+  if to_regclass('app.calculation_revision') is not null then
+    revoke update, delete, truncate on app.calculation_revision from koup_agents_api;
+  end if;
+  if to_regclass('app.calculation_proposal') is not null then
+    revoke update, delete, truncate on app.calculation_proposal from koup_agents_api;
+  end if;
+  if to_regclass('app.calculation_decision') is not null then
+    revoke update, delete, truncate on app.calculation_decision from koup_agents_api;
   end if;
 end $$;
 
