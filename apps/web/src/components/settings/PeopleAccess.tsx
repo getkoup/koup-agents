@@ -10,6 +10,7 @@ import { Icon } from '../icons';
 import { SpecialistAccess } from './SpecialistAccess';
 import { AccessSummary } from './AccessSummary';
 import { POWER_LABEL } from './effectiveAccess';
+import styles from './accessControls.module.css';
 
 const MEMBER_ROLES = ROLES.filter((r) => r !== 'owner' && r !== 'system');
 const LEVELS: AccessLevel[] = [0, 1, 2];
@@ -83,7 +84,7 @@ function PeopleDirectory() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 ${styles.touchTargets}`}>
       <div className="flex flex-wrap gap-2">
         <Input type="search" className="min-w-32 flex-1" aria-label="Search people" placeholder="Search by name or role" value={search} onChange={(e) => {
           const next = e.target.value;

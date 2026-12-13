@@ -1,7 +1,7 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
 import type { EffectiveAccess } from '@koup-agents/contracts';
-import { clientAccess } from './effectiveAccess';
+import { clientAccess, reportSkills } from './effectiveAccess';
 
 const skill = (tool: string) => ({ tool, label: tool });
 const analyst = { id: 'account_analyst', name: 'Analyst', level: 1, kind: 'ai', skills: [skill('report')] } as const;
@@ -70,4 +70,14 @@ test('attribution needs supported spend and full coverage, and upload reports ha
     strictEqual(clientAccess({ ...current, specialists: [specialist] }, 1).uploadSkill, true);
     strictEqual(clientAccess({ ...current, specialists: [{ ...specialist, skills: [skill('query_data')] }] }, 1).uploadSkill, false);
   }
+});
+
+test('report and query explanations use only the specialist’s granted skills', () => {
+  const explain = (...tools: string[]) => reportSkills({ ...analyst, skills: tools.map(skill) });
+  strictEqual(explain('report', 'query_data'), 'both');
+  strictEqual(explain('report'), 'reports');
+  strictEqual(explain('query_data'), 'queries');
+  strictEqual(explain('describe_data', 'booking_counts'), 'neither');
+  strictEqual(explain(), 'neither');
+  strictEqual(reportSkills({ ...analyst, level: 0, skills: [skill('report')] }), 'neither');
 });

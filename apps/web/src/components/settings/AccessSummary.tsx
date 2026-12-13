@@ -1,13 +1,14 @@
 'use client';
 import { useState } from 'react';
-import type { EffectiveAccess } from '@koup-agents/contracts';
+import type { ClientCoverage, EffectiveAccess } from '@koup-agents/contracts';
 import { request } from '@/lib/api';
 import { LEVEL_LABEL } from '@/lib/format';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
 import { Button, Disclosure, ErrorState, Facts, LoadingBlock, Notice, Select, Tag } from '../ui';
-import { clientAccess, hasSkill, POWER_LABEL } from './effectiveAccess';
+import { clientAccess, reportSkills, POWER_LABEL } from './effectiveAccess';
+import { squareCoverage, statusBadges } from './connectionStatus';
 
 const bookingHelp = {
   client: 'Choose a permitted client.',
@@ -16,11 +17,19 @@ const bookingHelp = {
   unknown: 'The client’s GHL coverage could not be verified.',
   ghl: 'Requires a GHL location and all mapped locations enabled.',
 };
-const sourceLabel = {
-  complete: 'All mappings enabled',
-  incomplete: 'Missing or disabled mapping',
-  disabled: 'Source disabled in Koup',
+
+const skillLabels = {
+  both: 'Reports and flexible queries available',
+  reports: 'Reports available. This specialist’s allowed skills don’t include flexible queries.',
+  queries: 'Flexible queries available. This specialist’s allowed skills don’t include standard reports.',
+  neither: 'This specialist’s allowed skills don’t include reports or flexible queries.',
 };
+
+function MappingBadge({ state }: { state: ClientCoverage['ghl'] }) {
+  const badge = statusBadges[state === 'complete' ? 'enabled' : state];
+  return <Tag tone={badge.tone} className="!whitespace-normal">{badge.label}</Tag>;
+}
+
 const names = (agents: { name: string }[]) => agents.length > 3
   ? `${agents.length} specialists listed below` : agents.map(a => a.name).join(', ');
 
@@ -76,18 +85,23 @@ export function AccessSummary({ userId }: { userId: string }) {
           {reports.length || queries.length ? <div className="rounded-xl border border-line bg-surface px-3.5 py-3">
             <h4 className="mb-1 break-words font-medium">Synced sources for {client.name}</h4>
             {coverage ? <>
-              <p>GHL · {sourceLabel[coverage.ghl]}</p>
-              <p>Meta · {sourceLabel[coverage.meta]}{coverage.metaSpend === false && coverage.meta !== 'disabled' && ' · No enabled spend account'}</p>
-              {coverage.metaSpend === null && <p>Spend coverage unavailable.</p>}
+              <p className="my-1 flex flex-wrap items-center gap-2">GHL <MappingBadge state={coverage.ghl} /></p>
+              <p className="my-1 flex flex-wrap items-center gap-2">Meta <MappingBadge state={coverage.meta} />
+                {coverage.metaSpend === false && coverage.meta !== 'disabled' && <span className="text-warn">No enabled spend account</span>}
+              </p>
+              {coverage.metaSpend === null && <p className="text-danger">Spend coverage unavailable.</p>}
               {coverage.oldestSpendSync !== undefined && <p>{coverage.oldestSpendSync
                 ? `Oldest recorded spend sync · ${coverage.oldestSpendSync.slice(0, 16).replace('T', ' ')} UTC`
                 : 'At least one spend account has no recorded sync.'}</p>}
               {!!reports.length && <>
                 <p>Ad booking attribution · {attribution ? 'Mappings complete' : 'Needs all ad and GHL mappings and a spend account'}</p>
                 <p>Agent 1 uploads · {uploadSkill ? 'Requires an active client visible to Agent 1' : 'Requires Meta Manager or Creative Head reporting'}</p>
-                <p>Square · Check payment reports for location access and coverage.</p>
+                <p className="mt-1 flex flex-wrap items-center gap-2">
+                  Square <Tag tone={statusBadges.unverified.tone}>{statusBadges.unverified.label}</Tag>
+                </p>
+                <p className="mt-1 text-[12.5px] text-muted">{squareCoverage}</p>
               </>}
-            </> : <p>Source coverage unavailable.</p>}
+            </> : <p className="text-danger">Source coverage unavailable.</p>}
             <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
               {(!coverage || coverage.ghl !== 'complete' || coverage.meta !== 'complete' || !coverage.metaSpend) && `${inspect} for missing accounts or locations. `}
               The copy’s age and GHL freshness are unknown. Check date coverage in each report.
@@ -104,7 +118,7 @@ export function AccessSummary({ userId }: { userId: string }) {
                   <Tag>{a.kind === 'human' ? 'Assign work' : LEVEL_LABEL[a.level]}</Tag>
                 </div>
                 {a.kind === 'ai' && <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
-                  <span>Reports {hasSkill(a, 'report') ? 'on' : 'off'} · Queries {hasSkill(a, 'query_data') ? 'on' : 'off'}</span>
+                  <span>{skillLabels[reportSkills(a)]}</span>
                   {a.skills.length > 0 && <Disclosure label="Allowed skills" meta={String(a.skills.length)}>
                     <p className="break-words leading-relaxed">{a.skills.map(s => s.label).join(' · ')}</p>
                   </Disclosure>}

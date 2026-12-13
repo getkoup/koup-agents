@@ -5,8 +5,18 @@ export const POWER_LABEL: Record<ApprovalPower, string> = {
 };
 
 type Specialist = EffectiveAccess['specialists'][number];
-export function hasSkill(agent: Specialist, tool: string) {
+function hasSkill(agent: Specialist, tool: string) {
   return agent.kind === 'ai' && agent.level > 0 && agent.skills.some(s => s.tool === tool);
+}
+
+// The summary knows the allowed skills, not why a missing skill was withheld.
+export function reportSkills(agent: Specialist) {
+  const report = hasSkill(agent, 'report');
+  const query = hasSkill(agent, 'query_data');
+  if (report && query) return 'both';
+  if (report) return 'reports';
+  if (query) return 'queries';
+  return 'neither';
 }
 
 // This is an explanation of current grants, never permission to execute a tool.
