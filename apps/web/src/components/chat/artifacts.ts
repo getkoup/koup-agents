@@ -93,8 +93,22 @@ export function openTab(tabs: ArtifactTabs, id: Uuid, answers?: ReadonlyMap<stri
 // navigation may change which panel is shown.
 export function artifactNavigation() {
   let generation = 0;
+  let clearing: string | undefined;
   return {
     cancel() { generation++; },
+    beginClear(href: string) {
+      if (clearing === href) return false;
+      clearing = href;
+      return true;
+    },
+    // Back/Forward can land on the same URL as a pending replace.
+    historyChanged() { clearing = undefined; generation++; },
+    linkChanged(param: string | null, href: string) {
+      const ownClear = param === null && href === clearing;
+      clearing = undefined;
+      if (!ownClear) generation++;
+      return ownClear;
+    },
     async check<T>(request: Promise<T>) {
       const current = ++generation;
       const result = await request;

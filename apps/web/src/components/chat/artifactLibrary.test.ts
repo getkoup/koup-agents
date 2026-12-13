@@ -164,6 +164,20 @@ test('earlier links preview eligible originals without promoting or changing the
 });
 
 
+test('historical upload claims never become tab, board or pinned filter titles', () => {
+  const prompt:Message = {...answer('q','Show pending uploads for Mango.'),role:'user',runId:null,cardId:null};
+  const reply = answer('4','There are no pending uploads for Mango.');
+  const source = run('4');
+  source.userMessageId = prompt.id;
+  source.tools[0].input = {name:'client_summary',client_id:'mango'};
+  const pin = {...view('4'),pinned:true,pinnedMessageId:'4'};
+  const {answers,timeline} = artifactLibrary([prompt,reply],'chat',new Map([['4',source]]),[pin],null);
+  equal(answers.get('4')?.selection?.historical,true);
+  equal(answers.get('4')?.title,'Creative uploads');
+  equal(timeline.map(item=>item.title),['Creative uploads']);
+  equal(pinnedTimeline(timeline,answers).map(item=>item.title),['Creative uploads']);
+});
+
 test('older upload inferences stay suppressed inline without entering the board', () => {
   const prompt:Message = {...answer('q','Show pending uploads'),role:'user',runId:null,cardId:null};
   const reply = answer('2','An outdated conclusion.');
@@ -234,6 +248,58 @@ test('an access check cannot navigate after dismissal or replace a newer selecti
   const first = navigation.check(Promise.resolve('board'));
   const second = navigation.check(Promise.resolve('answer'));
   equal(await Promise.all([first,second]),[undefined,'answer']);
+});
+
+test('a delayed URL replacement after close preserves only the newer authorized open', async () => {
+  const navigation = artifactNavigation();
+  const bare = 'https://example.test/c/chat?card=1#reply';
+  const stale = navigation.check(Promise.resolve(view('4')));
+  navigation.beginClear(bare);
+  navigation.cancel();
+  const fresh = Promise.withResolvers<ArtifactView>();
+  const pending = navigation.check(fresh.promise);
+  equal(navigation.linkChanged(null,bare),true);
+  fresh.resolve(view('5'));
+  equal(await pending,view('5'));
+  equal(await stale,undefined);
+  // The replacement is consumed once. A later Back to the same URL is external.
+  const next = navigation.check(Promise.resolve(view('6')));
+  equal(navigation.linkChanged(null,bare),false);
+  equal(await next,undefined);
+});
+
+test('Back, Forward and a different destination supersede pending opens even during URL replacement', async () => {
+  const bare = 'https://example.test/c/chat';
+  for (const target of [bare,bare+'?artifact=5',bare+'?card=other']) {
+    const navigation = artifactNavigation();
+    navigation.beginClear(bare);
+    const pending = navigation.check(Promise.resolve(view('4')));
+    if (target === bare) navigation.historyChanged();
+    equal(navigation.linkChanged(new URL(target).searchParams.get('artifact'),target),false);
+    equal(await pending,undefined);
+    const forward = navigation.check(Promise.resolve(view('5')));
+    navigation.historyChanged();
+    equal(navigation.linkChanged('4',bare+'?artifact=4'),false);
+    equal(await forward,undefined);
+  }
+});
+
+test('a self-issued URL clear cannot undo another close or restore a revoked view', async () => {
+  const bare = 'https://example.test/c/chat';
+  const navigation = artifactNavigation();
+  navigation.beginClear(bare);
+  const pending = navigation.check(Promise.resolve(view('4')));
+  navigation.cancel();
+  navigation.linkChanged(null,bare);
+  equal(await pending,undefined);
+
+  navigation.beginClear(bare);
+  const response = Promise.withResolvers<ArtifactView[]>();
+  const checking = navigation.check(response.promise);
+  navigation.linkChanged(null,bare);
+  response.resolve(afterArtifactFailure({views:[view('4')],checkingTabs:true},accessLost(403)).views);
+  const refreshed = artifactLibrary(messages,'chat',runs,(await checking)!,null);
+  equal(availableTabs(openTab(noTabs,'4'),refreshed.answers),noTabs);
 });
 
 test('two rapid closes are applied before a replacement is authorized', () => {

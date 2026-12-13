@@ -96,6 +96,7 @@ export function artifactLibrary(messages: Message[], chat: string | undefined, r
   }
   connectAnswers(answers,sources,messages);
   for (const [id,answer] of answers) {
+    if (isHistoricalUpload(answer.selection)) continue;
     if (answer.kind !== 'Report' && answer.view?.pinnedMessageId !== id) continue;
     // Match the bounded title returned for this revision by /artifacts/pinned.
     const lead = answer.message.content.slice(0,240).trim().split('\n',1)[0].replace(/^#{1,6}\s+|[*`]/g,'').trim();
