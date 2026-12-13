@@ -240,6 +240,30 @@ test('missing GHL keeps Meta useful on a labelled agency clock, missing Meta kee
   }
 });
 
+test('a named lead subset leaves the official review and its two windows intact', async () => {
+  const before = await review(day(yesterday));
+  await f.setup(`insert into app.calculation_revision(name,version,rule,author_id)
+    values ('site leads',1,'{"metric":"leads","sources":["website"]}',md5('user')::uuid)`);
+  const catalog = await runTool(f.tx,'describe_data',{client_id:client});
+  expect(catalog).toMatchObject({reports:{performance_review:expect.any(String),calculation:expect.any(String)},
+    calculations:[{name:'site leads',source:'agency',version:1}]});
+  const pin = {calculation_name:'site leads',calculation_source:'agency',calculation_version:1};
+  const args = {name:'calculation',client_id:client,...day(yesterday),...pin};
+  const schema = TOOL_SPECS.report.schema;
+  const result = JSON.parse(serialize(await runTool(f.tx,'report',schema.parse(args))));
+  expect(result).toMatchObject({status:'ready',value:0,inputs:{website:0}});
+  for (const extra of [{timezone:'UTC'}, {compare:'previous_period'}, {level:'campaign'}]) {
+    expect(schema.safeParse({...args,...extra}).success).toBe(false);
+  }
+  for (const name of ['performance_review','booking_counts','ad_breakdown']) {
+    expect(schema.safeParse({...args,name}).success).toBe(false);
+  }
+  const after = await review(day(yesterday));
+  expect(after.meta).toEqual(before.meta);
+  expect(after.meta.current.leads).toBe(4);
+  expect(after.compare).toEqual(day(prior));
+});
+
 test('discovery offers the review, and grants, scope and revocation fail closed', async () => {
   const discover = async () => JSON.parse(serialize(await runTool(f.tx,'describe_data',{client_id:client})));
   const catalog = await discover();

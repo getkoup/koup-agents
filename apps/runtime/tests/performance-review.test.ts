@@ -175,6 +175,32 @@ async function reviewed(done: object = {reportPeriod:windows, outputPreview:outp
 }
 
 describe('“Which campaigns?” after a review', () => {
+  test('a changed named calculation drops out without losing the independent review or its comparison', async () => {
+    await q`insert into app.calculation_revision(name,version,rule,author_id)
+      values ('site leads',1,'{"metric":"leads","sources":["website"]}',${user})`;
+    const {chat,run,expected} = await reviewed();
+    const dates = {from:windows.from,to:windows.to};
+    const calculation = {name:'calculation',client_id:client,...dates,
+      calculation_name:'site leads',calculation_source:'agency' as const,calculation_version:1};
+    const reportNumber = await tool(run,calculation,{reportPeriod:dates});
+    // A comparison cannot be attached to a pin, nor a pin to an official report.
+    await tool(run,{...calculation,compare:'previous_period'},{reportPeriod:dates});
+    await tool(run,calculation,{reportPeriod:windows});
+    await tool(run,calculation,{reportPeriod:dates,outputPreview:JSON.stringify(windows.compare)});
+    await tool(run,{...calculation,name:'client_summary'},{reportPeriod:dates});
+    const question = await ask(chat,'Which campaigns?');
+    const analyst = await route(question);
+    for (const card of [question,analyst]) {
+      expect(await refs(card)).toEqual([{reportNumber,...calculation},...expected]);
+    }
+    // Coaching sees only the review. Neither report is a saved view.
+    expect((await reportHistory(q,user,chat,{runs:[run]})).map(r=>r.input.name)).toEqual(['performance_review']);
+    expect(await reportHistory(q,user,chat,{seq:reportNumber,forArtifact:true})).toEqual([]);
+    await q`insert into app.calculation_revision(client_id,name,version,rule,author_id)
+      values (${client},'site leads',1,'{"metric":"leads","sources":["form"]}',${user})`;
+    for (const card of [question,analyst]) expect(await refs(card)).toEqual(expected);
+  });
+
   test('Mira and the routed Analyst receive only the client, clock and both windows', async () => {
     const {chat, expected} = await reviewed();
     const followup = await ask(chat,'Which campaigns?');
