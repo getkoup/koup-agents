@@ -20,6 +20,7 @@ describe('chat answer format', () => {
     expect(prompt).toContain('saved GHL booking data');
     expect(prompt).toContain('last sync time is unknown');
     expect(prompt).toContain('delegate to account_analyst');
+    expect(prompt).toContain('Route comparison follow-ups');
     expect(prompt).not.toContain('use report ');
     const specialist = buildPrompt({ ...selected, agent_id:'account_analyst' }, ctx);
     expect(specialist).toContain('use report booking_counts');
@@ -59,6 +60,8 @@ describe('chat answer format', () => {
     expect(prompt).toMatch(/Prefer permitted named reports[\s\S]*both describe_data and query_data are granted[\s\S]*typed fields with describe_data using client_id and view[\s\S]*bounded query_data aggregate on that single view/);
     expect(prompt).toContain('yesterday on the applicable clock');
     expect(prompt).toContain('Correlation alone cannot establish a cause');
+    expect(prompt).toContain('compare set to "previous_period"');
+    expect(prompt).toContain('Use only returned changes');
   });
 
   test('Analyst chat handoffs preserve report-only access and separate daily DM labels from first-ever history', () => {
@@ -81,6 +84,7 @@ describe('chat answer format', () => {
       { ...question, agent_id:'account_analyst', kind:'daily_run', origin:'daily' },
       { ...question, agent_id:'account_analyst', kind:'handoff', origin:'handoff' }]) {
       expect(buildPrompt(card, ctx)).not.toContain('For client investigations');
+      expect(buildPrompt(card, ctx)).not.toContain('previous_period');
     }
   });
 

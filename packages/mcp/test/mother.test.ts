@@ -125,6 +125,7 @@ test('MCP advertises only the narrow inputs and dispatch rejects substituted rep
   expect(Object.keys(json.properties ?? {}).sort()).toEqual(['client_id','from','timezone','to']);
   expect(json.additionalProperties).toBe(false);
   for (const invalid of [
+    { compare:'previous_period' }, { compare:{from:'2025-03-08',to:'2025-03-08'} },
     { name:'record_list', entity:'contact' }, { name:'booking_counts' }, { view:'appointments' },
     { statuses:['confirmed'] }, { update_of:7 }, { user_id:other }, { client_id:undefined },
     { client_id:'First' }, { from:'yesterday' }, { timezone:'+05:00' }, { timezone:'Bad/Zone' },

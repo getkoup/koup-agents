@@ -23,6 +23,7 @@ beforeEach(async () => {
 const period = {from:'2026-01-01',to:'2026-01-07'};
 async function answer(content: string, opts: {source?: string; failed?: boolean; routed?: boolean;
   direct?: boolean; timezone?: string; reply?: string; multi?: boolean; reportName?: string; extra?: string;
+  compare?: {from:string; to:string};
   report?: 'ok'|'failed'|'ambiguous'|'wrong dates'|'missing dates'|'outside'; handoff?: boolean} = {}) {
   const request = await artifactRequest(q,user,chat,{content,artifactSourceId:opts.source});
   const question = crypto.randomUUID(), message = crypto.randomUUID(), root = crypto.randomUUID(), run = crypto.randomUUID();
@@ -44,8 +45,9 @@ async function answer(content: string, opts: {source?: string; failed?: boolean;
   if (opts.extra) calls.push({name:opts.extra,client_id:client});
   for (const call of calls) {
     const name = opts.direct ? 'booking_counts' : 'report';
-    const input = opts.direct ? {client_id:call.client_id} : call.name === 'record_list' ? {...call,entity:'contact'} : call;
-    const reportPeriod = opts.report==='missing dates' ? undefined : opts.report==='wrong dates' ? {...period,from:'2026-01-02'} : {...period,timezone:opts.timezone};
+    const input = opts.direct ? {client_id:call.client_id} : call.name === 'record_list' ? {...call,entity:'contact'}
+      : opts.compare ? {...call,...period,timezone:opts.timezone,compare:opts.compare} : call;
+    const reportPeriod = opts.report==='missing dates' ? undefined : opts.report==='wrong dates' ? {...period,from:'2026-01-02'} : {...period,timezone:opts.timezone,compare:opts.compare};
     await q`insert into app.run_event(run_id,conversation_id,type,data) values
       (${run},${chat},'tool.started',${JSON.stringify({name,input})}::jsonb),
       (${run},${chat},'tool.completed',${JSON.stringify({name,isError:opts.report==='failed',ambiguous:opts.report==='ambiguous',reportPeriod})}::jsonb)`;
@@ -724,6 +726,20 @@ test('direct booking reads bind the resolved zone and recheck the Analyst and GH
     await q`update app.user_agent_access set level=1 where user_id=${user} and access_group='analyst'`;
     await q`update app.source_connection set enabled=true where platform='ghl'`;
     await q`delete from app.agent_tool where agent_id='mother' and tool='booking_counts'`;
+  }
+});
+
+test('booking refresh requires the exact explicit comparison as well as the primary window and clock', async () => {
+  const compare = {from:'2025-12-01',to:'2025-12-07'};
+  const opts = {report:'ok' as const,reportName:'booking_counts',timezone:'America/Denver'};
+  const source = await answer('/artifact compare bookings',{...opts,compare});
+  expect(await saveArtifact(q,user,chat,source)).toBe(true);
+  const content = 'Refresh this artifact';
+  const request = await artifactRequest(q,user,chat,{content,artifactSourceId:source});
+  expect(request?.text).toContain(JSON.stringify(compare));
+  for (const baseline of [undefined,{from:'2025-12-25',to:'2025-12-31'},compare]) {
+    const refreshed = await answer(content,{...opts,source,compare:baseline});
+    expect(await saveArtifact(q,user,chat,refreshed)).toBe(baseline===compare);
   }
 });
 

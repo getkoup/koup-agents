@@ -171,7 +171,7 @@ export type StreamEvent =
   | { type: 'run.started'; userMessageId?: Uuid; resuming?: boolean; runId: Uuid; cardId: Uuid; agentId: AgentId; agentName: string; model: string }
   | { type: 'text.delta'; runId: Uuid; text: string }
   | { type: 'tool.started'; runId: Uuid; toolCallId: string | null; name: string; input: unknown }
-  | { type: 'tool.completed'; runId: Uuid; toolCallId: string | null; name: string; isError: boolean; durationMs: number; outputPreview: string; ambiguous?: boolean; reportPeriod?: {from:string; to:string; timezone?:string} }
+  | { type: 'tool.completed'; runId: Uuid; toolCallId: string | null; name: string; isError: boolean; durationMs: number; outputPreview: string; ambiguous?: boolean; reportPeriod?: {from:string; to:string; timezone?:string; compare?:{from:string; to:string}} }
   | { type: 'route'; runId: Uuid; fromAgentId: AgentId; toAgentId: AgentId; cardId: Uuid }
   | { type: 'run.completed'; artifactSaved?: boolean; runId: Uuid; messageId: Uuid | null; tokens: Run['tokens']; durationMs: number }
   | { type: 'run.failed'; runId: Uuid; error: string }
@@ -259,6 +259,16 @@ export function reportPeriod(from: string | undefined, to: string): { from: stri
   if (start > to) return 'reversed';
   if (Date.parse(to) - Date.parse(start) >= 92 * day) return 'limit';
   return { from: start, to };
+}
+
+// Shift validated calendar labels, never local instants. The booking reader
+// resolves each local midnight independently, including across DST changes.
+export function previousBookingPeriod(period: {from:string; to:string}) {
+  const first = Date.parse(period.from);
+  const end = first - 86_400_000;
+  const start = end - (Date.parse(period.to) - first);
+  if (start < Date.parse('0001-01-01')) return;
+  return {from:new Date(start).toISOString().slice(0,10), to:new Date(end).toISOString().slice(0,10)};
 }
 
 export { matchingToolCalls } from './tool-calls';

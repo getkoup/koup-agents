@@ -12,7 +12,7 @@ type Access = z.infer<typeof grants>;
 type Coverage = Awaited<ReturnType<typeof sourceCoverage>>;
 
 const reports = {
-  booking_counts: 'Distinct non-deleted GHL creations by local day, all statuses. Remaining equals created minus those now cancelled. Deletions separate. Only client_id, optional IANA timezone and dates. One date selects one day. Omit both for yesterday. State the returned zone and any fallback.',
+  booking_counts: 'Distinct non-deleted GHL creations by local day, all statuses. Remaining equals created minus those now cancelled. Deletions separate. Pass client_id, optional IANA timezone and dates. One date selects one day. Omit both for yesterday. State the returned zone and any fallback. For changes only, compare accepts "previous_period" (equal preceding days) or explicit {from,to} on the same clock.',
   client_summary: 'Daily goals and previous equal period. Where available, Meta spend and leads on account days, GHL creations excluding cancellations and deletions on UTC days.',
   booking_breakdown: 'UTC creations excluding cancellations and deletions. One dimension (source, day, status or service). dm is a period total for DM, DM lead or direct message labels. Use equal from/to per day for daily DM totals.',
   ad_breakdown: 'Meta spend and reported leads by level (campaign, ad_set or ad, default ad). Optional booking statuses, default all six. Check attributionAvailable for exact bookings, unmatched, unpriced and expected booking ROAS.',

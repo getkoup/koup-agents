@@ -214,7 +214,7 @@ export async function artifactRequest(q: Q, user: string, chat: string, body: {
   }
   const inputs = reportInputs(selected).map((input,i) => ({reportNumber:selected[i]!.seq,...input}));
   const request = action === 'refresh'
-    ? 'Read these reports again with the same clients, filters, dates and time zones. For booking_counts use the dedicated tool when available. Otherwise use the approved report tool or route to the assigned specialist. Return a fresh answer. Do not take other actions.'
+    ? 'Read these reports again with the same clients, filters, dates and time zones. For single-window booking_counts use the dedicated tool when available. Otherwise use the approved report tool or route to the assigned specialist. Preserve both windows of a comparison. Return a fresh answer. Do not take other actions.'
     : body.content;
   return {
     artifact: { action, sourceId:source.messageId },
