@@ -13,14 +13,14 @@
 | HTTP integration | 170/170 FakeRunner checks passed, including queues and artifacts. Rollback confirmed. Services were idle after the checks. No provider call. |
 | Running | Active locally for testing. The operator matched all 352 tracked files and the compiled assets to `5984e27`. |
 | Scoped independent code recheck | PASS on `d14c930..5984e27` for both objections. Unknown or unsupported historical claims stay out of Library titles. Regression tests cover replies and denials following their questions even when the clock moves backwards. |
-| Fable visual | Underway on desktop and phone. Check pickers, correction drafts, Settings and the Library. |
-| Fable functional | Underway on both sizes. Complete the four workflows below, including phone Library navigation and legitimate titles after linked refreshes and reformats. |
+| Fable visual | Passed for the views checked at 1536×960 and 375×812. The saved answer, four-column booking table, pickers, Settings and Library were readable. See [limits and polish](#fable-qa-and-follow-ups). |
+| Fable functional | No blockers found. Cancelling a correction kept the draft. Library reopened the exact pinned revision. Fable checked access explanations, read-only preview and return to Owner, then verified all changes were undone. |
 | Final independent Astra review | Pending. The release reviewer must consider Fable’s results and any objections before deciding on this exact commit. |
 | Merged | No. Local `main` remains at `a590032` (`v0.2.0`). |
 | Tagged | No `v0.3.0` tag. |
 | Pushed | No. `origin/main` remains at `a590032`. |
 
-| Feature and earlier integration point | What to check | Boundary to preserve |
+| Feature and earlier integration point | Broader acceptance checks | Boundary to preserve |
 | --- | --- | --- |
 | [B1 · Chat](../../apps/web/src/components/chat/ClientConfirmation.tsx) · `eefdd4f` | Cancel keeps the draft and selection. Confirm a queued repeat once with the same dates and filters. Check retry, streaming and the picker on a phone. | Offer eligible choices for ambiguous names. Carry no previous client results. Switching a pinned specialist offers a new chat. |
 | [B2 · Coaching](../AGENT_SETTINGS.md) · `e7ae6ba` | Correct a specialist answer, cancel without losing the draft, then preview, save and restore a private instruction. | Check account and client scope. A named team suggestion needs Owner review and grants no access. |
@@ -28,6 +28,20 @@
 | [B4 · Library](../ARTIFACTS.md) · `4328c72` | Save without rerunning, reopen the pinned revision from another chat and retain it on refresh failure. Dismiss a link and immediately open another. | The newer view stays open. Old upload estimates never become Library titles. Revocation hides the title and blocks the link. |
 
 **Dependencies and limits.** Local setup previously reached `0015` with [private history](../../packages/db/migrations/0014_private_preferences.sql), [revision pins](../../packages/db/migrations/0015_artifact_pins.sql) and [repeatable 36](../../packages/db/repeatable/36_artifact_access.sql). History shows ten earlier instructions at most. Library checks up to 120 recent pinned views in active chats. Unfiltered historical queries cannot identify every contributing account.
+
+### Fable QA and follow-ups
+
+**Fable tested `5984e27` on the founder’s behalf.** [Verify the exact v0.3.0 candidate as Maya on desktop and phone](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A48757e2a-3482-4891-a8e6-6d0365a7b10c). The run used synthetic data. For client switching, Fable tested only Cancel on the phone. It preserved the draft and selection. Fable sent no message, applied no correction, opened no private chat and changed no permissions.
+
+**Limits.** Fable closed and reopened the report and loaded its deep link directly. Browser Back/Forward was untested. Some phone Activity and card checks relied on accessibility and page text. Fable inspected the first 20 mappings, left switches untouched and could not observe a disabled source.
+
+**Minor follow-ups for [#1](https://github.com/getkoup/koup-agents/issues/1).**
+
+- **B3 · Square.** Reconcile “Access required” and “Access unverified” across Connections, Account and Access. An enabled switch must still make missing read access clear.
+- **B3 with B1 · Specialist count, verification underway.** Compare View as (11) with Access and the picker (8 each) for the same person and scope. Reconcile or explain the difference against grants. No access violation was established.
+- **B4 · Library time.** Label the event and time zone. Verify the displayed time against that event after pinning.
+- **B2 · Correction quote.** Show the quoted table or clearly indicate its omission so the user can identify the answer.
+- **B1 and B4 · Phone labels.** At 375 px, make the agent, client and full pin title identifiable even when shortened.
 
 ### Earlier Batch B evidence
 
