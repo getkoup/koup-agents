@@ -289,3 +289,5 @@ export * from './reporting-rules';
 export * from './chat-workflows';
 export * from './calculations';
 export * from './calculation-review';
+export * from './intelligence';
+export * from './prompt/core';

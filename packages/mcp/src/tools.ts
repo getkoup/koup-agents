@@ -4,11 +4,22 @@ import { ToolError } from './errors';
 import { queryData, type QueryArgs } from './query';
 import { runReport, type ReportArgs } from './reports';
 import { SQL_TOOLS, TOOL_SPECS, type ToolName } from './schemas';
+import { conversationHistory } from './tools/conversation';
+import { askSpecialist } from './tools/delegation';
+import { getKnowledge, listRules, searchKnowledge } from './tools/knowledge';
+import { proposeLearning } from './tools/learning';
+import { withLegacyError } from './unavailable';
 
 const MAX_CHARS = 20_000;
 
 export async function runTool(tx: Tx, name: ToolName, args: Record<string, unknown>): Promise<unknown> {
   if (SQL_TOOLS.has(name)) return callFn(tx, name, args);
+  const result = await runReadTool(tx, name, args);
+  // W2: evidence hook
+  return result;
+}
+
+async function runReadTool(tx: Tx, name: ToolName, args: Record<string, unknown>): Promise<unknown> {
   if (name === 'booking_counts') {
     const input = TOOL_SPECS.booking_counts.schema.safeParse(args);
     if (!input.success) throw new ToolError('INVALID', 'Use client_id and optional from, to and timezone only.');
@@ -26,6 +37,13 @@ export async function runTool(tx: Tx, name: ToolName, args: Record<string, unkno
     case 'describe_data': return describeData(tx, args);
     case 'query_data': return queryData(tx, args as unknown as QueryArgs);
     case 'report': return runReport(tx, args as unknown as ReportArgs);
+    // Mira intelligence tools: handlers live in src/tools/*.ts, one file per owner.
+    case 'conversation_history': return conversationHistory(tx, args);
+    case 'ask_specialist': return askSpecialist(tx, args as unknown as Parameters<typeof askSpecialist>[1]);
+    case 'search_knowledge': return searchKnowledge(tx, args as unknown as Parameters<typeof searchKnowledge>[1]);
+    case 'get_knowledge': return getKnowledge(tx, args as unknown as Parameters<typeof getKnowledge>[1]);
+    case 'list_rules': return listRules(tx, args);
+    case 'propose_learning': return proposeLearning(tx, args as unknown as Parameters<typeof proposeLearning>[1]);
     default: throw new ToolError('INVALID', `Unknown tool ${name}.`);
   }
 }
@@ -43,7 +61,9 @@ async function listClients(tx: Tx, query: string | null) {
 }
 
 /** Serialises a result at most MAX_CHARS long: trims the longest array and sets truncated: true. */
-export function serialize(result: unknown): string {
+/** An Unavailable result also carries the legacy { error } key when its code has one (unavailable.ts). */
+export function serialize(value: unknown): string {
+  const result = withLegacyError(value);
   let text = JSON.stringify(result);
   if (text.length <= MAX_CHARS || typeof result !== 'object' || result === null) return text;
   const obj = { ...(result as Record<string, unknown>) };

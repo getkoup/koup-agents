@@ -8,6 +8,7 @@ import { callFn, closeDb, configure, withToken } from './db';
 import { ToolError, toToolError } from './errors';
 import { TOOL_SPECS, isToolName, type ToolName } from './schemas';
 import { runTool, serialize } from './tools';
+import { errorPayload } from './unavailable';
 
 const url = process.env.KOUP_MCP_DATABASE_URL;
 const token = process.env.KOUP_RUN_TOKEN;
@@ -41,7 +42,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
   })),
 }));
 
-const fail = (e: ToolError) => ({ isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ error: { code: e.code, message: e.message } }) }] });
+// Data-gap codes become { status:'unavailable', because, error }; INVALID and TOKEN_INVALID stay { error }.
+const fail = (e: ToolError) => ({ isError: true, content: [{ type: 'text' as const, text: JSON.stringify(errorPayload(e)) }] });
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const name = req.params.name;

@@ -130,6 +130,32 @@ export const TOOL_SPECS = {
     schema: z.object({ variants: z.array(z.object({ headline: z.string().min(1).max(200), primary_text: z.string().min(1).max(2000), image_prompt: z.string().min(1).max(2000), cta: z.string().min(1).max(60) })).min(1).max(5) }).strict(),
   },
   submit_qc: { description: 'Submit the QC verdict for submitted creatives.', schema: z.object({ verdict: z.enum(['pass', 'fail']), issues: z.array(z.string().max(500)).max(20) }).strict() },
+  // Mira intelligence tools (build plan 3.2). Declared by W1; each owner writes the handler in src/tools/<file>.ts
+  // and may refine the description. Off in app_private.tool_allowed until the owner switches them on.
+  conversation_history: {
+    description: 'Read earlier turns of this conversation that you may still see, newest last, with the evidence behind each answer. Use before_message_id to page back.',
+    schema: z.object({ before_message_id: uuid.optional(), limit: z.number().int().min(1).max(20).default(10), include_evidence: z.boolean().default(true) }).strict(),
+  },
+  search_knowledge: {
+    description: 'Search the agency knowledge store (definitions, facts, procedures, glossary). Pass client_id to include that client’s entries.',
+    schema: z.object({ query: z.string().min(2).max(200), client_id: uuid.optional(), limit: z.number().int().min(1).max(8).default(5) }).strict(),
+  },
+  get_knowledge: { description: 'Read one knowledge entry by id.', schema: z.object({ id: uuid }).strict() },
+  list_rules: {
+    description: 'List the business rules that apply to you, agency-wide or for one client (client rules override agency rules).',
+    schema: z.object({ client_id: uuid.optional(), kind: z.enum(['answer', 'workflow', 'calculation']).optional() }).strict(),
+  },
+  ask_specialist: {
+    description: 'Ask a specialist agent and wait for the answer and its evidence. Access rules apply. If it takes longer than wait_seconds you get status pending; tell the user the answer will follow.',
+    schema: z.object({ agent_id: agentId, client_id: uuid.optional(), question: z.string().min(1).max(4000), wait_seconds: z.number().int().min(30).max(280).default(240) }).strict(),
+  },
+  propose_learning: {
+    description: 'Propose a reusable change to a prompt, a knowledge entry or a business rule after a correction. Nothing is saved until an Owner approves it.',
+    schema: z.object({
+      target: z.enum(['prompt', 'knowledge', 'rule']), action: z.enum(['create', 'update', 'retire']), key: z.string().min(1).max(120).optional(),
+      client_id: uuid.optional(), payload: obj, reason: z.string().min(3).max(600),
+    }).strict(),
+  },
 } as const;
 
 export type ToolName = keyof typeof TOOL_SPECS;
