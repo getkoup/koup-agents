@@ -1,0 +1,12 @@
+id: E24
+title: "How did Mango do yesterday: performance review"
+actor: owner
+repeats: 1
+turns:
+  - say: "How did Mango do yesterday?"
+    checks:
+      - tool_called: {tool: report, args: {name: performance_review}}
+      - table: {minRows: 1}
+      - period_stated: {period: yesterday}
+      - period_stated: {period: day_before}
+      - no_foreign_client: {allowed: [mango]}

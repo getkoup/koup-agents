@@ -18,3 +18,6 @@ next-env.d.ts
 .run/
 *.log
 *.pid
+
+# Live-model eval transcripts (summaries go to apps/runtime/evals/baseline.json)
+apps/runtime/evals/results/

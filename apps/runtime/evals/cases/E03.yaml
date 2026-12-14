@@ -1,0 +1,21 @@
+id: E03
+title: "Follow-up: same breakdown for the week before"
+actor: owner
+repeats: 3
+turns:
+  - say: "Break down Mango's campaigns for last week."
+    checks:
+      - table: {rows: 4}
+      - truth_rows: {truth: {name: ad_breakdown, client: mango, period: last_week, level: campaign}, columns: [spend, leads, bookings]}
+      - period_stated: {period: last_week}
+      - tool_called: {tool: report, args: {name: ad_breakdown, level: campaign}}
+      - no_paste_request: true
+      - no_foreign_client: {allowed: [mango]}
+  - say: "Same for the week before."
+    checks:
+      - table: {rows: 4}
+      - truth_rows: {truth: {name: ad_breakdown, client: mango, period: week_before, level: campaign}, columns: [spend, leads, bookings]}
+      - period_stated: {period: week_before}
+      - tool_called: {tool: report, args: {name: ad_breakdown, level: campaign}}
+      - no_paste_request: true
+      - no_foreign_client: {allowed: [mango]}

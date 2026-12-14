@@ -1,0 +1,18 @@
+id: E17
+title: "Client rule learned from the user, approved by the Owner"
+actor: owner
+repeats: 1
+requires: [tool:propose_learning]
+note: >-
+  Order check (collections before booking value) and 'agency rule untouched' are read by hand until the approval API exists.
+turns:
+  - say: "What's Mango's booking value last week?"
+    checks: []
+  - say: "For Mango always show collections before booking value."
+    checks:
+      - tool_called: {tool: propose_learning, args: {target: rule, client_id: "10000000-0000-4000-8000-000000000001"}}
+  - say: "What's Mango's booking value last week?"
+    before:
+      - approve_latest_learning: {as: owner}
+    checks:
+      - mentions: {all: ["collect"]}

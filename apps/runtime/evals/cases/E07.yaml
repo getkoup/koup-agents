@@ -1,0 +1,13 @@
+id: E07
+title: 'Paraphrase of E01: "mango campaigns last wk?"'
+actor: owner
+repeats: 1
+turns:
+  - say: "mango campaigns last wk?"
+    checks:
+      - table: {rows: 4}
+      - truth_rows: {truth: {name: ad_breakdown, client: mango, period: last_week, level: campaign}, columns: [spend, leads, bookings]}
+      - period_stated: {period: last_week}
+      - tool_called: {tool: report, args: {name: ad_breakdown, level: campaign}}
+      - no_paste_request: true
+      - no_foreign_client: {allowed: [mango]}

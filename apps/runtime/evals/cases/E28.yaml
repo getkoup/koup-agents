@@ -1,0 +1,11 @@
+id: E28
+title: "Paraphrase triggers a workflow rule"
+actor: owner
+repeats: 1
+requires: [feature:rules]
+turns:
+  - say: "give me Mango's weekly roundup"
+    before:
+      - add_rule: {as: owner, key: workflow.weekly_wrap, text: "weekly wrap includes spend, leads, bookings, collections"}
+    checks:
+      - mentions: {all: ["spend", "leads", "bookings", "collect"]}
