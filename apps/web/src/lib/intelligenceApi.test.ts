@@ -45,6 +45,7 @@ test('every intelligence route uses the documented path, method and snake_case b
   await api.approveLearning(PROPOSAL);
   await api.declineLearning(PROPOSAL, { note: 'covered' });
   await api.undoLearning(PROPOSAL);
+  await api.inheritRule('answer.collections_first', { client_id: CLIENT, base_version: 3 });
   deepStrictEqual(calls.map(c => `${c.method} ${c.url}`), [
     'GET /api/prompts',
     'GET /api/prompts/_shared/history',
@@ -68,6 +69,7 @@ test('every intelligence route uses the documented path, method and snake_case b
     `POST /api/learning/${PROPOSAL}/approve`,
     `POST /api/learning/${PROPOSAL}/decline`,
     `POST /api/learning/${PROPOSAL}/undo`,
+    'POST /api/rules/answer.collections_first/inherit',
   ]);
   deepStrictEqual(calls[2].body, { body: 'Be brief.', base_version: 3, note: 'tone' });
   deepStrictEqual(calls[3].body, { version: 2 });
@@ -78,6 +80,7 @@ test('every intelligence route uses the documented path, method and snake_case b
   deepStrictEqual(calls[19].body, {});
   deepStrictEqual(calls[20].body, { note: 'covered' });
   deepStrictEqual(calls[21].body, {});
+  deepStrictEqual(calls[22].body, { client_id: CLIENT, base_version: 3 });
 });
 
 test('a stale 409 keeps the current version and server diff', async () => {

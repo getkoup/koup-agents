@@ -377,18 +377,27 @@ test('signed approval changes a fresh Analyst read for one client without changi
   expect(changed.seen).not.toContain('$60');
   changed.succeed('The calculation changed. Would you like a new read?');
   await done(same);
-  // Retiring the client revision switches the calculation off for that
-  // client only; there is no "inherit" state in business rules.
-  await call('/rules/'+key+'/retire',{client_id:mango, base_version:1},403);
-  await call('/rules/'+key+'/retire',{client_id:mango, base_version:1},200,owner);
-  const hidden = await analyst(mango,'Which calculations are approved?');
-  expect((await hidden.turn.tool('describe_data',{client_id:mango})).json.calculations ?? []
-    .some((v:Pick<NamedCalculation, 'name'>) => v.name === name)).toBe(false);
-  await hidden.finish('None.');
+  // Removing the client override ("Use the agency default again") puts
+  // Mango back on the agency calculation, as the old {kind:'remove'} did.
+  await call('/rules/'+key+'/inherit',{client_id:mango, base_version:1},403);
+  await call('/rules/'+key+'/inherit',{client_id:mango, base_version:1},200,owner);
+  await read(mango,'agency',1,60);
   await read(second,'agency',1,30);
+  // Restoring the override makes it the client's definition again, as a new version.
   await call('/rules/'+key+'/restore',{client_id:mango, version:1},403);
   await call('/rules/'+key+'/restore',{client_id:mango, version:1},200,owner);
   await read(mango,'client',3,120);
+  // Turning the rule off for Mango switches the calculation off for that
+  // client only (neither the agency nor the client version applies).
+  await call('/rules/'+key+'/retire',{client_id:mango, base_version:3},403);
+  await call('/rules/'+key+'/retire',{client_id:mango, base_version:3},200,owner);
+  const hidden = await analyst(mango,'Which calculations are approved?');
+  const listed = (await hidden.turn.tool('describe_data',{client_id:mango})).json.calculations ?? [];
+  expect(listed.some((v:Pick<NamedCalculation, 'name'>) => v.name === name)).toBe(false);
+  await hidden.finish('None.');
+  await read(second,'agency',1,30);
+  await call('/rules/'+key+'/restore',{client_id:mango, version:3},200,owner);
+  await read(mango,'client',5,120);
 
   // Opening a saved answer uses its original report references. It never
   // dispatches a replacement run or changes the result under the new rule.

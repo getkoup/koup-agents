@@ -4,7 +4,7 @@ import type {
   Lane, Message, SessionInfo, Settings, User, UserRole, Uuid, WatchdogCheck, ApprovalStatus,
   ApproveLearningRequest, DeclineLearningRequest, KnowledgeHistoryResponse, KnowledgeListQuery, KnowledgeListResponse, LearningDecisionResponse,
   LearningListQuery, LearningListResponse, PreviewRuleRequest, PreviewRuleResponse, PromptHistoryResponse, PromptsListResponse, RestoreKnowledgeRequest,
-  RestorePromptRequest, RestorePromptResponse, RestoreRuleRequest, RetireKnowledgeRequest, RetireRuleRequest, RuleHistoryResponse, RulesListQuery,
+  RestorePromptRequest, RestorePromptResponse, InheritRuleRequest, RestoreRuleRequest, RetireKnowledgeRequest, RetireRuleRequest, RuleHistoryResponse, RulesListQuery,
   RulesListResponse, SaveKnowledgeRequest, SaveKnowledgeResponse, SavePromptRequest, SavePromptResponse, SaveRuleRequest, SaveRuleResponse, DelegatedAnswer,
 } from '@koup-agents/contracts';
 
@@ -143,6 +143,8 @@ export const api = {
   ruleHistory: (key: string, clientId: Uuid | null) => get<RuleHistoryResponse>(`/rules/${encodeURIComponent(key)}/history`, { client_id: clientId }),
   saveRule: (b: SaveRuleRequest) => post<SaveRuleResponse>('/rules', b),
   retireRule: (key: string, b: RetireRuleRequest) => post<SaveRuleResponse>(`/rules/${encodeURIComponent(key)}/retire`, b),
+  /** "Use the agency default again": drop a client's override so the agency rule applies. */
+  inheritRule: (key: string, b: InheritRuleRequest) => post<SaveRuleResponse>(`/rules/${encodeURIComponent(key)}/inherit`, b),
   restoreRule: (key: string, b: RestoreRuleRequest) => post<SaveRuleResponse>(`/rules/${encodeURIComponent(key)}/restore`, b),
   previewRule: (b: PreviewRuleRequest) => post<PreviewRuleResponse>('/rules/preview', b),
 

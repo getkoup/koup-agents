@@ -54,6 +54,67 @@ test('agency rule applies, client override wins, a retired client override switc
   expect((await rulesForPrompt(sql as never, null, 'account_analyst')).map(r => r.ruleKey)).not.toContain('test.mira_only');
 });
 
+test('"Use the agency default again": an inherited client row drops the override and keeps its history', async () => {
+  const key = 'test.inherit';
+  const body = (over: Record<string, unknown> = {}) => answer({ rule_key: key, title: 'Inherit me', ...over });
+  await save(owner, body());
+  await save(admin, body({ client_id: client, instruction: 'Client way.' }));
+  expect(await effective(client)).toContain(`${key}:client:v1`);
+
+  // Access: the same writers as a client override. Members, other Admins' clients,
+  // outsiders and hidden clients are refused; agency scope has nothing to inherit.
+  for (const actor of [member, legacyOwner, holder]) await call(actor, `/rules/${key}/inherit`, 403, 'POST', { client_id: client });
+  await call(admin, `/rules/${key}/inherit`, 404, 'POST', { client_id: second });
+  await call(outsider, `/rules/${key}/inherit`, 404, 'POST', { client_id: client });
+  await call(owner, `/rules/${key}/inherit`, 404, 'POST', { client_id: hidden });
+  await call(owner, `/rules/${key}/inherit`, 400, 'POST', {});
+  await call(owner, `/rules/${key}/inherit`, 404, 'POST', { client_id: second }); // second has no row of its own
+  await call(admin, `/rules/${key}/inherit`, 409, 'POST', { client_id: client, base_version: 9 });
+
+  const inherited = (await call<{ rule: BusinessRule }>(admin, `/rules/${key}/inherit`, 200, 'POST', { client_id: client, base_version: 1 })).rule;
+  expect(inherited).toMatchObject({ clientId: client, version: 2, status: 'inherited', instruction: 'Client way.' });
+  expect(await effective(client)).toContain(`${key}:agency:v1`);
+  expect(await effective(client)).not.toContain(`${key}:client:v1`);
+  const list = (await call<RulesListResponse>(owner, `/rules?client_id=${client}`)).rules.filter(r => r.ruleKey === key);
+  expect(list.map(r => [r.clientId, r.status, r.effective, r.overriddenBy ?? null]))
+    .toEqual([[null, 'active', true, null], [client, 'inherited', false, null]]);
+  await call(admin, `/rules/${key}/inherit`, 400, 'POST', { client_id: client });
+
+  // The override comes back by restore or by a new save on top of the inherited head.
+  await call(admin, `/rules/${key}/restore`, 200, 'POST', { client_id: client, version: 1 });
+  expect(await effective(client)).toContain(`${key}:client:v3`);
+  // A switched-off client row can also go back to the agency default.
+  await call(admin, `/rules/${key}/retire`, 200, 'POST', { client_id: client });
+  expect((await effective(client)).filter(r => r.startsWith(key))).toEqual([]);
+  await call(admin, `/rules/${key}/inherit`, 200, 'POST', { client_id: client });
+  expect(await effective(client)).toContain(`${key}:agency:v1`);
+  await save(admin, body({ client_id: client, base_version: 5, instruction: 'Client way again.' }));
+  expect(await effective(client)).toContain(`${key}:client:v6`);
+  const history = await call(admin, `/rules/${key}/history?client_id=${client}`);
+  expect(history.revisions.map((r: BusinessRule) => r.status)).toEqual(['active', 'inherited', 'retired', 'active', 'inherited', 'active']);
+
+  // A client-only rule has no agency row to fall back to.
+  await save(admin, answer({ rule_key: 'test.client_only', client_id: client, title: 'Client only' }));
+  expect(await call(admin, '/rules/test.client_only/inherit', 400, 'POST', { client_id: client }))
+    .toEqual({ error: { code: 'invalid', message: 'There is no agency rule to fall back to. Turn it off here instead.' } });
+  // Calculations: the Owner only.
+  await save(owner, { rule_key: 'calc.inherit_cpl', kind: 'calculation', title: 'inherit cpl', applies_when: 'Only when the user names "inherit cpl"',
+    params: { metric: 'cost_per_lead', sources: ['website'] } });
+  await save(owner, { rule_key: 'calc.inherit_cpl', client_id: client, kind: 'calculation', title: 'inherit cpl',
+    applies_when: 'Only when the user names "inherit cpl"', params: { metric: 'cost_per_lead', sources: ['form'] } });
+  await call(admin, '/rules/calc.inherit_cpl/inherit', 403, 'POST', { client_id: client });
+  await call(owner, '/rules/calc.inherit_cpl/inherit', 200, 'POST', { client_id: client });
+  // Named calculations read effective_rules too: the client is back on the agency definition.
+  expect(await sql`select calc_source, calc_version from app_private.calculation_effective(${client}::uuid) where calc_name='inherit cpl'`)
+    .toEqual([{ calc_source: 'agency', calc_version: 1 }]);
+  await call(owner, '/rules/calc.inherit_cpl/retire', 200, 'POST', {});
+  // The database refuses an inherited agency row.
+  expect(sql`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when,instruction,status)
+    values ('test.bad_inherit',1,'answer','Bad one','whenever','x','inherited')`).rejects.toThrow();
+  const audits = await sql`select action from app.audit_log where target_id=${key} and action='rule_inherit'`;
+  expect(audits).toHaveLength(2);
+});
+
 test('version history, restore as a new version, and a stale base_version returns 409 with the current version', async () => {
   const key = 'test.history';
   await save(owner, answer({ rule_key: key, instruction: 'One.' }));
@@ -141,7 +202,7 @@ test('D4: Owner for agency rules and every calculation; Owner or an Admin with t
   // View as never reaches any rule route; signed-out requests are 401.
   const viewAs = await h.viewAs();
   for (const [path, method, body] of [['/rules', 'GET', undefined], ['/rules', 'POST', flow({ client_id: client })],
-    ['/rules/test.flow/retire', 'POST', { client_id: client }], ['/rules/preview', 'POST', { client_id: client, params: { metric: 'spend' }, from: '2026-12-01', to: '2026-12-01' }]] as const) {
+    ['/rules/test.flow/retire', 'POST', { client_id: client }], ['/rules/test.flow/inherit', 'POST', { client_id: client }], ['/rules/preview', 'POST', { client_id: client, params: { metric: 'spend' }, from: '2026-12-01', to: '2026-12-01' }]] as const) {
     expect((await h.handle(viewAs, path, method, body)).status).toBe(403);
     expect((await h.handle(null, path, method, body)).status).toBe(401);
   }

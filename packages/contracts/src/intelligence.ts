@@ -114,6 +114,11 @@ export interface KnowledgeEntry {
 
 export const RULE_KINDS = ['answer', 'workflow', 'calculation'] as const;
 export type RuleKind = typeof RULE_KINDS[number];
+/**
+ * 'inherited' (client rows only): the client dropped its override and the
+ * agency row applies again. 'retired' on a client row means "off for this client".
+ */
+export type RuleStatus = RevisionStatus | 'inherited';
 
 /** list_rules tool entry. */
 export interface RuleToolEntry {
@@ -126,7 +131,7 @@ export interface ListRulesResult { rules: RuleToolEntry[] }
 /** API model of one rule revision. */
 export interface BusinessRule {
   ruleKey: string; clientId: Uuid | null; version: number; kind: RuleKind; title: string; appliesWhen: string;
-  instruction: string | null; params: Record<string, unknown> | null; agents: string[]; status: RevisionStatus;
+  instruction: string | null; params: Record<string, unknown> | null; agents: string[]; status: RuleStatus;
   restoredVersion: number | null; sourceProposalId: Uuid | null; migratedFrom: Record<string, unknown> | null;
   authorId: Uuid | null; createdAt: Iso;
 }
@@ -234,6 +239,11 @@ export interface SaveRuleRequest {
 export interface SaveRuleResponse { rule: BusinessRule }
 /** POST /api/rules/:key/retire */
 export interface RetireRuleRequest { client_id?: Uuid | null; base_version?: number }
+/**
+ * POST /api/rules/:key/inherit: drop a client's override (active or switched
+ * off) so the agency rule applies again. Integration addition (gap 7).
+ */
+export interface InheritRuleRequest { client_id: Uuid; base_version?: number }
 /** POST /api/rules/:key/restore */
 export interface RestoreRuleRequest { client_id?: Uuid | null; version: number }
 /**

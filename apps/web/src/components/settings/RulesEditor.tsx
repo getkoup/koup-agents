@@ -15,7 +15,7 @@ import { canEditRule, intelligenceAccess } from './intelligenceAccess';
 import { FailureNotice, ScopeSelect, VersionMeta, type ScopeValue } from './intelligenceParts';
 import { attempt, type Failure } from './outcome';
 
-export type RulesApi = Pick<typeof api, 'rules' | 'ruleHistory' | 'saveRule' | 'retireRule' | 'restoreRule' | 'previewRule'>;
+export type RulesApi = Pick<typeof api, 'rules' | 'ruleHistory' | 'saveRule' | 'retireRule' | 'inheritRule' | 'restoreRule' | 'previewRule'>;
 export type ListedRule = RulesListResponse['rules'][number];
 
 export const KIND_LABEL: Record<RuleKind, string> = { answer: 'Answer', workflow: 'Workflow', calculation: 'Calculation' };
@@ -89,16 +89,26 @@ export function ruleRequest(f: RuleForm, scope: ScopeValue, fixed: string | null
   return { ...common, title: f.title.trim(), instruction: f.instruction.trim() };
 }
 
-/** Rules for the view: this scope's own rows first, then inherited agency rows, then retired ones. */
+/**
+ * Rules for the view: this scope's own rows first, then inherited agency rows, then retired ones.
+ * A client row with status 'inherited' (the client went back to the agency default) is not shown
+ * and does not override; its version is the base for the next override of that key.
+ */
 export function arrangeRules(rules: ListedRule[], scope: ScopeValue, kind: RuleKind | 'all') {
   const ofKind = rules.filter(r => kind === 'all' || r.kind === kind);
   const own = ofKind.filter(r => r.clientId === scope);
-  const ownKeys = new Set(own.map(r => r.ruleKey));
+  const ownKeys = new Set(own.filter(r => r.status !== 'inherited').map(r => r.ruleKey));
+  const agencyKeys = new Set(scope ? ofKind.filter(r => r.clientId === null && r.status === 'active').map(r => r.ruleKey) : []);
+  const parked = new Map(own.filter(r => r.status === 'inherited').map(r => [r.ruleKey, r.version]));
   return {
     own: own.filter(r => r.status === 'active'),
     inherited: scope ? ofKind.filter(r => r.clientId === null && r.status === 'active') : [],
     retired: own.filter(r => r.status === 'retired'),
     overridden: (key: string) => ownKeys.has(key),
+    /** A client row can go back to an active agency rule with the same key. */
+    hasAgencyDefault: (key: string) => agencyKeys.has(key),
+    /** The inherited client head's version, if the client went back to the agency default. */
+    parkedVersion: (key: string) => parked.get(key) ?? null,
   };
 }
 
@@ -148,15 +158,17 @@ export function RulesPanel({ client, clients, agents, owner, canEdit }: {
       {list.loading && !list.data ? <LoadingBlock rows={5} /> : !arranged ? <ErrorState error={list.error} onRetry={refresh} /> : (
         <>
           <RuleGroup title={scope ? `${scopeName} only` : 'Agency rules'} rules={arranged.own} empty={scope ? 'No overrides for this client. It follows the agency rules below.' : 'No agency rules of this kind yet.'}
-            render={r => <RuleRow key={r.ruleKey} rule={r} scope={scope} client={client} clients={clients} agents={agents} editable={canEdit(r.clientId, r.kind)} onChanged={refresh} />} />
+            render={r => <RuleRow key={r.ruleKey} rule={r} scope={scope} client={client} clients={clients} agents={agents} editable={canEdit(r.clientId, r.kind)}
+              agencyDefault={arranged.hasAgencyDefault(r.ruleKey)} onChanged={refresh} />} />
           {scope && <RuleGroup title="From the agency" rules={arranged.inherited} empty="No agency rules of this kind."
             render={r => <RuleRow key={r.ruleKey} rule={r} scope={scope} client={client} clients={clients} agents={agents} inherited overridden={arranged.overridden(r.ruleKey)}
-              editable={canEdit(scope, r.kind)} onChanged={refresh} />} />}
+              parkedVersion={arranged.parkedVersion(r.ruleKey)} editable={canEdit(scope, r.kind)} onChanged={refresh} />} />}
           {arranged.retired.length > 0 && (
             <details className="border-t border-line pt-3">
               <summary className="cursor-pointer text-[13px] text-muted hover:text-fg">{scope ? 'Switched off for this client' : 'Retired'} · {arranged.retired.length}</summary>
               <ul className="mt-2 divide-y divide-line border-y border-line">
-                {arranged.retired.map(r => <li key={r.ruleKey}><RuleRow rule={r} scope={scope} client={client} clients={clients} agents={agents} editable={canEdit(r.clientId, r.kind)} onChanged={refresh} /></li>)}
+                {arranged.retired.map(r => <li key={r.ruleKey}><RuleRow rule={r} scope={scope} client={client} clients={clients} agents={agents} editable={canEdit(r.clientId, r.kind)}
+                  agencyDefault={arranged.hasAgencyDefault(r.ruleKey)} onChanged={refresh} /></li>)}
               </ul>
             </details>
           )}
@@ -179,9 +191,14 @@ function RuleGroup({ title, rules, empty, render }: { title: string; rules: List
   );
 }
 
-export function RuleRow({ rule, scope, client, clients, agents, editable, inherited, overridden, onChanged }: {
+export function RuleRow({ rule, scope, client, clients, agents, editable, inherited, overridden, agencyDefault, parkedVersion = null, onChanged }: {
   rule: ListedRule; scope: ScopeValue; client: RulesApi; clients: Client[]; agents: { id: string; name: string }[];
-  editable: boolean; inherited?: boolean; overridden?: boolean; onChanged: () => void;
+  editable: boolean; inherited?: boolean; overridden?: boolean;
+  /** A client row whose key has an active agency rule: offer "Use the agency default again". */
+  agencyDefault?: boolean;
+  /** For an agency row: the version of the client's inherited head, the base for a new override. */
+  parkedVersion?: number | null;
+  onChanged: () => void;
 }) {
   const toast = useToast();
   const [mode, setMode] = useState<'closed' | 'open' | 'edit' | 'override' | 'history'>('closed');
@@ -195,6 +212,14 @@ export function RuleRow({ rule, scope, client, clients, agents, editable, inheri
     setBusy(false);
     if (!r.ok) { setFailure(r); return; }
     toast('ok', rule.clientId ? `“${name}” is off for this client` : `Retired “${name}”`); onChanged();
+  };
+  const useAgencyDefault = async () => {
+    if (!rule.clientId) return;
+    setBusy(true); setFailure(null);
+    const r = await attempt(() => client.inheritRule(rule.ruleKey, { client_id: rule.clientId!, base_version: rule.version }));
+    setBusy(false);
+    if (!r.ok) { setFailure(r); return; }
+    toast('ok', `This client uses the agency “${name}” again`); onChanged();
   };
   return (
     <div className={cx('py-2.5', inherited && overridden && 'opacity-70')}>
@@ -219,6 +244,8 @@ export function RuleRow({ rule, scope, client, clients, agents, editable, inheri
           {editable && !inherited && !retired && <Button size="sm" variant="ghost" onClick={() => setMode('edit')}><Icon name="edit" size={13} />Edit</Button>}
           {editable && inherited && !overridden && <Button size="sm" variant="ghost" onClick={() => setMode('override')}><Icon name="edit" size={13} />Override for this client</Button>}
           {editable && !inherited && !retired && <Button size="sm" variant="ghost" busy={busy} onClick={() => void retire()}><Icon name="archive" size={13} />{rule.clientId ? 'Turn off here' : 'Retire'}</Button>}
+          {editable && !inherited && rule.clientId && agencyDefault && <Button size="sm" variant="ghost" busy={busy} onClick={() => void useAgencyDefault()}>
+            <Icon name="layers" size={13} />Use the agency default again</Button>}
           {!inherited && <Button size="sm" variant="ghost" aria-expanded={mode === 'history'} onClick={() => setMode(m => m === 'history' ? 'open' : 'history')}>History</Button>}
         </span>
       </div>
@@ -227,7 +254,7 @@ export function RuleRow({ rule, scope, client, clients, agents, editable, inheri
       {(mode === 'edit' || mode === 'override') && (
         <div className="mt-3">
           <RuleEditorForm client={client} clients={clients} agents={agents} scope={mode === 'override' ? scope : rule.clientId} rule={mode === 'edit' ? rule : null}
-            fixedKey={rule.ruleKey} initial={formFromRule(rule)} onCancel={() => setMode('open')} onSaved={() => { setMode('open'); onChanged(); }} />
+            baseVersion={mode === 'override' ? parkedVersion : undefined} fixedKey={rule.ruleKey} initial={formFromRule(rule)} onCancel={() => setMode('open')} onSaved={() => { setMode('open'); onChanged(); }} />
         </div>
       )}
       {mode === 'history' && <div className="mt-3 pl-5"><RuleHistory rule={rule} client={client} editable={editable} onRestored={onChanged} /></div>}
@@ -250,8 +277,10 @@ function RuleBody({ rule, agents }: { rule: BusinessRule; agents: { id: string; 
   );
 }
 
-export function RuleEditorForm({ client, clients, agents, scope, rule, fixedKey, initial, onCancel, onSaved }: {
-  client: RulesApi; clients: Client[]; agents: { id: string; name: string }[]; scope: ScopeValue; rule: BusinessRule | null; fixedKey: string | null;
+export function RuleEditorForm({ client, clients, agents, scope, rule, baseVersion, fixedKey, initial, onCancel, onSaved }: {
+  client: RulesApi; clients: Client[]; agents: { id: string; name: string }[]; scope: ScopeValue; rule: BusinessRule | null;
+  /** Overrides rule?.version as the base, e.g. a new override on top of an inherited client head. */
+  baseVersion?: number | null; fixedKey: string | null;
   initial: RuleForm; onCancel: () => void; onSaved: (r: BusinessRule) => void;
 }) {
   const toast = useToast();
@@ -260,7 +289,7 @@ export function RuleEditorForm({ client, clients, agents, scope, rule, fixedKey,
   const [failure, setFailure] = useState<Failure | null>(null);
   const set = (p: Partial<RuleForm>) => { setForm(f => ({ ...f, ...p })); setFailure(null); };
   const problem = ruleProblem(form, fixedKey);
-  const request = ruleRequest(form, scope, fixedKey, rule?.version ?? null);
+  const request = ruleRequest(form, scope, fixedKey, baseVersion ?? rule?.version ?? null);
   const key = formKey(form, fixedKey);
   const calc = form.kind === 'calculation';
   const scopeName = scope ? clients.find(c => c.id === scope)?.name ?? 'this client' : 'the agency';

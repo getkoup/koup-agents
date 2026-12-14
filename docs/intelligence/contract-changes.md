@@ -838,3 +838,96 @@ match them or tell W7.
     proposals with `action: 'update'`, the UI loads the current version through
     the history route (`targetKey` as the entry id or rule key) to show the
     difference.
+
+## Integration (all workstreams merged)
+
+Changes made while integrating W0–W7 on `t3/mira-intelligence-integration`.
+Migrations 0019–0024 are unchanged; everything new is in
+`packages/db/migrations/0025_intelligence_integration.sql`.
+
+### Business rules reach the prompt by one path
+
+- Prompt layer L3 is `rulesForPrompt` (W5) only. The `turnRules` /
+  `reporting.defaults` bridge is gone; nothing in `apps/` or `packages/mcp`
+  reads `reporting_rule_revision`, `chat_workflow_revision` or
+  `calculation_revision` (only `apps/runtime/tests/migrate-rules.test.ts`,
+  which tests the 0021 migration from those tables). A workflow rule applies
+  by its own "Applies when"; there is no per-question workflow match. L4 is
+  `pinnedKnowledgeForPrompt`.
+- `dispatch()` no longer takes `recentReports`, `repeatReports` or
+  `clarification`.
+
+### Mira delegates with `ask_specialist` only
+
+- Mira's chat tools: `report`, `describe_data`, `query_data`,
+  `ask_specialist`, `conversation_history`, `search_knowledge`,
+  `get_knowledge`, `list_rules`. `route_to_agent` is no longer granted to
+  anyone (0025 removes Mira's row; the 15_permissions gate refuses it for
+  Mira even with a stray grant). Kept, unused by any agent: the SQL function,
+  its MCP schema, the studio reserved-tool entry and the web Activity label,
+  because old events still name it.
+- 0025 renames `route_to_agent` to `ask_specialist` in Mira's
+  `specialist_access.disabled_tools`, so a person who had switched Mira's
+  routing off keeps it off. `ask_specialist` is the routing grant the
+  coaching, report-event and `evidence_allowed` checks use.
+- 0025 grants `conversation_history`, `search_knowledge`, `get_knowledge` and
+  `list_rules` to Mira and the Account Analyst on upgraded databases (the seed
+  skips existing agents). Only `propose_learning` is still pending.
+- A pending `ask_specialist` (the wait timed out) still writes a `route`
+  event, and the specialist's later answer posts as a visible chat message.
+
+### Internal specialist answers stay internal
+
+Every reader of assistant `app.message` that feeds people or features filters
+`visibility = 'chat'`: coaching (source, correction lessons, delivered
+replies), chat-task revision hints, artifact boards, previews and saves, and
+pinned artifacts. Unfiltered on purpose: run-state checks (`repeatable()`,
+lease recovery) and the delegation parent check.
+
+### Full delegated answer
+
+`GET /api/conversations/:id/delegations/:cardId/answer` → `DelegatedAnswer
+{ cardId, agentId, answer }`. Only the person who asked, in their own
+conversation, for a finished delegated child task, while every evidence row of
+that answer is still allowed for them (client access and
+`evidence_allowed`). Anything else is 404 "This answer is not available.".
+The web "Show the full answer" button in `DelegationStep` uses it. Closes W7
+gap 16.
+
+### Rules preview and lint shapes
+
+- `PreviewRuleRequest` gains optional `rule_key`. `PreviewRuleResponse` is
+  `{ preview: RulePreview }` where `RulePreview = CalculationComparison &
+  { from, to }` (`synthetic: true`, `before` = the definition in force for
+  that client today or null, `after` = the draft).
+- A prompt save refused by the linter returns `PromptLintRejection
+  { error: { code: 'invalid', message }, lint: PromptLintIssue[] }` (400).
+- The prompts 409 stale body is `{ error, currentVersion, head }` (no diff).
+
+### Legacy contract files removed
+
+`packages/contracts/src/reporting-rules.ts`, `chat-workflows.ts` and
+`calculation-review.ts` are deleted. What is still used (`CalculationHead`,
+`EffectiveCalculation`, `effectiveCalculation`, `NamedCalculation`,
+`CalculationExample`, `calculationExample`, `CalculationComparison`,
+`calculationComparison` and the synthetic ledger) moved to
+`calculations.ts`.
+
+### "Use the agency default again" (closes W7 gap 17)
+
+- `app.business_rule_revision.status` accepts `'inherited'`, for client rows
+  only (check constraint). `RuleStatus = RevisionStatus | 'inherited'` is
+  `BusinessRule.status`.
+- `app_private.effective_rules` (replaced in 0025): an inherited client head
+  is not an override, so the active agency row applies again. A retired client
+  head still means "off for this client". `listRules` lists the inherited head
+  with `effective: false` and does not set `overriddenBy` on the agency row.
+- `POST /api/rules/:key/inherit` `InheritRuleRequest { client_id,
+  base_version? }` → `SaveRuleResponse`. Same writers as a client override
+  (Owner, or an Admin with that client; calculations Owner only). 404 when the
+  client has no row for the key; 400 when it already inherits or there is no
+  agency row; 409 stale as for every rule write. Audited as `rule_inherit`.
+  Restore and save work on top of an inherited head (save sends its version as
+  `base_version`).
+- Web: "Use the agency default again" next to "Turn off here" on a client's
+  own rows (active or switched off) whose key has an active agency rule.

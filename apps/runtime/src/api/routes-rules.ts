@@ -25,6 +25,7 @@ const saveBody = z.object({
   agents: z.array(z.string().max(64)).max(16).optional(),
 }).strict();
 const retireBody = z.object({ client_id: uuid.nullable().optional(), base_version: version.optional() }).strict();
+const inheritBody = z.object({ client_id: uuid, base_version: version.optional() }).strict();
 const restoreBody = z.object({ client_id: uuid.nullable().optional(), version }).strict();
 // rule_key is an optional extension: with it, `before` shows the definition in force today.
 const previewBody = z.object({
@@ -103,6 +104,33 @@ export const ruleRoutes: Route[] = [
         });
         await audit(tx, { actorKind: 'user', actorUserId: c.user.id, action: 'rule_retire', targetType: 'business_rule',
           targetId: key, clientId, outcome: 'allowed', details: { version: saved.version } });
+        return saved;
+      });
+      return json({ rule } satisfies SaveRuleResponse, 200, NO_STORE);
+    } catch (e) { return staleResponse(e); }
+  }},
+  // "Use the agency default again": an 'inherited' client revision drops the
+  // override (active or switched off) so the agency row applies again. The
+  // client history is kept, so the override can be restored later.
+  { method: 'POST', path: '/rules/:key/inherit', auth: 'user', async handler(c) {
+    const key = ruleKey(c.params.key);
+    const b = await c.body(inheritBody);
+    try {
+      const rule = await db().begin(async tx => {
+        await requireScopeWriter(tx, c.user, b.client_id);
+        const head = await ruleHead(tx, key, b.client_id);
+        if (!head) throw notFound('No such rule.');
+        if (head.kind === 'calculation') await requireScopeWriter(tx, c.user, b.client_id, true);
+        if (head.status === 'inherited') throw bad('This client already uses the agency rule.');
+        if (!await ruleHead(tx, key, null)) throw bad('There is no agency rule to fall back to. Turn it off here instead.');
+        const from = businessRule(head);
+        const saved = await writeRuleRevision(tx, {
+          ruleKey: key, clientId: b.client_id, baseVersion: b.base_version ?? Number(head.version), kind: from.kind, title: from.title,
+          appliesWhen: from.appliesWhen, instruction: from.instruction, params: from.params, agents: from.agents,
+          status: 'inherited', authorId: c.user.id,
+        });
+        await audit(tx, { actorKind: 'user', actorUserId: c.user.id, action: 'rule_inherit', targetType: 'business_rule',
+          targetId: key, clientId: b.client_id, outcome: 'allowed', details: { version: saved.version } });
         return saved;
       });
       return json({ rule } satisfies SaveRuleResponse, 200, NO_STORE);

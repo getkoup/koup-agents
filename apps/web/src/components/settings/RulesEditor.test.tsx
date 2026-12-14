@@ -82,6 +82,41 @@ test('a client sees its own overrides, inherited agency rules and what it switch
   deepStrictEqual(arrangeRules(list, null, 'all').inherited, []);
 });
 
+test('"Use the agency default again": an inherited client head is hidden, stops overriding and is the base of the next override', () => {
+  const list: ListedRule[] = [
+    rule({}),
+    rule({ clientId: MANGO, version: 3, status: 'inherited', effective: false }),
+    rule({ ruleKey: 'answer.client_only', title: 'Client only', clientId: MANGO, version: 1 }),
+    rule({ ruleKey: 'answer.tables', title: 'Tables' }),
+    rule({ ruleKey: 'answer.tables', title: 'Tables', clientId: MANGO, version: 2, status: 'retired' }),
+  ];
+  const a = arrangeRules(list, MANGO, 'all');
+  deepStrictEqual(a.own.map(r => r.ruleKey), ['answer.client_only']);
+  deepStrictEqual(a.retired.map(r => r.ruleKey), ['answer.tables']);
+  strictEqual(a.overridden('answer.collections_first'), false);
+  strictEqual(a.overridden('answer.tables'), true);
+  strictEqual(a.parkedVersion('answer.collections_first'), 3);
+  strictEqual(a.parkedVersion('answer.tables'), null);
+  strictEqual(a.hasAgencyDefault('answer.tables'), true);
+  strictEqual(a.hasAgencyDefault('answer.client_only'), false);
+  // A new override on top of the inherited head sends its version, so the save is not stale.
+  deepStrictEqual(ruleRequest(formFromRule(rule({})), MANGO, 'answer.collections_first', a.parkedVersion('answer.collections_first'))?.base_version, 3);
+
+  const button = /Use the agency default again/;
+  const own = (over: Partial<ListedRule>, props: { agencyDefault?: boolean; editable?: boolean }) => renderToStaticMarkup(
+    <RuleRow rule={rule({ clientId: MANGO, ...over })} scope={MANGO} client={unused} clients={clients} agents={agents}
+      editable={props.editable ?? true} agencyDefault={props.agencyDefault} onChanged={() => {}} />);
+  const both = own({}, { agencyDefault: true });
+  match(both, button); match(both, /Turn off here/);
+  match(own({ status: 'retired' }, { agencyDefault: true }), button);
+  doesNotMatch(own({}, { agencyDefault: false }), button);
+  doesNotMatch(own({}, { agencyDefault: true, editable: false }), button);
+  doesNotMatch(renderToStaticMarkup(<RuleRow rule={rule({})} scope={MANGO} client={unused} clients={clients} agents={agents} inherited editable
+    agencyDefault onChanged={() => {}} />), button);
+  doesNotMatch(renderToStaticMarkup(<RuleRow rule={rule({})} scope={null} client={unused} clients={clients} agents={agents} editable
+    agencyDefault onChanged={() => {}} />), button);
+});
+
 test('rows show kind, override state and only the actions the person may take', () => {
   const agencyForAdmin = renderToStaticMarkup(<RuleRow rule={rule({})} scope={MANGO} client={unused} clients={clients} agents={agents} inherited editable onChanged={() => {}} />);
   match(agencyForAdmin, /Override for this client/); doesNotMatch(agencyForAdmin, />Retire</); doesNotMatch(agencyForAdmin, />History</);

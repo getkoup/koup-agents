@@ -11,7 +11,7 @@
 // source and version exactly as before.
 import {
   calculationComparison, calculationName, parseCalculationRule, RULE_KINDS,
-  type BusinessRule, type EffectiveCalculation, type RuleKind, type RulePreview,
+  type BusinessRule, type EffectiveCalculation, type RuleKind, type RulePreview, type RuleStatus,
 } from '@koup-agents/contracts';
 import type { Q } from './db.ts';
 import { StaleError } from './knowledge.ts';
@@ -28,7 +28,7 @@ export interface WriteRuleRevision {
   instruction?: string | null;
   params?: Record<string, unknown> | null;
   agents?: string[];
-  status?: 'active' | 'retired';
+  status?: RuleStatus;
   authorId: string | null;
   sourceProposalId?: string | null;
   restoredVersion?: number | null;
@@ -70,6 +70,7 @@ export async function writeRuleRevision(tx: Q, input: WriteRuleRevision): Promis
   if (!RULE_KEY_RE.test(input.ruleKey)) throw bad('Rule keys use lower-case letters, digits, ".", "_" and "-" (3 to 81).');
   if (!RULE_KINDS.includes(input.kind)) throw bad('Choose a rule kind.');
   if (input.clientId !== null && !isUuid(input.clientId)) throw bad('Choose a client.');
+  if (input.status === 'inherited' && input.clientId === null) throw bad('Only a client override can fall back to the agency rule.');
   const title = input.title.trim();
   if (title.length < 3 || title.length > 120) throw bad('Title must be 3 to 120 characters.');
   const appliesWhen = input.appliesWhen.trim();
@@ -122,13 +123,15 @@ export async function rulesForPrompt(q: Q, clientId: string | null, agentId: str
 /**
  * Every head for the agency and (when given) one client, each marked effective
  * or not. An agency row overridden by the client's row carries overriddenBy
- * (the client id). Retired heads are listed but never effective.
+ * (the client id). Retired heads are listed but never effective. An
+ * inherited client head (the client went back to the agency default) is
+ * listed, never effective, and does not override the agency row.
  */
 export async function listRules(q: Q, clientId: string | null): Promise<Array<BusinessRule & { effective: boolean; overriddenBy?: string }>> {
   const rows = await q`select h.*, exists (select from app_private.effective_rules(${clientId}::uuid) e
         where e.rule_key=h.rule_key and e.client_key=h.client_key and e.version=h.version) as effective,
       (select o.client_id from app.business_rule_head o where h.client_id is null and ${clientId}::uuid is not null
-        and o.client_id=${clientId}::uuid and o.rule_key=h.rule_key) as overridden_by
+        and o.client_id=${clientId}::uuid and o.rule_key=h.rule_key and o.status<>'inherited') as overridden_by
     from app.business_rule_head h
     where h.client_id is null or h.client_id = ${clientId}::uuid
     order by h.rule_key, h.client_id nulls first`;
