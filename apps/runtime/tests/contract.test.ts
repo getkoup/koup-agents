@@ -108,9 +108,10 @@ describe('migration 0019 on PGlite', () => {
     await asPostgres(`insert into app.agent_tool select 'analyst', unnest('{${gated.join(',')}}'::text[])`);
     await f.db.exec('set session authorization koup_ai_runtime');
     const mine = (await callFn(f.tx, 'my_tools', {})).tools as string[];
-    // W2 removed the gate on conversation_history; the other stubs stay gated.
+    // W2 removed the gate on conversation_history and W6 on propose_learning (an ordinary grant now; it can
+    // only insert a pending proposal). The W3 coordinator gate still holds for ask_specialist.
     for (const tool of INTELLIGENCE_TOOLS) {
-      if (tool === 'conversation_history') expect(mine).toContain(tool);
+      if (tool === 'conversation_history' || tool === 'propose_learning') expect(mine).toContain(tool);
       else expect(mine).not.toContain(tool);
     }
     expect(mine).toContain('report');
@@ -123,15 +124,13 @@ describe('migration 0019 on PGlite', () => {
     expect(ask.code).toBe('ACCESS_DENIED');
   });
 
-  test('stub handlers throw "not implemented"', async () => {
-    const calls = [
-      () => proposeLearning(f.tx, { target: 'rule', action: 'create', payload: {}, reason: 'because' }),
-    ];
-    for (const call of calls) {
-      const e = await call().then(() => null, x => x);
-      expect(e).toBeInstanceOf(ToolError);
-      expect(e).toMatchObject({ code: 'INVALID', message: 'not implemented' });
-    }
+  test('no stub handlers remain; propose_learning outside a chat is refused and writes nothing', async () => {
+    await asPostgres(`insert into app.agent_tool values ('analyst','propose_learning') on conflict do nothing`);
+    // This fixture card has no conversation: a daily or ticket run cannot propose.
+    const e = await proposeLearning(f.tx, { target: 'knowledge', action: 'create', payload: { title: 'Qualified lead', body: 'x', kind: 'definition' }, reason: 'because' })
+      .then(() => null, x => x);
+    expect(toToolError(e)).toMatchObject({ code: 'INVALID', message: expect.stringContaining('only available in a chat') });
+    expect(e?.message).not.toContain('not implemented');
     // conversation_history is implemented by W2 (53_context.sql). This card has no conversation.
     expect(await conversationHistory(f.tx, {})).toEqual({ turns: [], more: false });
   });
@@ -158,15 +157,13 @@ describe('MCP tool specs', () => {
     expect(TOOL_SPECS.propose_learning.schema.safeParse({ target: 'rule', action: 'create', payload: {}, reason: 'Owner said so' }).success).toBe(true);
   });
 
-  test('every intelligence tool but propose_learning is granted to Mira and the Analyst only; ask_specialist to Mira only', () => {
-    const live = INTELLIGENCE_TOOLS.filter(tool => tool !== 'propose_learning');
-    for (const [agent, tools] of Object.entries(AGENT_TOOLS)) for (const tool of live) {
+  test('every intelligence tool is granted to Mira and the Analyst only; ask_specialist to Mira only', () => {
+    for (const [agent, tools] of Object.entries(AGENT_TOOLS)) for (const tool of INTELLIGENCE_TOOLS) {
       const expected = tool === 'ask_specialist' ? agent === 'mother' : agent === 'mother' || agent === 'account_analyst';
       expect(tools.includes(tool), `${agent} ${tool}`).toBe(expected);
     }
-    // Only the learning workstream's tool is still pending, and it is in no agent's live list.
-    expect(PENDING_AGENT_TOOLS).toEqual({ mother: ['propose_learning'], account_analyst: ['propose_learning'] });
-    for (const tools of Object.values(AGENT_TOOLS)) expect(tools).not.toContain('propose_learning');
+    // W6 switched on propose_learning, the last pending tool.
+    expect(PENDING_AGENT_TOOLS).toEqual({});
   });
 });
 

@@ -43,11 +43,11 @@ export interface PreferenceHistory {
   previous: { version: number; instructions: string; createdAt: Iso }[];
 }
 
-// Read on demand for one answer. The optional proposal is untrusted text
-// for explicit review, separate from what the signed-in user actually wrote.
+// Read on demand for one answer. The lesson is only what the signed-in user
+// actually wrote; an agent's suggested change is a learning proposal (W6).
 export interface AnswerCoachingContext {
   clientId: Uuid | null;
-  lesson?: { correction: string; proposal?: string };
+  lesson?: { correction: string };
 }
 
 // Only an explicit, standalone correction is a shortcut. Questions, quoted
@@ -195,6 +195,8 @@ export type StreamEvent =
   | { type: 'prompt.layers'; runId: Uuid; layers: Array<{ id: string; version?: number; chars: number }> }
   | { type: 'card.updated'; card: Card }
   | { type: 'approval.updated'; approval: Approval }
+  /** Pending learning proposals this person may decide (W6). Sent when the stream opens and whenever the count changes. */
+  | { type: 'learning.pending'; pending: number }
   | { type: 'client_group.message'; message: ClientGroupMessage }
   | { type: 'kill_switch'; killSwitch: KillSwitch };
 

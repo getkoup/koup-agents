@@ -45,35 +45,31 @@ export function revisedAnswers(messages: Message[], tasks: ChatTask[]) {
     && hinted.get(m.cardId) === m.runId).map(m => m.id));
 }
 
-export type Lesson = { correction: string; proposal?: string };
+export type Lesson = { correction: string };
 
 // Only a well-formed lesson with the user's own correction opens the review.
-// The proposal is optional, untrusted text and is dropped when it adds nothing.
+// Model-written wording is never offered here: a reusable change the agent
+// suggests goes to the Owner as a learning proposal (Settings, Learning inbox).
+// Any other field the server sends is ignored.
 export function verifiedLesson(context: unknown): Lesson | null {
   const lesson = (context as { lesson?: unknown } | null)?.lesson as Record<string, unknown> | undefined;
   if (!lesson || typeof lesson !== 'object' || typeof lesson.correction !== 'string') return null;
   const correction = lesson.correction.trim();
-  if (!correction) return null;
-  const proposal = typeof lesson.proposal === 'string' ? lesson.proposal.trim() : '';
-  return proposal && proposal !== correction ? { correction, proposal } : { correction };
+  return correction ? { correction } : null;
 }
 
-export type ReviewSource = 'correction' | 'proposal';
+export type ReviewSource = 'correction';
 export type ReviewDraft = { key: string; source: ReviewSource | null; text: string };
 
-// Without a proposal the wording starts as the user's actual correction.
-// With one, nothing is chosen until the user picks a source.
+// The wording starts as the user's actual correction.
 export function reviewDraft(lesson: Lesson, kept?: ReviewDraft): ReviewDraft {
-  const key = JSON.stringify([lesson.correction, lesson.proposal ?? null]);
+  const key = JSON.stringify([lesson.correction]);
   if (kept?.key === key) return kept;
-  return lesson.proposal ? { key, source:null, text:'' } : { key, source:'correction', text:lesson.correction };
+  return { key, source:'correction', text:lesson.correction };
 }
 
-// Picking a source replaces untouched wording but keeps the user's own edits.
+// Picking the correction again restores untouched wording but keeps the user's own edits.
 export function chooseReviewSource(lesson: Lesson, draft: ReviewDraft, source: ReviewSource): ReviewDraft {
-  const next = source === 'proposal' ? lesson.proposal : lesson.correction;
-  if (next === undefined) return draft;
-  const previous = draft.source === 'proposal' ? lesson.proposal : draft.source === 'correction' ? lesson.correction : '';
-  const untouched = !draft.text.trim() || draft.text === previous;
-  return { ...draft, source, text:untouched ? next : draft.text };
+  const untouched = !draft.text.trim() || draft.text === lesson.correction;
+  return { ...draft, source, text:untouched ? lesson.correction : draft.text };
 }

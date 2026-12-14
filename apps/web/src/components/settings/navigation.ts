@@ -27,8 +27,8 @@ export const SECTION_ALIASES: Record<string, string> = { metrics: 'about' };
 
 export function visibleSections(admin: boolean, owner: boolean): Section[] {
   return sections.filter(({ id }) => {
-    if (id === 'connections' || id === 'daily' || id === 'knowledge' || id === 'rules') return admin || owner;
-    if (id === 'audit' || id === 'prompts' || id === 'learning') return owner;
+    if (id === 'connections' || id === 'daily' || id === 'knowledge' || id === 'rules' || id === 'learning') return admin || owner;
+    if (id === 'audit' || id === 'prompts') return owner;
     return true;
   }).map((section) => {
     if (!admin && !owner) {

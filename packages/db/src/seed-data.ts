@@ -30,8 +30,8 @@ export const AGENT_TOOLS: Record<string, string[]> = {
   // Mira reads data under the Analyst's grants (15_permissions.sql) and asks specialists with ask_specialist.
   // ask_specialist is also the coordinator's routing grant (coaching, report events, evidence). route_to_agent is gone:
   // no non-chat flow runs Mira (the daily ticket only waits for its Analyst child), so chat was its only use.
-  mother: ['koup_context', 'list_clients', 'resolve_client', 'booking_counts', 'describe_data', 'query_data', 'report', 'read_board', 'get_card', 'update_my_card', 'check_access', 'ask_specialist', 'conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules'],
-  account_analyst: [...READ, 'record_finding', 'handoff', 'conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules'],
+  mother: ['koup_context', 'list_clients', 'resolve_client', 'booking_counts', 'describe_data', 'query_data', 'report', 'read_board', 'get_card', 'update_my_card', 'check_access', 'ask_specialist', 'conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules', 'propose_learning'],
+  account_analyst: [...READ, 'record_finding', 'handoff', 'conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules', 'propose_learning'],
   meta_manager: [...READ, 'propose_change', 'handoff'],
   sales_manager: [...READ, 'record_finding', 'handoff'],
   creative_head: [...READ, 'handoff'],
@@ -46,12 +46,10 @@ export const AGENT_TOOLS: Record<string, string[]> = {
  * Mira intelligence tools (build plan 3.2) that are declared but not yet active. Not seeded into app.agent_tool and
  * not offered in Studio. When an owner switches a tool on, it moves the tool from here into AGENT_TOOLS and deletes
  * its line from the gate in app_private.tool_allowed (15_permissions.sql). The gate also refuses these tools if a
- * row exists, so a stray grant cannot expose a stub.
+ * row exists, so a stray grant cannot expose a stub. Every intelligence tool is active now (W6 switched on
+ * propose_learning last), so the list is empty.
  */
-export const PENDING_AGENT_TOOLS: Record<string, string[]> = {
-  mother: ['propose_learning'],
-  account_analyst: ['propose_learning'],
-};
+export const PENDING_AGENT_TOOLS: Record<string, string[]> = {};
 
 export const HANDOFF_RULES: [AgentId, AgentId][] = [
   ['account_analyst', 'meta_manager'], ['account_analyst', 'sales_manager'],

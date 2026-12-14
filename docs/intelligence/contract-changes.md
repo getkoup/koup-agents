@@ -983,3 +983,77 @@ A child that finishes after Mira's run has ended posts directly, as before. No
 schema change; the transcript and the SSE stream look as they did, only later.
 `apps/runtime/tests/intelligence-invariants.test.ts` covers the answered, pending
 and failed-parent cases.
+
+## W6 (learning from corrections)
+
+Choices made where the plan and the code disagreed, or where the plan said nothing.
+
+### `propose_learning` (repeatable `52_learning.sql`, migration `0027_learning.sql`)
+
+- **Switched on.** It is now on for `mother` and `account_analyst`:
+  - migration 0027 adds the `agent_tool` rows;
+  - `seed-data.ts` lists the tool in `AGENT_TOOLS`;
+  - `PENDING_AGENT_TOOLS` is now `{}`;
+  - the gate line in `15_permissions.sql` is gone.
+- **Chat only.** A run whose card has no `conversation_id` gets `INVALID` ("only available in a chat, after a user correction"). The row stores `conversation_id`, `source_message_id` (the card's anchor message), `proposed_by_agent_id` (the run's agent) and `proposed_for_user_id` (the acting user).
+- **At most three per run.** Each agent may make at most 3 proposals per conversation since its run started. A fourth gets `LIMIT`. An identical pending proposal (same target, action, key, client and payload) is reused and returns the same `proposal_id`.
+- **Scope.** `client_id` goes through `require_client`, so a client outside the card gives `NOT_FOUND`. Leaving `client_id` out means agency-wide. The tool allows agency-wide proposals; only an Owner can approve them.
+- **Prompt targets:**
+  - `action` must be `update`, with no `client_id`;
+  - `key` must equal `payload.target` and be `_shared` or the caller's own agent id;
+  - the head must exist.
+- **`body_patch` forms:**
+  - `{append}` (1–2000 characters);
+  - `{find, replace}`, where `find` must occur exactly once;
+  - `{replace}` without `find`, which replaces the whole body (up to 12000 characters).
+- **Stored prompt payload.** It is `{target, body_patch, body}`, where `body` is the result at proposal time, so the Owner can review it. At approve the server ignores the stored `body` and applies `body_patch` to the current head again.
+- **Knowledge targets.** `create` takes no key. `update` and `retire` take the entry id. The entry must be active, unlocked and in the same scope as `client_id`. The payload is `{title, body, kind, tags}`, or `{}` for retire.
+- **Rule targets:**
+  - The payload is `{kind, title, applies_when, instruction | params, agents?}`, or `{}` for retire.
+  - A calculation needs a valid name and `params`, and its key is always `calc.<name>`.
+  - Other kinds need an `instruction` and cannot use the `calc.` prefix. Their key is derived from the title when none is given.
+  - The kind must match the same key in other scopes.
+  - A client scope may propose switching off an agency rule it has no row for.
+- **`base_version`.** It is the head version at proposal time, or null for a create.
+
+### Approve, decline and undo (`apps/runtime/src/learning.ts`, `api/routes-learning.ts`)
+
+- **Who decides (D4).**
+  - Owner only: prompt targets, agency-wide (`client_id` null) targets, and every calculation. A calculation counts whether it is the original payload, the edited payload, or the head of a rule being retired.
+  - Client-scoped knowledge and answer/workflow rules: the Owner or an Admin with access to the client. An Admin without that access gets 404.
+  - Refusals are audited (`outcome: 'denied'`).
+- **Who sees what.** `GET /api/learning` lists only what the caller may decide:
+  - the Owner sees agency-wide proposals and those for clients they can access;
+  - an Admin sees client-scoped knowledge and non-calculation rule proposals for their clients;
+  - members get 403, like the knowledge and rules settings.
+
+  The web therefore shows the Learning inbox to Admins too (`intelligenceAccess.learning = owner || admin`), and the navigation shows a pending count.
+- **Already decided.** Approving or declining a proposal that is no longer pending returns **400**, not 409, because the web treats every 409 as stale. Approving twice writes nothing.
+- **Stale.** A head that moved from `base_version` returns 409 `StaleConflict`. The proposal is marked `stale` in the same committed transaction, and nothing else is written. The writer runs inside a savepoint, so a stale error raised mid-write still commits the mark. A stale proposal can be declined, but not approved.
+- **Lint.** A prompt that fails lint returns 400 `PromptLintRejection` with every issue, and the proposal stays pending. This applies to both the proposed patch and an `edited_payload`.
+- **Decline note.** The note is kept only in the audit log (`details.note`). There is no column for it.
+- **Edited payloads.** On approve, the proposal's `payload` is overwritten with the payload that was actually applied (the edited one, if any). `applied` is `{table, key, client_id, version}`.
+- **Revision provenance.** Prompt and rule revisions carry `source_proposal_id`. Knowledge has no such column, so its revisions use `origin = 'learning:<proposal id>'`.
+- **Undo.**
+  - It writes a new revision equal to the version before approval: for prompts, with `restored_version` set.
+  - If the proposal created a knowledge entry, undo retires it.
+  - If it created a client rule, undo returns the client to the agency rule (`inherited`) when there is one; otherwise it retires the rule.
+  - If the head moved since the approval, undo returns 409 with a line `diff` (`-` lines are the approved version, `+` lines the current head), and nothing is written.
+- **Live count.** The board stream sends a new `StreamEvent`, `{ type: 'learning.pending', pending }`. It goes out when the stream opens, after any decision (hub topic `learning`, published after commit), and every 5 ticks. The count is per viewer: it uses the same "may decide" filter as the list.
+
+### Correction path
+
+- **Removed.** The "For next time:" reply parser (`apps/runtime/src/correction-proposal.ts`) and the old prompt fragment that asked for that line are gone. `AnswerCoachingContext.lesson` is now `{ correction }`, without `proposal`. The coaching review starts from the user's own correction and no longer offers "Suggested wording".
+- **Kept.** These stay because they are person-authored and private, not agent proposals:
+  - the per-chat correction (`TurnFacts.correction`) and private persona preferences;
+  - Studio team suggestions (`/agent-suggestions`, where an Owner reviews and writes a prompt revision).
+
+  Durable changes from the agent go only through `propose_learning` and the Learning inbox.
+
+### Legacy calculation proposals (scope change)
+
+The product is being reset rather than carried over. Migration 0021 no longer copies legacy calculation proposals into `learning_proposal`, and W6 has no code path for migrated rows: an earlier `migrated_from` tolerance in approve was removed. Every W6 test assumes `learning_proposal` is empty after upgrade.
+
+### Evals
+
+`evals/run.ts` now implements the actions `approve_latest_learning` and `undo_latest_learning`, both `{as}`. They take the newest proposal in `/learning?status=pending` or `?status=approved` respectively. E17–E20 detect the tool from `/agents` and so become applicable. `baseline.json` still records them as not applicable, because it is the v0.3.15 baseline. The same scenarios run as scripted harness tests in `apps/runtime/tests/learning.test.ts`.

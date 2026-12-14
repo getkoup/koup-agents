@@ -26,10 +26,10 @@ test('search distinguishes shared rules from personal instructions and data stat
   }
 });
 
-test('members see none of the intelligence settings, admins see knowledge and rules, the Owner sees all', () => {
+test('members see none of the intelligence settings, admins see knowledge, rules and their learning inbox, the Owner sees all', () => {
   const ids = (admin: boolean, owner: boolean) => visibleSections(admin, owner).map(s => s.id);
   for (const id of ['prompts', 'knowledge', 'rules', 'learning'] as const) strictEqual(ids(false, false).includes(id), false, id);
-  deepStrictEqual(['prompts', 'knowledge', 'rules', 'learning'].filter(id => ids(true, false).includes(id as never)), ['knowledge', 'rules']);
+  deepStrictEqual(['prompts', 'knowledge', 'rules', 'learning'].filter(id => ids(true, false).includes(id as never)), ['knowledge', 'rules', 'learning']);
   deepStrictEqual(['prompts', 'knowledge', 'rules', 'learning'].filter(id => ids(true, true).includes(id as never)), ['prompts', 'knowledge', 'rules', 'learning']);
 });
 

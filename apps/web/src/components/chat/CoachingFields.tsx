@@ -56,8 +56,8 @@ type Review = {
   onChoose: (source: ReviewSource) => void; onEdit: (text: string) => void; onUse: (tab: 'personal' | 'team') => void;
 };
 
-// Everything here is plain text. The suggestion is never used until chosen,
-// and nothing is saved until the user confirms in the private or team editor.
+// Everything here is plain text, starting from the user's own correction.
+// Nothing is saved until the user confirms in the private or team editor.
 export function ReviewFields({ lesson, draft, client, busy, blocked, kept, onChoose, onEdit, onUse }: Review) {
   const name = useId();
   if (blocked) return null;
@@ -81,7 +81,6 @@ export function ReviewFields({ lesson, draft, client, busy, blocked, kept, onCho
     <fieldset className="min-w-0 space-y-2">
       <legend className="sr-only">Wording to start from</legend>
       {option('correction', 'Your correction', lesson.correction)}
-      {lesson.proposal && option('proposal', 'Suggested wording', lesson.proposal, 'Generated, not checked. Use it only if it says what you meant.')}
     </fieldset>
     {draft.source && <Field label="Wording for next time"
       hint={`Private applies to your own chats${client ? ' for ' + client + ' or all clients' : ''}. Team review sends a proposal with your name to the Owner, who decides.`}>

@@ -1,6 +1,5 @@
 import { separatesDmLeads, type AnswerCoachingContext } from '@koup-agents/contracts';
 import { reportReference } from './clarification.ts';
-import { correctionProposal } from './correction-proposal.ts';
 import type { Q } from './db.ts';
 import { permittedReports, reportHistory } from './report-events.ts';
 import { bad, HttpError, isUuid, matchesClientScope, notFound, type Row } from './util.ts';
@@ -132,12 +131,12 @@ export async function answerCoaching(q: Q, user: string, chat: string, id: strin
 // model text. The returned correction is the user's exact correction message.
 async function correctionLesson(q: Q, user: string, chat: string, id: string): Promise<AnswerCoachingContext['lesson']> {
   const [row] = await q<{
-    recipient: string; responder: string; kind: string; client_id: string | null; client_scope: string[] | null;
-    source_id: string; question_id: string; correction: string; answer: string;
+    recipient: string; responder: string; client_id: string | null; client_scope: string[] | null;
+    source_id: string; question_id: string; correction: string;
   }[]>`
-    select root.agent_id as recipient, c.agent_id as responder, c.kind, root.client_id, root.client_scope,
+    select root.agent_id as recipient, c.agent_id as responder, root.client_id, root.client_scope,
       root.input->>'correctionOf' as source_id, root.input->>'correctedQuestionId' as question_id,
-      correction.content as correction, m.content as answer
+      correction.content as correction
     from app.message m
     join app.run r on r.id=m.run_id and r.card_id=m.card_id and r.agent_id=m.agent_id and r.status='succeeded'
     join app.card c on c.id=r.card_id and c.agent_id=r.agent_id and c.conversation_id=m.conversation_id
@@ -194,11 +193,9 @@ async function correctionLesson(q: Q, user: string, chat: string, id: string): P
   }
   if (source.questionId !== row.question_id || source.clientId !== row.client_id ||
       !matchesClientScope({client_id:row.client_id,client_scope:row.client_scope}, source.scope)) return;
-  // Only the agents prompted for a proposal can offer one. The user's
-  // correction remains available even if the line is absent or ambiguous.
-  const proposal = row.kind === 'question' && (row.responder === 'mother' || row.responder === 'account_analyst')
-    ? correctionProposal(row.answer) : undefined;
-  return { correction:row.correction, ...(proposal && {proposal}) };
+  // Only the user's own words. A reusable change the agent suggests is a
+  // propose_learning proposal for an Owner (learning.ts), not model text here.
+  return { correction:row.correction };
 }
 
 export async function resolveCorrection(q: Q, user: string, chat: string, body: {

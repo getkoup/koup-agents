@@ -23,7 +23,7 @@ export type { SectionId } from './navigation';
 
 export function SettingsView({ section: requested, target }: { section?: string; target?: string }) {
   const section = requested ? SECTION_ALIASES[requested] ?? requested : requested;
-  const { session, isAdmin, killSwitch } = useApp();
+  const { session, isAdmin, killSwitch, pendingLearning } = useApp();
   const owner = session.user.canKillSwitch;
   const [search, setSearch] = useState('');
   const visible = visibleSections(isAdmin, owner);
@@ -61,6 +61,7 @@ export function SettingsView({ section: requested, target }: { section?: string;
                           {s.label}
                           <span className={cx('block text-[12.5px] text-muted', !search.trim() && 'lg:hidden')}>{s.blurb}</span>
                         </span>
+                        {s.id === 'learning' && pendingLearning > 0 && <span className="rounded-full bg-accent/15 px-1.5 text-[11.5px] font-medium tabular-nums text-accent" aria-label={`${pendingLearning} pending`}>{pendingLearning}</span>}
                         {s.id === 'safety' && killSwitch?.enabled && <span className="h-1.5 w-1.5 rounded-full bg-danger" aria-label="Kill switch on" />}
                         {s.id === 'briefs' ? <Icon name="external" size={14} className="text-muted" /> : <Icon name="chevron" size={15} className="text-faint lg:hidden" />}
                       </Link>

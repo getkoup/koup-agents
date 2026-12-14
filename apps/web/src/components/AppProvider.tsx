@@ -19,6 +19,8 @@ interface AppState {
   conversations: Conversation[];
   conversationsLoaded: boolean;
   pendingApprovals: number;
+  /** Pending learning proposals this person may decide (board stream 'learning.pending'). */
+  pendingLearning: number;
   killSwitch: KillSwitch | null;
   /** Board stream connection state. */
   live: boolean;
@@ -61,6 +63,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [conversations, setConversationsState] = useState<Conversation[]>([]);
   const [conversationsLoaded, setConversationsLoaded] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [pendingLearning, setPendingLearning] = useState(0);
   const [killSwitch, setKillSwitch] = useState<KillSwitch | null>(null);
   const [live, setLive] = useState(false);
   const [bootError, setBootError] = useState<unknown>(null);
@@ -129,6 +132,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const close = openStream(session, '/board/stream', {}, (ev) => {
       if (ev.type === 'kill_switch') setKillSwitch(ev.killSwitch);
       if (ev.type === 'approval.updated') void refreshApprovals();
+      if (ev.type === 'learning.pending') setPendingLearning(ev.pending);
       if (ev.type === 'card.updated') { clearTimeout(t); t = setTimeout(() => void refreshAgents(), 1500); }
       publishBoardEvent(ev);
     }, (st) => setLive(st === 'open'), () => {
@@ -158,7 +162,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [users]);
 
   const value = useMemo<AppState | null>(() => session && ({
-    session, agents, clients, settings, health, conversations, conversationsLoaded, pendingApprovals, killSwitch, live,
+    session, agents, clients, settings, health, conversations, conversationsLoaded, pendingApprovals, pendingLearning, killSwitch, live,
     setPersona: (persona) => setSession((current) => current === session && !current.viewingAs ? { ...current, persona } : current),
     mock: health?.hermes.bin === 'mock',
     isAdmin: session.user.canAdmin,
@@ -166,7 +170,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     clientById: (id) => clients.find((c) => c.id === id),
     refreshConversations, setConversations: setConversationsState, refreshAgents, refreshSettings, setSettings, refreshApprovals, setKillSwitch,
     switchUser, signInUsers, signOut,
-  }), [session, agents, clients, settings, health, conversations, conversationsLoaded, pendingApprovals, killSwitch, live, refreshConversations, refreshAgents, refreshSettings, setSettings, refreshApprovals, switchUser, signInUsers, signOut]);
+  }), [session, agents, clients, settings, health, conversations, conversationsLoaded, pendingApprovals, pendingLearning, killSwitch, live, refreshConversations, refreshAgents, refreshSettings, setSettings, refreshApprovals, switchUser, signInUsers, signOut]);
 
   if (needsIdentity) return <IdentityChooser onChosen={() => { notifySessionChange(); return boot(); }} />;
   if (bootError) {

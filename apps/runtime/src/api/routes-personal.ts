@@ -6,6 +6,7 @@ import { bad, forbidden, isUuid, notFound } from '../util.ts';
 import { effectiveAccess } from '../effective-access.ts';
 import { json } from './http.ts';
 import { knowledgeRoutes } from './routes-knowledge.ts';
+import { learningRoutes } from './routes-learning.ts';
 import { ruleRoutes } from './routes-rules.ts';
 import type { Route } from './router.ts';
 
@@ -69,4 +70,5 @@ export const personalRoutes: Route[] = [
   }},
   ...knowledgeRoutes,
   ...ruleRoutes,
+  ...learningRoutes,
 ];

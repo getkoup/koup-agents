@@ -33,7 +33,6 @@ language sql stable security definer set search_path=pg_catalog as $$
      and (p_tool<>'route_to_agent' or a.id<>'mother')
      -- W5 (knowledge and rules):
      -- W6 (learning):
-     and p_tool<>'propose_learning'
      -- End of the intelligence tool gate.
      -- Both tool discovery and each call must respect the person's current
      -- Analyst grant for the same tool (booking_counts: the ordinary report).
