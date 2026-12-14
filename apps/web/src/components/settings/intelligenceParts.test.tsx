@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { SessionInfo } from '@koup-agents/contracts';
 import { applyPatch, diffCounts, lineDiff, withContext } from './diff';
 import { DiffView } from './DiffView';
-import { canEditRule, canEditScope, intelligenceAccess } from './intelligenceAccess';
+import { canEditRule, canEditScope, intelligenceAccess, settingsBadge } from './intelligenceAccess';
 import { FailureNotice, parseTags, ScopeSelect, VersionMeta } from './intelligenceParts';
 
 /* All values are synthetic. */
@@ -97,4 +97,12 @@ test('a stale notice offers Load latest whenever it says so, and never promises 
   match(withControl, /Load the latest version/); match(withControl, />Load latest</);
   const without = renderToStaticMarkup(<FailureNotice what="This rule" failure={failure} />);
   doesNotMatch(without, /Load latest|Load the latest/); match(without, /Reload this page/);
+});
+
+test('the sidebar Settings entry shows the Learning count only to people who can open the inbox', () => {
+  strictEqual(settingsBadge(OWNER, 3), 3);
+  strictEqual(settingsBadge(ADMIN, 2), 2);
+  strictEqual(settingsBadge(MEMBER, 4), 0);
+  strictEqual(settingsBadge(OWNER, 0), 0);
+  strictEqual(settingsBadge({ ...OWNER, viewingAs: { id: 'm', displayName: 'M', previewId: 'p' } }, 3), 0);
 });

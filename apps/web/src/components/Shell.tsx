@@ -15,6 +15,7 @@ import { Icon, KoupMark } from './icons';
 import { focusComposer, onConvAgents, readConvAgents } from './chat/convMeta';
 import { LiveWork } from './chat/LiveWork';
 import { CardDrawerHost } from './cards/CardDrawer';
+import { settingsBadge } from './settings/intelligenceAccess';
 
 export { Avatar } from './ui';
 
@@ -150,7 +151,8 @@ function NavRow({ href, label, icon, active, children, onClick }: { href: string
 }
 
 function Sidebar({ onToggle, onNewChat, mobile }: { onToggle: () => void; onNewChat: () => void; mobile?: boolean }) {
-  const { session, pendingApprovals, agents, mock } = useApp();
+  const { session, pendingApprovals, pendingLearning, agents, mock } = useApp();
+  const learning = settingsBadge(session, pendingLearning);
   const pathname = usePathname();
   const liaisonLocked = session.agentLevels.liaison < 1;
   const close = mobile ? onToggle : undefined;
@@ -211,14 +213,17 @@ function Sidebar({ onToggle, onNewChat, mobile }: { onToggle: () => void; onNewC
         </nav>
       )}
       <Recents onNavigate={close} />
-      <div className="px-2.5 py-1"><NavRow href="/settings" icon="settings" label="Settings" active={pathname.startsWith('/settings')} onClick={close} /></div>
+      <div className="px-2.5 py-1"><NavRow href="/settings" icon="settings" label="Settings" active={pathname.startsWith('/settings')} onClick={close}>
+        {learning > 0 && <span className="tabular min-w-5 rounded-full bg-accent-soft px-1.5 text-center text-[11.5px] font-medium text-accent" aria-label={`${learning} learning proposals pending`}>{learning}</span>}
+      </NavRow></div>
       <AccountRow onNavigate={close} />
     </>
   );
 }
 
 function Rail({ onToggle, onNewChat }: { onToggle: () => void; onNewChat: () => void }) {
-  const { pendingApprovals, session } = useApp();
+  const { pendingApprovals, pendingLearning, session } = useApp();
+  const learning = settingsBadge(session, pendingLearning);
   const pathname = usePathname();
   return (
     <div className="flex h-full flex-col items-center gap-1 py-2">
@@ -231,6 +236,7 @@ function Rail({ onToggle, onNewChat }: { onToggle: () => void; onNewChat: () => 
           className={cx('relative flex h-8 w-8 items-center justify-center rounded-lg', n.match(pathname) ? 'bg-active text-fg' : 'text-muted hover:bg-hover hover:text-fg')}>
           <Icon name={n.icon} size={16} />
           {n.href === '/approvals' && pendingApprovals > 0 && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />}
+          {n.href === '/settings' && learning > 0 && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />}
         </Link>
       ))}
       <div className="mt-auto"><AccountRow compact /></div>

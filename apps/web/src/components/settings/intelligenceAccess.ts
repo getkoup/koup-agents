@@ -40,3 +40,7 @@ export function canEditRule(s: Who, clientIds: readonly Uuid[], clientId: Uuid |
   if (kind === 'calculation') return !s.viewingAs && isOwner(s);
   return canEditScope(s, clientIds, clientId);
 }
+
+/** The Learning inbox count shown on the sidebar's Settings entry: only for people who can open the inbox, never while viewing as someone. */
+export const settingsBadge = (s: Who, pendingLearning: number): number =>
+  intelligenceAccess(s).learning && !s.viewingAs && pendingLearning > 0 ? pendingLearning : 0;
