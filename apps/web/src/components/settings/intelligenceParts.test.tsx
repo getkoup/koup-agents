@@ -90,3 +90,11 @@ test('a restored version says so once', () => {
   const own = renderToStaticMarkup(<VersionMeta version={4} createdAt="2026-12-01T10:00:00Z" restoredVersion={1} note="Back to the short version" />);
   match(own, /Restored v1/); match(own, /Back to the short version/);
 });
+
+test('a stale notice offers Load latest whenever it says so, and never promises a control it lacks', () => {
+  const failure = { ok: false as const, kind: 'stale' as const, message: 'm', conflict: { message: 'm', currentVersion: 3 } };
+  const withControl = renderToStaticMarkup(<FailureNotice what="This rule" failure={failure} onReload={() => {}} />);
+  match(withControl, /Load the latest version/); match(withControl, />Load latest</);
+  const without = renderToStaticMarkup(<FailureNotice what="This rule" failure={failure} />);
+  doesNotMatch(without, /Load latest|Load the latest/); match(without, /Reload this page/);
+});

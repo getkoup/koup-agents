@@ -66,7 +66,8 @@ export function FailureNotice({ failure, onReload, what = 'This', blockingTitle 
     return (
       <Notice tone="warn" icon="refresh" title={`${what} changed since you opened it`}
         action={onReload && <Button size="sm" onClick={onReload}>Load latest</Button>}>
-        <p>{v !== null ? `Version ${v} is now current. ` : ''}Your text is kept here. Load the latest version, then review your change again.</p>
+        <p>{v !== null ? `Version ${v} is now current. ` : ''}Your text is kept here. {onReload
+          ? 'Load the latest version, then review your change again.' : 'Reload this page to see the latest version, then review your change again.'}</p>
         {failure.conflict.diff && <div className="mt-2"><RawDiff diff={failure.conflict.diff} /></div>}
       </Notice>
     );

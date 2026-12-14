@@ -78,7 +78,7 @@ export function KnowledgePanel({ client, clients, canEdit, owner }: { client: Kn
         </div>
       </div>
       {writable && !adding && <div><Button variant="primary" onClick={() => setAdding(true)}><Icon name="plus" size={14} />New entry for {scopeName === 'Agency' ? 'the agency' : scopeName}</Button></div>}
-      {adding && <EntryEditor client={client} scope={scope} entry={null} onCancel={() => setAdding(false)} onSaved={() => { setAdding(false); refresh(); }} />}
+      {adding && <EntryEditor client={client} scope={scope} entry={null} onCancel={() => setAdding(false)} onSaved={() => { setAdding(false); refresh(); }} onReload={refresh} />}
       {list.loading && !list.data ? <LoadingBlock rows={5} /> : !groups ? <ErrorState error={list.error} onRetry={refresh} /> : (
         <>
           {scope && <EntryGroup title={`${scopeName} only`} entries={groups.client} client={client} scope={scope} canEdit={canEdit} onChanged={refresh}
@@ -153,13 +153,17 @@ export function EntryRow({ entry, client, scope, editable, onChanged }: { entry:
       </div>
       {failure && <div className="mt-2"><FailureNotice failure={failure} what="This entry" onReload={() => { setFailure(null); onChanged(); }} /></div>}
       {mode === 'open' && <p className="mt-2 whitespace-pre-wrap pl-5 text-[13.5px] leading-relaxed [overflow-wrap:anywhere]">{entry.body}</p>}
-      {mode === 'edit' && <div className="mt-3"><EntryEditor client={client} scope={scope} entry={entry} onCancel={() => setMode('open')} onSaved={() => { setMode('open'); onChanged(); }} /></div>}
+      {mode === 'edit' && <div className="mt-3"><EntryEditor client={client} scope={scope} entry={entry} onCancel={() => setMode('open')} onSaved={() => { setMode('open'); onChanged(); }} onReload={onChanged} /></div>}
       {mode === 'history' && <div className="mt-3 pl-5"><EntryHistory entry={entry} client={client} editable={editable} onRestored={onChanged} /></div>}
     </div>
   );
 }
 
-export function EntryEditor({ client, scope, entry, onCancel, onSaved }: { client: KnowledgeApi; scope: ScopeValue; entry: KnowledgeEntry | null; onCancel: () => void; onSaved: (e: KnowledgeEntry) => void }) {
+export function EntryEditor({ client, scope, entry, onCancel, onSaved, onReload }: {
+  client: KnowledgeApi; scope: ScopeValue; entry: KnowledgeEntry | null; onCancel: () => void; onSaved: (e: KnowledgeEntry) => void;
+  /** Loads the latest version as the base for this edit. The text in the form is kept. */
+  onReload?: () => void;
+}) {
   const toast = useToast();
   const [form, setForm] = useState<KnowledgeForm>(entry ? formOf(entry) : emptyForm);
   const [busy, setBusy] = useState(false);
@@ -193,7 +197,7 @@ export function EntryEditor({ client, scope, entry, onCancel, onSaved }: { clien
         {(id) => <Input id={id} value={form.tags} onChange={e => set({ tags: e.target.value })} placeholder="leads, dm" spellCheck={false} />}
       </Field>
       {entry && form.body.trim() !== entry.body && <DiffView before={entry.body} after={form.body.trim()} beforeLabel={`v${entry.version}`} afterLabel="Your change" />}
-      {failure && <FailureNotice failure={failure} what="This entry" />}
+      {failure && <FailureNotice failure={failure} what="This entry" onReload={onReload && (() => { setFailure(null); onReload(); })} />}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {problem && <span className="mr-auto text-[12.5px] text-muted">{problem}</span>}
         <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>

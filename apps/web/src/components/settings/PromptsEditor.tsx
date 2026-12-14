@@ -94,6 +94,8 @@ export function PromptDocument({ entry, all, client, editable, onChanged, onRelo
   }, [newer, dirty, head]);
 
   const takeLatest = () => { setBase(head); setDraft(head?.body ?? ''); setReviewing(false); setFailure(null); };
+  // After a refused save: the latest version becomes the base and the text in the editor is kept, so the review shows the real difference.
+  const rebase = () => { setBase(head); setReviewing(false); setFailure(null); };
   const save = async () => {
     setBusy(true); setFailure(null); setWarnings([]);
     const r = await attempt(() => client.savePrompt(entry.target, { body: draft, base_version: base?.version ?? null, ...(note.trim() ? { note: note.trim() } : {}) }));
@@ -119,7 +121,7 @@ export function PromptDocument({ entry, all, client, editable, onChanged, onRelo
           aria-invalid={draft.length > cap || undefined}
           className="font-mono text-[13px]" onChange={e => { setDraft(e.target.value); setReviewing(false); setFailure(null); setWarnings([]); }} />}
       </Field>
-      {failure && <FailureNotice failure={failure} what="This prompt" onReload={takeLatest} />}
+      {failure && <FailureNotice failure={failure} what="This prompt" onReload={rebase} />}
       <LintList issues={warnings} blocking={false} />
       {editable && !reviewing && (
         <div className="flex flex-wrap items-center gap-2">

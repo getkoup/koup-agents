@@ -149,7 +149,7 @@ export function RulesPanel({ client, clients, agents, owner, canEdit }: {
         options={[{ id: 'all', label: 'All', count: counts('all') }, ...RULE_KINDS.map(k => ({ id: k, label: KIND_LABEL[k], count: counts(k) }))]} />
       {adding ? (
         <RuleEditorForm client={client} clients={clients} agents={agents} scope={scope} rule={null} fixedKey={null} initial={emptyRuleForm(adding)}
-          onCancel={() => setAdding(null)} onSaved={() => { setAdding(null); refresh(); }} />
+          onCancel={() => setAdding(null)} onSaved={() => { setAdding(null); refresh(); }} onReload={refresh} />
       ) : addable.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[12.5px] text-muted">New rule for {scope ? scopeName : 'the agency'}</span>
@@ -258,7 +258,7 @@ export function RuleRow({ rule, scope, client, clients, agents, editable, inheri
       {(mode === 'edit' || mode === 'override') && (
         <div className="mt-3">
           <RuleEditorForm client={client} clients={clients} agents={agents} scope={mode === 'override' ? scope : rule.clientId} rule={mode === 'edit' ? rule : null}
-            baseVersion={mode === 'override' ? parkedVersion : undefined} fixedKey={rule.ruleKey} initial={formFromRule(rule)} onCancel={() => setMode('open')} onSaved={() => { setMode('open'); onChanged(); }} />
+            baseVersion={mode === 'override' ? parkedVersion : undefined} fixedKey={rule.ruleKey} initial={formFromRule(rule)} onCancel={() => setMode('open')} onSaved={() => { setMode('open'); onChanged(); }} onReload={onChanged} />
         </div>
       )}
       {mode === 'history' && <div className="mt-3 pl-5"><RuleHistory rule={rule} client={client} editable={editable} onRestored={onChanged} /></div>}
@@ -281,11 +281,13 @@ function RuleBody({ rule, agents }: { rule: BusinessRule; agents: { id: string; 
   );
 }
 
-export function RuleEditorForm({ client, clients, agents, scope, rule, baseVersion, fixedKey, initial, onCancel, onSaved }: {
+export function RuleEditorForm({ client, clients, agents, scope, rule, baseVersion, fixedKey, initial, onCancel, onSaved, onReload }: {
   client: RulesApi; clients: Client[]; agents: { id: string; name: string }[]; scope: ScopeValue; rule: BusinessRule | null;
   /** Overrides rule?.version as the base, e.g. a new override on top of an inherited client head. */
   baseVersion?: number | null; fixedKey: string | null;
   initial: RuleForm; onCancel: () => void; onSaved: (r: BusinessRule) => void;
+  /** Loads the latest version as the base for this edit. The text in the form is kept. */
+  onReload?: () => void;
 }) {
   const toast = useToast();
   const [form, setForm] = useState<RuleForm>(initial);
@@ -357,7 +359,7 @@ export function RuleEditorForm({ client, clients, agents, scope, rule, baseVersi
             onChange={e => set({ key: e.target.value.toLowerCase() })} />}
         </Field>
       )}
-      {failure && <FailureNotice failure={failure} what="This rule" />}
+      {failure && <FailureNotice failure={failure} what="This rule" onReload={onReload && (() => { setFailure(null); onReload(); })} />}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {problem && <span className="mr-auto text-[12.5px] text-muted">{problem}</span>}
         <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
