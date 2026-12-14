@@ -33,6 +33,7 @@ test('the Owner sees the text, its cap and review action; view only has no save'
   match(owner, /Be brief\.\nState the period\./);
   match(owner, /27 of 12,000 characters/);
   match(owner, /Review change/);
+  match(owner, /Saving runs a basic check/); match(owner, /it can miss a reworded instruction/);
   match(owner, /Version history|History/);
   const viewer = renderToStaticMarkup(<PromptDocument entry={SHARED} all={[SHARED]} client={unused} editable={false} onChanged={() => {}} onReload={() => {}} />);
   match(viewer, /Prompt text \(view only\)/);

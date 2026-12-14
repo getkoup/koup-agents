@@ -32,6 +32,10 @@ export function promptStatus(entry: PromptEntry, all: PromptEntry[]): string {
   return fallback ? `No own prompt yet · uses ${promptLabel(fallback)}` : 'No prompt yet';
 }
 
+/** What the save check does, said plainly: it matches a few phrases and is not a review of the prompt. */
+export const PROMPT_CHECK_HELP = 'Saving runs a basic check that refuses a few known phrases, such as telling agents to ignore Koup’s safety rules, '
+  + 'widen client access or make up data. It only matches wording, so it can miss a reworded instruction. Read the text and test it before you save.';
+
 /** Owner only. Renders nothing for anyone else; read-only while viewing as someone. */
 export function PromptsEditor({ initialTarget }: { initialTarget?: string }) {
   const { session, clients } = useApp();
@@ -121,6 +125,7 @@ export function PromptDocument({ entry, all, client, editable, onChanged, onRelo
           aria-invalid={draft.length > cap || undefined}
           className="font-mono text-[13px]" onChange={e => { setDraft(e.target.value); setReviewing(false); setFailure(null); setWarnings([]); }} />}
       </Field>
+      {editable && <p className="-mt-2 text-[12.5px] text-muted">{PROMPT_CHECK_HELP}</p>}
       {failure && <FailureNotice failure={failure} what="This prompt" onReload={rebase} />}
       <LintList issues={warnings} blocking={false} />
       {editable && !reviewing && (
