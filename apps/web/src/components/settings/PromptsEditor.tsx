@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
+import { Markdown } from '../Markdown';
 import { studioName } from '../studio/directory';
 import { Button, cx, EmptyState, ErrorState, Field, Input, LoadingBlock, Notice, Select, Tag, Textarea, useToast } from '../ui';
 import { DiffView } from './DiffView';
@@ -303,11 +304,19 @@ export function PromptTest({ entry, all, draft, client, clients }: {
       {failure && <FailureNotice failure={failure} what="This prompt" blockingTitle="Not tested. Fix these first." />}
       {result?.status === 'failed' && <Notice tone="danger" title="The test did not finish">{result.error}</Notice>}
       {result?.status === 'done' && (
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <p className="text-[13px] font-medium">Answer</p>
-          <div className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-sunken p-3 text-[13px] [overflow-wrap:anywhere]">{result.answer}</div>
-        </div>
+        <TestAnswer answer={result.answer ?? ''} />
       )}
     </section>
+  );
+}
+
+// The agent answers in Markdown, as it does in a chat. Show it the same way,
+// so a table or bold figure reads as the user would see it.
+export function TestAnswer({ answer }: { answer: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <p className="text-[13px] font-medium">Answer</p>
+      <div className="max-h-96 min-w-0 overflow-auto rounded-lg bg-sunken p-3 text-[13px] [overflow-wrap:anywhere]"><Markdown text={answer} /></div>
+    </div>
   );
 }

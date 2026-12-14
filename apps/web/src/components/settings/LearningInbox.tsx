@@ -198,7 +198,7 @@ export function ProposalCard({ proposal: p, client, clients, prompts, readOnly, 
           </p>
           <p className="mt-1 text-[12.5px] text-muted">
             {clientName} · proposed by {studioName({ id: p.proposedByAgentId, name: agentName(p.proposedByAgentId) })} · <time dateTime={p.createdAt} title={dateTime(p.createdAt)}>{timeAgo(p.createdAt)}</time>
-            {p.targetKey && p.target !== 'prompt' && <> · <code className="font-mono text-[11.5px]">{p.targetKey}</code></>}
+            {p.targetKey && p.target !== 'prompt' && <> · <code className="font-mono text-[11.5px] [overflow-wrap:anywhere]">{p.targetKey}</code></>}
           </p>
         </div>
         <StatusTag proposal={p} />

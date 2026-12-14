@@ -2,7 +2,7 @@ import { doesNotMatch, deepStrictEqual, match, strictEqual } from 'node:assert/s
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PromptRevision } from '@koup-agents/contracts';
-import { orderPrompts, promptCap, PromptDocument, promptLabel, PromptsPanel, promptStatus, PromptTest, testAgents, type PromptEntry, type PromptsApi } from './PromptsEditor';
+import { orderPrompts, promptCap, PromptDocument, promptLabel, PromptsPanel, promptStatus, PromptTest, TestAnswer, testAgents, type PromptEntry, type PromptsApi } from './PromptsEditor';
 import { FailureNotice, lintSentence } from './intelligenceParts';
 
 /* All values are synthetic. The api fails if anything tries to call it while rendering. */
@@ -88,4 +88,11 @@ test('a lint refusal reads as plain sentences, never as internal check names', (
   match(html, /The prompt cannot give access to clients\./);
   match(html, /The text cannot ask agents to hide missing data\./);
   doesNotMatch(html, /widen_access|hide_gaps/);
+});
+
+test('a test answer is shown as formatted Markdown, not as raw marks', () => {
+  const html = renderToStaticMarkup(<TestAnswer answer={'Mango recorded **14 bookings**.\n\n| Campaign | Spend |\n| --- | --- |\n| Search | $120 |'} />);
+  match(html, /<strong>14 bookings<\/strong>/);
+  match(html, /<table/);
+  doesNotMatch(html, /\*\*|\| ---/);
 });
