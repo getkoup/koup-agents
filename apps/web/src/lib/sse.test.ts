@@ -271,3 +271,17 @@ test('a socket that never opens gives way to the HTTP stream', async () => {
     equal(t.feeds.length, 1);
   } finally { close(); t.restore(); }
 });
+
+test('the pending learning count on the board stream reaches the page over both transports', () => {
+  const t = transport();
+  const seen: unknown[] = [];
+  try {
+    const viaFeed = openStream({ user: t.session.user }, '/board/stream', {}, ev => seen.push(ev));
+    t.feeds[0].dispatchEvent(Object.assign(new Event('learning.pending'), { lastEventId: '', data: '{"type":"learning.pending","pending":2}' }));
+    viaFeed();
+    const viaSocket = openStream(t.session, '/board/stream', {}, ev => seen.push(ev));
+    t.sockets[0].onmessage?.({ data: JSON.stringify({ id: null, event: 'learning.pending', data: { type: 'learning.pending', pending: 3 } }) });
+    viaSocket();
+    equal(seen, [{ type: 'learning.pending', pending: 2 }, { type: 'learning.pending', pending: 3 }]);
+  } finally { t.restore(); }
+});

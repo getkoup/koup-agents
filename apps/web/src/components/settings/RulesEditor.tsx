@@ -6,6 +6,7 @@ import {
 import { api } from '@/lib/api';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
+import { studioName } from '../studio/directory';
 import { Icon } from '../icons';
 import { Button, Checkbox, cx, EmptyState, ErrorState, Field, Input, LoadingBlock, Notice, Segmented, Select, Tag, Textarea, useToast } from '../ui';
 import { CalculationExample, CalculationFieldsEditor, CalculationPresets } from './CalculationFields';
@@ -121,7 +122,7 @@ export function RulesEditor() {
   const { session, clients, agents } = useApp();
   const access = intelligenceAccess(session);
   const permitted = useMemo(() => clients.filter(c => session.clientIds.includes(c.id)), [clients, session.clientIds]);
-  const agentOptions = useMemo(() => agents.filter(a => a.kind === 'ai').map(a => ({ id: a.id, name: a.name })), [agents]);
+  const agentOptions = useMemo(() => agents.filter(a => a.kind === 'ai').map(a => ({ id: a.id, name: studioName(a) })), [agents]);
   if (!access.rules) return null;
   return <RulesPanel client={api} clients={permitted} agents={agentOptions} owner={access.owner}
     canEdit={(clientId, kind) => canEditRule(session, session.clientIds, clientId, kind)} />;
@@ -191,6 +192,9 @@ function RuleGroup({ title, rules, empty, render }: { title: string; rules: List
   );
 }
 
+/** The row writes "When" itself, so a clause typed as "When someone asks…" is not shown as "When When…". */
+export const whenClause = (appliesWhen: string) => appliesWhen.trim().replace(/^when\s+/i, '');
+
 export function RuleRow({ rule, scope, client, clients, agents, editable, inherited, overridden, agencyDefault, parkedVersion = null, onChanged }: {
   rule: ListedRule; scope: ScopeValue; client: RulesApi; clients: Client[]; agents: { id: string; name: string }[];
   editable: boolean; inherited?: boolean; overridden?: boolean;
@@ -229,7 +233,7 @@ export function RuleRow({ rule, scope, client, clients, agents, editable, inheri
           <Icon name="chevron" size={13} className={cx('mt-1 shrink-0 text-faint transition-transform', mode !== 'closed' && 'rotate-90')} />
           <span className="min-w-0">
             <span className={cx('block text-[13.5px] font-medium [overflow-wrap:anywhere] group-hover:underline', retired && 'text-muted line-through')}>{name}</span>
-            <span className="mt-0.5 block text-[12.5px] leading-snug text-muted [overflow-wrap:anywhere]">When {rule.appliesWhen}</span>
+            <span className="mt-0.5 block text-[12.5px] leading-snug text-muted [overflow-wrap:anywhere]">When {whenClause(rule.appliesWhen)}</span>
             <span className="mt-1 flex flex-wrap items-center gap-1.5">
               <Tag tone={rule.kind === 'calculation' ? 'accent' : 'neutral'}>{KIND_LABEL[rule.kind]}</Tag>
               {inherited && overridden && <Tag tone="warn" title="This client has its own version">Overridden</Tag>}

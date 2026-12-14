@@ -5,7 +5,7 @@ export type StreamState = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
 const EVENT_TYPES: StreamEvent['type'][] = [
   'message.created', 'run.started', 'text.delta', 'tool.started', 'tool.completed', 'route', 'run.completed', 'run.failed',
-  'card.updated', 'approval.updated', 'client_group.message', 'kill_switch',
+  'card.updated', 'approval.updated', 'client_group.message', 'kill_switch', 'learning.pending',
 ];
 
 type Identity = { user: { id: string }; viewingAs?: { id: string }; livePort?: number };

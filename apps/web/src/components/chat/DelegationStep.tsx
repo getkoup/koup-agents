@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { agentName } from '@/lib/format';
 import { Icon } from '../icons';
+import { Markdown } from '../Markdown';
 import { cx } from '../ui';
 import type { RouteView, ToolView } from './runs';
 
@@ -45,12 +46,26 @@ function partialString(text: string, key: string): { value: string; complete: bo
   return { value: out, complete: false };
 }
 
+/**
+ * Hermes reports an MCP tool result as {"result":"<the tool's JSON, as text>"}, and the runtime keeps the first 500
+ * characters of that, so the envelope is usually cut short too. Returns the inner text, or the preview when unwrapped.
+ */
+function unwrapResult(preview: string): string {
+  if (!/^\s*\{\s*"result"\s*:\s*"/.test(preview)) return preview;
+  try {
+    const whole = JSON.parse(preview) as { result?: unknown };
+    if (typeof whole?.result === 'string') return whole.result;
+  } catch { /* cut short */ }
+  return partialString(preview, 'result')?.value ?? preview;
+}
+
 /** The runtime keeps only the first 500 characters of a tool result, so the JSON is often cut short. Parse what is there. */
 export function readSpecialistOutput(preview: string | undefined): {
   status: 'answered' | 'pending' | 'unavailable' | null; answer: string | null; truncated: boolean; message: string | null; cardId: string | null; agentId: string | null;
 } {
   const empty = { status: null, answer: null, truncated: false, message: null, cardId: null, agentId: null };
   if (!preview?.trim()) return empty;
+  preview = unwrapResult(preview);
   let parsed: unknown = null;
   try { parsed = JSON.parse(preview); } catch { /* cut short */ }
   if (parsed && typeof parsed === 'object') {
@@ -139,7 +154,10 @@ export function DelegationStep({ delegation: d, onOpenCard, loadFullAnswer }: {
         {d.state === 'answered' && (
           <div>
             <p className="text-[11.5px] font-medium uppercase tracking-[0.06em] text-faint">Internal answer</p>
-            <p className="mt-0.5 whitespace-pre-wrap text-fg/85 [overflow-wrap:anywhere]">{answer || 'The answer is on the task.'}{cut && '…'}</p>
+            {/* A whole answer is Markdown, tables included. A preview cut mid-sentence stays plain text. */}
+            {answer && !cut
+              ? <div data-role="delegation-answer" className="mt-0.5 text-fg/85 [&_.md]:text-[13.5px] [&_.md]:leading-[1.6]"><Markdown text={answer} /></div>
+              : <p className="mt-0.5 whitespace-pre-wrap text-fg/85 [overflow-wrap:anywhere]">{answer || 'The answer is on the task.'}{cut && '…'}</p>}
             {canLoad && full.state !== 'loaded' && (
               <button type="button" onClick={showFull} disabled={full.state === 'loading'} data-role="delegation-full"
                 className="mt-1 text-[12.5px] text-muted underline decoration-line-strong underline-offset-4 hover:text-fg disabled:opacity-60">

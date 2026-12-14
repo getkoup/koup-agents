@@ -25,6 +25,19 @@ test('the output preview is read whole, or tolerantly when the runtime cut it at
   strictEqual(readSpecialistOutput('not json').status, null);
 });
 
+test('a Hermes result envelope is unwrapped, whole or cut short, so an answered delegation is not shown as failed', () => {
+  const wrapped = JSON.stringify({ result: answered });
+  deepStrictEqual(readSpecialistOutput(wrapped), readSpecialistOutput(answered));
+  const inner = JSON.stringify({ status: 'answered', agent_id: 'account_analyst', card_id: CARD, answer: '**Bookings fell.**\n\n| Metric | Week |\n' + 'z'.repeat(600) });
+  const cut = readSpecialistOutput(JSON.stringify({ result: inner }).slice(0, 500));
+  deepStrictEqual([cut.status, cut.truncated, cut.cardId, cut.agentId], ['answered', true, CARD, 'account_analyst']);
+  strictEqual(cut.answer?.startsWith('**Bookings fell.**\n\n| Metric | Week |\nzzz'), true);
+  const [step] = delegationsOf([tool({ status: 'done', outputPreview: JSON.stringify({ result: inner }).slice(0, 500) })]);
+  deepStrictEqual([step!.state, delegationLabel(step!)], ['answered', 'Asked the Analyst']);
+  const pending = readSpecialistOutput(JSON.stringify({ result: JSON.stringify({ status: 'pending', card_id: CARD, message: 'Still working.' }) }));
+  deepStrictEqual([pending.status, pending.message], ['pending', 'Still working.']);
+});
+
 test('each ask_specialist call becomes one step with its state; other tools are ignored', () => {
   const steps = delegationsOf([
     tool({ key: 'q:0', name: 'query_data' }),
@@ -75,7 +88,11 @@ test('a cut-short answer offers the full answer when the chat can load it, and t
   doesNotMatch(withLoader, /Read the full answer on the task/);
   const without = renderToStaticMarkup(<DelegationStep delegation={cut} onOpenCard={() => {}} />);
   doesNotMatch(without, /Show the full answer/); match(without, /Read the full answer on the task/);
-  // A complete answer needs no loader.
+  // A complete answer needs no loader, and is rendered as Markdown: a pipe table becomes a table, not raw text.
+  const table = JSON.stringify({ status: 'answered', agent_id: 'account_analyst', card_id: CARD, answer: '**Bookings fell.**\n\n| Week | Bookings |\n|---|---:|\n| Dec 7 | 3 |' });
+  const md = renderToStaticMarkup(<DelegationStep delegation={delegationsOf([tool({ status: 'done', outputPreview: table })])[0]!} />);
+  match(md, /<strong>Bookings fell\.<\/strong>/); match(md, /<table/); doesNotMatch(md, /\|---\|/);
+  doesNotMatch(without, /<strong>|<table/);
   const [whole] = delegationsOf([tool({ status: 'done', outputPreview: answered })]);
   doesNotMatch(renderToStaticMarkup(<DelegationStep delegation={whole} loadFullAnswer={async () => 'full'} />), /Show the full answer/);
 });

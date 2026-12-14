@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
+import { studioName } from '../studio/directory';
 import { Button, cx, EmptyState, ErrorState, Field, Input, LoadingBlock, Notice, Select, Tag, Textarea, useToast } from '../ui';
 import { DiffView } from './DiffView';
 import { intelligenceAccess } from './intelligenceAccess';
@@ -22,10 +23,13 @@ export function orderPrompts(list: PromptEntry[]): PromptEntry[] {
   return [...list.filter(p => p.target === SHARED_PROMPT_TARGET), ...list.filter(p => p.target !== SHARED_PROMPT_TARGET)];
 }
 
+/** The coordinator's template is "Mother" in the data; people know it as their personal coordinator. */
+export const promptLabel = (entry: Pick<PromptEntry, 'target' | 'label'>) => studioName({ id: entry.target, name: entry.label });
+
 export function promptStatus(entry: PromptEntry, all: PromptEntry[]): string {
   if (entry.head) return `Version ${entry.head.version}`;
   const fallback = entry.fallbackTarget && all.find(p => p.target === entry.fallbackTarget);
-  return fallback ? `No own prompt yet · uses ${fallback.label}` : 'No prompt yet';
+  return fallback ? `No own prompt yet · uses ${promptLabel(fallback)}` : 'No prompt yet';
 }
 
 /** Owner only. Renders nothing for anyone else; read-only while viewing as someone. */
@@ -50,7 +54,7 @@ export function PromptsPanel({ client, editable, initialTarget }: { client: Prom
       <div className="flex min-w-0 flex-col gap-1.5">
         <label htmlFor={id} className="text-[13px] font-medium">Prompt</label>
         <Select id={id} value={entry.target} onChange={e => setTarget(e.target.value)}>
-          {prompts.map(p => <option key={p.target} value={p.target}>{p.label} · {promptStatus(p, prompts)}</option>)}
+          {prompts.map(p => <option key={p.target} value={p.target}>{promptLabel(p)} · {promptStatus(p, prompts)}</option>)}
         </Select>
         <p className="text-[12px] text-muted">
           {entry.target === SHARED_PROMPT_TARGET
@@ -96,7 +100,7 @@ export function PromptDocument({ entry, all, client, editable, onChanged, onRelo
     if (!r.ok) { setFailure(r); if (r.kind === 'stale') onReload(); return; }
     setBase(r.value.revision); setDraft(r.value.revision.body); setNote(''); setReviewing(false); setWarnings(r.value.lint);
     onChanged(r.value.revision);
-    toast('ok', `Saved ${entry.label} as version ${r.value.revision.version}`);
+    toast('ok', `Saved ${promptLabel(entry)} as version ${r.value.revision.version}`);
   };
 
   return (

@@ -6,6 +6,7 @@ import {
 } from '@koup-agents/contracts';
 import { api, isForbidden } from '@/lib/api';
 import { agentName, dateTime, timeAgo } from '@/lib/format';
+import { studioName } from '../studio/directory';
 import { useAsync, useBoardEvents } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
@@ -97,7 +98,7 @@ export const editable = (p: LearningProposal) => p.status === 'pending' && p.act
 export function proposalTitle(p: LearningProposal, prompts: PromptsListResponse['prompts'] | null): string {
   if (p.target === 'prompt') {
     const target = promptTarget(p);
-    const label = prompts?.find(x => x.target === target)?.label ?? (target === SHARED_PROMPT_TARGET ? 'Shared prompt' : agentName(target));
+    const label = target === SHARED_PROMPT_TARGET ? prompts?.find(x => x.target === target)?.label ?? 'Shared prompt' : studioName({ id: target, name: prompts?.find(x => x.target === target)?.label ?? agentName(target) });
     return label;
   }
   return str(p.payload.title) || p.targetKey || 'Untitled';
@@ -196,7 +197,7 @@ export function ProposalCard({ proposal: p, client, clients, prompts, readOnly, 
             <span className="text-[14px] font-medium [overflow-wrap:anywhere]">{proposalTitle(p, prompts)}</span>
           </p>
           <p className="mt-1 text-[12.5px] text-muted">
-            {clientName} · proposed by {agentName(p.proposedByAgentId)} · <time dateTime={p.createdAt} title={dateTime(p.createdAt)}>{timeAgo(p.createdAt)}</time>
+            {clientName} · proposed by {studioName({ id: p.proposedByAgentId, name: agentName(p.proposedByAgentId) })} · <time dateTime={p.createdAt} title={dateTime(p.createdAt)}>{timeAgo(p.createdAt)}</time>
             {p.targetKey && p.target !== 'prompt' && <> · <code className="font-mono text-[11.5px]">{p.targetKey}</code></>}
           </p>
         </div>

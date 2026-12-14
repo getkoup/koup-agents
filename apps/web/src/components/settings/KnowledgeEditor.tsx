@@ -189,7 +189,7 @@ export function EntryEditor({ client, scope, entry, onCancel, onSaved }: { clien
       <Field label="What agents should know" hint={<span className="tabular">{form.body.length.toLocaleString()} of {KNOWLEDGE_LIMITS.body.toLocaleString()}</span>}>
         {(id) => <Textarea id={id} rows={6} value={form.body} maxLength={KNOWLEDGE_LIMITS.body} onChange={e => set({ body: e.target.value })} />}
       </Field>
-      <Field label="Tags" hint="Separate with commas. Agents also search these.">
+      <Field label="Tags" hint="Separate with commas. Agents also search these. Add “pinned” to keep this title in front of agents on every message.">
         {(id) => <Input id={id} value={form.tags} onChange={e => set({ tags: e.target.value })} placeholder="leads, dm" spellCheck={false} />}
       </Field>
       {entry && form.body.trim() !== entry.body && <DiffView before={entry.body} after={form.body.trim()} beforeLabel={`v${entry.version}`} afterLabel="Your change" />}

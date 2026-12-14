@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { BusinessRule, Client } from '@koup-agents/contracts';
 import {
   arrangeRules, calculationKey, calculationNameOf, emptyRuleForm, formFromRule, formKey, RuleEditorForm, ruleKeyFrom, ruleProblem, ruleRequest, RuleRow,
-  RulesPanel, ruleText, type ListedRule, type RulesApi,
+  RulesPanel, ruleText, whenClause, type ListedRule, type RulesApi,
 } from './RulesEditor';
 
 /* All values are synthetic. */
@@ -146,4 +146,14 @@ test('kind-specific forms: answer asks for an instruction, calculation reuses th
 
 test('the panel loads without calling the api during render', () => {
   match(renderToStaticMarkup(<RulesPanel client={unused} clients={clients} agents={agents} owner canEdit={() => true} />), /aria-label="Loading"/);
+});
+
+test('a clause typed with its own "When" is not shown as "When When"', () => {
+  strictEqual(whenClause('When answering any question about leads'), 'answering any question about leads');
+  strictEqual(whenClause('  when a report shows booking value'), 'a report shows booking value');
+  strictEqual(whenClause('a report shows booking value'), 'a report shows booking value');
+  strictEqual(whenClause('whenever leads are counted'), 'whenever leads are counted');
+  const html = renderToStaticMarkup(<RuleRow rule={rule({ appliesWhen: 'When a report shows booking value' })} scope={null} client={unused} clients={clients} agents={agents} editable onChanged={() => {}} />);
+  match(html, /When a report shows booking value/);
+  doesNotMatch(html, /When When/);
 });
