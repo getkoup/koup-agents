@@ -140,8 +140,15 @@ async function investigate(probeDeniedCalls = false) {
     expect((await analyst.tool('query_data', { view: 'appointments' })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
     expect((await analyst.tool('report', { name: 'performance_review', client_id: second })).json)
       .toEqual({ error: { code: 'NOT_FOUND' } });
-    expect((await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: Y, to: Y, timezone: ZONE })).json)
+    // ad_breakdown never takes compare. timezone it accepts and ignores, naming its own clock (eval E04).
+    expect((await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: Y, to: Y, compare: { from: P, to: P } })).json)
       .toEqual({ error: { code: 'INVALID' } });
+    const zoned = await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: Y, to: Y, timezone: ZONE });
+    const plain = await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: Y, to: Y });
+    expect(zoned.isError).toBe(false);
+    const { clockNote, ...figures } = zoned.json;
+    expect(clockNote).toContain('ad_breakdown has a fixed clock');
+    expect(figures).toEqual(plain.json);
   }
   const review = await analyst.tool('report', { name: 'performance_review', client_id: mango });
   expect(review.isError, review.text).toBe(false);

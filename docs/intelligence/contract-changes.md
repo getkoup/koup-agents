@@ -928,6 +928,18 @@ Migrations 0019–0024 are unchanged; everything new is in
   after approval, not effective after undo). E20 now proves the rule applied
   before the undo and stopped applying after it.
 
+### Report arguments and `timezone` (eval E04)
+
+- `report` takes `timezone` for every report. Only `booking_counts` and
+  `performance_review` use it. Every other report ignores it (it is not part
+  of the recorded evidence either) and its result starts with `clockNote`,
+  naming the clock its figures use (`REPORT_CLOCKS` in `packages/mcp/src/schemas.ts`).
+  An invalid zone is still rejected. No report's figures change.
+- `REPORT_ARGUMENTS` lists the arguments each report takes. Every INVALID
+  error of a report, from the schema (MCP server) or from the report's own
+  checks, ends with which given arguments that report does not take and the
+  full list it accepts.
+
 ### Mira delegates with `ask_specialist` only
 
 - Mira's chat tools: `report`, `describe_data`, `query_data`,

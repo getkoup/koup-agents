@@ -145,7 +145,9 @@ test('strict booking inputs, explicit calendar validation and a bounded, untrunc
     expect(schema.safeParse({...request, ...invalid}).success).toBe(false);
     expect(bookingCountsSchema.safeParse({client_id:client, ...invalid}).success).toBe(false);
   }
-  expect(schema.safeParse({...request, name:'booking_breakdown', timezone:'UTC'}).success).toBe(false);
+  // Reports without a selectable clock accept and ignore timezone (eval E04); an invalid zone is still rejected.
+  expect(schema.safeParse({...request, name:'booking_breakdown', timezone:'UTC'}).success).toBe(true);
+  expect(schema.safeParse({...request, name:'booking_breakdown', timezone:'EST'}).success).toBe(false);
   await expect(report({timezone:'Mars/Olympus'})).rejects.toThrow(/IANA/);
   await expect(report({from:'2025-02-29'})).rejects.toThrow(/YYYY-MM-DD/);
   await expect(report({from:'2025-03-10', to:spring})).rejects.toThrow(/before/);

@@ -451,3 +451,47 @@ test('client_summary fits 92 UTC days plus both missing-date lists on the wire',
   expect(summary.bookingCoverage.change).toBeNull();
   await expect(report({...args,to:'2025-01-01'})).rejects.toThrow(/92 days/);
 });
+
+// Eval E04: the models pass timezone to every report. Only booking_counts and performance_review use it; the others
+// accept and ignore it (never a rejection, so no retry loop trips the server's pause) and say which clock they use.
+test('a timezone passed to a report without a selectable clock is ignored with a clock note, figures unchanged', async () => {
+  const { REPORT_ARGUMENTS, REPORT_CLOCKS, TIMEZONE_REPORTS, reportArgumentsHint, schemaErrorMessage } = await import('../src/schemas');
+  const plain = await report({level:'campaign'});
+  const zoned = await report({level:'campaign', timezone:'America/Denver'});
+  expect(plain.clockNote).toBeUndefined();
+  expect(Object.keys(zoned)[0]).toBe('clockNote');
+  expect(zoned.clockNote).toBe('timezone "America/Denver" was not used: ad_breakdown has a fixed clock. Its figures use Meta reporting days '
+    + 'of each ad account, and GHL creation days in the agency timezone given in its timezone field. Say so when you give them; '
+    + 'only booking_counts and performance_review take a timezone.');
+  const { clockNote: _n, ...rest } = zoned;
+  expect(rest).toEqual(plain);
+  expect(zoned.timezone).toBe('America/New_York');
+  // Every report has an argument list, and every report that ignores timezone has a clock to name.
+  // The schema's report names are exactly the keys of the argument table.
+  for (const name of ['calculation','square_payments','record_list','creative_uploads','booking_counts','booking_breakdown','creative_performance',
+    'client_summary','performance_review','ad_breakdown','speed_to_lead','appointment_outcomes','stuck_opportunities','lead_quality','lead_sources'])
+    expect(Object.keys(REPORT_ARGUMENTS), name).toContain(name);
+  expect(Object.keys(REPORT_ARGUMENTS)).toHaveLength(15);
+  for (const name of Object.keys(REPORT_ARGUMENTS)) {
+    expect(TOOL_SPECS.report.schema.safeParse({name, client_id:client, timezone:'UTC'}).success, name)
+      .toBe(name !== 'calculation'); // calculation still needs its pin; the timezone alone is not the problem
+    if (!TIMEZONE_REPORTS.includes(name as never)) expect(REPORT_CLOCKS[name as keyof typeof REPORT_CLOCKS], name).toBeTruthy();
+  }
+  // Square totals and client summary also answer with their clock rather than failing.
+  expect((await report({name:'square_payments', level:undefined, timezone:'America/Denver'})).clockNote).toContain("each Square location's local day");
+  expect((await report({name:'client_summary', timezone:'America/Denver'})).clockNote).toContain('GHL creation time on UTC days');
+  // A rejected argument names what is wrong and everything the report accepts.
+  expect(reportArgumentsHint({name:'square_payments', client_id:client, level:'campaign', limit:3}))
+    .toBe('square_payments does not take level and limit. Report square_payments accepts client_id, from, to, update_of and timezone (ignored) only.');
+  expect(reportArgumentsHint({name:'performance_review', client_id:client}))
+    .toBe('Report performance_review accepts client_id, from, to and timezone only.');
+  await expect(report({name:'square_payments', level:'campaign'})).rejects.toThrow(
+    /^Use ad_breakdown with the requested level for campaign, ad set or ad metrics\. square_payments does not take level\. Report square_payments accepts client_id, from, to, update_of and timezone \(ignored\) only\.$/);
+  await expect(runTool(f.tx,'report',{name:'booking_breakdown',client_id:client,...period,statuses:['new']})).rejects.toThrow(
+    /Group bookings by source, status, service or day\. booking_breakdown does not take statuses\. Report booking_breakdown accepts client_id, dimension, from, to, offset, limit, update_of and timezone \(ignored\) only\./);
+  // The schema path (the MCP server) appends the same list.
+  const parsed = TOOL_SPECS.report.schema.safeParse({name:'performance_review', client_id:client, limit:5});
+  expect(parsed.success).toBe(false);
+  expect(schemaErrorMessage('report', {name:'performance_review', client_id:client, limit:5}, parsed.error!.issues))
+    .toMatch(/performance_review does not take limit\. Report performance_review accepts client_id, from, to and timezone only\.$/);
+});

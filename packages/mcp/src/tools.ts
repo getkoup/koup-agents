@@ -3,7 +3,7 @@ import { recordEvidence } from './evidence';
 import { callFn, withToken, type Tx } from './db';
 import { ToolError } from './errors';
 import { queryData, type QueryArgs } from './query';
-import { runReport, type ReportArgs } from './reports';
+import { reportArgsUsed, runReport, type ReportArgs } from './reports';
 import { SQL_TOOLS, TOOL_SPECS, type ToolName } from './schemas';
 import { conversationHistory } from './tools/conversation';
 import { askSpecialist } from './tools/delegation';
@@ -25,7 +25,8 @@ export async function callTool(name: ToolName, args: Record<string, unknown>): P
 
 export async function runTool(tx: Tx, name: ToolName, args: Record<string, unknown>): Promise<unknown> {
   const result = SQL_TOOLS.has(name) ? await callFn(tx, name, args) : await runReadTool(tx, name, args);
-  if (!SQL_TOOLS.has(name)) await recordEvidence(tx, name, args, result); // W2: evidence hook
+  // W2: evidence hook. A report records the arguments it used (an ignored timezone is not part of its period).
+  if (!SQL_TOOLS.has(name)) await recordEvidence(tx, name, name === 'report' ? reportArgsUsed(args) : args, result);
   await recordClientRead(tx, name, args, result);
   return result;
 }

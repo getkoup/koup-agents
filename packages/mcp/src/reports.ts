@@ -2,7 +2,7 @@ import { metaReportScope, metaSpendCurrency, entityRecords, maskDigits, creative
 import { withGaps } from './gaps';
 import { GHL_REPORTS, previousBookingPeriod, reportPeriod, type BookingCounts, type BookingCountsReport, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
 import type { z } from 'zod/v4';
-import { bookingCountsSchema, bookingReportSchema, type TOOL_SPECS } from './schemas';
+import { bookingCountsSchema, bookingReportSchema, REPORT_CLOCKS, reportArgumentsHint, TIMEZONE_REPORTS, type ReportName, type TOOL_SPECS } from './schemas';
 import { performanceReview } from './performance-review';
 import { callFn, type Tx } from './db';
 import { squarePayments } from './square';
@@ -67,9 +67,36 @@ function bookingChanges(current: BookingCountsReport, baseline: BookingCountsRep
 
 const CALCULATION_KEYS = ['name','client_id','from','to','calculation_name','calculation_source','calculation_version'];
 
-/** Runs one report and restates the coverage it computed as gaps[] (W5). */
+/**
+ * The arguments a report actually uses: timezone is dropped for every report except booking_counts and
+ * performance_review, which are the only ones with a selectable clock. Evidence records these, not the raw call.
+ */
+export function reportArgsUsed<T extends Record<string, unknown>>(a: T): T {
+  if (a.timezone === undefined || TIMEZONE_REPORTS.includes(a.name as ReportName)) return a;
+  const { timezone: _ignored, ...used } = a;
+  return used as T;
+}
+
+/**
+ * Runs one report and restates the coverage it computed as gaps[] (W5). An argument error names the arguments the
+ * report does not take and the exact list it accepts; a timezone it has no use for is ignored, and the result says which clock
+ * its figures use instead (clockNote), so the model can state it.
+ */
 export async function runReport(tx: Tx, a: ReportArgs) {
-  return withGaps(await reportBody(tx, a), a.name);
+  const used = reportArgsUsed(a);
+  let body;
+  try {
+    body = await reportBody(tx, used);
+  } catch (e) {
+    if (e instanceof ToolError && e.code === 'INVALID' && !e.cause && !e.message.includes(' accepts client_id')) {
+      throw new ToolError('INVALID', `${e.message} ${reportArgumentsHint(used)}`);
+    }
+    throw e;
+  }
+  const result = withGaps(body, a.name);
+  if (used === a) return result;
+  const clock = REPORT_CLOCKS[a.name as keyof typeof REPORT_CLOCKS];
+  return { clockNote: `timezone ${JSON.stringify(a.timezone)} was not used: ${a.name} has a fixed clock. Its figures use ${clock}. Say so when you give them; only booking_counts and performance_review take a timezone.`, ...result };
 }
 
 async function reportBody(tx: Tx, a: ReportArgs) {
@@ -114,7 +141,7 @@ async function reportBody(tx: Tx, a: ReportArgs) {
     if (!bookingCountsSchema.safeParse(args).success) throw new ToolError('INVALID', 'performance_review accepts client_id, optional from, to and an IANA timezone only.');
     return performanceReview(tx, a.client_id, args);
   }
-  if (a.timezone !== undefined || a.compare !== undefined) throw new ToolError('INVALID', 'Only booking_counts and performance_review accept timezone. Only booking_counts accepts compare.');
+  if (a.compare !== undefined) throw new ToolError('INVALID', 'Only booking_counts accepts compare.');
   if (a.update_of && (a.name==='ad_breakdown' || a.name==='creative_performance')) {
     if (!a.from || !a.to || !a.statuses || (a.name==='ad_breakdown' && !a.level)) {
       throw new ToolError('INVALID','Repeat from, to, statuses and the ad_breakdown level on revisions. For an unfiltered report specify all six statuses.');

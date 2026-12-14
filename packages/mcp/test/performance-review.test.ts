@@ -171,8 +171,9 @@ test('day, size and argument limits', async () => {
     expect(TOOL_SPECS.report.schema.safeParse({name:'performance_review', client_id:client, ...extra}).success).toBe(false);
   await expect(runTool(f.tx,'report',{name:'performance_review', client_id:client, compare:'previous_period'})).rejects.toThrow(/accepts client_id, optional from, to and an IANA timezone only/);
   await expect(runTool(f.tx,'report',{name:'performance_review', client_id:client, limit:5})).rejects.toThrow(/IANA timezone only/);
-  // Other reports still reject timezone.
-  expect(TOOL_SPECS.report.schema.safeParse({name:'client_summary', client_id:client, timezone:'UTC'}).success).toBe(false);
+  // Other reports accept a timezone and ignore it (eval E04); the result says which clock they use instead.
+  expect(TOOL_SPECS.report.schema.safeParse({name:'client_summary', client_id:client, timezone:'UTC'}).success).toBe(true);
+  expect(TOOL_SPECS.report.schema.safeParse({name:'client_summary', client_id:client, timezone:'Mars/Olympus'}).success).toBe(false);
   // Seven full days fit untruncated.
   const week = await review({from:'2025-03-02', to:yesterday});
   expect(serialize(week).length).toBeLessThan(8_000);
@@ -253,9 +254,14 @@ test('a named lead subset leaves the official review and its two windows intact'
   const schema = TOOL_SPECS.report.schema;
   const result = JSON.parse(serialize(await runTool(f.tx,'report',schema.parse(args))));
   expect(result).toMatchObject({status:'ready',value:0,inputs:{website:0}});
-  for (const extra of [{timezone:'UTC'}, {compare:'previous_period'}, {level:'campaign'}]) {
+  for (const extra of [{compare:'previous_period'}, {level:'campaign'}]) {
     expect(schema.safeParse({...args,...extra}).success).toBe(false);
   }
+  // A timezone is ignored, not rejected: the same figures, with a note naming the calculation's own clock.
+  const zoned = JSON.parse(serialize(await runTool(f.tx,'report',schema.parse({...args,timezone:'America/Denver'}))));
+  expect(zoned.clockNote).toMatch(/^timezone "America\/Denver" was not used: calculation has a fixed clock\. Its figures use the clock named in its clock field\./);
+  const {clockNote: _note, ...same} = zoned;
+  expect(same).toEqual(result);
   for (const name of ['performance_review','booking_counts','ad_breakdown']) {
     expect(schema.safeParse({...args,name}).success).toBe(false);
   }
