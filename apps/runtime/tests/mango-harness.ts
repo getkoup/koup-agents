@@ -5,6 +5,7 @@ import { callFn, type Tx } from '../../../packages/mcp/src/db';
 import { ToolError, toToolError } from '../../../packages/mcp/src/errors';
 import { TOOL_SPECS, type ToolName } from '../../../packages/mcp/src/schemas';
 import { runTool, serialize } from '../../../packages/mcp/src/tools';
+import { askSpecialist, type DelegationIo } from '../../../packages/mcp/src/tools/delegation';
 import { errorPayload } from '../../../packages/mcp/src/unavailable';
 import { client as mango, other as second, reportFixture } from '../../../packages/mcp/test/report-fixture';
 import { createApp } from '../src/app';
@@ -71,9 +72,38 @@ export function mangoHarness(plant: (ids: { user: string; mango: string; second:
   const q = (parts: TemplateStringsArray, ...values: unknown[]) => sqlOn(pg)(parts, ...values) as Promise<any[]>;
   const asPostgres = (sql: string) => pg.exec('reset role; ' + sql + '; set role koup_agents_api;');
 
+  /** Moves ask_specialist's clock forward, so a test can reach its timeout without waiting. */
+  const askClock = { skewMs: 0 };
+  /** One committed transaction as koup_ai_runtime with the run token, like withToken in the MCP server. */
+  const asRuntime = <T>(token: string, fn: (tx: Tx) => Promise<T>) => pg.transaction(async t => {
+    await t.query('set session authorization koup_ai_runtime');
+    await t.query(`select set_config('app.run_token',$1,true)`, [token]);
+    const result = await fn(sqlOn(t) as Tx);
+    await t.exec('set session authorization postgres; set role koup_agents_api');
+    return result;
+  });
+
   /** What the MCP server does for one call, with the token Hermes would receive in its env. */
   async function callTool(token: string, name: ToolName, args: Record<string, unknown>) {
     try {
+      if (name === 'ask_specialist') {
+        // ask_specialist commits its child card and polls between transactions, so the dispatcher can run the child
+        // while the call waits. PGlite has one connection: each step gets its own short transaction.
+        const parsed = await asRuntime(token, async tx => {
+          if (!((await callFn(tx, 'my_tools', {})).tools as string[]).includes(name)) {
+            throw new ToolError('ACCESS_DENIED', `Tool ${name} is not available to this agent.`);
+          }
+          const parsed = TOOL_SPECS[name].schema.safeParse(args);
+          if (!parsed.success) throw new ToolError('INVALID', parsed.error.issues[0]?.message ?? 'invalid');
+          return parsed.data;
+        });
+        const io: DelegationIo = {
+          commit: fn => asRuntime(token, fn), read: fn => asRuntime(token, fn),
+          sleep: () => Bun.sleep(5), now: () => Date.now() + askClock.skewMs,
+        };
+        const text = serialize(await askSpecialist(null as never, parsed as never, io));
+        return { isError: false, text, json: JSON.parse(text) };
+      }
       // Grants check session_user. A rollback restores the API role; a commit needs the explicit switch back.
       const text = await pg.transaction(async t => {
         await t.query('set session authorization koup_ai_runtime');
@@ -189,6 +219,6 @@ export function mangoHarness(plant: (ids: { user: string; mango: string; second:
 
   return {
     get user() { return user; },
-    runner, dispatcher, q, asPostgres, call, until, next, card, done, chat,
+    runner, dispatcher, q, asPostgres, call, until, next, card, done, chat, askClock,
   };
 }

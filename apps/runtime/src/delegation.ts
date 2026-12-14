@@ -1,33 +1,83 @@
 // Delegated specialist runs started by ask_specialist (build plan 3.5). Owner: W3.
 //
-// W1 STUBS: nothing is delegated yet, so every card finishes and is limited as
-// before. W3 fills these in and wires slot lending in the dispatcher.
+// - finishDelegated stores a delegated child's answer as an internal message while
+//   the coordinator's run is still waiting for it, so Mira writes the only reply.
+// - runLimits sets the per-agent run timeout and the Hermes --run-budget.
+// - slotLender decides which running coordinator lends its interactive slot to a
+//   delegated child, so two concurrent chats cannot deadlock (see Dispatcher.fill).
 import type { Config } from './config.ts';
 import type { Q } from './db.ts';
+import { nextMessageTime } from './chat-tasks.ts';
 import type { Row } from './util.ts';
 
 export interface DelegatedFinish { agentId: string; runId: string; conversationId: string | null }
 
+/** True for a child card created by ask_specialist. */
+export const isDelegated = (card: Row): boolean => card.input?.delegated === true && !!card.parent_card_id;
+
 /**
- * Called inside the reply transaction of a successful run, before the chat message is written. Returns true when the
- * card was a delegated child whose answer was stored as an internal message (visibility 'internal', agent_id,
- * card_id): the dispatcher then writes no chat bubble but still commits the run and settles the card. Returns false
- * for every other card (today's path). A child that finishes after its parent has finished returns false so its
- * answer is posted as a normal chat bubble.
+ * Called inside the reply transaction of a successful run, after the conversation row lock and before the chat
+ * message is written. Returns true when the card was a delegated child whose answer was stored as an internal
+ * message (visibility 'internal', agent_id, card_id): the dispatcher then writes no chat bubble but still commits the
+ * run and settles the card. Returns false for every other card (today's path) and for a child whose parent no
+ * longer waits for it: the wait timed out (detached), the parent's run ended or the parent already replied. That late
+ * answer is then posted as a normal chat bubble.
  */
-export async function finishDelegated(_tx: Q, _card: Row, _text: string, _ctx: DelegatedFinish): Promise<boolean> {
-  return false;
+export async function finishDelegated(tx: Q, card: Row, text: string, ctx: DelegatedFinish): Promise<boolean> {
+  if (!isDelegated(card) || !ctx.conversationId) return false;
+  // Lock the child: ask_specialist_poll(detach) takes the same lock, so exactly one of them wins.
+  const [child] = await tx`select id from app.card where id=${card.id} and conversation_id=${ctx.conversationId} for update`;
+  if (!child) return false;
+  const [waiting] = await tx`select 1 as ok from app.card c
+    join app.run pr on pr.id::text=c.input->>'parent_run_id' and pr.card_id=c.parent_card_id
+    join app.card parent on parent.id=c.parent_card_id
+    where c.id=${card.id} and c.input->>'delegated'='true'
+      and not coalesce((c.output->>'detached')::boolean,false)
+      and pr.status in ('starting','running') and parent.status='running'
+      and not exists(select from app.message m where m.card_id=c.parent_card_id and m.role='assistant')`;
+  if (!waiting) return false;
+  await tx`insert into app.message (conversation_id, role, agent_id, run_id, card_id, content, visibility, created_at)
+    values (${ctx.conversationId}, 'assistant', ${ctx.agentId}, ${ctx.runId}, ${card.id}, ${text || '(no answer)'}, 'internal',
+      ${nextMessageTime(tx as never, ctx.conversationId)})`;
+  return true;
 }
 
 export interface RunLimits { timeoutMs: number; runBudgetSeconds: number | null }
 
+/** Hermes --run-budget per role (build plan 3.5 step 6): it stays below the run timeout. */
+export const RUN_BUDGET_SECONDS = { coordinator: 450, specialist: 280 } as const;
+
 /**
- * Per-agent run timeout and Hermes --run-budget (build plan 3.5 step 6). Today: the agent's own timeout_ms or
- * KOUP_RUN_TIMEOUT_MS, then any per-agent override in cfg.agentRunTimeoutMs (empty by default), and no run budget.
- * W3 sets the mother override (KOUP_MOTHER_RUN_TIMEOUT_MS, 480 s) and turns the budget on (450 s / 280 s).
+ * Per-agent run timeout and Hermes --run-budget (build plan 3.5 step 6).
+ * - Timeout: the agent's own timeout_ms (every agent row has one, default 300 s), else KOUP_RUN_TIMEOUT_MS. A
+ *   per-agent override in cfg.agentRunTimeoutMs (KOUP_MOTHER_RUN_TIMEOUT_MS, 480 s) is a floor: the coordinator must
+ *   outlive a specialist wait of up to 280 s plus her own work.
+ * - Budget: 450 s for mother and 280 s for specialists, and always at least 20 s below the timeout.
  */
 export function runLimits(cfg: Pick<Config, 'runTimeoutMs'> & Partial<Pick<Config, 'agentRunTimeoutMs'>>, agent: Row): RunLimits {
-  const override = cfg.agentRunTimeoutMs?.[String(agent.id)];
-  const timeoutMs = Number(agent.timeout_ms) || override || cfg.runTimeoutMs;
-  return { timeoutMs, runBudgetSeconds: null };
+  const override = cfg.agentRunTimeoutMs?.[String(agent.id)] ?? 0;
+  const timeoutMs = Math.max(Number(agent.timeout_ms) || cfg.runTimeoutMs, override);
+  const base = agent.id === 'mother' ? RUN_BUDGET_SECONDS.coordinator : RUN_BUDGET_SECONDS.specialist;
+  const runBudgetSeconds = Math.max(1, Math.min(base, Math.floor(timeoutMs / 1000) - 20));
+  return { timeoutMs, runBudgetSeconds };
+}
+
+/**
+ * Slot lending (build plan 3.5 step 3). A coordinator blocked in ask_specialist holds an interactive slot while its
+ * delegated child waits for one. With maxInteractive=2 and two such chats, nobody could ever start. The child
+ * therefore runs on its parent's slot: `lenders` lists the running interactive cards in this process that can lend
+ * (not yet lending), and `borrowed` the parents whose slot is in use by a child, which runningCounts skips.
+ */
+export interface SlotHolder { cardId: string; interactive: boolean; code: boolean; lentBy?: string | null }
+
+export function borrowed(active: Iterable<SlotHolder>): Set<string> {
+  const all = [...active];
+  const ids = new Set(all.map(a => a.cardId));
+  return new Set(all.flatMap(a => (a.lentBy && ids.has(a.lentBy) ? [a.lentBy] : [])));
+}
+
+export function lenders(active: Iterable<SlotHolder>): string[] {
+  const all = [...active];
+  const lending = borrowed(all);
+  return all.filter(a => a.interactive && !a.code && !a.lentBy && !lending.has(a.cardId)).map(a => a.cardId);
 }

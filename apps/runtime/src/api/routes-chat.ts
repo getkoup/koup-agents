@@ -88,7 +88,7 @@ export const chatRoutes: Route[] = [
   { method: 'GET', path: '/conversations/:id', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
     const q = db();
-    const msgs = await q`select * from (select * from app.message where conversation_id = ${conv.id} order by created_at desc, id desc limit 200) m order by created_at asc, id asc`;
+    const msgs = await q`select * from (select * from app.message where conversation_id = ${conv.id} and visibility = 'chat' order by created_at desc, id desc limit 200) m order by created_at asc, id asc`;
     const [seq] = await q`select coalesce(max(seq), 0)::bigint as last from app.run_event where conversation_id = ${conv.id}`;
     const [run] = await q`select r.id from app.run r join app.card k on k.id = r.card_id where k.conversation_id = ${conv.id} and r.status in ('starting','running') order by r.started_at desc limit 1`;
     return { conversation: mapConversation(conv), tasks: await chatTasks(q,conv.id,c.user.id), messages: msgs.map(mapMessage), lastSeq: Number(seq!.last), activeRunId: run?.id ?? null };

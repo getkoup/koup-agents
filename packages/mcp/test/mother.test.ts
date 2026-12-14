@@ -3,18 +3,27 @@ import { AGENT_TOOLS } from '@koup-agents/db/seed-data';
 import { z } from 'zod/v4';
 import { callFn } from '../src/db';
 import { TOOL_SPECS } from '../src/schemas';
-import { runTool } from '../src/tools';
+import { toToolError } from '../src/errors';
+import { runTool, serialize } from '../src/tools';
 import { client, other, reportFixture } from './report-fixture';
 
 let f: Awaited<ReturnType<typeof reportFixture>>;
+// Tools W3 gave the coordinator (Mira as orchestrator, migration 0024).
+const W3_TOOLS = ['report', 'describe_data', 'query_data', 'ask_specialist'];
+/** A denied call aborts the test's transaction; this checks it inside a savepoint so the test can go on. */
+async function refused(call: () => Promise<unknown>, error: RegExp) {
+  await f.db.exec('savepoint refused');
+  try { await expect(call()).rejects.toThrow(error); } finally { await f.db.exec('rollback to savepoint refused'); }
+}
 const tools = async (): Promise<string[]> => (await callFn(f.tx, 'my_tools', {})).tools;
 const check = (tool = 'booking_counts', client_id = client) => callFn(f.tx, 'check_tool', { tool, client_id });
 
 beforeAll(async () => {
   f = await reportFixture();
   // Simulate an upgrade. This workspace already has a coordinator and an
-  // ask-only Analyst with custom tool restrictions before 0011 runs.
-  const previous = AGENT_TOOLS.mother.filter(tool => tool !== 'booking_counts');
+  // ask-only Analyst with custom tool restrictions before 0011 and 0024 run.
+  const added = ['booking_counts', ...W3_TOOLS];
+  const previous = AGENT_TOOLS.mother.filter(tool => !added.includes(tool));
   await f.setup(`
     insert into app.agent(id,name,kind,access_group,description,sort) values
       ('mother','Mira','ai','front','Coordinator',2), ('account_analyst','Analyst','ai','analyst','Analyst',3);
@@ -28,27 +37,81 @@ beforeAll(async () => {
     insert into src.agency_integration_mapping(id,client_id,provider) values
       (md5('second location')::uuid,'${client}','ghl'), (md5('outside')::uuid,'${other}','ghl')
   `);
-  const migration = await Bun.file(new URL('../../db/migrations/0011_mother_booking_counts.sql', import.meta.url)).text();
-  await f.setup(migration);
-  await f.setup(migration);
+  for (const name of ['0011_mother_booking_counts', '0024_mother_orchestrator']) {
+    const migration = await Bun.file(new URL(`../../db/migrations/${name}.sql`, import.meta.url)).text();
+    await f.setup(migration);
+    await f.setup(migration);
+  }
 }, 20_000);
 afterAll(async () => { await f?.db.close(); });
 beforeEach(async () => { await f.db.exec('begin'); });
 afterEach(async () => { await f.db.exec('rollback'); });
 
 test('upgraded and seeded coordinators offer the same narrow read when flexible queries are disabled', async () => {
-  expect(await tools()).toEqual([...AGENT_TOOLS.mother].sort());
+  // Mira's data tools follow the person's Analyst grants: this Analyst has no describe_data and query_data is
+  // disabled for the person, so Mira offers neither.
+  expect(await tools()).toEqual(AGENT_TOOLS.mother.filter(t => t !== 'describe_data' && t !== 'query_data').sort());
   expect(await tools()).toContain('booking_counts');
+  await refused(() => check('query_data'), /ACCESS_DENIED/);
   expect(await check()).toEqual({ ok:true });
   await f.setup("update app.card set agent_id='account_analyst'; update app.run_token set agent_id='account_analyst'; update app.run set agent_id='account_analyst'");
   expect(await tools()).toEqual(['report']);
   await expect(check('query_data')).rejects.toThrow(/ACCESS_DENIED/);
 });
 
-test.each(['report','query_data','describe_data'] as const)('a stray %s grant cannot expand Mother’s powers', async tool => {
-  await f.setup(`insert into app.agent_tool values ('mother','${tool}')`);
+test.each(['report','query_data','describe_data'] as const)('a stray %s grant cannot expand Mother’s powers beyond the Analyst', async tool => {
+  // Without the person's Analyst grant for the same tool, Mother's own row grants nothing.
+  await f.setup(`delete from app.agent_tool where agent_id='account_analyst' and tool='${tool}'`);
+  expect(await tools()).not.toContain(tool);
+  await refused(() => runTool(f.tx, tool, { client_id:client, name:'booking_counts' }), /ACCESS_DENIED/);
+  // With it, removing Mother's own row still switches the tool off.
+  await f.setup(`insert into app.agent_tool values ('account_analyst','${tool}');
+    update app.specialist_access set disabled_tools='{}' where agent_id='account_analyst';
+    delete from app.agent_tool where agent_id='mother' and tool='${tool}'`);
   expect(await tools()).not.toContain(tool);
   await expect(runTool(f.tx, tool, { client_id:client, name:'booking_counts' })).rejects.toThrow(/ACCESS_DENIED/);
+});
+
+test.each([
+  ['removed Analyst group', "update app.user_agent_access set level=0 where access_group='analyst'"],
+  ['disabled Analyst', "update app.agent set enabled=false where id='account_analyst'"],
+  ['disabled Analyst report', "update app.specialist_access set disabled_tools='{report}' where agent_id='account_analyst'"],
+  ['removed Analyst report', "delete from app.agent_tool where agent_id='account_analyst' and tool='report'"],
+])('Mother’s report follows the Analyst grant after %s', async (_, sql) => {
+  expect(await tools()).toContain('report');
+  await f.setup(sql);
+  expect(await tools()).not.toContain('report');
+  await expect(runTool(f.tx, 'report', { client_id:client, name:'booking_counts' })).rejects.toThrow(/ACCESS_DENIED/);
+});
+
+// Invariant 5 (build plan 3.5): the same call under the same grants gives the same result for Mother and the Analyst,
+// and both are refused for a client the person has no grant for.
+test('a report for Mother equals the same report for the Analyst, and both are denied without a client grant', async () => {
+  await f.setup(`
+    insert into src.agency_ghl_appointment (id,integration_mapping_id,status,provider_created_at,deleted)
+    values (md5('kept')::uuid,md5('ghl')::uuid,'new','2025-03-09 21:00Z',false),
+           (md5('cancelled')::uuid,md5('ghl')::uuid,'cancelled','2025-03-10 03:30Z',false)`);
+  const input = TOOL_SPECS.report.schema.parse({ client_id:client, name:'booking_counts', from:'2025-03-09', to:'2025-03-09' });
+  const read = async (agent: string) => {
+    await f.setup(`update app.card set agent_id='${agent}'; update app.run set agent_id='${agent}'; update app.run_token set agent_id='${agent}'`);
+    return {
+      // checkedAt is the wall-clock time of each read; everything else must match.
+      ok: JSON.parse(serialize(await runTool(f.tx, 'report', input)), (k, v) => (k === 'checkedAt' ? undefined : v)),
+      denied: await f.db.exec('savepoint refused').then(() => runTool(f.tx, 'report', { ...input, client_id:other }))
+        .then(() => null, e => toToolError(e).code).finally(() => f.db.exec('rollback to savepoint refused')),
+    };
+  };
+  const mother = await read('mother');
+  const analyst = await read('account_analyst');
+  expect(mother.ok).toMatchObject({ totals:{ created:2, cancelled:1 } });
+  expect(mother).toEqual(analyst);
+  expect(mother.denied).toBe('NOT_FOUND');
+  // No client grant at all: refused for both.
+  await f.setup(`delete from app.user_client_access where client_id='${client}'`);
+  for (const agent of ['mother', 'account_analyst']) {
+    await f.setup(`update app.card set agent_id='${agent}'; update app.run set agent_id='${agent}'; update app.run_token set agent_id='${agent}'`);
+    await refused(() => runTool(f.tx, 'report', input), /NOT_FOUND/);
+  }
 });
 
 test.each([
