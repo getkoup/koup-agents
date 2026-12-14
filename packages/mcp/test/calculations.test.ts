@@ -62,9 +62,23 @@ const pin = (calculation_name: string, calculation_source: string, calculation_v
   call('report', { name:'calculation', client_id:client, ...period, calculation_name, calculation_source, calculation_version, ...extra });
 const discovered = async () => (await call('describe_data', { client_id:client })).calculations;
 
-const revise = (rows: [string | null, string, number, object | null][]) => f.setup(
-  'insert into app.calculation_revision(client_id,name,version,rule,author_id) values ' + rows.map(([scope, name, version, rule]) =>
-    `(${scope ? `'${scope}'` : 'null'},'${name}',${version},${rule ? `'${JSON.stringify(rule)}'::jsonb` : 'null'},md5('user')::uuid)`).join(','));
+// Approved calculations are business rules of kind 'calculation' (migration
+// 0021). Rows are given in the legacy shape [scope, name, version, rule] and
+// stored the way 0021 copies them: only each scope's latest revision, with its
+// version, and nothing for a null rule (an agency removal, or a client reset
+// that inherits the agency revision).
+const revise = (rows: [string | null, string, number, object | null][]) => {
+  const heads = new Map<string, [string | null, string, number, object | null]>();
+  for (const row of rows) {
+    const key = `${row[0]}|${row[1]}`;
+    if (!heads.has(key) || heads.get(key)![2] < row[2]) heads.set(key, row);
+  }
+  const values = [...heads.values()].filter(([, , , rule]) => rule !== null).map(([scope, name, version, rule]) =>
+    `(app_private.calculation_rule_key('${name}'),${scope ? `'${scope}'` : 'null'},${version},'calculation','${name}',` +
+    `'Only when the user names "${name}"','${JSON.stringify(rule)}'::jsonb,md5('user')::uuid)`);
+  return f.setup('insert into app.business_rule_revision(rule_key,client_id,version,kind,title,applies_when,params,author_id) values ' +
+    values.join(','));
+};
 
 test('without approved history the reader lists nothing and refuses a reference', async () => {
   expect(await callFn(f.tx, 'calculation_rules', { client_id:client })).toEqual([]);

@@ -16,8 +16,6 @@ import { buildContextPack } from './context/pack.ts';
 import { finishDelegated, runLimits } from './delegation.ts';
 import { clientPreference } from './preferences.ts';
 import { chatCoaching } from './coaching.ts';
-import { reportingSession } from './chat-reporting-rules.ts';
-import { workflowSession } from './chat-workflow.ts';
 import type { HermesEvent, Runner, RunnerHandle, RunnerResult } from './runner/types.ts';
 import { getDataAsOf, isKillSwitchOn } from './settings.ts';
 import { HttpError, log, scrub, type Row } from './util.ts';
@@ -196,29 +194,9 @@ export class Dispatcher {
       return;
     }
     const artifact = !!(card.input?.artifact || root?.input?.artifact);
-    // Approved reporting defaults are part of the session identity. If they
-    // cannot be read, retry later instead of answering or resuming without them.
-    let reporting;
-    try {
-      reporting = await reportingSession(q, card, artifact);
-    } catch (error) {
-      log('dispatcher','Could not verify reporting defaults', {cardId:card.id, error:error instanceof Error ? error.name : 'unknown'});
-      await this.failOrRetry(card, 'Cannot verify the reporting defaults. Try again.');
-      return;
-    }
-    // An approved Owner workflow is resolved fresh for every dispatch from the
-    // stored question, route and grants. Never log the question or the steps.
-    let workflow;
-    try {
-      workflow = await workflowSession(q, card, artifact);
-    } catch (error) {
-      log('dispatcher','Could not verify chat workflows', {cardId:card.id, error:error instanceof Error ? error.name : 'unknown'});
-      await this.failOrRetry(card, 'Cannot verify the chat workflows. Try again.');
-      return;
-    }
     const { user:u, fingerprint, pendingKey, chatSession, followup, recovery, resume, isolated } = await sessionForRun(
       q, card, agent.config_version, {
-        preferenceVersion: preference?.version, correctionId: coaching?.correctionId, revise: !!coaching?.revise, reporting, workflow,
+        preferenceVersion: preference?.version, correctionId: coaching?.correctionId, revise: !!coaching?.revise,
       });
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
@@ -283,7 +261,7 @@ export class Dispatcher {
       now: { iso: new Date().toISOString(), timezone: this.cfg.timezone },
       legacy: { card, ctx: { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
         replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
-        recovery, reporting: reporting?.guidance, workflow: workflow?.guidance,
+        recovery,
         instructions: agent.instructions, specialist: agent.name, coaching, ...followup,
         persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions, clientInstructions: preference?.instructions },
         team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),

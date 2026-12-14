@@ -1,4 +1,5 @@
 import { metaReportScope, metaSpendCurrency, entityRecords, maskDigits, creativeReport, uploadOverview, uploadRecords, bookingOverview, bookingCounts } from '@koup-agents/db';
+import { withGaps } from './gaps';
 import { GHL_REPORTS, previousBookingPeriod, reportPeriod, type BookingCounts, type BookingCountsReport, type BookingDimension, type UploadDimension } from '@koup-agents/contracts';
 import type { z } from 'zod/v4';
 import { bookingCountsSchema, bookingReportSchema, type TOOL_SPECS } from './schemas';
@@ -66,7 +67,12 @@ function bookingChanges(current: BookingCountsReport, baseline: BookingCountsRep
 
 const CALCULATION_KEYS = ['name','client_id','from','to','calculation_name','calculation_source','calculation_version'];
 
+/** Runs one report and restates the coverage it computed as gaps[] (W5). */
 export async function runReport(tx: Tx, a: ReportArgs) {
+  return withGaps(await reportBody(tx, a), a.name);
+}
+
+async function reportBody(tx: Tx, a: ReportArgs) {
   const info = await callFn(tx, 'client_info', { client_id: a.client_id }); // NOT_FOUND when out of scope
   const pinned = a.calculation_name !== undefined || a.calculation_source !== undefined || a.calculation_version !== undefined;
   if (a.name === 'calculation') {

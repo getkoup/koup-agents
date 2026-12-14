@@ -27,8 +27,8 @@ export const AGENTS: AgentSeed[] = [
 
 const READ = ['koup_context', 'list_clients', 'resolve_client', 'describe_data', 'query_data', 'report', 'read_board', 'get_card', 'update_my_card'];
 export const AGENT_TOOLS: Record<string, string[]> = {
-  mother: ['koup_context', 'list_clients', 'resolve_client', 'booking_counts', 'read_board', 'get_card', 'update_my_card', 'route_to_agent', 'check_access'],
-  account_analyst: [...READ, 'record_finding', 'handoff'],
+  mother: ['koup_context', 'list_clients', 'resolve_client', 'booking_counts', 'read_board', 'get_card', 'update_my_card', 'route_to_agent', 'check_access', 'search_knowledge', 'get_knowledge', 'list_rules'],
+  account_analyst: [...READ, 'record_finding', 'handoff', 'search_knowledge', 'get_knowledge', 'list_rules'],
   meta_manager: [...READ, 'propose_change', 'handoff'],
   sales_manager: [...READ, 'record_finding', 'handoff'],
   creative_head: [...READ, 'handoff'],
@@ -46,8 +46,8 @@ export const AGENT_TOOLS: Record<string, string[]> = {
  * row exists, so a stray grant cannot expose a stub.
  */
 export const PENDING_AGENT_TOOLS: Record<string, string[]> = {
-  mother: ['conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules', 'ask_specialist', 'propose_learning'],
-  account_analyst: ['conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules', 'propose_learning'],
+  mother: ['conversation_history', 'ask_specialist', 'propose_learning'],
+  account_analyst: ['conversation_history', 'propose_learning'],
 };
 
 export const HANDOFF_RULES: [AgentId, AgentId][] = [

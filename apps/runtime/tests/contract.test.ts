@@ -13,7 +13,6 @@ import { SQL_TOOLS, TOOL_SPECS } from '../../../packages/mcp/src/schemas';
 import { runTool, serialize } from '../../../packages/mcp/src/tools';
 import { conversationHistory } from '../../../packages/mcp/src/tools/conversation';
 import { askSpecialist } from '../../../packages/mcp/src/tools/delegation';
-import { getKnowledge, listRules, searchKnowledge } from '../../../packages/mcp/src/tools/knowledge';
 import { proposeLearning } from '../../../packages/mcp/src/tools/learning';
 import { errorPayload, unavailable } from '../../../packages/mcp/src/unavailable';
 import { client, other, reportFixture } from '../../../packages/mcp/test/report-fixture';
@@ -22,11 +21,11 @@ import { buildContextPack } from '../src/context/pack';
 import { finishDelegated, runLimits } from '../src/delegation';
 import { buildSystemPrompt } from '../src/prompt/assemble';
 import { buildPrompt } from '../src/prompt';
-import { rulesForPrompt } from '../src/rules';
-import { pinnedKnowledgeForPrompt } from '../src/knowledge';
 import { FakeRunner } from '../src/runner/fake';
 import { HermesRunner, hermesArgs, PREFILL_FILE } from '../src/runner/hermes';
 import type { RunnerInput } from '../src/runner/types';
+
+const W5_TOOLS: readonly string[] = ['search_knowledge', 'get_knowledge', 'list_rules'];
 
 describe('migration 0019 on PGlite', () => {
   let f: Awaited<ReturnType<typeof reportFixture>>;
@@ -57,7 +56,9 @@ describe('migration 0019 on PGlite', () => {
   });
 
   test('heads, knowledge search and effective rules (agency default, client override, retired override)', async () => {
+    // These checks cover 0019 on an empty store; W5 seeds knowledge (0022) and agency rules (0021).
     await asPostgres(`
+      delete from app.knowledge_revision; delete from app.business_rule_revision where migrated_from ? 'seed';
       insert into app.prompt_revision(target,version,body) values ('_shared',1,'one'),('_shared',2,'two'),('mother',1,'m');
       insert into app.knowledge_revision(entry_id,version,title,body,tags,kind,origin)
         values (md5('k')::uuid,1,'DM lead','A lead that starts in a direct message.','{pinned,leads}','definition','seed');
@@ -86,7 +87,12 @@ describe('migration 0019 on PGlite', () => {
     await expect(asPostgres(`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when)
       values ('workflow.x',1,'workflow','Flow','When asked')`)).rejects.toThrow();
     await asPostgres(`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when,params)
-      values ('calc.spend',1,'calculation','Spend','Only when named','{"metric":"spend"}')`);
+      values ('calc.spend',1,'calculation','spend','Only when named','{"metric":"spend"}')`);
+    // W5 (0021): a calculation's title is its canonical name and fixes its key.
+    await expect(asPostgres(`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when,params)
+      values ('calc.other',1,'calculation','spend','Only when named','{"metric":"spend"}')`)).rejects.toThrow();
+    await expect(asPostgres(`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when,instruction)
+      values ('calc.note',1,'answer','Note','When asked','Say so.')`)).rejects.toThrow();
   });
 
   test('grants: the API has DML on the new tables, the MCP role has no direct access', async () => {
@@ -99,12 +105,14 @@ describe('migration 0019 on PGlite', () => {
   });
 
   test('a stray agent_tool row cannot switch on a stub tool before its owner does', async () => {
-    await asPostgres(`insert into app.agent_tool select 'analyst', unnest('{${INTELLIGENCE_TOOLS.join(',')}}'::text[])`);
+    // W5's knowledge and rule tools are live; the gate still holds for the rest.
+    const gated = INTELLIGENCE_TOOLS.filter(tool => !W5_TOOLS.includes(tool));
+    await asPostgres(`insert into app.agent_tool select 'analyst', unnest('{${gated.join(',')}}'::text[])`);
     await f.db.exec('set session authorization koup_ai_runtime');
     const mine = (await callFn(f.tx, 'my_tools', {})).tools as string[];
     for (const tool of INTELLIGENCE_TOOLS) expect(mine).not.toContain(tool);
     expect(mine).toContain('report');
-    // The MCP call path then reports a missing grant as NOT_PERMITTED.
+    // The MCP call path then reports a missing grant (no agent_tool row) as NOT_PERMITTED.
     const err = toToolError(await runTool(f.tx, 'search_knowledge', { query: 'leads', limit: 5 }).then(() => null, e => e));
     expect(err.code).toBe('ACCESS_DENIED');
     expect(errorPayload(err)).toMatchObject({ status: 'unavailable', because: { code: 'NOT_PERMITTED' }, error: { code: 'ACCESS_DENIED' } });
@@ -113,7 +121,6 @@ describe('migration 0019 on PGlite', () => {
   test('stub handlers throw "not implemented"', async () => {
     const calls = [
       () => conversationHistory(f.tx, {}), () => askSpecialist(f.tx, { agent_id: 'account_analyst', question: 'q' }),
-      () => searchKnowledge(f.tx, { query: 'leads' }), () => getKnowledge(f.tx, { id: client }), () => listRules(f.tx, {}),
       () => proposeLearning(f.tx, { target: 'rule', action: 'create', payload: {}, reason: 'because' }),
     ];
     for (const call of calls) {
@@ -148,7 +155,15 @@ describe('MCP tool specs', () => {
   test('new tools are listed as pending seed data, not yet in AGENT_TOOLS', () => {
     expect(PENDING_AGENT_TOOLS.mother).toContain('ask_specialist');
     expect(PENDING_AGENT_TOOLS.account_analyst).not.toContain('ask_specialist');
-    for (const tools of Object.values(AGENT_TOOLS)) for (const tool of INTELLIGENCE_TOOLS) expect(tools).not.toContain(tool);
+    const pending = INTELLIGENCE_TOOLS.filter(tool => !W5_TOOLS.includes(tool));
+    for (const tools of Object.values(AGENT_TOOLS)) for (const tool of pending) expect(tools).not.toContain(tool);
+  });
+
+  test('W5 switched on search_knowledge, get_knowledge and list_rules for Mira and the Analyst only', () => {
+    for (const [agent, tools] of Object.entries(AGENT_TOOLS)) {
+      for (const tool of W5_TOOLS) expect(tools.includes(tool)).toBe(agent === 'mother' || agent === 'account_analyst');
+    }
+    for (const tools of Object.values(PENDING_AGENT_TOOLS)) for (const tool of W5_TOOLS) expect(tools).not.toContain(tool);
   });
 });
 
@@ -261,8 +276,6 @@ describe('W1 stubs keep today’s behaviour', () => {
     expect(built).toEqual({ text: '', layers: [], stdin: buildPrompt(card, ctx) });
     expect(await buildContextPack(q, card, 'mother')).toEqual({ messages: [], omittedTurns: 0, chars: 0 });
     expect(await finishDelegated(q, card, 'text', { agentId: 'mother', runId: 'r', conversationId: null })).toBe(false);
-    expect(await rulesForPrompt(q, null, 'mother')).toEqual([]);
-    expect(await pinnedKnowledgeForPrompt(q, null)).toEqual([]);
     expect(runLimits({ runTimeoutMs: 300_000 }, { id: 'mother' })).toEqual({ timeoutMs: 300_000, runBudgetSeconds: null });
     expect(runLimits({ runTimeoutMs: 300_000, agentRunTimeoutMs: {} }, { id: 'mother', timeout_ms: 1000 })).toEqual({ timeoutMs: 1000, runBudgetSeconds: null });
   });

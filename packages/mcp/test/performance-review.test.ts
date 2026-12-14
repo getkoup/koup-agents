@@ -242,8 +242,9 @@ test('missing GHL keeps Meta useful on a labelled agency clock, missing Meta kee
 
 test('a named lead subset leaves the official review and its two windows intact', async () => {
   const before = await review(day(yesterday));
-  await f.setup(`insert into app.calculation_revision(name,version,rule,author_id)
-    values ('site leads',1,'{"metric":"leads","sources":["website"]}',md5('user')::uuid)`);
+  await f.setup(`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when,params,author_id)
+    values ('calc.site_leads',1,'calculation','site leads','Only when the user names "site leads"',
+      '{"metric":"leads","sources":["website"]}',md5('user')::uuid)`);
   const catalog = await runTool(f.tx,'describe_data',{client_id:client});
   expect(catalog).toMatchObject({reports:{performance_review:expect.any(String),calculation:expect.any(String)},
     calculations:[{name:'site leads',source:'agency',version:1}]});

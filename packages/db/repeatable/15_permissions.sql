@@ -30,8 +30,6 @@ language sql stable security definer set search_path=pg_catalog as $$
      and p_tool<>'conversation_history'
      -- W3 (delegation):
      and p_tool<>'ask_specialist'
-     -- W5 (knowledge and rules):
-     and p_tool not in ('search_knowledge','get_knowledge','list_rules')
      -- W6 (learning):
      and p_tool<>'propose_learning'
      -- End of the intelligence tool gate.

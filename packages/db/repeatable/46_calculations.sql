@@ -1,32 +1,22 @@
--- Named calculations: scoped, read-only resolution of approved revisions. Only
--- approved revisions from migration 0018 are eligible. Never expose authors, proposals or history.
+-- Named calculations: scoped, read-only resolution of approved revisions. Since
+-- migration 0021 they are business rules of kind 'calculation' (title is the
+-- name). Never expose authors, proposals or history.
 
--- One client's effective heads: the client's latest revision overrides the
--- agency's unless it is a reset (SQL null), which inherits. A malformed
--- client override still wins here, so the caller fails closed instead of
--- falling back. API callers must separately authorize the person and client.
+-- One client's effective calculations, from app_private.effective_rules: a
+-- client row overrides the agency row with the same key, and a retired client
+-- row switches it off for that client. A malformed client override still wins
+-- here, so the caller fails closed instead of falling back. API callers must
+-- separately authorize the person and client.
 create or replace function app_private.calculation_effective(p_client uuid)
 returns table(calc_name text, calc_source text, calc_version integer, calc_rule jsonb)
 language plpgsql stable security definer set search_path=pg_catalog as $$
 begin
   if p_client is null then return; end if;
   return query
-    with heads as (
-      select distinct on (r.client_id is null, r.name) r.client_id is null as agency, r.name, r.version,
-        r.rule
-      from app.calculation_revision r
-      where (r.client_id is null or r.client_id = p_client)
-      order by r.client_id is null, r.name, r.version desc, r.created_at desc
-    ), picked as (
-      select n.name, c.rule is not null as override, case when c.rule is not null then c.version else a.version end as version,
-        coalesce(c.rule, a.rule) as rule
-      from (select distinct h.name from heads h) n
-      left join heads c on c.name = n.name and not c.agency
-      left join heads a on a.name = n.name and a.agency
-    )
-    select p.name, case when p.override then 'client' else 'agency' end, p.version, p.rule
-    from picked p where p.rule is not null
-    order by p.name limit 40;
+    select r.title, case when r.client_id is null then 'agency' else 'client' end, r.version, r.params
+    from app_private.effective_rules(p_client) r
+    where r.kind = 'calculation'
+    order by r.title limit 40;
 end $$;
 
 -- The report reader's only view of named calculations. Requires the report

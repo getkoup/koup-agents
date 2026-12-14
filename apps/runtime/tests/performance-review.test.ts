@@ -176,8 +176,9 @@ async function reviewed(done: object = {reportPeriod:windows, outputPreview:outp
 
 describe('“Which campaigns?” after a review', () => {
   test('a changed named calculation drops out without losing the independent review or its comparison', async () => {
-    await q`insert into app.calculation_revision(name,version,rule,author_id)
-      values ('site leads',1,'{"metric":"leads","sources":["website"]}',${user})`;
+    await q`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when,params,author_id)
+      values ('calc.site_leads',1,'calculation','site leads','Only when the user names "site leads"',
+        '{"metric":"leads","sources":["website"]}',${user})`;
     const {chat,run,expected} = await reviewed();
     const dates = {from:windows.from,to:windows.to};
     const calculation = {name:'calculation',client_id:client,...dates,
@@ -196,8 +197,9 @@ describe('“Which campaigns?” after a review', () => {
     // Coaching sees only the review. Neither report is a saved view.
     expect((await reportHistory(q,user,chat,{runs:[run]})).map(r=>r.input.name)).toEqual(['performance_review']);
     expect(await reportHistory(q,user,chat,{seq:reportNumber,forArtifact:true})).toEqual([]);
-    await q`insert into app.calculation_revision(client_id,name,version,rule,author_id)
-      values (${client},'site leads',1,'{"metric":"leads","sources":["form"]}',${user})`;
+    await q`insert into app.business_rule_revision(rule_key,client_id,version,kind,title,applies_when,params,author_id)
+      values ('calc.site_leads',${client},1,'calculation','site leads','Only when the user names "site leads"',
+        '{"metric":"leads","sources":["form"]}',${user})`;
     for (const card of [question,analyst]) expect(await refs(card)).toEqual(expected);
   });
 
