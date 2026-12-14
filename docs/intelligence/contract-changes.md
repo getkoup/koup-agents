@@ -163,3 +163,87 @@ here, and `output/` is not tracked in the worktrees.
 22. **Core prompt text.** `KOUP_CORE` (L0) and `KOUP_CORE_REMINDER` (L6) are
     in `src/prompt/core.ts`. The L0 text is verbatim from plan 7.1. The new
     contract test checks both against their caps.
+
+## W7 (web UI)
+
+Where the plan and the code disagreed, the web UI follows the code. These are
+the choices and assumptions the UI makes. Server workstreams should either
+match them or tell W7.
+
+### Assumed shapes not in `intelligence.ts`
+
+1. **Blocking prompt lint.** A rejected prompt save or learning approval is
+   read as HTTP 400 with `{ error: { code, message }, lint: PromptLintIssue[] }`.
+   The UI shows each issue's `message`, `excerpt` and `rule`. Any other 400 is
+   shown as a plain error. See `lintIssues` in `apps/web/src/lib/api.ts`.
+2. **Retire responses.** `POST /knowledge/:id/retire` is assumed to return
+   `SaveKnowledgeResponse` (`{ entry }`), and `POST /rules/:key/retire` to
+   return `SaveRuleResponse` (`{ rule }`). The UI only uses them to confirm and
+   then reloads the list.
+3. **First version of a prompt.** `SavePromptRequest.base_version` is `null`
+   when the target has no head yet. For rules, a new rule and a client's first
+   override omit `base_version`.
+4. **Preview result.** `PreviewRuleResponse.preview` is shown as a
+   calculation result when it has the `CalculationResult` shape (directly or
+   under `after`). Otherwise the JSON is shown as is.
+5. **409 bodies.** The UI reads `currentVersion` and an optional `diff` string
+   from every 409 (`StaleConflict`). It never retries a stale write by itself.
+
+### Keys and names
+
+6. **Calculation rule keys** are `calc.` plus the canonical
+   `calculationName()` with spaces replaced by `_`, for example
+   `calc.our_cost_per_booking`. This satisfies the 0019 `rule_key` check and
+   keeps the 0018 name rules (2 to 6 plain words, reserved words refused). The
+   rule `title` is the canonical name. The name cannot change after the first
+   save.
+7. **Answer and workflow rule keys** default to `<kind>.<slug of title>` and
+   can be typed by hand. They must match `^[a-z][a-z0-9_.-]{2,80}$`.
+8. **Agents on a new rule** default to `['mother', 'account_analyst']`, the
+   0019 default.
+
+### Permissions in the UI (the server enforces these again)
+
+9. Prompts and the Learning inbox: visible to the Owner only.
+10. Knowledge and Business rules: visible to the Owner and Admins. An Admin can
+    change entries and answer or workflow rules only for clients they can
+    access. Agency entries, agency rules and every calculation are read-only to
+    them. Members do not see these sections.
+11. While viewing as someone else, everything is read-only.
+
+### Screens moved or removed
+
+12. **Settings › Reporting rules (`/settings/metrics`) is gone.** Old links
+    land on About & data status (`SECTION_ALIASES`). Its fixed report
+    definitions (creative rules, upload tracker, booking sources, why daily
+    bookings differ) moved there under "How reports count"
+    (`/settings/about#report-definitions`).
+13. **Chat workflows and named calculations editors are gone,** including the
+    composer shortcuts and their dialogs. Both are business rules now.
+14. **Studio instructions are read-only.** The agent page shows the current
+    instructions with a link to `/settings/prompts?target=<agent id>`. Create
+    agent sends `instructions: ''`; the person writes the prompt afterwards in
+    Prompts. The Studio "Team proposals" flow is unchanged and still writes the
+    agent config, not `prompt_revision`.
+15. **Calculation helpers.** The measure fields, presets and the synthetic
+    worked example were ported into `apps/web` (`calculationMeasures.ts`,
+    `CalculationFields.tsx`), so the web app no longer imports anything from
+    `calculation-review.ts`, `reporting-rules.ts` or `chat-workflows.ts`. The
+    request-text parsers were not ported.
+
+### Gaps
+
+16. **Truncated delegation answers.** `tool.completed.outputPreview` is cut to
+    500 characters (`dispatcher.ts`). The "Asked the Analyst" step parses what
+    is there, marks a cut answer with "…" and links to the child task (from
+    `card_id` in the result, or the matching `route` event). Showing the whole
+    internal answer needs either a longer preview for `ask_specialist` or a
+    read of the internal message.
+17. **No "inherit the agency rule again" action.** Retiring a client override
+    switches that rule off for the client (0019 `effective_rules`). There is no
+    request that deletes an override so the agency rule applies again. The UI
+    labels the action "Turn off here".
+18. **Knowledge entry for a learning update.** For knowledge and rule
+    proposals with `action: 'update'`, the UI loads the current version through
+    the history route (`targetKey` as the entry id or rule key) to show the
+    difference.

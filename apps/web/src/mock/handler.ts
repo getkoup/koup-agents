@@ -7,6 +7,7 @@ import {
   agentsFor, ahead, approvalFor, audit, canSeeClient, clientById, clientIdsOf, crFor, emitBoard, emitConv, HOUR, laneOf, levelsOf, makeCard, newId, nowIso, settingsOf, sleep, store,
   subscribe, updateCard, userById, type ConvRecord, type Listener,
 } from './store';
+import { intelligence } from './intelligence';
 import { applySimulated, checkAgent, continueChain, findClient, followUpOutcome, intentOf, liaisonReply, NO_CLIENT, openQuestionCard, runQuestion } from './sim';
 
 const STATUS: Record<ErrorCode, number> = { unauthenticated: 401, forbidden: 403, not_found: 404, invalid: 400, conflict: 409, kill_switch: 423, internal: 500 };
@@ -101,6 +102,9 @@ async function route(req: NextRequest, path: string[]): Promise<Response> {
     }
   }
 
+  if (a === 'prompts' || a === 'knowledge' || a === 'rules' || a === 'learning') {
+    return intelligence(user, m, path, q, { fail, json, body: <T,>() => body<T>(req) });
+  }
   if (a === 'conversations') return conversations(req, user, path);
   if (a === 'artifacts' && b === 'pinned' && m === 'GET') return json({ pins: [] });
   if (a === 'cards') return cards(req, user, path);

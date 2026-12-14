@@ -1,6 +1,6 @@
 import { artifactIntent, matchingToolCalls, type AgentId, type Message, type StreamEvent, type Uuid } from '@koup-agents/contracts';
 
-interface ToolView { reportPeriod?: {from:string;to:string}; seq?: number; key: string; toolCallId: string | null; name: string; input: unknown; status: 'running' | 'done' | 'error' | 'interrupted'; durationMs?: number; outputPreview?: string; ambiguous?: boolean }
+export interface ToolView { reportPeriod?: {from:string;to:string}; seq?: number; key: string; toolCallId: string | null; name: string; input: unknown; status: 'running' | 'done' | 'error' | 'interrupted'; durationMs?: number; outputPreview?: string; ambiguous?: boolean }
 export interface RouteView { fromAgentId: AgentId; toAgentId: AgentId; cardId: Uuid }
 export interface RunView {
   userMessageId?: Uuid; resuming?: boolean;

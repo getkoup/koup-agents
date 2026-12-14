@@ -18,7 +18,8 @@ export function progressLabel(run: RunView): string {
     case 'list_clients':
     case 'resolve_client': return 'Finding the right client';
     case 'route_to_agent':
-    case 'handoff': return 'Asking a specialist';
+    case 'handoff':
+    case 'ask_specialist': return 'Asking a specialist';
     case 'get_card':
     case 'read_board': return 'Reviewing tasks';
     case 'read_client_group': return 'Reading client messages';

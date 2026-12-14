@@ -1,17 +1,22 @@
 import type {
   Agent, AgentId, AccessGroup, AccessLevel, AccessMatrixRow, Approval, ApprovalPower, AuditEntry, Card, CardDetail, ChatTask, CardKind,
   ChangeRequest, ChangeStatus, Client, ClientGroupMessage, Conversation, DailyRun, DailyRunSettings, ErrorCode, HardLimits, Health, KillSwitch,
-  Lane, Message, ReportingRuleApproval, ReportingRuleDraft, ReportingRuleHistory, ReportingRulePreview, SessionInfo, Settings, User, UserRole, Uuid, WatchdogCheck, ApprovalStatus,
-  WorkflowApproval, WorkflowDraft, WorkflowHistory, WorkflowList, WorkflowPreview, WorkflowSelection,
-  CalculationApproval, CalculationDecline, CalculationDraft, CalculationHistory, CalculationList, CalculationPreview, CalculationSelection, CalculationSuggestion,
+  Lane, Message, SessionInfo, Settings, User, UserRole, Uuid, WatchdogCheck, ApprovalStatus,
+  ApproveLearningRequest, DeclineLearningRequest, KnowledgeHistoryResponse, KnowledgeListQuery, KnowledgeListResponse, LearningDecisionResponse,
+  LearningListQuery, LearningListResponse, PreviewRuleRequest, PreviewRuleResponse, PromptHistoryResponse, PromptsListResponse, RestoreKnowledgeRequest,
+  RestorePromptRequest, RestorePromptResponse, RestoreRuleRequest, RetireKnowledgeRequest, RetireRuleRequest, RuleHistoryResponse, RulesListQuery,
+  RulesListResponse, SaveKnowledgeRequest, SaveKnowledgeResponse, SavePromptRequest, SavePromptResponse, SaveRuleRequest, SaveRuleResponse,
 } from '@koup-agents/contracts';
 
 /** Empty = same-origin /api (served by our proxy or mock). Set NEXT_PUBLIC_RUNTIME_URL to call the runtime directly. */
 export const API_BASE = (process.env.NEXT_PUBLIC_RUNTIME_URL ?? '').replace(/\/$/, '');
 
 export class ApiRequestError extends Error {
-  constructor(public status: number, public code: ErrorCode | 'network', message: string, options?: ErrorOptions) {
+  /** The parsed JSON error body, kept for responses that carry more than a message (a 409 StaleConflict, prompt lint issues). */
+  public body: unknown = null;
+  constructor(public status: number, public code: ErrorCode | 'network', message: string, options?: ErrorOptions & { body?: unknown }) {
     super(message, options);
+    if (options?.body !== undefined) this.body = options.body;
     this.name = 'ApiRequestError';
   }
 }
@@ -52,7 +57,7 @@ export async function request<T>(method: string, path: string, opts: { query?: Q
     const e = (json as { error?: { code?: ErrorCode; message?: string } } | null)?.error;
     const fallback: ErrorCode = res.status === 401 ? 'unauthenticated' : res.status === 403 ? 'forbidden' : res.status === 404 ? 'not_found'
       : res.status === 409 ? 'conflict' : res.status === 423 ? 'kill_switch' : res.status === 400 ? 'invalid' : 'internal';
-    throw new ApiRequestError(res.status, e?.code ?? fallback, e?.message ?? (res.status >= 500 ? 'The runtime returned an error.' : `Request failed (${res.status}).`));
+    throw new ApiRequestError(res.status, e?.code ?? fallback, e?.message ?? (res.status >= 500 ? 'The runtime returned an error.' : `Request failed (${res.status}).`), { body: json });
   }
   return json as T;
 }
@@ -119,25 +124,30 @@ export const api = {
   startDailyRuns: (clientIds?: Uuid[]) => post<{ dailyRuns: DailyRun[] }>('/daily-runs', clientIds ? { clientIds } : {}),
   audit: (q?: { limit?: number; before?: number }) => get<{ entries: AuditEntry[] }>('/audit', q),
 
-  // Owner reporting defaults. Send only structured choices, never teaching text or chat history.
-  reportingRules: (expectedUserId: Uuid, scope: 'agency' | Uuid) => get<ReportingRuleHistory>('/reporting-rules', { expectedUserId, scope }),
-  previewReportingRule: (draft: ReportingRuleDraft) => post<ReportingRulePreview>('/reporting-rules/preview', draft),
-  publishReportingRule: (approval: ReportingRuleApproval) => post<ReportingRuleHistory>('/reporting-rules/publish', approval),
+  // Mira intelligence (build plan 3.6; request bodies snake_case, responses camelCase). Keys and bodies travel in POST bodies;
+  // only ids, rule keys and prompt targets appear in paths. Every write sends the version it was based on and may return a 409 StaleConflict.
+  prompts: () => get<PromptsListResponse>('/prompts'),
+  promptHistory: (target: string) => get<PromptHistoryResponse>(`/prompts/${encodeURIComponent(target)}/history`),
+  savePrompt: (target: string, b: SavePromptRequest) => post<SavePromptResponse>(`/prompts/${encodeURIComponent(target)}`, b),
+  restorePrompt: (target: string, b: RestorePromptRequest) => post<RestorePromptResponse>(`/prompts/${encodeURIComponent(target)}/restore`, b),
 
-  // Owner chat workflows. Phrases and steps travel only in POST bodies, never in URLs. Never send the chat note or examples.
-  chatWorkflows: (expectedUserId: Uuid, scope: 'agency' | Uuid) => get<WorkflowList>('/chat-workflows', { expectedUserId, scope }),
-  chatWorkflowHistory: (selection: WorkflowSelection) => post<WorkflowHistory>('/chat-workflows/history', selection),
-  previewChatWorkflow: (draft: WorkflowDraft) => post<WorkflowPreview>('/chat-workflows/preview', draft),
-  publishChatWorkflow: (approval: WorkflowApproval) => post<WorkflowHistory>('/chat-workflows/publish', approval),
+  knowledge: (q: KnowledgeListQuery = {}) => get<KnowledgeListResponse>('/knowledge', { client_id: q.client_id, q: q.q }),
+  knowledgeHistory: (id: Uuid) => get<KnowledgeHistoryResponse>(`/knowledge/${encodeURIComponent(id)}/history`),
+  saveKnowledge: (b: SaveKnowledgeRequest) => post<SaveKnowledgeResponse>('/knowledge', b),
+  retireKnowledge: (id: Uuid, b: RetireKnowledgeRequest = {}) => post<SaveKnowledgeResponse>(`/knowledge/${encodeURIComponent(id)}/retire`, b),
+  restoreKnowledge: (id: Uuid, b: RestoreKnowledgeRequest) => post<SaveKnowledgeResponse>(`/knowledge/${encodeURIComponent(id)}/restore`, b),
 
-  // Named calculations. Names and rules travel only in POST bodies, never in URLs. Never send the chat note.
-  // Owner only, except proposeCalculation, which any active team member may use for a permitted scope.
-  calculationRules: (expectedUserId: Uuid, scope: 'agency' | Uuid) => get<CalculationList>('/calculation-rules', { expectedUserId, scope }),
-  calculationHistory: (selection: CalculationSelection) => post<CalculationHistory>('/calculation-rules/history', selection),
-  previewCalculation: (draft: CalculationDraft) => post<CalculationPreview>('/calculation-rules/preview', draft),
-  publishCalculation: (approval: CalculationApproval) => post<CalculationHistory>('/calculation-rules/publish', approval),
-  proposeCalculation: (suggestion: CalculationSuggestion) => post<{ id: string }>('/calculation-rules/propose', suggestion),
-  declineCalculation: (decline: CalculationDecline) => post<{ declined: true }>('/calculation-rules/decline', decline),
+  rules: (q: RulesListQuery = {}) => get<RulesListResponse>('/rules', { client_id: q.client_id }),
+  ruleHistory: (key: string, clientId: Uuid | null) => get<RuleHistoryResponse>(`/rules/${encodeURIComponent(key)}/history`, { client_id: clientId }),
+  saveRule: (b: SaveRuleRequest) => post<SaveRuleResponse>('/rules', b),
+  retireRule: (key: string, b: RetireRuleRequest) => post<SaveRuleResponse>(`/rules/${encodeURIComponent(key)}/retire`, b),
+  restoreRule: (key: string, b: RestoreRuleRequest) => post<SaveRuleResponse>(`/rules/${encodeURIComponent(key)}/restore`, b),
+  previewRule: (b: PreviewRuleRequest) => post<PreviewRuleResponse>('/rules/preview', b),
+
+  learning: (q: LearningListQuery = {}) => get<LearningListResponse>('/learning', { status: q.status }),
+  approveLearning: (id: Uuid, b: ApproveLearningRequest = {}) => post<LearningDecisionResponse>(`/learning/${encodeURIComponent(id)}/approve`, b),
+  declineLearning: (id: Uuid, b: DeclineLearningRequest = {}) => post<LearningDecisionResponse>(`/learning/${encodeURIComponent(id)}/decline`, b),
+  undoLearning: (id: Uuid) => post<LearningDecisionResponse>(`/learning/${encodeURIComponent(id)}/undo`),
 };
 
 export function errorMessage(e: unknown): string {
@@ -145,3 +155,27 @@ export function errorMessage(e: unknown): string {
 }
 export function isAuthError(e: unknown): boolean { return e instanceof ApiRequestError && e.status === 401; }
 export function isForbidden(e: unknown): boolean { return e instanceof ApiRequestError && e.status === 403; }
+
+/** The 409 body for a stale base_version (contract StaleConflict), or null for any other error. */
+export function staleConflict(e: unknown): { message: string; currentVersion: number | null; diff?: string } | null {
+  if (!(e instanceof ApiRequestError) || e.status !== 409) return null;
+  const b = (e.body ?? {}) as { currentVersion?: unknown; diff?: unknown };
+  return {
+    message: e.message,
+    currentVersion: typeof b.currentVersion === 'number' ? b.currentVersion : null,
+    ...(typeof b.diff === 'string' && b.diff ? { diff: b.diff } : {}),
+  };
+}
+
+/** Blocking prompt lint issues from a rejected save or approve. Assumed shape (not in the W1 contract): `{ error, lint: PromptLintIssue[] }`. */
+export function lintIssues(e: unknown): { rule: string; message: string; excerpt?: string }[] {
+  if (!(e instanceof ApiRequestError)) return [];
+  const raw = (e.body as { lint?: unknown } | null)?.lint;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((i: unknown) => {
+    const x = i as { rule?: unknown; message?: unknown; excerpt?: unknown };
+    return typeof x?.message === 'string'
+      ? [{ rule: typeof x.rule === 'string' ? x.rule : 'lint', message: x.message, ...(typeof x.excerpt === 'string' ? { excerpt: x.excerpt } : {}) }]
+      : [];
+  });
+}

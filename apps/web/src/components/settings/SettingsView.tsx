@@ -12,17 +12,17 @@ import { DailyRunForm, HardLimitsForm } from './Limits';
 import { AgentsList, AuditTable, KillSwitchPanel } from './Other';
 import { PersonalAgent } from './PersonalAgent';
 import { Connections } from './Connections';
-import { ReportingRulesEditor } from './ReportingRulesEditor';
-import { canManageReportingRules } from './reportingRules';
-import { ChatWorkflowsEditor } from './ChatWorkflowsEditor';
-import { CalculationRulesEditor } from './CalculationRulesEditor';
-import { calculationRole } from './calculationRules';
-import { canManageWorkflows } from './chatWorkflows';
+import { PromptsEditor } from './PromptsEditor';
+import { KnowledgeEditor } from './KnowledgeEditor';
+import { RulesEditor } from './RulesEditor';
+import { LearningInbox } from './LearningInbox';
+import { intelligenceAccess } from './intelligenceAccess';
 import { AgentDirectory } from '../studio/AgentDirectory';
-import { groups, searchSections, visibleSections, type SectionId } from './navigation';
+import { groups, SECTION_ALIASES, searchSections, visibleSections, type SectionId } from './navigation';
 export type { SectionId } from './navigation';
 
-export function SettingsView({ section }: { section?: string }) {
+export function SettingsView({ section: requested, target }: { section?: string; target?: string }) {
+  const section = requested ? SECTION_ALIASES[requested] ?? requested : requested;
   const { session, isAdmin, killSwitch } = useApp();
   const owner = session.user.canKillSwitch;
   const [search, setSearch] = useState('');
@@ -75,7 +75,7 @@ export function SettingsView({ section }: { section?: string }) {
       <div key={active} className={cx('scroll-y min-w-0 flex-1', !current && 'hidden lg:block')}>
         <div className="@container mx-auto w-full max-w-[880px] px-4 pb-16 pt-5 sm:px-6 lg:pt-8 xl:px-10">
           <Link href="/settings" className="mb-3 inline-flex items-center gap-1 text-[13px] text-muted hover:text-fg lg:hidden"><Icon name="chevronLeft" size={15} />Settings</Link>
-          <SectionBody id={active} />
+          <SectionBody id={active} target={target} />
         </div>
       </div>
     </div>
@@ -94,11 +94,12 @@ function Head({ title, sub, right }: { title: string; sub?: ReactNode; right?: R
   );
 }
 
-function SectionBody({ id }: { id: SectionId }) {
+function SectionBody({ id, target }: { id: SectionId; target?: string }) {
   const { session, isAdmin, settings, killSwitch, mock } = useApp();
   const owner = session.user.canKillSwitch;
   const edit = owner && !session.viewingAs;
   const readOnly = !edit && <Tag tone="lock"><Icon name="lock" size={12} />View only</Tag>;
+  const intel = intelligenceAccess(session);
   switch (id) {
     case 'account': return <><Head title="Account" /><AccountSection /></>;
     case 'personal': return (
@@ -114,50 +115,42 @@ function SectionBody({ id }: { id: SectionId }) {
         <PeopleAccess admin={owner || isAdmin} />
       </>
     );
-    case 'metrics': return <>
-      <Head title="Reporting rules" sub="Chat and creative reports use the same Advanced Analytics definitions. Change the dates and booking statuses inside a report." />
-      {canManageReportingRules(session) && <Section title="Report layout defaults" description="Choose what chat reports show first for the agency or one client. A client override replaces the agency default. Every change is reviewed on a synthetic example before it is published.">
-        <ReportingRulesEditor />
-      </Section>}
-      {calculationRole(session) && <Section title="Named calculations" description={calculationRole(session) === 'owner'
-        ? 'Name one fixed measure, such as cost per booking for confirmed and showed bookings, for the agency or one client. Every change is checked on a signed synthetic before and after and published only after you confirm. Official measures stay unchanged.'
-        : 'Propose a named measure for the agency or one of your clients. The Owner reviews it. Nothing changes until they publish it.'}>
-        <CalculationRulesEditor />
-      </Section>}
-      <Section title="Creative performance">
-        <dl className="divide-y divide-line">
-          {CREATIVE_RULES.map(([title,rule]) => <div key={title} className="grid gap-1 py-4 @lg:grid-cols-[150px_1fr] @lg:gap-4">
-            <dt className="text-sm font-medium">{title}</dt><dd className="text-sm leading-relaxed text-muted">{rule}</dd>
-          </div>)}
-        </dl>
-      </Section>
-      <Section title="Agent 1 upload tracker">
-        <p className="text-sm leading-relaxed text-muted">Pending means a completed creative task with an active upload job in the queue. Jobs that need attention, uploaded jobs and tasks without an active job are separate. File counts come from linked assignments. The tracker shows the current snapshot, independent of your advertising dates.</p>
-      </Section>
-      <Section title="Booking sources and contact details">
-        <p className="text-sm leading-relaxed text-muted">The DM card includes bookings labeled DM, DM lead or Direct message, ignoring capitalization. These bookings are included in the total. An empty label stays unlabeled. View opens the matching appointments and permitted GHL contact attributes. Contact references are masked.</p>
-      </Section>
-      <Section title="Why daily bookings can differ">
-        <p className="text-sm leading-relaxed text-muted">The daily client summary counts non-cancelled, non-deleted appointments across sources by UTC creation date. Creative reports count only attributed Meta bookings, including cancellations unless you filter them out.</p>
-      </Section>
-      <div className="mt-7 grid gap-3 @lg:grid-cols-2">
-        <SettingsLink href="/settings/agents" icon="bot" title={edit ? 'Agent instructions & skills' : 'Specialists'} description={edit ? 'Set what agents check and how they explain results' : 'See which specialists can help'} />
-        {isAdmin && <SettingsLink href="/settings/connections" icon="link" title="Source accounts" description="Review connected accounts and locations" />}
-      </div>
-    </>;
+    case 'prompts': return (
+      <>
+        <Head title="Prompts" sub="The shared prompt every agent reads, and each agent’s own prompt. Every save is a new version you can compare and restore." right={!intel.prompts || session.viewingAs ? readOnly : undefined} />
+        <PromptsEditor initialTarget={target} />
+      </>
+    );
+    case 'knowledge': return (
+      <>
+        <Head title="Knowledge" sub="Definitions, facts and procedures agents search before they answer. Agency entries apply to every client; client entries add to them." />
+        <KnowledgeEditor />
+      </>
+    );
+    case 'rules': return (
+      <>
+        <Head title="Business rules" sub="How agents shape answers, the steps they follow, and named calculations. A client rule replaces the agency rule with the same key for that client." />
+        <RulesEditor />
+      </>
+    );
+    case 'learning': return (
+      <>
+        <Head title="Learning inbox" sub="When someone corrects an agent, it may propose a change to a prompt, knowledge or a rule. Nothing changes until you approve it, and every approval can be undone." />
+        <LearningInbox />
+      </>
+    );
     case 'connections': return <><Head title="Connections" sub="Apps and client accounts that supply data to Koup." right={readOnly} /><Connections /></>;
     case 'agents': return (
       <>
         <Head title={isAdmin || owner ? 'Agents & skills' : 'My specialists'} sub={edit ? 'Open an agent to review its rules, skills and handoffs. Set individual limits in People & access.' : isAdmin ? 'Review the team setup and see which skills you can use. Only the Owner can change shared settings.' : 'Open an agent to see which skills and handoffs you can use. Client access and approval rules still apply.'} right={readOnly} />
         {edit && (
           <div className="mb-6 grid gap-3 @lg:grid-cols-2">
-            <SettingsLink href="/agents" icon="bot" title="Manage agents" description="Create a specialist or edit shared rules" />
+            <SettingsLink href="/agents" icon="bot" title="Manage agents" description="Create a specialist or change its tools and handoffs" />
             <SettingsLink href="/activity" icon="chart" title="Activity" description="Inspect runs and current workloads" />
+            <SettingsLink href="/settings/prompts" icon="edit" title="Prompts" description="Edit shared and per-agent instructions" />
+            <SettingsLink href="/settings/rules" icon="layers" title="Business rules" description="Answer, workflow and calculation rules" />
           </div>
         )}
-        {canManageWorkflows(session) && <Section title="Chat workflows" description="Name a whole chat question and the steps Mira and the Account Analyst follow when someone asks it. Choose the agency or one client. Every change is reviewed before and after, then published only after you confirm.">
-          <ChatWorkflowsEditor />
-        </Section>}
         {!mock ? <AgentDirectory /> : (
           <Section title="Your specialists" className="!pt-0"><AgentsList /></Section>
         )}
@@ -290,6 +283,33 @@ function KeyboardSection() {
 }
 
 /* ------------------------------------------------------------------ About */
+/** Fixed report definitions. Moved here from the old Reporting rules page; changes to how agents answer live in Business rules. */
+function ReportDefinitions() {
+  return (
+    <div id="report-definitions" className="scroll-mt-6">
+      <Section title="How reports count" description="Chat and creative reports use the same Advanced Analytics definitions. Change the dates and booking statuses inside a report.">
+        <dl className="divide-y divide-line">
+          {CREATIVE_RULES.map(([title, rule]) => <div key={title} className="grid gap-1 py-4 @lg:grid-cols-[150px_1fr] @lg:gap-4">
+            <dt className="text-sm font-medium">{title}</dt><dd className="text-sm leading-relaxed text-muted">{rule}</dd>
+          </div>)}
+          <div className="grid gap-1 py-4 @lg:grid-cols-[150px_1fr] @lg:gap-4">
+            <dt className="text-sm font-medium">Agent 1 upload tracker</dt>
+            <dd className="text-sm leading-relaxed text-muted">Pending means a completed creative task with an active upload job in the queue. Jobs that need attention, uploaded jobs and tasks without an active job are separate. File counts come from linked assignments. The tracker shows the current snapshot, independent of your advertising dates.</dd>
+          </div>
+          <div className="grid gap-1 py-4 @lg:grid-cols-[150px_1fr] @lg:gap-4">
+            <dt className="text-sm font-medium">Booking sources and contact details</dt>
+            <dd className="text-sm leading-relaxed text-muted">The DM card includes bookings labeled DM, DM lead or Direct message, ignoring capitalization. These bookings are included in the total. An empty label stays unlabeled. View opens the matching appointments and permitted GHL contact attributes. Contact references are masked.</dd>
+          </div>
+          <div className="grid gap-1 py-4 @lg:grid-cols-[150px_1fr] @lg:gap-4">
+            <dt className="text-sm font-medium">Why daily bookings can differ</dt>
+            <dd className="text-sm leading-relaxed text-muted">The daily client summary counts non-cancelled, non-deleted appointments across sources by UTC creation date. Creative reports count only attributed Meta bookings, including cancellations unless you filter them out.</dd>
+          </div>
+        </dl>
+      </Section>
+    </div>
+  );
+}
+
 function AboutSection() {
   const { mock, health, settings, session, isAdmin } = useApp();
   const yes = (v: boolean | undefined) => (v === undefined ? '…' : v ? 'Connected' : 'Not connected');
@@ -318,6 +338,7 @@ function AboutSection() {
           ['Signed in as', `${plainName(session.user.displayName)}, ${ROLE_LABEL[session.user.role]}`],
         ]} />
       </Section>
+      <ReportDefinitions />
       <Section title="Local workspace" description="How the local environment handles actions and data.">
         <ul className="flex flex-col gap-2 text-[13.5px]">
           {[

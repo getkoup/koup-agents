@@ -82,8 +82,8 @@ export function AgentDetailView({ id, section, onBack, onChanged }: { id: string
               {policy.reason && <Notice icon="lock">{policy.reason}</Notice>}
               {policy.instructions && (
                 <Block className={policy.reason ? '!mt-5' : '!mt-0'} title="Rules & instructions"
-                  sub="These instructions apply to new runs for everyone. They cannot grant skills, expand client access or override safety checks.">
-                  <SharedInstructions value={config.instructions} onChange={(instructions) => set({ instructions })} />
+                  sub="This agent’s own prompt, read by every new run. It cannot grant skills, expand client access or override safety checks.">
+                  <SharedInstructions value={data.config.instructions} agentId={agent.id} canEdit={policy.instructions} />
                 </Block>
               )}
             </div>
