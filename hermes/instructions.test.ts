@@ -50,6 +50,10 @@ test('rendered profile files carry the stub SOUL, the web-chat hint, the MCP tim
     expect(config).toContain('platform_hints:\n  cli:\n    replace: "Your reply is shown in a web chat that renders GitHub-flavoured Markdown, including pipe tables. Do not mention files or paths."\n');
     expect(config).toMatch(/\n  koup:\n(    .*\n)*    timeout: 300\n/);
   }
+  // Build plan turn limits: Mira and the Analyst get 24 turns (they were 6 and 14).
+  expect(Object.fromEntries(AGENT_PROFILES.filter(a => ['mother', 'account_analyst'].includes(a.agentId)).map(a => [a.agentId, a.maxTurns])))
+    .toEqual({ mother: 24, account_analyst: 24 });
+  expect(readFileSync(join(root, 'koup-mother', 'config.yaml'), 'utf8')).toContain('agent: { max_turns: 24,');
   // The refresh sees these as current.
   expect(syncInstructions(root)).toEqual({ changed: [], backup: null });
 });

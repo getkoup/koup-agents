@@ -12,7 +12,7 @@ import { SafetyGate } from './gate/gate.ts';
 import { publish, subscribe, TOPIC } from './hub.ts';
 import { buildSystemPrompt, PromptTooLarge } from './prompt/assemble.ts';
 import { buildContextPack } from './context/pack.ts';
-import { borrowed, finishDelegated, isDelegated, lenders, runLimits } from './delegation.ts';
+import { borrowed, finishDelegated, isDelegated, lenders, releaseHeld, runLimits } from './delegation.ts';
 import { clientPreference } from './preferences.ts';
 import { chatCoaching } from './coaching.ts';
 import type { HermesEvent, Runner, RunnerHandle, RunnerResult } from './runner/types.ts';
@@ -432,6 +432,17 @@ export class Dispatcher {
 
     await closeRun(q);
     await this.finish(card, agent, runId, ctxIds.conversationId, result, act, artifact);
+    await this.announce(await q.begin(tx => releaseHeld(tx, card.id)));
+  }
+
+  /** Emits message.created for late specialist answers that releaseHeld just posted. */
+  private async announce(posted: Row[]): Promise<void> {
+    if (!posted.length) return;
+    const { mapMessage } = await import('./mappers.ts');
+    for (const m of posted) {
+      await emitRunEvent(db(), { type: 'message.created', message: mapMessage(m) },
+        { runId: m.run_id, cardId: m.card_id, conversationId: m.conversation_id });
+    }
   }
 
   private async finish(card: Row, agent: Row, runId: string, conversationId: string | null, result: RunnerResult, act: Active, artifact: boolean,
@@ -443,6 +454,7 @@ export class Dispatcher {
       const text = scrub(result.text ?? '').slice(0, MAX_MESSAGE);
       let messageId: string | null = null;
       let artifactSaved: boolean | undefined;
+      let released: Row[] = [];
       if (conversationId && !['review', 'change_proposal'].includes(card.kind)) {
         const [m] = await q.begin(async tx => {
           // Take the same row lock as chat submissions before choosing the reply time.
@@ -453,6 +465,8 @@ export class Dispatcher {
             values (${conversationId}, 'assistant', ${agent.id}, ${runId}, ${card.id}, ${text || '(no answer)'},
               ${nextMessageTime(tx,conversationId)}) returning *`;
           await commitChatRun?.(tx);
+          // Late specialist answers held while this run was active now follow its reply.
+          released = await releaseHeld(tx, card.id);
           return rows;
         });
         messageId = m?.id ?? null;
@@ -469,6 +483,7 @@ export class Dispatcher {
           const { mapMessage } = await import('./mappers.ts');
           await emitRunEvent(q, { type: 'message.created', message: mapMessage(m) }, ctx);
         }
+        await this.announce(released);
       }
       await emitRunEvent(q, { type: 'run.completed', runId, messageId, artifactSaved, tokens: result.tokens, durationMs: Math.round(result.durationMs) }, ctx);
       // Persist the text. A card that handed off keeps waiting for its children.
@@ -624,6 +639,8 @@ export class Dispatcher {
     await this.gate.expireDue();
     // 3. Reviewed changes continue through the gate.
     await this.gate.continueReviewed();
+    // 4. Late specialist answers whose coordinator run ended without a reply (failed, cancelled, expired).
+    await this.announce(await q.begin(tx => releaseHeld(tx)));
     await this.settleWaiting();
     publish(TOPIC.card);
   }

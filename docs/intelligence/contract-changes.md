@@ -964,3 +964,20 @@ from `@koup-agents/contracts`; the web chat shows it, and keeps the generic
 Tests that previously expected 404 after the owner lost client access
 (`mango-investigation`, `correction-lesson`, the delegated-answer test) now
 expect this 403 body.
+
+### Late specialist answers wait for Mira's run (invariant 7)
+
+A delegated specialist that finishes after Mira's `ask_specialist` wait returned
+`pending`, while her run is still active, no longer posts a chat bubble straight
+away. `finishDelegated` stores the answer as an `internal` message and marks the
+child card `output.held_for_parent = true`. `releaseHeld` then turns it into a
+`chat` message, timed after anything Mira wrote, and emits `message.created`:
+
+- in Mira's reply transaction, right after her run is closed;
+- after any other end of her run (failed or cancelled);
+- in the dispatcher sweep, for runs that ended by lease expiry.
+
+A child that finishes after Mira's run has ended posts directly, as before. No
+schema change; the transcript and the SSE stream look as they did, only later.
+`apps/runtime/tests/intelligence-invariants.test.ts` covers the answered, pending
+and failed-parent cases.

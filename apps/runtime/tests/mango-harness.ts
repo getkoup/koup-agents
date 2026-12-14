@@ -54,6 +54,8 @@ export interface Turn {
   /** A Hermes tool call: tool_use, the real MCP call, tool_result. */
   tool(name: ToolName, args: Record<string, unknown>): Promise<{ isError: boolean; text: string; json: any }>;
   succeed(text: string): void;
+  /** The run ends with an error, as a Hermes crash would. */
+  fail(error: string): void;
 }
 
 /** The earlier conversation a run received as prefill, as one string (W2: chat never resumes a session). */
@@ -148,6 +150,9 @@ export function mangoHarness(plant: (ids: { user: string; mango: string; second:
         succeed(text) {
           onEvent({ type: 'text', text });
           resolve({ status: 'succeeded', exitCode: 0, text, tokens: null, durationMs: 5, sessionId, error: null });
+        },
+        fail(error) {
+          resolve({ status: 'failed', exitCode: 1, text: '', tokens: null, durationMs: 5, sessionId, error });
         },
       });
       onEvent({ type: 'system', subtype: 'init', session_id: sessionId });
