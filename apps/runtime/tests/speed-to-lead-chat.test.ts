@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { followupContext } from '../src/clarification';
-import { buildPrompt, type PromptCtx } from '../src/prompt';
+import { buildSystemPrompt } from '../src/prompt/assemble';
+import { REPORT_REFERENCES_PREFIX } from '../src/prompt/turn-context';
+import { promptInput, turnSeen } from './prompt-input';
 import type { Row } from '../src/util';
 import { reportFixture } from './report-fixture';
 
@@ -96,13 +98,9 @@ test('“How many were actual staff?” carries the validated speed_to_lead clie
   for (const card of [followup,analyst]) {
     const context = await followupContext(q,card);
     expect(context.recentReports).toEqual(expected);
-    const prompt = buildPrompt(card,{...context,replyMode:'chat',actingName:'Member',actingRole:'account_manager',
-      clientName:'Mango',clientOrdinal:1,dataAsOf:yesterday.to});
-    expect(prompt).toContain('use human.contacted, the number of contacts with at least one staff-linked outbound activity');
-    expect(prompt).toContain('Never count employees or messages');
-    expect(prompt).toContain('State the exclusions and UTC search cutoff');
-    expect(prompt).toContain('Coverage and sync are unknown');
-    expect(prompt).toContain('no eligible contacts and no measurable performance');
+    // W4: the human-figure wording (prompt.ts:95-100) is knowledge now; the turn carries the reference only.
+    const prompt = turnSeen(context);
+    expect(prompt).toContain(REPORT_REFERENCES_PREFIX + JSON.stringify(context.recentReports));
     expect(prompt).not.toContain('8 of 10 contacts');
   }
   // Other people, clients and conversations never inherit it.
@@ -158,53 +156,22 @@ test('the follow-up rechecks report, route, source and client access each time',
   expect(await refs(followup)).toEqual(expected);
 });
 
+// W4: the speed-to-lead guidance of prompt.ts:95-100 moved to agency knowledge
+// (plan 7.5; W5 seeds it). No user wording may change the instructions.
 describe('speed-to-lead prompt guidance', () => {
-  const ctx: PromptCtx = {actingName:'Member',actingRole:'account_manager',clientName:'Mango',clientOrdinal:1,dataAsOf:'2026-12-12'};
-  const card = (over: Record<string, unknown> = {}) =>
-    ({id:'c1',kind:'question',origin:'user',agent_id:'mother',client_id:client,input:{text:'How many were actual staff?'},...over});
-  const instructions = (prompt: string) => prompt.slice(0, prompt.lastIndexOf('\n---\n'));
-  const GUIDE = 'report speed_to_lead with the client and explicit from/to';
-  const reference = [{...speed,reportNumber:7}];
+  const sys = async (id: string, text: string, role: 'coordinator' | 'specialist' = 'specialist') =>
+    (await buildSystemPrompt(q,{...promptInput({agent:{id,name:id},role}),input:{text}})).text;
 
-  test('Mira gets it only after a verified speed_to_lead reference and routes the fresh read', () => {
-    const plain = instructions(buildPrompt(card({input:{text:'How fast did we follow up with Mango’s leads yesterday?'}}),ctx));
+  test('Mira\'s instructions do not depend on the question', async () => {
+    const plain = await sys('mother','How fast did we follow up with Mango’s leads yesterday?','coordinator');
     expect(plain).not.toContain('speed_to_lead');
-    expect(plain).toBe(instructions(buildPrompt(card({input:{text:'What is 2 + 2?'}}),ctx)));
-    const booking = instructions(buildPrompt(card(),{...ctx,recentReports:[{name:'booking_counts',client_id:client,...yesterday,reportNumber:3}]}));
-    expect(booking).not.toContain(GUIDE);
-    const followup = instructions(buildPrompt(card(),{...ctx,replyMode:'chat',recentReports:reference}));
-    expect(followup.split(GUIDE).length - 1).toBe(1);
-    expect(followup).toContain('ask account_analyst for report speed_to_lead');
-    expect(followup).toContain(JSON.stringify(reference));
+    expect(plain).toBe(await sys('mother','What is 2 + 2?','coordinator'));
   });
 
-  test('the Analyst gets one copy, separating any outbound activity from the staff proxy', () => {
-    for (const p of [
-      instructions(buildPrompt(card({agent_id:'account_analyst'}),ctx)),
-      instructions(buildPrompt(card({agent_id:'account_analyst'}),{...ctx,replyMode:'chat',recentReports:reference})),
-      instructions(buildPrompt(card({agent_id:'account_analyst',kind:'handoff',origin:'handoff',input:{brief:'Speed'}}),{...ctx,replyMode:'chat'})),
-    ]) {
-      expect(p.split(GUIDE).length - 1).toBe(1);
-      const start = p.indexOf(GUIDE);
-      const block = p.slice(start, p.indexOf('read fresh with current access', start));
-      expect(block).toContain('UTC creation day, so label yesterday as that UTC date');
-      expect(block).toContain('any synced outbound activity, automation included');
-      expect(block).toContain('timing proxy requires outbound source app and a non-null sender. It cannot prove a person sent it');
-      expect(block).toContain('query bounds only');
-      expect(block).toContain('no outgoing activity observed in that window');
-      expect(block).toContain('Never say a lead was never contacted, received or read a message, or that timing caused a booking change');
-      expect(block).toContain('Never read individual contacts or messages');
-      expect(block).not.toMatch(/record_list|query_data|describe_data/);
-    }
-  });
-
-  test('scheduled and other specialist cards are unchanged', () => {
-    const system = instructions(buildPrompt(card({agent_id:'account_analyst',origin:'daily'}),{...ctx,actingRole:'system',actingName:'Scheduler'}));
-    expect(system).not.toContain(GUIDE);
-    const meta = instructions(buildPrompt(card({agent_id:'meta_manager'}),{...ctx,replyMode:'chat',recentReports:reference}));
-    expect(meta).not.toContain(GUIDE);
-    for (const agent_id of ['mother','account_analyst']) {
-      expect(instructions(buildPrompt(card({agent_id}),{...ctx,replyMode:'artifact',recentReports:reference}))).not.toContain(GUIDE);
-    }
+  test('the Analyst is pointed at the named reports and the knowledge store, not at contacts or messages', async () => {
+    const p = await sys('account_analyst','How many were actual staff?');
+    expect(p).toContain('Prefer the named reports (see describe_data).');
+    expect(p).toContain('search_knowledge');
+    expect(p).toBe(await sys('account_analyst','What is 2 + 2?'));
   });
 });

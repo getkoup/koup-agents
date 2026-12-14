@@ -7,7 +7,7 @@ import { reportingSession } from '../src/chat-reporting-rules';
 import { sessionForRun } from '../src/chat-session';
 import type { Config } from '../src/config';
 import * as database from '../src/db';
-import { buildPrompt } from '../src/prompt';
+import { turnRules } from '../src/prompt/bridge';
 import { FakeRunner } from '../src/runner/fake';
 import type { RunnerInput } from '../src/runner/types';
 import { reportFixture } from './report-fixture';
@@ -29,7 +29,7 @@ const runner = new FakeRunner((input: RunnerInput) => ({
     if (!marker) return;
     const spec = spawns.get(marker)!;
     spawns.delete(marker);
-    const parent = /card_id: ([0-9a-f-]{36})/.exec(input.prompt)![1]!;
+    const parent = /card_id: ([0-9a-f-]{36})/.exec(input.systemPrompt)![1]!;
     const [p] = await q`select conversation_id, input from app.card where id=${parent}`;
     const childInput = spec.kind === 'question'
       ? { text: 'Routed question', intent: spec.intent ?? 'ask', routed_from: 'mother', source_card_id: parent, messageId: p!.input.messageId }
@@ -131,8 +131,11 @@ async function until<T>(what: string, read: () => Promise<T | undefined | null |
 const active = () => dispatcher['active'] as Map<string, unknown>;
 const done = (card: string) => until(card + ' done', async () =>
   (await q`select status from app.card where id=${card}`)[0]?.status === 'done' && !active().has(card));
-/** The prompt and resume decision the dispatcher handed to the runner for a card. */
-const runFor = (card: string) => runner.calls.find(c => c.prompt.includes('card_id: ' + card))!;
+/** The prompt and resume decision the dispatcher handed to the runner for a card. `seen` = system prompt, then stdin. */
+const runFor = (card: string) => {
+  const c = runner.calls.find(c => c.systemPrompt.includes('card_id: ' + card))!;
+  return { ...c, seen: c.systemPrompt + '\n\n' + c.prompt };
+};
 const saved = async (chat: string, agent: string) => String((await q`select access_fingerprint from app.agent_session
   where conversation_id=${chat} and agent_id=${agent}`)[0]?.access_fingerprint);
 const block = (prompt: string) => /Approved reporting defaults \((\w+) v(\d+)\)/.exec(prompt)?.slice(1).join(' v') ?? null;
@@ -148,14 +151,14 @@ async function acrossModes(clientId: string, expected: string | null, mode: 'art
   const agentId = mode === 'artifact' ? 'mother' : 'account_analyst';
   const first = await ask(chat, 'Remember the title Orchard.', { agentId, clientId });
   await done(first);
-  expect(block(runFor(first).prompt)).toBe(expected);
+  expect(block(runFor(first).seen)).toBe(expected);
   const [row] = await q`select hermes_session_id from app.agent_session where conversation_id=${chat} and agent_id=${agentId}`;
   expect(row!.hermes_session_id).toBeTruthy();
   let middle: string;
   if (mode === 'artifact') {
     middle = await ask(chat, '/artifact Use my title for a short plan.', { clientId });
     await done(middle);
-    expect(runFor(middle).prompt).toContain('explicitly requested an artifact');
+    expect(runFor(middle).seen).toContain('- The user asked for this answer to be saved as an artifact.');
     expect(await q`select from app.artifact_view where conversation_id=${chat}`).toHaveLength(1);
   } else {
     spawns.set('ASSIGN-PLAN', { kind: 'question', intent: 'assign', client: clientId, scope: [clientId] });
@@ -165,10 +168,10 @@ async function acrossModes(clientId: string, expected: string | null, mode: 'art
     await done(middle);
     expect((await q`select input from app.card where id=${middle}`)[0]?.input.intent).toBe('assign');
   }
-  expect(block(runFor(middle).prompt)).toBeNull();
+  expect(block(runFor(middle).seen)).toBeNull();
   const next = await ask(chat, 'What title did I choose?', { agentId, clientId });
   await done(next);
-  expect(block(runFor(next).prompt)).toBe(expected);
+  expect(block(runFor(next).seen)).toBe(expected);
   expect([runFor(middle).resumeSessionId, runFor(next).resumeSessionId])
     .toEqual([row!.hermes_session_id, row!.hermes_session_id]);
   return middle;
@@ -191,7 +194,7 @@ test('neutral defaults add nothing; first agency publication flows into prompt a
   const chat = await newChat();
   const first = await ask(chat, 'How did bookings do yesterday?', { agentId: 'account_analyst', clientId: client });
   await done(first);
-  expect(block(runFor(first).prompt)).toBeNull();
+  expect(block(runFor(first).seen)).toBeNull();
   expect(await saved(chat, 'account_analyst')).toMatch(/^[0-9a-f]{32}$/); // original pre-feature key
 
   // Unchanged defaults resume the same session.
@@ -203,11 +206,11 @@ test('neutral defaults add nothing; first agency publication flows into prompt a
   const after = await ask(chat, 'Show booking value for last week', { agentId: 'account_analyst', clientId: client });
   await done(after);
   const run = runFor(after);
-  expect(block(run.prompt)).toBe('agency v1');
-  expect(run.prompt).toContain('show expected booking value first');
-  expect(run.prompt).toContain('also use permitted square_payments');
-  expect(run.prompt).not.toContain('DM-labelled bookings as a labelled subset');
-  expect(run.prompt).toContain('a simple count stays a simple count');
+  expect(block(run.seen)).toBe('agency v1');
+  expect(run.seen).toContain('show expected booking value first');
+  expect(run.seen).toContain('also use permitted square_payments');
+  expect(run.seen).not.toContain('DM-labelled bookings as a labelled subset');
+  expect(run.seen).toContain('a simple count stays a simple count');
   expect(run.resumeSessionId).toBeNull(); // new version, new session
   expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:agency:1');
 });
@@ -217,7 +220,7 @@ test('a selected client override replaces every agency choice; roster and other 
   const chat = await newChat();
   const selected = await ask(chat, 'Booking value yesterday?', { agentId: 'account_analyst', clientId: client });
   await done(selected);
-  const p = runFor(selected).prompt;
+  const p = runFor(selected).seen;
   expect(block(p)).toBe('client v1');
   expect(p).toContain('DM-labelled bookings as a labelled subset');
   // Complete override: the agency's collections and ordering do not merge in.
@@ -227,18 +230,18 @@ test('a selected client override replaces every agency choice; roster and other 
 
   const other = await ask(await newChat(), 'Booking value yesterday?', { agentId: 'account_analyst', clientId: second });
   await done(other);
-  expect(block(runFor(other).prompt)).toBe('agency v1');
+  expect(block(runFor(other).seen)).toBe('agency v1');
 
   // Roster (both clients, none selected): agency even if the question names one.
   const roster = await ask(await newChat(), 'Booking value for Test yesterday?', { agentId: 'account_analyst' });
   await done(roster);
-  expect(block(runFor(roster).prompt)).toBe('agency v1');
-  expect(runFor(roster).prompt).not.toContain('DM-labelled bookings as a labelled subset');
+  expect(block(runFor(roster).seen)).toBe('agency v1');
+  expect(runFor(roster).seen).not.toContain('DM-labelled bookings as a labelled subset');
 
   // Mira (coordinator) asks the Analyst rather than calling Square itself.
   const mira = await ask(await newChat(), 'Booking value yesterday?', { clientId: second });
   await done(mira);
-  expect(runFor(mira).prompt).toContain('ask account_analyst to include permitted square_payments');
+  expect(runFor(mira).seen).toContain('ask account_analyst to include permitted square_payments');
 });
 
 test('routed questions and chat handoffs keep only the preserved single selection', async () => {
@@ -249,30 +252,30 @@ test('routed questions and chat handoffs keep only the preserved single selectio
   await done(parent);
   const routed = children.at(-1)!;
   await done(routed);
-  expect(block(runFor(parent).prompt)).toBe('client v1');
-  expect(block(runFor(routed).prompt)).toBe('client v1');
+  expect(block(runFor(parent).seen)).toBe('client v1');
+  expect(block(runFor(routed).seen)).toBe('client v1');
 
   // Selected client, route omits client_id but preserves the single scope.
   spawns.set('ROUTE-SCOPED', { kind: 'question', client: null, scope: [client] });
   const scoped = await ask(await newChat(), 'ROUTE-SCOPED investigate bookings', { clientId: client });
   await done(scoped);
   await done(children.at(-1)!);
-  expect(block(runFor(children.at(-1)!).prompt)).toBe('client v1');
+  expect(block(runFor(children.at(-1)!).seen)).toBe('client v1');
 
   // AI handoff in the same chat.
   spawns.set('HANDOFF-SELECTED', { kind: 'handoff', client, scope: [client] });
   const h = await ask(await newChat(), 'HANDOFF-SELECTED explain bookings', { clientId: client });
   await done(h);
   await done(children.at(-1)!);
-  expect(block(runFor(children.at(-1)!).prompt)).toBe('client v1');
+  expect(block(runFor(children.at(-1)!).seen)).toBe('client v1');
 
   // Roster question; the coordinator picked a client from the prose. Agency only.
   spawns.set('ROUTE-GUESSED', { kind: 'question', client, scope: [client] });
   const guessed = await ask(await newChat(), 'ROUTE-GUESSED how did Test do?');
   await done(guessed);
   await done(children.at(-1)!);
-  expect(block(runFor(guessed).prompt)).toBe('agency v1');
-  expect(block(runFor(children.at(-1)!).prompt)).toBe('agency v1');
+  expect(block(runFor(guessed).seen)).toBe('agency v1');
+  expect(block(runFor(children.at(-1)!).seen)).toBe('agency v1');
 });
 
 test('agency and selected client versions stay continuous across artifacts and assignments', async () => {
@@ -292,31 +295,31 @@ test('restoring v0 resumes inheritance; agency changes and agency restore reach 
     await done(card);
     return runFor(card);
   };
-  expect(block((await askClient()).prompt)).toBe('client v1');
+  expect(block((await askClient()).seen)).toBe('client v1');
 
   await revert(client, 0); // restore client v0 -> v2 with SQL NULL
   const inherited = await askClient();
-  expect(block(inherited.prompt)).toBe('agency v1');
+  expect(block(inherited.seen)).toBe('agency v1');
   expect(inherited.resumeSessionId).toBeNull();
   expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:agency:1:reset:2');
 
   await publish(null, { order: 'collections_first', includeCollections: true, separateDm: false });
   const changed = await askClient();
-  expect(block(changed.prompt)).toBe('agency v2');
-  expect(changed.prompt).toContain('show collections first');
-  expect(changed.prompt).toContain('also use permitted square_payments');
+  expect(block(changed.seen)).toBe('agency v2');
+  expect(changed.seen).toContain('show collections first');
+  expect(changed.seen).toContain('also use permitted square_payments');
   expect(changed.resumeSessionId).toBeNull();
 
   // Roll the agency back to v1 by appending a copy: a new version, new session.
   await revert(null, 1);
   const rolledBack = await askClient();
-  expect(block(rolledBack.prompt)).toBe('agency v3');
+  expect(block(rolledBack.seen)).toBe('agency v3');
   expect(rolledBack.resumeSessionId).toBeNull();
 
   // Restore the agency to v0: neutral, no defaults in the prompt.
   await revert(null, 0);
   const neutral = await askClient();
-  expect(block(neutral.prompt)).toBeNull();
+  expect(block(neutral.seen)).toBeNull();
   expect(neutral.resumeSessionId).toBeNull();
   expect(await saved(chat, 'account_analyst')).toEndWith(':reporting:agency:4:reset:2');
 
@@ -326,7 +329,7 @@ test('restoring v0 resumes inheritance; agency changes and agency restore reach 
   const [heads] = await q`select max(version) filter (where client_id is null) as agency,
     max(version) filter (where client_id=${client}) as client from app.reporting_rule_revision`;
   expect(heads).toEqual({ agency: 5, client: 3 });
-  expect(block((await askClient()).prompt)).toBe('client v3');
+  expect(block((await askClient()).seen)).toBe('client v3');
 });
 
 test('lookup failure requeues without running or resuming; retry keys carry the version', async () => {
@@ -354,9 +357,9 @@ test('lookup failure requeues without running or resuming; retry keys carry the 
     await asSuperuser(() => q`update app.card set not_before=null where id=${card}`);
     await done(card);
     const retry = runFor(card);
-    expect(block(retry.prompt)).toBe('client v3');
+    expect(block(retry.seen)).toBe('client v3');
     expect(retry.resumeSessionId).toBeNull(); // retry key differs from the saved success fingerprint
-    expect(retry.prompt).toContain('This is a retry of the SAME task');
+    expect(retry.seen).toContain('- Retry: this is a retry of the same card.');
   } finally {
     const [hidden] = await q`select to_regclass('app.reporting_rule_revision_hidden') as t`;
     if (hidden?.t) await asSuperuser(() => pg.exec('alter table app.reporting_rule_revision_hidden rename to reporting_rule_revision'));
@@ -401,18 +404,16 @@ test('revoked access, excluded cards and the prompt gate', async () => {
   expect(await chatReportingRule(q, { ...row!, conversation_id: null }, false)).toBeUndefined();
   const meta = await ask(await newChat(), 'Booking value?', { agentId: 'meta_manager', clientId: client });
   await done(meta);
-  expect(block(runFor(meta).prompt)).toBeNull();
+  expect(block(runFor(meta).seen)).toBeNull();
   expect(await saved((await q`select conversation_id from app.card where id=${meta}`)[0]!.conversation_id, 'meta_manager'))
     .not.toContain(':reporting:');
 
-  // The prompt shows defaults only for chat answers, never artifacts or system work.
+  // Artifacts, assignments and system work are excluded by reportingSession above; the L3 bridge renders only
+  // approved, non-neutral defaults (build plan 3.3, transitional until W5).
   const reporting = { source: 'agency' as const, version: 7, rule: agencyRule };
-  const ctx = { clientName: 'Test', clientOrdinal: 1, actingName: 'Member', actingRole: 'account_manager', dataAsOf: null, reporting };
-  expect(block(buildPrompt(row!, { ...ctx, replyMode: 'chat' }))).toBe('agency v7');
-  expect(block(buildPrompt(row!, { ...ctx, replyMode: 'artifact' }))).toBeNull();
-  expect(block(buildPrompt(row!, { ...ctx, replyMode: undefined }))).toBeNull();
-  expect(block(buildPrompt(row!, { ...ctx, actingRole: 'system', replyMode: 'chat' }))).toBeNull();
-  expect(block(buildPrompt(row!, { ...ctx, reporting: { source: 'default', version: 0, rule: { ...clientRule, order: 'as_asked', separateDm: false } }, replyMode: 'chat' }))).toBeNull();
+  expect(turnRules(client, false, reporting).map(r => block(r.title))).toEqual(['agency v7']);
+  expect(turnRules(client, false, { source: 'default', version: 0, rule: { ...clientRule, order: 'as_asked', separateDm: false } })).toEqual([]);
+  expect(turnRules(client, false, undefined)).toEqual([]);
 });
 
 test('Owner review, publish and undo change the next scoped Mira and routed Analyst prompts together', async () => {
@@ -429,32 +430,32 @@ test('Owner review, publish and undo change the next scoped Mira and routed Anal
   const preview = await review(second, { kind: 'publish', rule: proposed });
   const baseline = preview.before.effective;
   const prior = await investigate('BEFORE-APPROVAL');
-  for (const run of prior) expect(run.prompt).not.toContain('show collections first');
+  for (const run of prior) expect(run.seen).not.toContain('show collections first');
   const published = await approve(preview);
   expect(published.effective).toEqual(preview.after.effective);
   await approve(preview, 409);
   const live = await investigate('AFTER-APPROVAL');
   for (const run of live) {
     expect(run.resumeSessionId).toBeNull();
-    expect(block(run.prompt)).toBe('client v1');
-    expect(run.prompt).toContain('show collections first');
-    expect(run.prompt).toContain('DM-labelled bookings as a labelled subset');
-    expect(run.prompt).not.toContain(preview.confirmation);
-    expect(run.prompt).not.toContain('USD 600');
+    expect(block(run.seen)).toBe('client v1');
+    expect(run.seen).toContain('show collections first');
+    expect(run.seen).toContain('DM-labelled bookings as a labelled subset');
+    expect(run.seen).not.toContain(preview.confirmation);
+    expect(run.seen).not.toContain('USD 600');
   }
-  expect(live[0].prompt).toContain('ask account_analyst to include permitted square_payments');
-  expect(live[1].prompt).toContain('also use permitted square_payments');
+  expect(live[0].seen).toContain('ask account_analyst to include permitted square_payments');
+  expect(live[1].seen).toContain('also use permitted square_payments');
   const other = await ask(await newChat(), 'Show booking value', { clientId: client });
   await done(other);
-  expect(runFor(other).prompt).not.toContain('show collections first');
+  expect(runFor(other).seen).not.toContain('show collections first');
   const reset = await revert(second, 0);
   expect(reset.revisions[0]).toMatchObject({ version: 2, rule: null, restoredVersion: 0 });
   expect(reset.effective).toEqual(baseline);
   const after = await investigate('AFTER-RESTORE');
   for (const [i, run] of after.entries()) {
     expect(run.resumeSessionId).toBeNull();
-    expect(block(run.prompt)).toBe(block(prior[i]!.prompt));
-    expect(run.prompt).not.toContain('show collections first');
+    expect(block(run.seen)).toBe(block(prior[i]!.seen));
+    expect(run.seen).not.toContain('show collections first');
   }
 });
 

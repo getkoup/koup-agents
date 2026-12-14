@@ -1,108 +1,66 @@
 import { describe, expect, test } from 'bun:test';
-import { buildPrompt, type PromptCtx } from '../src/prompt.ts';
+import { DAILY_REVIEW_STEPS } from '../src/daily.ts';
+import { buildSystemPrompt } from '../src/prompt/assemble.ts';
+import { promptInput } from './prompt-input.ts';
+import { reportFixture } from './report-fixture.ts';
 
-// Synthetic, offline checks of the instructions each card actually receives.
-const ctx: PromptCtx = {
-  actingName: 'Member', actingRole: 'account_manager', clientName: 'Mango', clientOrdinal: 2, dataAsOf: '2026-12-08',
-};
+// Synthetic, offline checks of what each card's model receives (build plan 3.3, W4).
+// The old chat wording ("For a daily analysis …") left the prompt: the Analyst's
+// behaviour is its seeded prompt (0020), domain facts move to knowledge (W5), and
+// the daily job keeps its fixed review steps in code (plan row 45).
+const { q } = reportFixture();
 const daily = 'How did Mango do yesterday, why did bookings change, and what should I do today?';
-const card = (over: Record<string, unknown> = {}) =>
-  ({ id: 'c1', kind: 'question', origin: 'user', agent_id: 'mother', client_id: 'mango', input: { text: daily }, ...over });
-const instructions = (prompt: string) => prompt.slice(0, prompt.lastIndexOf('\n---\n'));
-const count = (s: string, part: string) => s.split(part).length - 1;
-const DAILY = 'For a daily analysis';
-const SUMMARY = 'If client_summary is permitted and relevant';
+const system = { name: 'System (07:00 run)', role: 'system' };
+const analyst = { agent: { id: 'account_analyst', name: 'Account Analyst' }, role: 'specialist' as const };
 
-describe('daily analysis chat', () => {
-  test('Mira routes the investigation once and keeps simple counts and ordinary replies direct', () => {
-    const mira = instructions(buildPrompt(card(), { ...ctx, persona: { name: 'Mira', style: 'brief', instructions: '' }, team: ['account_analyst'] }));
-    expect(mira).toMatch(/daily analysis[^']*delegate to account_analyst once with the full question, client[^']*change was asked about\. Do not read booking_counts first/);
-    expect(mira).toContain('booking_counts directly');
-    expect(mira).toContain('without tools or delegation');
-    // The Analyst's procedure is not duplicated into the coordinator.
-    expect(mira).not.toContain(DAILY);
-    expect(mira).not.toContain(SUMMARY);
-    // The same instructions apply to any wording: the routing is not keyed to this text.
-    const other = instructions(buildPrompt(card({ input: { text: 'do daily analysis' } }), ctx));
-    const plain = instructions(buildPrompt(card({ input: { text: 'What is 2 + 2?' } }), ctx));
-    expect(other).toBe(plain);
+describe('daily analysis', () => {
+  test('a daily_run card gets its brief and the fixed review steps on stdin, and the Analyst ticket rules in L2', async () => {
+    const brief = 'Daily check for 2026-12-12 (data as of 2026-12-11).';
+    const built = await buildSystemPrompt(q, {
+      ...promptInput({ ...analyst, user: system, card: { kind: 'daily_run', brief } }),
+      input: { brief }, turn: { cardId: 'c1', origin: 'daily', dataAsOf: '2026-12-11' },
+    });
+    expect(built.stdin).toBe(brief + '\n\n' + DAILY_REVIEW_STEPS);
+    expect(DAILY_REVIEW_STEPS).toContain('record_finding');
+    expect(DAILY_REVIEW_STEPS).toContain('Do not hand off on NONE or DATA_GAP.');
+    expect(built.text).toContain('Tickets (daily_run and handoff cards)');
+    expect(built.text).toContain('- Acting as: System (07:00 run) (automated Koup job; no person is reading this live).');
+    expect(built.text).not.toContain('\n<user_preferences>\n'); // L0 names the tag; no block for system work
   });
 
-  test('Analyst chat applies the daily procedure once to questions and chat handoffs', () => {
-    const question = instructions(buildPrompt(card({ agent_id: 'account_analyst' }), ctx));
-    const handoff = instructions(buildPrompt(card({ agent_id: 'account_analyst', kind: 'handoff', origin: 'handoff',
-      input: { brief: 'do daily analysis' } }), { ...ctx, replyMode: 'chat' }));
-    for (const p of [question, handoff]) {
-      expect(count(p, DAILY)).toBe(1);
-      expect(count(p, SUMMARY)).toBe(1);
-      // Local yesterday comes from booking_counts, not the global ad cutoff, and client_summary gets explicit dates.
-      expect(p).toMatch(/booking_counts without dates for client-local yesterday unless an explicit date or clock/);
-      expect(p).toMatch(/compare "previous_period" only when a change is requested/);
-      expect(p).toMatch(/pass the same resolved from\/to explicitly/);
-      expect(p).toMatch(/UTC operational creations, distinct from local booking_counts/);
-      expect(p).toContain('Never mix clocks or denominators');
-      expect(p).toMatch(/keep the supported part and state the gap/);
-      expect(p).toMatch(/recheck access and read fresh campaign evidence/);
-      expect(p).toContain('Separate observations from possible causes');
-      expect(p).toContain('one useful next step');
-      expect(p).toContain('take no action');
-      expect(p).toContain('skip the automated daily review workflow');
-      expect(p).toMatch(/Do not record findings, create tasks or hand off for action/);
-      // The procedure sits with the Analyst's investigation guidance, before the card body.
-      expect(p.indexOf('Resolve yesterday on the applicable clock')).toBeLessThan(p.indexOf(DAILY));
+  test('a chat question carries only the user text on stdin, never the daily procedure', async () => {
+    for (const agent of [analyst, { agent: { id: 'mother', name: 'Mother' }, role: 'coordinator' as const }]) {
+      const built = await buildSystemPrompt(q, { ...promptInput(agent), input: { text: daily }, turn: { cardId: 'c2', origin: 'user' } });
+      expect(built.stdin).toBe(daily);
+      expect(built.text).not.toContain('Daily review steps:');
     }
   });
 
-  test('Report-only access stays usable: the daily procedure needs no query, record or discovery tool', () => {
-    const p = instructions(buildPrompt(card({ agent_id: 'account_analyst' }), ctx));
-    const start = p.indexOf(DAILY);
-    const block = p.slice(start, p.indexOf('For creative upload status', start));
-    expect(block).not.toMatch(/query_data|record_list|describe_data/);
-    expect(block).not.toContain('No tool is required');
-    expect(block).toContain('Figures require current evidence from a permitted source');
-    expect(block).toContain('Discovery and flexible queries are optional');
-    expect(p).toContain('If discovery or query access is unavailable, stay with enabled reports');
-    expect(p).not.toContain('For other questions use scoped query_data');
+  test('Mira sees the specialists she may ask with what each does', async () => {
+    const built = await buildSystemPrompt(q, {
+      ...promptInput({ agent: { id: 'mother', name: 'Mother' }, role: 'coordinator',
+        specialists: [{ id: 'account_analyst', name: 'Account Analyst', purpose: 'Audits a client: bookings, leads, CPL and CAC.' }] }),
+      input: { text: daily },
+    });
+    expect(built.text).toContain('Specialists available to you are listed under "This turn"');
+    expect(built.text).toContain('  - account_analyst (Account Analyst): Audits a client: bookings, leads, CPL and CAC.');
   });
 
-  test('“Which campaigns?” keeps the prior scope from authorized references without widening it', () => {
-    const p = instructions(buildPrompt(card({ agent_id: 'account_analyst', kind: 'handoff', origin: 'handoff',
-      input: { brief: 'Which campaigns?' } }), { ...ctx, replyMode: 'chat',
-      recentReports: [{ reportNumber: 4, client_id: 'mango', name: 'booking_counts', from: '2026-12-12', to: '2026-12-12', timezone: 'America/Denver' }] as PromptCtx['recentReports'] }));
-    expect(p).toContain('"reportNumber":4');
-    expect(p).toContain('"timezone":"America/Denver"');
-    expect(p).toContain('A follow-up never adds access, clients, skills or attribution');
-    expect(p).toContain('Run ad_breakdown at that level for the same client');
-    expect(p).toContain('Never change a clock silently, credit a campaign from a DM label');
+  test('report-only access: the turn lists exactly the tools this run may call', async () => {
+    const built = await buildSystemPrompt(q, { ...promptInput({ ...analyst, tools: ['report'] }), input: { text: daily } });
+    expect(built.text).toContain('- Tools you may call: report.');
+    expect(built.text).not.toMatch(/Tools you may call: [^\n]*query_data/);
   });
 
-  test('artifact questions and revisions retain their own report instructions', () => {
-    for (const request of [card(), card({agent_id:'account_analyst'}),
-      card({agent_id:'account_analyst',kind:'handoff',origin:'handoff'})]) {
-      const p = instructions(buildPrompt(request, {...ctx, replyMode:'artifact'}));
-      expect(p).toContain('For a revision use the selected report inputs');
-      expect(p).not.toContain('daily analysis');
-      expect(p).not.toContain(SUMMARY);
-    }
-  });
-
-  test('Scheduled, system, non-chat and other specialist cards are unaffected', () => {
-    const cases = [
-      card({ kind: 'daily_run', origin: 'system', agent_id: 'account_analyst', input: { brief: 'Daily check for 2026-12-12.' } }),
-      card({ kind: 'ticket', origin: 'system', input: { text: 'Daily check 2026-12-12 for Mango.' } }),
-    ];
-    for (const c of cases) {
-      const p = buildPrompt(c, { ...ctx, actingRole: 'system', actingName: 'Koup' });
-      expect(p).not.toContain(DAILY);
-      expect(p).not.toContain('daily analysis');
-    }
-    // A handoff outside chat (no reply mode) and a system actor in chat get no chat guidance.
-    expect(buildPrompt(card({ agent_id: 'account_analyst', kind: 'handoff', origin: 'handoff' }), ctx)).not.toContain(DAILY);
-    expect(buildPrompt(card({ agent_id: 'account_analyst', kind: 'handoff', origin: 'system' }), { ...ctx, replyMode: 'chat' })).not.toContain(DAILY);
-    expect(buildPrompt(card({ agent_id: 'account_analyst' }), { ...ctx, actingRole: 'system' })).not.toContain(DAILY);
-    // Other chat specialists keep their general guidance.
-    const meta = buildPrompt(card({ agent_id: 'meta_manager' }), { ...ctx, specialist: 'Meta' });
-    expect(meta).not.toContain(DAILY);
-    expect(meta).toContain('For other questions use scoped query_data');
+  test('scheduled tickets and other specialists are unaffected', async () => {
+    const ticket = await buildSystemPrompt(q, {
+      ...promptInput({ agent: { id: 'mother', name: 'Mother' }, role: 'coordinator', user: system, card: { kind: 'ticket' } }),
+      input: { text: 'Daily check 2026-12-12 for Mango.' },
+    });
+    expect(ticket.stdin).toBe('Daily check 2026-12-12 for Mango.');
+    const meta = await buildSystemPrompt(q, { ...promptInput({ agent: { id: 'meta_manager', name: 'Meta Manager' } }), input: { text: daily } });
+    expect(meta.text).toContain('You are the Meta Manager.');
+    expect(meta.text).not.toContain('Tickets (daily_run and handoff cards)');
+    expect(meta.stdin).toBe(daily);
   });
 });

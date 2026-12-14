@@ -20,8 +20,6 @@ import { client, other, reportFixture } from '../../../packages/mcp/test/report-
 import type { Config } from '../src/config';
 import { buildContextPack } from '../src/context/pack';
 import { finishDelegated, runLimits } from '../src/delegation';
-import { buildSystemPrompt } from '../src/prompt/assemble';
-import { buildPrompt } from '../src/prompt';
 import { rulesForPrompt } from '../src/rules';
 import { pinnedKnowledgeForPrompt } from '../src/knowledge';
 import { FakeRunner } from '../src/runner/fake';
@@ -58,7 +56,8 @@ describe('migration 0019 on PGlite', () => {
 
   test('heads, knowledge search and effective rules (agency default, client override, retired override)', async () => {
     await asPostgres(`
-      insert into app.prompt_revision(target,version,body) values ('_shared',1,'one'),('_shared',2,'two'),('mother',1,'m');
+      -- 0020 seeds the real prompts, so the head view is checked on test-only targets.
+      insert into app.prompt_revision(target,version,body) values ('zz_shared',1,'one'),('zz_shared',2,'two'),('zz_mother',1,'m');
       insert into app.knowledge_revision(entry_id,version,title,body,tags,kind,origin)
         values (md5('k')::uuid,1,'DM lead','A lead that starts in a direct message.','{pinned,leads}','definition','seed');
       insert into app.business_rule_revision(rule_key,client_id,version,kind,title,applies_when,instruction) values
@@ -68,8 +67,8 @@ describe('migration 0019 on PGlite', () => {
         ('reporting.separate_dm','${other}',1,'answer','DM leads','when reporting bookings','Separate DM leads.'),
         ('reporting.separate_dm','${other}',2,'answer','DM leads','when reporting bookings','Separate DM leads.');
       update app.business_rule_revision set status='retired' where client_id='${other}' and version=2`);
-    expect(await rows(`select target, version, body from app.prompt_head order by target`))
-      .toEqual([{ target: '_shared', version: 2, body: 'two' }, { target: 'mother', version: 1, body: 'm' }]);
+    expect(await rows(`select target, version, body from app.prompt_head where target like 'zz_%' order by target`))
+      .toEqual([{ target: 'zz_mother', version: 1, body: 'm' }, { target: 'zz_shared', version: 2, body: 'two' }]);
     expect(await rows(`select title from app.knowledge_head where search @@ websearch_to_tsquery('english','direct message')`))
       .toEqual([{ title: 'DM lead' }]);
     const effective = async (c: string | null) => (await rows(
@@ -248,17 +247,10 @@ describe('W1 stubs keep today’s behaviour', () => {
     expect(KOUP_CORE.startsWith('Koup core rules (fixed;')).toBe(true);
   });
 
-  test('buildSystemPrompt returns no system prompt and the old prompt on stdin; the other stubs are inert', async () => {
+  // buildSystemPrompt is real since W4: tests/prompt-assembly.test.ts covers it against the database.
+  test('the other stubs are inert', async () => {
     const q = (() => { throw new Error('stubs must not query'); }) as never;
     const card = { id: 'c', kind: 'question', input: { text: 'How did Mango do yesterday?' }, interactive: true };
-    const ctx = { clientName: 'Mango', clientOrdinal: 1, actingName: 'Maya', actingRole: 'owner', dataAsOf: '2026-12-13' };
-    const built = await buildSystemPrompt(q, {
-      agent: { id: 'mother', name: 'Mira' }, role: 'coordinator',
-      user: { id: 'u', name: 'Maya', role: 'owner', persona: { name: '', style: '', instructions: '' } },
-      scope: { clients: [] }, tools: [], specialists: [], card: { kind: 'question' }, now: { iso: '2026-12-14T00:00:00Z', timezone: 'UTC' },
-      legacy: { card, ctx },
-    });
-    expect(built).toEqual({ text: '', layers: [], stdin: buildPrompt(card, ctx) });
     expect(await buildContextPack(q, card, 'mother')).toEqual({ messages: [], omittedTurns: 0, chars: 0 });
     expect(await finishDelegated(q, card, 'text', { agentId: 'mother', runId: 'r', conversationId: null })).toBe(false);
     expect(await rulesForPrompt(q, null, 'mother')).toEqual([]);

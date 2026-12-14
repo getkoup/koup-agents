@@ -185,6 +185,8 @@ export type StreamEvent =
   | { type: 'route'; runId: Uuid; fromAgentId: AgentId; toAgentId: AgentId; cardId: Uuid }
   | { type: 'run.completed'; artifactSaved?: boolean; runId: Uuid; messageId: Uuid | null; tokens: Run['tokens']; durationMs: number }
   | { type: 'run.failed'; runId: Uuid; error: string }
+  /** Which prompt layers and versions a run used (build plan 3.3). Character counts only, never prompt text. */
+  | { type: 'prompt.layers'; runId: Uuid; layers: Array<{ id: string; version?: number; chars: number }> }
   | { type: 'card.updated'; card: Card }
   | { type: 'approval.updated'; approval: Approval }
   | { type: 'client_group.message'; message: ClientGroupMessage }

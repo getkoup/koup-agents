@@ -1,7 +1,9 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { BOOKING_STATUSES } from '@koup-agents/contracts';
 import { followupContext } from '../src/clarification';
-import { buildPrompt, type PromptCtx } from '../src/prompt';
+import { turnRules } from '../src/prompt/bridge';
+import { REPORT_REFERENCES_PREFIX } from '../src/prompt/turn-context';
+import { turnSeen } from './prompt-input';
 import type { Row } from '../src/util';
 import { reportFixture } from './report-fixture';
 
@@ -10,10 +12,10 @@ import { reportFixture } from './report-fixture';
 const { q, user, client } = reportFixture();
 const period = {from:'2026-12-09',to:'2026-12-11'};
 const statuses = BOOKING_STATUSES.filter(status => status !== 'cancelled');
-const base = {clientName:'Mango',clientOrdinal:1,actingName:'Test',actingRole:'account_manager',
-  dataAsOf:null,replyMode:'chat' as const};
-const pricing = 'For this pricing follow-up';
-const provenance = 'If the user asks how sure you are or where a figure came from';
+// W4: the pricing and provenance guidance of prompt.ts:114-135 is agency
+// knowledge now (plan 7.5 K2, K3, K7, K8). The turn carries the access-checked
+// report references only, so these tests assert which references reach it.
+const REFS = REPORT_REFERENCES_PREFIX;
 
 beforeAll(async () => {
   await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','route_to_agent'),
@@ -118,9 +120,7 @@ test('pricing follow-ups carry only reauthorized priced report references and sc
   for (const text of unrelated) {
     const context = await followupContext(watched,as(text));
     expect(context, text).toEqual({});
-    const prompt = buildPrompt(as(text),{...base,...context});
-    expect(prompt).not.toContain(pricing);
-    expect(prompt).not.toContain('Recent authorized report references');
+    expect(turnSeen(context)).not.toContain(REFS);
   }
   expect(counter.reads).toBe(0);
 
@@ -128,19 +128,8 @@ test('pricing follow-ups carry only reauthorized priced report references and sc
     const context = await followupContext(watched,as(text));
     // speed_to_lead is not a money report, so it is not carried.
     expect(context, text).toEqual({recentReports:priced,pricingFollowup:true});
-    const prompt = buildPrompt(as(text),{...base,...context});
-    for (const part of [pricing, 'ask account_analyst to read the referenced granted report fresh',
-      'same client, dates, clock, statuses, level, dimension and filters', 'State the unpriced count',
-      'pricing.status', 'pricing.dm', 'pricing.unmatched', 'pricing.roas',
-      'Never estimate missing prices', 'unavailable means the evidence is missing',
-      'no_bookings means none observed', 'unpriced means value and ROAS are unknown even if the fields show 0',
-      'partial means a priced subtotal and partial ROAS', 'Only complete supports a full priced total',
-      'a genuine $0', 'Null ROAS is unavailable',
-      'square_payments for the same client and dates', 'netCollected (gross less refunded) per currency',
-      'Never net, match or attribute it to bookings, campaigns or ads', JSON.stringify(context.recentReports), provenance]) {
-      expect(prompt, text).toContain(part);
-    }
-    expect(prompt.split(pricing)).toHaveLength(2);
+    const prompt = turnSeen(context);
+    expect(prompt, text).toContain(REFS + JSON.stringify(context.recentReports));
     expect(prompt).not.toContain('"speed_to_lead"');
     // Parameters only: never the previous answer's prose or figures.
     expect(prompt).not.toMatch(/Mango had|42 bookings|\$9,310|Spring Promo|ROAS 3\.1|Checking with Analyst/);
@@ -152,17 +141,14 @@ test('pricing follow-ups carry only reauthorized priced report references and sc
   for (const text of ['Is that money laundering?', 'Is that right?', 'Show it again', 'Why is it lower?']) {
     const context = await followupContext(q,as(text));
     expect(context, text).toEqual({recentReports:all});
-    expect(buildPrompt(as(text),{...base,...context})).not.toContain(pricing);
+    expect(context).not.toHaveProperty('pricingFollowup');
   }
 
   // The routed Analyst card answers the same user message with its own wording.
   const analyst = await routed(as('Is that money collected?'));
   const analystContext = await followupContext(q,analyst);
   expect(analystContext).toEqual({recentReports:priced,pricingFollowup:true});
-  const analystPrompt = buildPrompt(analyst,{...base,...analystContext});
-  expect(analystPrompt).toContain('For this pricing follow-up, read the referenced granted report fresh');
-  expect(analystPrompt).toContain('use square_payments for the same client and dates');
-  expect(analystPrompt).not.toContain('ask account_analyst to read');
+  expect(turnSeen(analystContext)).toContain(REFS + JSON.stringify(analystContext.recentReports));
 
   try {
     // A Meta switch revokes campaign and creative evidence, but not GHL bookings.
@@ -178,9 +164,7 @@ test('pricing follow-ups carry only reauthorized priced report references and sc
         const context = await followupContext(q,card);
         expect(context.recentReports ?? []).toEqual([]);
         expect(context).not.toHaveProperty('pricingFollowup');
-        const prompt = buildPrompt(card,{...base,...context});
-        expect(prompt).not.toContain(pricing);
-        expect(prompt).not.toContain('Recent authorized report references');
+        expect(turnSeen(context)).not.toContain(REFS);
       }
       await q`delete from app.specialist_access where user_id=${user}`;
       await q`insert into app.user_client_access values (${user},${client}) on conflict do nothing`;
@@ -202,11 +186,8 @@ test('a direct booking count carries its clock, while a lead-speed report gets n
   const latest = await ask(chat,'How many had a price?');
   const context = await followupContext(q,latest);
   expect(context).toEqual({recentReports:[{reportNumber,name:'booking_counts',client_id:client,...date}],pricingFollowup:true});
-  const prompt = buildPrompt(latest,{...base,...context});
-  expect(prompt).toContain('booking_counts has no prices');
-  expect(prompt).toContain('Never price that cohort using booking_breakdown');
-  expect(prompt).toContain('separate UTC breakdown excluding cancellations');
-  expect(prompt).not.toContain('For its period use booking_breakdown');
+  const prompt = turnSeen(context);
+  expect(prompt).toContain(REFS + JSON.stringify(context.recentReports));
   expect(prompt).toContain('"timezone":"America/Denver"');
 
   const other = await conversation();
@@ -222,7 +203,7 @@ test('a direct booking count carries its clock, while a lead-speed report gets n
   // An explicit reference keeps the existing context without pricing guidance.
   const that = await followupContext(q,as('Is that money collected?'));
   expect(that).toEqual({recentReports:[{...speed,reportNumber:speedNumber}]});
-  expect(buildPrompt(as('Is that money collected?'),{...base,...that})).not.toContain(pricing);
+  expect(that).not.toHaveProperty('pricingFollowup');
 });
 
 test('evidence follow-ups accept an optional address and other figure words, with negative controls', async () => {
@@ -240,7 +221,7 @@ test('evidence follow-ups accept an optional address and other figure words, wit
     'Agent, how sure are you about the weather?']) {
     const context = await followupContext(watched,as(text));
     expect(context, text).toEqual({});
-    expect(buildPrompt(as(text),{...base,...context})).not.toContain(provenance);
+    expect(turnSeen(context)).not.toContain(REFS);
   }
   expect(counter.reads).toBe(0);
   for (const text of ['How sure are you about where the numbers came from?', 'How sure are you about where the data came from?',
@@ -249,52 +230,34 @@ test('evidence follow-ups accept an optional address and other figure words, wit
     'Agent, source?', 'Agent, how sure are you? Where did those numbers come from?']) {
     const context = await followupContext(watched,as(text));
     expect(context, text).toEqual({recentReports:expected});
-    const prompt = buildPrompt(as(text),{...base,...context});
-    expect(prompt).toContain(provenance);
-    expect(prompt).not.toContain(pricing);
+    expect(context).not.toHaveProperty('pricingFollowup');
+    expect(turnSeen(context)).toContain(REFS + JSON.stringify(context.recentReports));
   }
   expect(counter.reads).toBeGreaterThan(0);
   try {
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{booking_counts}')`;
     const context = await followupContext(q,as('How sure are you about where the numbers came from?'));
     expect(context.recentReports ?? []).toEqual([]);
-    expect(buildPrompt(as('x'),{...base,...context})).not.toContain(provenance);
+    expect(turnSeen(context)).not.toContain(REFS);
   } finally {
     await q`delete from app.specialist_access where user_id=${user}`;
   }
 });
 
-test('pricing guidance is scoped to chat follow-ups from the coordinator or Analyst', () => {
-  const recentReports: PromptCtx['recentReports'] = [
-    {reportNumber:1,name:'ad_breakdown',client_id:'c1',level:'campaign',from:'2026-12-09',to:'2026-12-11'},
-  ];
-  const ctx: PromptCtx = {...base, recentReports, pricingFollowup:true};
-  const question = {id:'q1',kind:'question',origin:'user',agent_id:'mother',client_id:'c1',input:{text:'How many had a price?'}};
-  const handoff = {...question,kind:'handoff',origin:'handoff',agent_id:'account_analyst',input:{brief:'Check details'}};
-  expect(buildPrompt(question,ctx)).toContain(pricing);
-  expect(buildPrompt(handoff,ctx)).toContain('For this pricing follow-up, read');
-  for (const card of [question, handoff]) {
-    const rule = { order: 'booking_value_first' as const, includeCollections: true, separateDm: false };
-    const reporting = { source: 'client' as const, version: 3, rule };
-    const enabled = buildPrompt(card, { ...ctx, reporting });
-    expect(enabled).not.toContain('For requested receipts only');
-    expect(enabled).toContain('when the approved default applies to booking value');
-    expect(enabled).toContain("The user's explicit request");
-    expect(enabled).toContain('a simple count stays a simple count');
-    expect(enabled).toContain('If unavailable or denied');
-    expect(enabled).toContain('pricing.status');
-    expect(buildPrompt(card, { ...ctx, reporting: { ...reporting, rule: { ...rule, includeCollections: false } } }))
-      .toContain('For requested receipts only');
+test('approved collections defaults reach the coordinator and the Analyst as an L3 rule', () => {
+  // W4: the reporting-defaults sentences (prompt.ts:140-156) ride the transitional
+  // bridge into L3 verbatim until W5 seeds them as agency or client rules.
+  const rule = { order: 'booking_value_first' as const, includeCollections: true, separateDm: false };
+  const reporting = { source: 'client' as const, version: 3, rule };
+  for (const [coordinator, ask] of [[true,'ask account_analyst to include'],[false,'also use']] as const) {
+    const [enabled] = turnRules('c1', coordinator, reporting);
+    expect(enabled!.clientId).toBe('c1');
+    expect(enabled!.instruction).toContain(`unless the user asks otherwise, ${ask} permitted square_payments collections`);
+    expect(enabled!.instruction).toContain("The user's explicit request");
+    expect(enabled!.instruction).toContain('a simple count stays a simple count');
+    expect(enabled!.instruction).toContain('If unavailable or denied');
+    const [off] = turnRules('c1', coordinator, { ...reporting, rule: { ...rule, includeCollections: false } });
+    expect(off!.instruction).not.toContain('square_payments');
   }
-  const excluded: [Record<string, unknown>, PromptCtx][] = [
-    [question, {...ctx, pricingFollowup:undefined}],
-    [question, {...ctx, recentReports:[]}],
-    [question, {...ctx, actingRole:'system', actingName:'Scheduler'}],
-    [question, {...ctx, replyMode:'artifact'}],
-    [{...question, origin:'schedule'}, ctx],
-    [{...question, agent_id:'meta_manager'}, ctx],
-    [{...handoff, agent_id:'meta_manager'}, ctx],
-    [{...handoff, origin:'agent'}, ctx],
-  ];
-  for (const [card, c] of excluded) expect(buildPrompt(card as never, c)).not.toContain(pricing);
+  expect(turnRules('c1', true, { source: 'default', version: 0, rule })).toEqual([]);
 });

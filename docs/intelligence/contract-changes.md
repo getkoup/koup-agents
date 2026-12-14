@@ -163,3 +163,128 @@ here, and `output/` is not tracked in the worktrees.
 22. **Core prompt text.** `KOUP_CORE` (L0) and `KOUP_CORE_REMINDER` (L6) are
     in `src/prompt/core.ts`. The L0 text is verbatim from plan 7.1. The new
     contract test checks both against their caps.
+
+## W4 (versioned prompts)
+
+Where the plan and the code disagreed, W4 trusted the code and made the
+smallest change that works. Each item below names what changed.
+
+### Schema and seed (`packages/db/migrations/0020_seed_prompts.sql`)
+
+1. **The prompt target check is wider.** 0019 allowed
+   `^[a-z][a-z0-9_]{1,40}$`, but custom agent ids are `custom_` plus up to
+   56 characters (63 in all). 0020 replaces the check with `target = '_shared' or target ~
+   '^[a-z][a-z0-9_]{1,62}$'`.
+2. **The shared prompt names no agency.** Plan 7.2 has `{agency name}`. No
+   setting holds an agency name, so the seed says "a marketing agency".
+3. **The shared prompt adds a Privacy section.** It keeps the masking and
+   untrusted-text lines from `_common.md`. They protect data and are not
+   covered by core rule 7.
+4. **The Analyst prompt adds a "Tickets" section.** It covers labels,
+   `record_finding` and the handoff steps from `account_analyst.md`, so the
+   daily_run and handoff tickets keep working (plan row 45).
+5. **Owner additions.** Each built-in agent gets v2 = v1 + `## Agency
+   additions` + its non-empty `app.agent.instructions`. A custom agent with
+   instructions gets v1 = its template's v1 + the same section. The column
+   itself is not cleared.
+
+### Runtime (`apps/runtime`)
+
+6. **Routes are mounted in `app.ts`.** `router.ts` has no route table, so
+   `api/routes-prompts.ts` is mounted with one line in `createApp`.
+   - The routes are Owner only and refuse View as sessions. A denial is
+     audited (`target_type 'prompt'`).
+   - A save is audited as `prompt_save` and a restore as `prompt_restore`,
+     with versions and sizes only, never prompt text.
+   - A stale save returns 409 with `StaleConflict`, plus `head` so the editor
+     can diff.
+   - Blocking lint returns 400 with `lint: PromptLintIssue[]`. Every lint class
+     blocks, so `SavePromptResponse.lint` is always `[]`.
+   - An unknown target, or an id that is not an AI agent, returns 404.
+7. **`AssembleInput` extends `PromptInput`** with three fields:
+   - `input`: the card input; stdin is built from its text, brief and data;
+   - `turn: TurnFacts`: card id, origin, parent, data as of, `correctionOf`,
+     retry, artifact;
+   - `turnRules`.
+
+   `buildSystemPrompt` returns `{ text, layers, stdin }`.
+8. **Card facts are in L5.** They appear as `- card_id: …, kind …, origin
+   …`. The MCP tools and the Mango harness read the card id from there.
+9. **Placeholders.** `{persona name}` and `{agent name}` in prompt bodies are
+   filled per run. The user's persona name is used, or the agent name for
+   system work.
+10. **L5 bounds.**
+    - Each preference is clipped to 1,200 characters (600 in compact mode).
+    - Report references list whole entries only, up to 1,200 characters.
+    - Preferences (persona, client, correction, chat-only) are rendered only
+      for `question` cards from people. The old prompt did the same.
+11. **Transitional bridges.** Each is marked in code and removed by its owner:
+    - **W2.** `TurnFacts.recentReports`, `repeatReports` and `clarification`
+      carry the data the old prompt carried: access-checked report
+      references, client switch and failed lookup.
+      `followupContext().pricingFollowup` still narrows the references but no
+      longer adds wording.
+    - **W6.** `TurnFacts.correction` and `chatPreference` render in L5 and
+      `<user_preferences>`.
+    - **W5.** `prompt/bridge.ts` `turnRules()` turns the effective reporting
+      default and the owner workflow into L3 rules:
+      - `reporting.defaults` keeps the old sentences verbatim;
+      - `workflow.this_question` has its instructions JSON-quoted and capped
+        at 1,200 characters.
+12. **`correctionOf` falls back to the root card's input**, so a routed
+    specialist card sees the correction too.
+13. **Prompt build and failure.**
+    - The prompt is built before the session is saved and the run is
+      registered.
+    - Any failure goes through `failOrRetry`. `PromptTooLarge` is final (no
+      retry), with code `PROMPT_TOO_LARGE`.
+    - The plan says the total cap cannot be exceeded. It can: escaping turns
+      each `<` into 6 characters. The test seeds such a body past lint.
+14. **L3 in full text is all or nothing.** If full text is over the 6,000
+    cap, L3 falls back to titles. Titles mode drops the tail and adds "…
+    N more rules; call list_rules".
+15. **Daily steps.**
+    - `daily.ts` exports `DAILY_REVIEW_STEPS`. Its labels refer to "the daily
+      threshold rules".
+    - `stdinFor` appends the steps to daily_run stdin.
+    - The stored brief is unchanged, so the web mocks need no change.
+16. **`prompt.layers` run event.**
+    - The dispatcher emits it after `run.started` with ids, versions and
+      character counts only.
+    - `StreamEvent` in `packages/contracts/src/index.ts` gains the variant.
+      This is a shared contracts edit. The web reducer ignores unknown types.
+17. **Studio.**
+    - `Policy.instructions` is always `false`. Editing it returns "Instructions
+      moved into the agent prompt. Edit it under Prompts."
+    - A new `Policy.prompt` says whether the agent has an editable prompt.
+      Who may send a team proposal now depends on `prompt`.
+    - Reverting an agent never restores old instructions; it names them in
+      `skipped`.
+    - Accepting a team proposal (`/studio/suggestions/:id/review`) writes a
+      new prompt revision with the reviewed body. `instructions` in the
+      request now means the full new prompt body. It also records an
+      `agent_revision` of kind `suggestion` with `changed_fields =
+      ['prompt']`, because `agent_suggestion.revision_id` must reference one.
+      The agent's settings do not change, but `config_version` goes up.
+    - Creating a custom agent writes its instructions as prompt v1 (template +
+      `## Agency additions`). The legacy column stays empty.
+18. **Fixtures.**
+    - `tests/report-fixture.ts` (runtime) now applies 0019 and 0020.
+    - `contract.test.ts` uses `zz_` prompt targets because 0020 seeds
+      `_shared` and `mother`.
+
+### Hermes (`hermes/`)
+
+19. **SOUL.md is the fixed stub** from plan 3.3. `syncInstructions` and
+    `--check-instructions` / `--instructions-only` are unchanged. The souls
+    directory is deleted.
+20. **Profile rendering moved out of `install.ts`.** It is now in
+    `hermes/profile-files.ts`, because `install.ts` runs the installer when
+    imported. The test renders every profile into a temp directory.
+21. **`config.template.yaml` changes.**
+    - It gains `platform_hints.cli.replace` and MCP `timeout: 300`.
+    - `max_turns` was already templated from `hermes/agents.ts`
+      (`agent.max_turns: {{maxTurns}}`), so nothing was added.
+    - `_config_version` stays 49.
+    - Installed profiles change only when someone runs `bun hermes:install`,
+      which W4 did not run.

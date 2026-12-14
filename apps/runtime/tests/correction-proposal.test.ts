@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { CORRECTION_PROPOSAL_MAX, correctionProposal } from '../src/correction-proposal';
-import { buildPrompt, type PromptCtx } from '../src/prompt';
+import { renderTurnContext } from '../src/prompt/turn-context';
+import { promptInput } from './prompt-input';
 
 const LESSON = 'Start with the largest change and finish with one action.';
 const answer = (...lines: string[]) => ['Bookings rose by 12 this week, led by the spring campaign.', ...lines].join('\n');
@@ -80,50 +81,30 @@ describe('correctionProposal', () => {
   });
 });
 
-const coaching = {
-  correctionId: crypto.randomUUID(), preference: LESSON,
-  revise: { question: 'How did bookings change?', reports: [] as never[] },
-};
-const base: PromptCtx = { clientName: 'Test', clientOrdinal: 1, actingName: 'Member', actingRole: 'account_manager', dataAsOf: null };
-const card = (over: Record<string, unknown> = {}) => ({
-  id: crypto.randomUUID(), kind: 'question', origin: 'user', agent_id: 'mother', client_id: null, parent_card_id: null,
-  input: { text: LESSON }, ...over,
-});
-const asks = (prompt: string) => prompt.includes('"For next time: "');
+// W4 removed the "For next time:" prompt fragment (it moves to W6 as propose_learning). The turn context
+// now names the correction, from card input correctionOf, and nothing else asks for a lesson line.
+const LINE = "If the correction states a reusable preference, fact or rule, call propose_learning; for a one-off fix, don't.";
 
-describe('prompt asks for the line only on a current eligible chat correction', () => {
-  test('Mira and the Analyst, including an authorized routed ask', () => {
-    const mira = buildPrompt(card(), { ...base, replyMode: 'chat', coaching, team: ['account_analyst (Analyst, ask)'] });
-    expect(asks(mira)).toBe(true);
-    expect(mira).toContain('Omit the line for a one-off fix.');
-    expect(mira).toContain('never to a route or handoff');
-    expect(mira).toContain('never promise anything or claim that it was saved or applied');
-    expect(mira).toContain(`under ${CORRECTION_PROPOSAL_MAX} characters`);
-    for (const over of [{ agent_id: 'account_analyst' }, { agent_id: 'account_analyst', parent_card_id: crypto.randomUUID() }]) {
-      const analyst = buildPrompt(card(over), { ...base, replyMode: 'chat', coaching });
-      expect(asks(analyst)).toBe(true);
-      expect(analyst).not.toContain('never to a route or handoff');
+describe('turn context names a correction only on a correction card', () => {
+  test('Mira and the Analyst get the propose_learning line for the answer being corrected', () => {
+    const answer = crypto.randomUUID();
+    for (const [id, role] of [['mother', 'coordinator'], ['account_analyst', 'specialist']] as const) {
+      const l5 = renderTurnContext(promptInput({ agent: { id, name: id }, role }), {
+        cardId: crypto.randomUUID(), origin: 'user', correctionOf: answer,
+        correction: { preference: LESSON, revise: { question: 'How did bookings change?', reports: [] } },
+      });
+      expect(l5).toContain(`The user is correcting your answer ${answer}. ${LINE}`);
+      expect(l5).toContain('Requested correction: ' + LESSON);
+      expect(l5).not.toContain('For next time');
     }
   });
 
-  test('never on ordinary answers, historical preferences, handoffs, artifacts, other agents or system turns', () => {
-    const cases: [Record<string, unknown>, Partial<PromptCtx>][] = [
-      [{}, { replyMode: 'chat' }],
-      [{}, { replyMode: 'chat', coaching: { correctionId: coaching.correctionId, preference: LESSON } }],
-      [{ agent_id: 'account_analyst' }, { replyMode: 'chat', coaching: { correctionId: coaching.correctionId, preference: LESSON } }],
-      [{ agent_id: 'account_analyst', kind: 'handoff', origin: 'handoff' }, { replyMode: 'chat', coaching }],
-      [{}, { replyMode: 'artifact', coaching }],
-      [{ agent_id: 'account_analyst' }, { replyMode: 'artifact', coaching }],
-      [{}, { coaching }],
-      [{ agent_id: 'meta_manager' }, { replyMode: 'chat', coaching }],
-      [{ agent_id: 'creative_head' }, { replyMode: 'chat', coaching }],
-      [{}, { replyMode: 'chat', coaching, actingRole: 'system' }],
-      [{ kind: 'daily_run', origin: 'system' }, { replyMode: 'chat', coaching }],
-    ];
-    for (const [over, ctx] of cases) {
-      const prompt = buildPrompt(card(over), { ...base, ...ctx });
-      expect(asks(prompt), JSON.stringify([over, ctx])).toBe(false);
-      expect(prompt).not.toContain('For next time');
+  test('never on ordinary answers or a historical chat preference', () => {
+    for (const turn of [{}, { chatPreference: LESSON }]) {
+      const l5 = renderTurnContext(promptInput(), { cardId: crypto.randomUUID(), origin: 'user', ...turn });
+      expect(l5).not.toContain('correcting your answer');
+      expect(l5).not.toContain('propose_learning');
+      expect(l5).not.toContain('For next time');
     }
   });
 });

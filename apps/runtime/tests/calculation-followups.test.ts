@@ -1,6 +1,8 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { followupContext } from '../src/clarification';
-import { buildPrompt } from '../src/prompt';
+import { buildSystemPrompt } from '../src/prompt/assemble';
+import { REPORT_REFERENCES_PREFIX } from '../src/prompt/turn-context';
+import { promptInput, turnSeen } from './prompt-input';
 import { permittedReports, reportHistory } from '../src/report-events';
 import type { Row } from '../src/util';
 import { reportFixture } from './report-fixture';
@@ -8,8 +10,6 @@ import { reportFixture } from './report-fixture';
 const { pg, q, user, client, second } = reportFixture();
 const period = {from:'2026-12-09',to:'2026-12-11'};
 const pin = {name:'calculation',client_id:client,...period,calculation_name:'web cpl',calculation_source:'agency' as const,calculation_version:1};
-const base = {clientName:'Test',clientOrdinal:1,actingName:'Member',actingRole:'account_manager',dataAsOf:null,replyMode:'chat' as const};
-const followup = 'For a follow-up about a recent calculation reference';
 
 beforeAll(async () => {
   await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
@@ -78,9 +78,10 @@ test('a follow-up carries only the exact pinned calculation while it stays effec
   const expected = [{reportNumber:summary,name:'client_summary',client_id:client,...period},{reportNumber:seq,...pin}];
   expect(await refs(latest)).toEqual(expected);
   const context = await followupContext(q,latest);
-  const prompt = buildPrompt(latest,{...base,...context});
-  expect(prompt).toContain(followup);
-  expect(prompt).toContain('Recent authorized report references (context only): ' + JSON.stringify(context.recentReports));
+  // W4: the follow-up procedure is agency knowledge now; the turn carries the
+  // exact access-checked pin as data.
+  const prompt = turnSeen(context);
+  expect(prompt).toContain(REPORT_REFERENCES_PREFIX + JSON.stringify(context.recentReports));
   // Parameters only: never the earlier figure or a rule.
   expect(prompt).not.toMatch(/\$12 per lead|cost_per_lead|"website"/);
 
@@ -117,8 +118,8 @@ test('a follow-up carries only the exact pinned calculation while it stays effec
   await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
     (${client},'web cpl',1,${JSON.stringify({metric:'cost_per_lead',sources:['website','form']})}::jsonb,${user})`;
   expect(await names()).toEqual(['client_summary']);
-  const stale = buildPrompt(latest,{...base,...await followupContext(q,latest)});
-  expect(stale).not.toContain(followup);
+  const stale = turnSeen(await followupContext(q,latest));
+  expect(stale).not.toContain('"calculation_name"');
   await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
     (${client},'web cpl',2,null,${user})`;
   expect(await names()).toEqual(['client_summary','calculation']);
@@ -149,17 +150,12 @@ test('collection pins follow Square access and a confirmed repeat never carries 
   expect((await refs(latest)).map(r=>r.name)).toEqual(['calculation']);
 });
 
-test('chat guidance discovers a named calculation only on explicit request and respects official metrics', async () => {
-  const chat = await conversation();
-  const analyst = await ask(chat,'What is web cpl?');
-  const mother = await ask(chat,'What is web cpl?','mother');
-  const analystPrompt = buildPrompt(analyst,base);
-  expect(analystPrompt).toContain('Only when the user explicitly names an approved calculation, find it in describe_data calculations');
-  expect(analystPrompt).toContain('When the user asks for an official metric, use the official report.');
-  expect(analystPrompt).toContain('formula, inputs, exclusions and date basis');
-  expect(analystPrompt).not.toContain(followup);
-  expect(buildPrompt(mother,base)).toContain('route it to account_analyst with that name, the client and explicit dates');
-  expect(buildPrompt(analyst,{...base,replyMode:'artifact'})).not.toContain('approved calculation');
-  const meta = await ask(chat,'What is web cpl?','meta_manager');
-  expect(buildPrompt(meta,base)).not.toContain('approved calculation');
+test('named calculations reach the Analyst and Mira through their prompts, never an inactive agent', async () => {
+  // W4: the old per-turn calculation guidance (prompt.ts:104-112) moved to the
+  // seeded agent prompts and knowledge; what stays is who is told about them.
+  const analyst = (await buildSystemPrompt(q,{...promptInput(),input:{text:'What is web cpl?'}})).text;
+  expect(analyst).toContain('Prefer the named reports (see describe_data).');
+  expect(analyst).toContain('search_knowledge');
+  const meta = (await buildSystemPrompt(q,{...promptInput({agent:{id:'meta_manager',name:'Meta Manager'}}),input:{text:'What is web cpl?'}})).text;
+  expect(meta).not.toContain('Prefer the named reports (see describe_data).');
 });

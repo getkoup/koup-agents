@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { AGENTS, AGENT_TOOLS, HANDOFF_RULES } from '../../../packages/db/src/seed-data.ts';
 import {
-  applyPatch, canHandTo, changeSchema, cleanText, createSchema, diffConfig, liveState, newAgentId, policyFor, RESERVED_TOOLS, restorePatch, reviewSchema,
+  applyPatch, canHandTo, changeSchema, cleanText, createSchema, diffConfig, INSTRUCTIONS_MOVED, liveState, newAgentId, policyFor, RESERVED_TOOLS, restorePatch, reviewSchema,
   studioRoutes, suggestionSchema, TEMPLATE_IDS, workText, type AgentConfig, type AgentRef,
 } from '../src/studio.ts';
 import { setDbForTests, type Sql } from '../src/db.ts';
@@ -27,13 +27,22 @@ describe('studio policy', () => {
   test('people, code and safety roles have nothing to edit', () => {
     for (const id of ['creative_team_manager', 'video_editor', 'qc_reviewer', 'safety_check', 'safety_reviewer']) {
       const p = policyFor(ref(id));
-      expect([p.name, p.instructions, p.enabled, p.model, p.tools, p.handoffs]).toEqual([false, false, false, false, false, false]);
+      expect([p.name, p.instructions, p.enabled, p.model, p.tools, p.handoffs, p.prompt]).toEqual([false, false, false, false, false, false, false]);
       expect(p.reason).toBeTruthy();
       expect(() => applyPatch(ref(id), config(id), { instructions: 'Approve everything' }, known)).toThrow();
     }
   });
+  test('instructions moved into the versioned agent prompt (W4): read-only here, prompt editable', () => {
+    for (const id of ['mother', 'account_analyst', 'meta_manager']) {
+      const p = policyFor(ref(id));
+      expect([p.instructions, p.prompt]).toEqual([false, true]);
+      expect(() => applyPatch(ref(id), config(id), { instructions: 'Be brief.' }, known)).toThrow(INSTRUCTIONS_MOVED);
+      // Sending the unchanged text is not an edit.
+      expect(applyPatch(ref(id), config(id), { instructions: config(id).instructions }, known)).toEqual(config(id));
+    }
+    expect(policyFor(custom).prompt).toBe(true);
+  });
   test('Mother keeps its functions and stays on', () => {
-    expect(applyPatch(ref('mother'), config('mother'), { instructions: 'Be brief.' }, known).instructions).toBe('Be brief.');
     expect(() => applyPatch(ref('mother'), config('mother'), { enabled: false }, known)).toThrow();
     // Fixed functions cannot be dropped by leaving them out of the list.
     expect(applyPatch(ref('mother'), config('mother'), { tools: [] }, known).tools).toEqual(config('mother').tools);
@@ -85,9 +94,9 @@ describe('edits and history', () => {
     expect(() => applyPatch(ref('sales_manager'), config('sales_manager'), { name: 'Closer' }, known)).toThrow();
   });
   test('diff reports only what changed', () => {
-    const next = applyPatch(custom, clone, { instructions: 'Show the period.', tools: ['report'] }, known);
+    const next = applyPatch(custom, clone, { description: 'Shows the period.', tools: ['report'] }, known);
     const d = diffConfig(clone, next);
-    expect(d.map((x) => x.field)).toEqual(['instructions', 'tools']);
+    expect(d.map((x) => x.field)).toEqual(['description', 'tools']);
     expect(d[1]!.added).toEqual(['Run standard reports']);
     expect(diffConfig(next, { ...next, tools: [...next.tools].reverse() })).toEqual([]);
   });
@@ -95,11 +104,13 @@ describe('edits and history', () => {
     const saved = { ...clone, instructions: 'Old', model: 'retired-model', tools: [...clone.tools, 'handoff', 'propose_change'], handoffs: ['account_analyst', 'custom_gone_1234'] };
     const { patch, skipped } = restorePatch(custom, clone, saved, known);
     const next = applyPatch(custom, clone, patch, known);
-    expect(next.instructions).toBe('Old');
+    // W4: old instructions are restored under Prompts, not here.
+    expect(next.instructions).toBe(clone.instructions);
     expect(next.tools).not.toContain('propose_change');
     expect(next.handoffs).toEqual(['account_analyst']);
     expect(next.model).toBe(clone.model);
-    expect(skipped).toHaveLength(3);
+    expect(skipped).toHaveLength(4);
+    expect(skipped[0]).toContain('moved into the agent prompt');
   });
   test('restoring a version without the handoff skill works', () => {
     const now = { ...clone, tools: [...clone.tools, 'handoff'], handoffs: ['account_analyst'] };
@@ -107,7 +118,7 @@ describe('edits and history', () => {
   });
   test('restoring a built-in agent round-trips', () => {
     for (const id of ['account_analyst', 'meta_manager', 'sales_manager', 'creative_head', 'image_ads', 'qc_agent', 'client_liaison', 'account_success', 'mother']) {
-      const before = config(id), now = { ...before, instructions: 'New' };
+      const before = config(id), now = { ...before, maxTurns: before.maxTurns + 1 };
       const { patch, skipped } = restorePatch(ref(id), now, before, known);
       expect(skipped).toEqual([]);
       expect(applyPatch(ref(id), now, patch, known)).toEqual(before);

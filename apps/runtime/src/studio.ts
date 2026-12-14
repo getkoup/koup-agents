@@ -9,6 +9,7 @@ import type { Ctx } from './api/http.ts';
 import type { App, Route } from './api/router.ts';
 import { db, type Q, type Tx } from './db.ts';
 import { getKillSwitch } from './settings.ts';
+import { promptHead, writePromptRevision } from './prompt/revisions.ts';
 import { bad, conflict, forbidden, iso, isoReq, isUuid, notFound, scrub, type Row } from './util.ts';
 
 // ---- policy -------------------------------------------------------------------------------------------------------------
@@ -66,25 +67,32 @@ export interface AgentConfig {
 export interface AgentRef { id: string; kind: AgentKind; templateAgentId: string | null }
 export interface Policy {
   name: boolean; instructions: boolean; enabled: boolean; model: boolean; tools: boolean; handoffs: boolean;
+  /**
+   * W4: the agent's versioned prompt (app.prompt_revision) is Owner-editable through /api/prompts and
+   * accepted proposals. `instructions` is always false: the legacy column is frozen and read-only.
+   */
+  prompt: boolean;
   /** Tools the owner may turn on or off. Everything else the agent holds stays as it is. */
   toolChoices: string[];
   reason: string | null;
 }
 
 export const isCustom = (id: string) => id.startsWith('custom_');
+/** W4: shown when someone tries to edit the frozen instructions field. */
+export const INSTRUCTIONS_MOVED = 'Instructions moved into the agent prompt. Edit it under Prompts.';
 const seedIdOf = (a: AgentRef) => (isCustom(a.id) ? a.templateAgentId ?? '' : a.id);
 
 export function policyFor(a: AgentRef): Policy {
-  const none: Policy = { name: false, instructions: false, enabled: false, model: false, tools: false, handoffs: false, toolChoices: [], reason: null };
+  const none: Policy = { name: false, instructions: false, enabled: false, model: false, tools: false, handoffs: false, prompt: false, toolChoices: [], reason: null };
   if (a.kind === 'human') return { ...none, reason: 'A person does this job. Assign work from the board.' };
   if (a.kind === 'code') return { ...none, reason: 'This role is code with fixed limits. It has no instructions to edit.' };
   if (SAFETY_AGENTS.has(a.id)) return { ...none, reason: 'The safety review stays fixed, so nobody can loosen it from here.' };
   const ceiling = AGENT_TOOLS[seedIdOf(a)] ?? [];
   const toolChoices = ceiling.filter((t) => !RESERVED_TOOLS.has(t) && !CORE_TOOLS.has(t));
   if (a.id === 'mother') {
-    return { ...none, instructions: true, model: true, reason: 'Mother is the front door, so its functions and availability are fixed.' };
+    return { ...none, prompt: true, model: true, reason: 'Mother is the front door, so its functions and availability are fixed.' };
   }
-  return { name: isCustom(a.id), instructions: true, enabled: true, model: true, tools: toolChoices.length > 0, handoffs: ceiling.includes('handoff'), toolChoices, reason: null };
+  return { name: isCustom(a.id), instructions: false, enabled: true, model: true, tools: toolChoices.length > 0, handoffs: ceiling.includes('handoff'), prompt: true, toolChoices, reason: null };
 }
 
 export function canHandTo(from: AgentRef, to: { id: string }): boolean {
@@ -124,7 +132,7 @@ export function applyPatch(ref: AgentRef, current: AgentConfig, patch: ConfigPat
   if (patch.instructions !== undefined) {
     const text = cleanText('The instructions', patch.instructions);
     if (text !== current.instructions) {
-      if (!p.instructions) throw deny('Instructions');
+      if (!p.instructions) throw p.prompt ? bad(INSTRUCTIONS_MOVED) : deny('Instructions');
       next.instructions = text;
     }
   }
@@ -170,7 +178,7 @@ export function applyPatch(ref: AgentRef, current: AgentConfig, patch: ConfigPat
   return next;
 }
 
-export interface FieldChange { field: keyof AgentConfig; label: string; before: string; after: string; added?: string[]; removed?: string[] }
+export interface FieldChange { field: keyof AgentConfig | 'prompt'; label: string; before: string; after: string; added?: string[]; removed?: string[] }
 const FIELD_LABEL: Record<keyof AgentConfig, string> = {
   name: 'Name', description: 'What it does', instructions: 'Shared instructions', enabled: 'Availability', model: 'Model',
   reasoningEffort: 'Thinking effort', maxTurns: 'Turn limit', tools: 'Skills', handoffs: 'Can hand work to',
@@ -200,6 +208,7 @@ export function restorePatch(ref: AgentRef, current: AgentConfig, saved: AgentCo
   const patch: ConfigPatch = {};
   if (p.name) { patch.name = saved.name; patch.description = saved.description; }
   if (p.instructions) patch.instructions = saved.instructions;
+  else if (saved.instructions !== current.instructions) skipped.push('Instructions (moved into the agent prompt; restore it under Prompts)');
   if (p.enabled) patch.enabled = saved.enabled;
   if (p.model) {
     if (saved.model && STUDIO_MODELS.includes(saved.model)) patch.model = saved.model; else if (saved.model !== current.model) skipped.push(`Model ${saved.model ?? 'none'}`);
@@ -485,6 +494,35 @@ async function change(tx: Tx, p: ChangeRequestInput) {
   return { ...preview, saved: true, version: v, revisionId };
 }
 
+/**
+ * W4: an accepted team proposal becomes a new version of the agent's prompt (its own, or a first own copy when it
+ * still uses its template's). `body` is the full prompt the Owner reviewed. The studio history records the acceptance
+ * as an agent revision so the proposal keeps its revision link; the agent's settings do not change.
+ */
+async function acceptIntoPrompt(tx: Tx, p: { agentId: string; version: number; body: string; note: string; confirm: boolean; user: User }) {
+  if (p.confirm) await lockStudio(tx);
+  const [a] = p.confirm ? await tx`select * from app.agent where id = ${p.agentId} for update` : await tx`select * from app.agent where id = ${p.agentId}`;
+  if (!a) throw notFound('No such agent.');
+  if (N(a.config_version) !== p.version) throw conflict('Someone saved a newer version of this agent. Reload it and review your change again.');
+  const ref = refOf(a);
+  if (!policyFor(ref).prompt) throw bad(policyFor(ref).reason ?? 'This agent has no editable prompt.');
+  const body = cleanText('The prompt', p.body);
+  const own = await promptHead(tx, p.agentId);
+  const current = own ?? (ref.templateAgentId ? await promptHead(tx, ref.templateAgentId) : null);
+  if (current && current.body === body) throw bad('Nothing has changed.');
+  const changes: FieldChange[] = [{ field: 'prompt', label: 'Agent prompt', before: current?.body ?? '', after: body }];
+  const preview = { saved: false, version: p.version, changes, warnings: [] as string[], needsToolApproval: false, revisionId: null as string | null };
+  if (!p.confirm) return preview;
+  const revision = await writePromptRevision(tx, { target: p.agentId, body, baseVersion: own?.version ?? null, authorId: p.user.id, note: p.note });
+  const config = await configOf(tx, a);
+  const v = N(a.config_version) + 1;
+  await tx`update app.agent set config_version = ${v}, updated_at = now() where id = ${p.agentId}`;
+  const revisionId = await addRevision(tx, { agentId: p.agentId, version: v, kind: 'suggestion', config, fields: ['prompt'], note: p.note, userId: p.user.id });
+  await audit(tx, { actorKind: 'user', actorUserId: p.user.id, agentId: p.agentId, action: 'prompt_save', targetType: 'prompt', targetId: p.agentId, outcome: 'allowed',
+    details: { version: revision.version, chars: body.length, via: 'agent_suggestion', agentVersion: v } });
+  return { ...preview, saved: true, version: v, revisionId };
+}
+
 // ---- routes ---------------------------------------------------------------------------------------------------------------
 
 /** Owner only. `auth: 'kill'` would log these refusals as kill-switch attempts, so the check lives here. */
@@ -667,12 +705,20 @@ export const studioRoutes: Route[] = [
       const known = await knownAgents(tx);
       const core = (AGENT_TOOLS[t.id as string] ?? []).filter((x) => CORE_TOOLS.has(x));
       const blank: AgentConfig = { name: '', description: '', instructions: '', enabled: true, model: t.model ?? null, reasoningEffort: t.reasoning_effort ?? null, maxTurns: N(t.max_turns), tools: core, handoffs: [] };
-      const config = applyPatch(ref, blank, { name: body.name, description: body.description, instructions: body.instructions, tools: body.tools, handoffs: body.handoffs }, known);
+      // W4: Owner instructions become the agent's own prompt v1 (template prompt plus "Agency additions", as 0020
+      // folds them in); with none, the agent uses its template's prompt. The legacy column stays empty.
+      const additions = cleanText('The instructions', body.instructions);
+      const config = applyPatch(ref, blank, { name: body.name, description: body.description, tools: body.tools, handoffs: body.handoffs }, known);
       await tx`insert into app.agent (id, name, kind, access_group, hermes_profile, model, reasoning_effort, max_turns, timeout_ms, enabled, description, sort, instructions, template_agent_id, created_by_user_id, config_version)
                values (${id}, ${config.name}, 'ai', ${t.access_group}, ${id}, ${config.model}, ${config.reasoningEffort}, ${config.maxTurns}, ${t.timeout_ms}, true, ${config.description},
                        ${N(n?.sort) + 1}, ${config.instructions}, ${t.id}, ${c.user.id}, 1)`;
       await writeSets(tx, id, config);
       await addRevision(tx, { agentId: id, version: 1, kind: 'create', config, fields: [], note: `Started from ${t.name}`, userId: c.user.id });
+      if (additions) {
+        const base = await promptHead(tx, t.id as string);
+        await writePromptRevision(tx, { target: id, baseVersion: null, authorId: c.user.id, note: `Started from ${t.name}`,
+          body: (base ? base.body + '\n\n' : '') + '## Agency additions\n' + additions });
+      }
       await audit(tx, { actorKind: 'user', actorUserId: c.user.id, agentId: id, action: 'agent_create', targetType: 'agent', targetId: id, outcome: 'allowed',
         details: { name: config.name, templateId: t.id, tools: config.tools, handoffs: config.handoffs, toolsApproved: true } });
     });
@@ -717,9 +763,7 @@ export const studioRoutes: Route[] = [
         await audit(tx, { actorKind: 'user', actorUserId: c.user.id, agentId: s.agent_id, action: 'agent_suggestion_declined', targetType: 'agent_suggestion', targetId: id, outcome: 'info', details });
         return { saved: true, version: null, changes: [], warnings: [], needsToolApproval: false, revisionId: null };
       }
-      const result = await change(tx, {
-        agentId: s.agent_id, version: body.version, note: body.note || 'Accepted a team proposal', confirm: body.confirm, kind: 'suggestion', user: c.user, build: async () => ({ patch: { instructions: body.instructions } }),
-      });
+      const result = await acceptIntoPrompt(tx, { agentId: s.agent_id, version: body.version, body: body.instructions, note: body.note || 'Accepted a team proposal', confirm: body.confirm, user: c.user });
       if (result.saved) {
         await tx`update app.agent_suggestion set status = 'accepted', review_note = ${body.note || null}, reviewed_by_user_id = ${c.user.id}, reviewed_at = now(), revision_id = ${result.revisionId} where id = ${id}`;
         await audit(tx, { actorKind: 'user', actorUserId: c.user.id, agentId: s.agent_id, action: 'agent_suggestion_accepted', targetType: 'agent_suggestion', targetId: id, outcome: 'allowed', details: { ...details, version: result.version } });
@@ -747,7 +791,7 @@ export const studioRoutes: Route[] = [
     const [a] = await q`select id, name, kind, access_group, enabled, template_agent_id from app.agent where id = ${body.agentId}`;
     const [grant] = await q`select app_private.agent_level(${c.user.id}, ${body.agentId}) as level`;
     // The same answer for a missing agent and one this person cannot use.
-    if (!a || a.kind !== 'ai' || !a.enabled || N(grant?.level) < 1 || !policyFor(refOf(a)).instructions) {
+    if (!a || a.kind !== 'ai' || !a.enabled || N(grant?.level) < 1 || !policyFor(refOf(a)).prompt) {
       await audit(q, { actorKind: 'user', actorUserId: c.user.id, action: 'access_denied', targetType: 'agent', targetId: body.agentId, outcome: 'denied', details: { via: 'agent_suggestion' } });
       throw forbidden('You can only suggest improvements for agents you can use.');
     }

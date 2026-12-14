@@ -2,7 +2,8 @@ import { test, expect } from 'bun:test';
 import { BOOKING_STATUSES } from '@koup-agents/contracts';
 import { workspaceRequest } from '../src/workspace';
 import { completedReports, resolvedPeriod } from '../src/report-events';
-import { buildPrompt } from '../src/prompt';
+import { renderTurnContext } from '../src/prompt/turn-context';
+import { promptInput } from './prompt-input';
 import { recentReports } from '../src/clarification';
 import { runTool, serialize } from '../../../packages/mcp/src/tools';
 import { client, reportFixture } from '../../../packages/mcp/test/report-fixture';
@@ -90,13 +91,14 @@ test('only a successful in-scope event binds the report, independent of update_o
   expect(resolvedPeriod(JSON.stringify({client:'Sample',...period,name:'booking_breakdown',rows:'x'.repeat(10000)}).slice(0,500))).toEqual(period);
 });
 
-test('upload and booking instructions reach both personal and specialist chat prompts',()=>{
-  for (const agent_id of ['mother','account_analyst','meta_manager']){
-    const prompt=buildPrompt({kind:'question',agent_id,origin:'user',input:{text:'Add KPIs'}},{
-      clientName:null,clientOrdinal:null,actingRole:'account_manager',actingName:'Test',dataAsOf:null,
-      recentReports:[{reportNumber:85,client_id:'a',name:'booking_breakdown',dimension:'day'}],
-    });
-    for (const term of ['creative_uploads','booking_breakdown','update_of','85','Agent 1']) expect(prompt).toContain(term);
+// The upload and booking how-to wording left the prompt (W4): describe_data and the knowledge store carry it.
+// What still reaches every chat agent is the access-checked report reference, in the turn context.
+test('recent report references reach both personal and specialist chat prompts',()=>{
+  const refs=[{reportNumber:85,client_id:'a',name:'booking_breakdown',dimension:'day'}];
+  for (const id of ['mother','account_analyst','meta_manager']){
+    const input=promptInput({agent:{id,name:id},role:id==='mother'?'coordinator':'specialist',card:{kind:'question'}});
+    const l5=renderTurnContext(input,{cardId:'c',origin:'user',recentReports:refs});
+    expect(l5).toContain('- Recent authorized report references (context only): '+JSON.stringify(refs));
   }
 });
 

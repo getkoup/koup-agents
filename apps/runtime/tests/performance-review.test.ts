@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { followupContext } from '../src/clarification';
-import { buildPrompt, type PromptCtx } from '../src/prompt';
+import { buildSystemPrompt } from '../src/prompt/assemble';
+import { promptInput, turnSeen } from './prompt-input';
 import { completedReports, reportHistory, resolvedPeriod } from '../src/report-events';
 import type { Row } from '../src/util';
 import { reportFixture } from './report-fixture';
@@ -208,8 +209,7 @@ describe('“Which campaigns?” after a review', () => {
     for (const card of [followup,analyst]) {
       const context = await followupContext(q,card);
       expect(context.recentReports).toEqual(expected);
-      const prompt = buildPrompt(card,{...context,replyMode:'chat',actingName:'Member',actingRole:'account_manager',
-        clientName:'Mango',clientOrdinal:1,dataAsOf:'2026-12-12'});
+      const prompt = turnSeen(context);
       expect(prompt).toContain(JSON.stringify(context.recentReports));
       expect(prompt).toContain('"compare":{"from":"2026-12-11","to":"2026-12-11"}');
       expect(prompt).not.toContain(REPLY);
@@ -274,77 +274,31 @@ describe('“Which campaigns?” after a review', () => {
   });
 });
 
+// W4: the per-turn review guidance of prompt.ts:74-82 (Mira's delegation, the
+// Analyst's review procedure and the follow-up routing) moved to the seeded
+// agent prompts and knowledge (plan 7.3, 7.4, K-entries seeded by W5). What
+// stays testable here is who receives the procedure and that no keyword in the
+// user's text changes the instructions.
 describe('performance review prompt guidance', () => {
-  const ctx: PromptCtx = {actingName:'Member',actingRole:'account_manager',clientName:'Mango',clientOrdinal:1,dataAsOf:'2026-12-12'};
   const daily = 'How did Mango do yesterday, why did bookings change, and what should I do today?';
-  const card = (over: Record<string, unknown> = {}) =>
-    ({id:'c1',kind:'question',origin:'user',agent_id:'mother',client_id:client,input:{text:daily},...over});
-  const instructions = (prompt: string) => prompt.slice(0, prompt.lastIndexOf('\n---\n'));
-  const GUIDE = 'prefer one report performance_review';
-  const FOLLOW = 'For a follow-up to a performance_review reference';
-  const reference = [{reportNumber:9,name:'performance_review',client_id:client,...windows}] as PromptCtx['recentReports'];
-  const count = (s: string, part: string) => s.split(part).length - 1;
+  const sys = async (agent: { id: string; name: string }, text = daily, role: 'coordinator' | 'specialist' = 'specialist') =>
+    (await buildSystemPrompt(q,{...promptInput({agent,role}),input:{text}})).text;
+  const GUIDE = 'for "how did the client do" use performance_review';
 
-  test('Mira delegates once with intent and dates, keeps simple counts direct and has no keyword trigger', () => {
-    const mira = instructions(buildPrompt(card(),ctx));
-    expect(mira).toMatch(/delegate to account_analyst once with the full question, client, intent, any explicit dates and time zone/);
-    expect(mira).toContain('booking_counts directly');
-    expect(mira).toContain('without tools or delegation');
+  test('Mira investigates or delegates with the client and dates, with no keyword trigger', async () => {
+    const mira = await sys({id:'mother',name:'Mother'},daily,'coordinator');
+    expect(mira).toContain('use ask_specialist with one clear question that includes the client, dates and what you already know');
     expect(mira).not.toContain(GUIDE);
-    expect(mira).not.toContain(FOLLOW);
-    expect(mira).toBe(instructions(buildPrompt(card({input:{text:'Which campaigns?'}}),ctx)));
+    expect(mira).toBe(await sys({id:'mother',name:'Mother'},'Which campaigns?','coordinator'));
   });
 
-  test('Mira routes a review follow-up with both windows only after a verified review reference', () => {
-    const followup = instructions(buildPrompt(card({input:{text:'Which campaigns?'}}),{...ctx,replyMode:'chat',recentReports:reference}));
-    expect(count(followup,FOLLOW)).toBe(1);
-    expect(followup).toContain('only that client, its timezone and both dated windows (from/to and compare from/to)');
-    expect(followup).toContain(JSON.stringify(reference));
-    const booking = [{reportNumber:3,name:'booking_counts',client_id:client,from:'2026-12-12',to:'2026-12-12',timezone:'America/Denver'}] as PromptCtx['recentReports'];
-    expect(instructions(buildPrompt(card(),{...ctx,replyMode:'chat',recentReports:booking}))).not.toContain(FOLLOW);
-    expect(instructions(buildPrompt(card(),{...ctx,replyMode:'artifact',recentReports:reference}))).not.toContain(FOLLOW);
+  test('the Analyst gets one copy of the review procedure', async () => {
+    const p = await sys({id:'account_analyst',name:'Account Analyst'});
+    expect(p.split(GUIDE).length - 1).toBe(1);
+    expect(p).toContain('Follow the review steps in the card brief.');
   });
 
-  test('the Analyst gets one bounded review procedure for questions and chat handoffs', () => {
-    for (const p of [
-      instructions(buildPrompt(card({agent_id:'account_analyst'}),ctx)),
-      instructions(buildPrompt(card({agent_id:'account_analyst',kind:'handoff',origin:'handoff',input:{brief:daily}}),{...ctx,replyMode:'chat'})),
-      instructions(buildPrompt(card({agent_id:'account_analyst',input:{text:'Which campaigns?'}}),{...ctx,replyMode:'chat',recentReports:reference})),
-    ]) {
-      expect(count(p,GUIDE)).toBe(1);
-      const start = p.indexOf(GUIDE);
-      const block = p.slice(start, p.indexOf('For creative upload status', start));
-      expect(block).toContain('Do not stitch other reports together');
-      expect(block).toContain('No discovery or flexible query is needed');
-      expect(block).not.toMatch(/query_data|describe_data|record_list/);
-      expect(block).toContain('It adds the equal previous period itself');
-      expect(block).toContain('A simple count stays a simple count');
-      expect(block).toMatch(/new creations and current cancellations moved remaining/);
-      expect(block).toContain('timezoneSource');
-      expect(block).toContain('Meta spend and leads use ad account days');
-      expect(block).toMatch(/UTC contact days and a bounded outbound search/);
-      expect(block).toMatch(/incomplete window, unverified freshness, a zero or missing baseline, automation or the staff proxy as proof/);
-      expect(block).toContain('keep the supported sections and name the gap');
-      expect(block).toMatch(/observations first, then clearly labelled hypotheses, then one concrete next step/);
-      expect(block).toContain('Take no action');
-      expect(block).toMatch(/ad_breakdown fresh with level "campaign" for the same client, once for from\/to and once for the compare from\/to/);
-      expect(block).toContain('Never guess credit or claim a campaign caused the change');
-      expect(block).toContain('Pass timezone only when requested');
-      expect(block).toContain('Do not stitch other reports together or retry a denied read through another report');
-      expect(block).toContain('no percentage on a zero baseline');
-      expect(p).toContain('For a separate booking comparison outside the review, use permitted booking_counts without dates');
-    }
-  });
-
-  test('scheduled, artifact and other specialist cards are unchanged', () => {
-    const system = instructions(buildPrompt(card({agent_id:'account_analyst',origin:'daily'}),{...ctx,actingRole:'system',actingName:'Scheduler'}));
-    expect(system).not.toContain('performance_review');
-    for (const agent_id of ['meta_manager','creative_head'])
-      expect(instructions(buildPrompt(card({agent_id}),{...ctx,replyMode:'chat',recentReports:reference}))).not.toContain(GUIDE);
-    for (const agent_id of ['mother','account_analyst']) {
-      const p = instructions(buildPrompt(card({agent_id}),{...ctx,replyMode:'artifact'}));
-      expect(p).not.toContain(GUIDE);
-      expect(p).not.toContain(FOLLOW);
-    }
+  test('other specialists do not get it', async () => {
+    for (const id of ['meta_manager','creative_head']) expect(await sys({id,name:id})).not.toContain(GUIDE);
   });
 });

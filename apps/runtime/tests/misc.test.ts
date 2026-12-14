@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { signSession, verifySession } from '../src/api/http.ts';
-import { buildPrompt } from '../src/prompt.ts';
+import { stdinFor } from '../src/prompt/assemble.ts';
+import { DAILY_REVIEW_STEPS } from '../src/daily.ts';
+import { renderTurnContext } from '../src/prompt/turn-context.ts';
+import { promptInput } from './prompt-input.ts';
 import { normalizeTokens, parseHermesLine } from '../src/runner/hermes.ts';
 import { dateInTz, scrub } from '../src/util.ts';
 
@@ -35,21 +38,30 @@ describe('hermes stream parsing', () => {
 });
 
 describe('prompt', () => {
-  test('has the card header and never a token', () => {
-    const p = buildPrompt({ id: 'c1', kind: 'question', origin: 'user', client_id: 'cl1', parent_card_id: null, input: { text: 'why did CPL jump?', data: { a: 1 } } },
-      { clientName: 'Acme', clientOrdinal: 3, actingName: 'Ben (Media Buyer)', actingRole: 'media_buyer', dataAsOf: '2026-11-30' });
-    expect(p).toContain('[KOUP CARD]');
-    expect(p).toContain('client: Acme (#3, cl1)');
-    expect(p).toContain('acting_as: Ben (Media Buyer) (media_buyer)');
-    expect(p).toContain('parent_card: none');
-    expect(p).toContain('why did CPL jump?');
-    expect(p).not.toContain('kat_');
+  test('turn context has the card facts and stdin only the user text, never a token', () => {
+    const input = promptInput({
+      user: { name: 'Ben (Media Buyer)', role: 'media_buyer' },
+      scope: { activeClientId: 'cl1', clients: [{ id: 'cl1', name: 'Acme', timezone: 'America/Denver' }] },
+    });
+    const card = { kind: 'question', brief: undefined, data: { a: 1 } };
+    const l5 = renderTurnContext({ ...input, card }, { cardId: 'c1', origin: 'user', parentCardId: null, dataAsOf: '2026-11-30' });
+    expect(l5).toContain('- card_id: c1, kind question, origin user.');
+    expect(l5).toContain('- Active client: Acme (id cl1, timezone America/Denver).');
+    expect(l5).toContain('- User: Ben (Media Buyer) (media_buyer).');
+    expect(l5).toContain('- Data as of: 2026-11-30.');
+    expect(l5).not.toContain('parent card');
+    const stdin = stdinFor({ text: 'why did CPL jump?', data: { a: 1 } }, card);
+    expect(stdin).toBe('why did CPL jump?\n\n{"a":1}');
+    expect(l5 + stdin).not.toContain('kat_');
   });
   test('daily and no client', () => {
-    const p = buildPrompt({ id: 'c2', kind: 'daily_run', origin: 'daily', client_id: null, input: { brief: 'Daily check' } },
-      { clientName: null, clientOrdinal: null, actingName: 'System (07:00 run)', actingRole: 'system', dataAsOf: null });
-    expect(p).toContain('client: none (resolve from the question)');
-    expect(p).toContain('acting_as: System (07:00 run)\n');
+    const input = promptInput({ user: { name: 'System (07:00 run)', role: 'system' }, card: { kind: 'daily_run', brief: 'Daily check' } });
+    const l5 = renderTurnContext(input, { cardId: 'c2', origin: 'daily', dataAsOf: null });
+    expect(l5).toContain('- Active client: none selected. Ask which client if the request needs one.');
+    expect(l5).toContain('- Acting as: System (07:00 run) (automated Koup job; no person is reading this live).');
+    expect(l5).toContain('- Data as of: unknown.');
+    expect(l5).not.toContain('<user_preferences>');
+    expect(stdinFor({ brief: 'Daily check' }, input.card)).toBe('Daily check\n\n' + DAILY_REVIEW_STEPS);
   });
 });
 

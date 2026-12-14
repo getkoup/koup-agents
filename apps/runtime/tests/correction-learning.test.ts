@@ -21,23 +21,25 @@ const owner = crypto.randomUUID();
 const LESSON = 'Start with the largest change and finish with one action.';
 const PROPOSAL = 'Lead with the largest change. End with one action.';
 const ONE_OFF = 'Use the previous day for this answer only.';
-const ASKED = '"For next time: "';
+// L5 tells the agent it is being corrected (build plan W6 wording, rendered by W4).
+const ASKED = 'The user is correcting your answer ';
 
 // Mira routes the next question to the Analyst, as the MCP route tool would.
 let route = false;
 const calls: RunnerInput[] = [];
 const runner: Runner = { start(input, emit) {
   calls.push(input);
-  const coordinator = input.prompt.includes('Specialist: Coordinator');
+  // Only the coordinator's turn context lists specialists.
+  const coordinator = input.systemPrompt.includes('- Specialists you may ask');
   const routing = coordinator && route;
   return new FakeRunner(() => ({
-    text: routing ? 'Asking the Analyst.' : input.prompt.includes(ASKED) && !input.prompt.includes(ONE_OFF)
+    text: routing ? 'Asking the Analyst.' : input.systemPrompt.includes(ASKED) && !input.prompt.includes(ONE_OFF)
       ? 'Bookings rose by 12, led by the spring campaign. Next, raise its budget.\nFor next time: ' + PROPOSAL
       : 'Bookings rose by 12 this week.',
     effect: async () => {
       if (!routing) return;
       route = false;
-      const parent = /card_id: ([0-9a-f-]{36})/.exec(input.prompt)![1]!;
+      const parent = /card_id: ([0-9a-f-]{36})/.exec(input.systemPrompt)![1]!;
       const [p] = await q`select conversation_id, input, client_id, client_scope from app.card where id=${parent}`;
       const child = { text: 'How did bookings change?', intent: 'ask', routed_from: 'mother', source_card_id: parent, messageId: p!.input.messageId };
       emit({type:'tool_use', name:'route_to_agent', input:{agent_id:'account_analyst'}});
@@ -115,7 +117,8 @@ async function done(card: string) {
   }
   throw new Error('timed out waiting for ' + card);
 }
-const promptFor = (card: string) => calls.find(c => c.prompt.includes('card_id: ' + card))!.prompt;
+/** Everything the model read for a card apart from prefill: the system prompt, then stdin. */
+const promptFor = (card: string) => { const c = calls.find(c => c.systemPrompt.includes('card_id: ' + card))!; return c.systemPrompt + '\n\n' + c.prompt; };
 const reply = async (card: string) => (await q<{ id: string; content: string }[]>`
   select id, content from app.message where card_id=${card} and role='assistant'`)[0]!;
 const children = (root: string) => q<{ id: string }[]>`select id from app.card where root_card_id=${root} order by created_at`;
@@ -144,8 +147,9 @@ test('Analyst: Correct answer → Apply in this chat proposes an inert line, ord
   const fix = await ask(chat, LESSON, { agentId: 'account_analyst', clientId: client, correctionOf: original.id });
   await done(fix);
   const prompt = promptFor(fix);
-  expect(prompt).toContain(ASKED);
-  expect(prompt).toContain('Omit the line for a one-off fix.');
+  expect(prompt).toContain(ASKED + original.id);
+  expect(prompt).toContain("If the correction states a reusable preference, fact or rule, call propose_learning; for a one-off fix, don't.");
+  expect(prompt).toContain('Requested correction: ' + LESSON);
   const corrected = await reply(fix);
   expect(correctionProposal(corrected.content)).toBe(PROPOSAL);
   expect(await reviewAnswer(chat, corrected.id)).toEqual({ clientId: client, lesson: { correction: LESSON, proposal: PROPOSAL } });
@@ -154,7 +158,8 @@ test('Analyst: Correct answer → Apply in this chat proposes an inert line, ord
   const next = await ask(chat, 'And last week?', { agentId: 'account_analyst', clientId: client });
   await done(next);
   const followup = promptFor(next);
-  expect(followup).toContain(JSON.stringify(LESSON));
+  expect(followup).toContain('For this chat only: ' + LESSON);
+  expect(followup).not.toContain(ASKED);
   expect(followup).not.toContain('For next time');
   expect(followup).not.toContain(PROPOSAL);
   const followupReply = await reply(next);
@@ -189,13 +194,12 @@ test('Mira: a routed correction reaches the authorized Analyst, which alone prop
   route = true;
   const fix = await ask(chat, LESSON, { agentId: 'mother', correctionOf: answer.id });
   await done(fix);
-  expect(promptFor(fix)).toContain(ASKED);
-  expect(promptFor(fix)).toContain('never to a route or handoff');
+  expect(promptFor(fix)).toContain(ASKED + answer.id);
   expect(correctionProposal((await reply(fix)).content)).toBeUndefined();
   const [child] = await children(fix);
   await done(child!.id);
-  expect(promptFor(child!.id)).toContain(ASKED);
-  expect(promptFor(child!.id)).not.toContain('never to a route or handoff');
+  expect(promptFor(child!.id)).toContain(ASKED + answer.id);
+  expect(promptFor(child!.id)).toContain('Requested correction: ' + LESSON);
   const delivered = await reply(child!.id);
   await reviewAnswer(chat, (await reply(fix)).id, 404);
   expect(await reviewAnswer(chat, delivered.id)).toEqual({clientId:client, lesson:{correction:LESSON, proposal:PROPOSAL}});
@@ -227,7 +231,7 @@ test('only an explicit private save applies, in its own scope, and can be restor
   const there = await ask(chat, 'How did bookings change?', { agentId: 'account_analyst', clientId: second });
   await done(here);
   await done(there);
-  expect(promptFor(here)).toContain(JSON.stringify(PROPOSAL));
+  expect(promptFor(here)).toContain('For Test only: ' + PROPOSAL);
   expect(promptFor(here)).not.toContain('For next time');
   expect(promptFor(there)).not.toContain(PROPOSAL);
   const [card] = await q`select * from app.card where id=${here}`;
@@ -243,7 +247,12 @@ test('only an explicit private save applies, in its own scope, and can be restor
 });
 
 test('a named team proposal stays pending until the Owner reviews it, and can be declined or restored', async () => {
-  const agent = () => q`select instructions, config_version from app.agent where id='account_analyst'`;
+  // W4: an accepted proposal becomes a new version of the agent's prompt; restore is a prompt restore.
+  const agent = async () => {
+    const [a] = await q`select instructions, config_version from app.agent where id='account_analyst'`;
+    const [p] = await q`select version, body from app.prompt_head where target='account_analyst'`;
+    return { instructions: a!.instructions as string, config_version: a!.config_version as number, prompt: p! };
+  };
   const initial = await agent();
   const propose = async () => (await call<{ suggestion: { id: string } }>(user, '/agent-suggestions', 'POST',
     { agentId: 'account_analyst', text: PROPOSAL, expectedUserId: user })).suggestion.id;
@@ -256,19 +265,23 @@ test('a named team proposal stays pending until the Owner reviews it, and can be
   expect(await agent()).toEqual(initial);
 
   const accepted = await propose();
-  const decision = { decision: 'accept', version: initial[0]!.config_version, instructions: PROPOSAL, note: 'Agreed' };
+  const edited = initial.prompt.body + '\n- ' + PROPOSAL;
+  const decision = { decision: 'accept', version: initial.config_version, instructions: edited, note: 'Agreed' };
   await call(user, review(accepted), 'POST', { ...decision, confirm: true }, 403);
-  expect(await call(owner, review(accepted), 'POST', decision)).toMatchObject({ saved: false });
+  expect(await call(owner, review(accepted), 'POST', decision)).toMatchObject({ saved: false, changes: [{ field: 'prompt' }] });
   expect(await agent()).toEqual(initial);
   const saved = await call<{ saved: boolean; version: number }>(owner, review(accepted), 'POST', { ...decision, confirm: true });
   expect(saved.saved).toBe(true);
-  expect((await agent())[0]!.instructions).toBe(PROPOSAL);
+  const after = await agent();
+  expect(after.prompt).toEqual({ version: initial.prompt.version + 1, body: edited });
+  // The frozen legacy column is untouched.
+  expect(after.instructions).toBe(initial.instructions);
   expect(await call<{ suggestions: object[] }>(user, '/agent-suggestions')).toMatchObject({ suggestions: expect.arrayContaining([
     expect.objectContaining({ id: declined, status: 'declined' }), expect.objectContaining({ id: accepted, status: 'accepted' }),
   ]) });
 
-  const revert = { version: saved.version, toVersion: saved.version - 1, confirm: true };
-  await call(user, '/studio/agents/account_analyst/revert', 'POST', revert, 403);
-  expect(await call(owner, '/studio/agents/account_analyst/revert', 'POST', revert)).toMatchObject({ saved: true });
-  expect((await agent())[0]!.instructions).toBe(initial[0]!.instructions);
+  const restore = { version: initial.prompt.version };
+  await call(user, '/prompts/account_analyst/restore', 'POST', restore, 403);
+  expect(await call(owner, '/prompts/account_analyst/restore', 'POST', restore)).toMatchObject({ revision: { restoredVersion: initial.prompt.version } });
+  expect((await agent()).prompt.body).toBe(initial.prompt.body);
 });
