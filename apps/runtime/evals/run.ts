@@ -252,8 +252,8 @@ async function runTurn(s: Session, convId: string, turn: Turn): Promise<Omit<Tur
   for (const e of events) {
     const d = e.data ?? {};
     if (e.type === 'run.started') { agentOf.set(d.runId, d.agentId); if (d.model) out.models[d.agentId] = d.model; }
-    else if (e.type === 'tool.started') { const t: ToolEvent = { name: d.name, input: d.input, agentId: agentOf.get(d.runId) ?? null }; out.tools.push(t); byCall.set(d.toolCallId, t); }
-    else if (e.type === 'tool.completed') { const t = byCall.get(d.toolCallId); if (t) { t.isError = d.isError; t.outputPreview = d.outputPreview; } }
+    else if (e.type === 'tool.started') { const t: ToolEvent = { name: d.name, input: d.input, agentId: agentOf.get(d.runId) ?? null }; out.tools.push(t); byCall.set(`${d.runId}:${d.toolCallId}`, t); }
+    else if (e.type === 'tool.completed') { const t = byCall.get(`${d.runId}:${d.toolCallId}`); if (t) { t.isError = d.isError; t.outputPreview = d.outputPreview; } }
     else if (e.type === 'run.completed') sumTokens(out.tokens, d.tokens);
     else if (e.type === 'run.failed') out.failedRuns.push(`${agentOf.get(d.runId) ?? d.runId}: ${d.error ?? d.reason ?? 'failed'}`);
   }

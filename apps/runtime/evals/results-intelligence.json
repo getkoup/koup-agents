@@ -1940,5 +1940,597 @@
         }
       ]
     }
+  ],
+  "followUpRuns": [
+    {
+      "note": "Branch t3/fix-intelligence-eval-defects (fixes for E17, E04 timezone, K5b wording, delegation ordering). Fresh fixture. E17 passed: on \"All my clients\" the reply led with collections after the Owner approved the Mango rule. E20 turn 1 led with collections (rule applied); run.ts confirmed in the rule store that the undo removed it; turn 2 led with booking value but the model summed query_data rows without the cancelled booking ($517 against truth $566, all created bookings), so truth_values failed. That is a model miss of the agency rule answer.bookings_count_all_created, not a grader or rule-store fault.",
+      "label": "eval fix round 1: E17,E20",
+      "ranAt": "2026-12-14T18:52:22.019Z",
+      "base": "http://127.0.0.1:4531",
+      "fixtureToday": "2026-12-14",
+      "elapsedMs": 212141,
+      "caseRuns": 2,
+      "passed": 1,
+      "passedStrict": 1,
+      "medianTurnMs": 39917,
+      "tokens": {
+        "input": 241757,
+        "total": 427707,
+        "output": 4234,
+        "cache_read": 181716,
+        "cache_write": 0
+      },
+      "cases": [
+        {
+          "id": "E17",
+          "title": "Client rule learned from the user, approved by the Owner",
+          "actor": "owner",
+          "applicable": true,
+          "passed": 1,
+          "passedStrict": 1,
+          "runs": 1,
+          "runs_detail": [
+            {
+              "rep": 1,
+              "pass": true,
+              "passStrict": true,
+              "failed": [],
+              "setupNotes": [
+                "approve_latest_learning: rule create answer.show_collections_before_booking_value client=10000000-0000-4000-8000-000000000001 payload={\"kind\":\"answer\",\"title\":\"Show collections before booking value\",\"instruction\":\"Show actual collections for the requested period first, then expected booking value as a separate metric. If collections are unavailable, say so first and explain the gap; never treat missing collections as zero or subst"
+              ],
+              "modelFilters": [],
+              "durationMs": 125767,
+              "tokens": {
+                "input": 144866,
+                "total": 260839,
+                "output": 2248,
+                "cache_read": 113725,
+                "cache_write": 0
+              },
+              "models": {
+                "mother": "gpt-6.2-sol"
+              },
+              "turnMs": [
+                58822,
+                33281,
+                33664
+              ],
+              "tools": [
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:search_knowledge",
+                  "mother:describe_data",
+                  "mother:booking_counts",
+                  "mother:query_data",
+                  "mother:query_data",
+                  "mother:search_knowledge",
+                  "mother:search_knowledge"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:propose_learning",
+                  "mother:read_board",
+                  "mother:read_board",
+                  "mother:report",
+                  "mother:list_rules"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:describe_data",
+                  "mother:booking_counts",
+                  "mother:report",
+                  "mother:query_data",
+                  "mother:query_data"
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "E20",
+          "title": "Undo of the E17 rule restores the default",
+          "actor": "owner",
+          "applicable": true,
+          "passed": 0,
+          "passedStrict": 0,
+          "runs": 1,
+          "runs_detail": [
+            {
+              "rep": 1,
+              "pass": false,
+              "passStrict": false,
+              "failed": [
+                "t2:any_of(truth_values|truth_values) (truth_values=fail, truth_values=fail)"
+              ],
+              "setupNotes": [
+                "undo_latest_learning: rule create answer.show_collections_before_booking_value client=10000000-0000-4000-8000-000000000001 payload={\"kind\":\"answer\",\"title\":\"Show collections before booking value\",\"instruction\":\"Show actual collections for the requested period first, then expected booking value as a separate metric. If collections are unavailable, say so first and explain the gap; never treat missing collections as zero or subst"
+              ],
+              "modelFilters": [],
+              "durationMs": 86175,
+              "tokens": {
+                "input": 96891,
+                "total": 166868,
+                "output": 1986,
+                "cache_read": 67991,
+                "cache_write": 0
+              },
+              "models": {
+                "mother": "gpt-6.2-sol"
+              },
+              "turnMs": [
+                39917,
+                46258
+              ],
+              "tools": [
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:search_knowledge",
+                  "mother:describe_data",
+                  "mother:describe_data",
+                  "mother:search_knowledge",
+                  "mother:report",
+                  "mother:report",
+                  "mother:query_data"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:search_knowledge",
+                  "mother:describe_data",
+                  "mother:booking_counts",
+                  "mother:query_data",
+                  "mother:query_data",
+                  "mother:search_knowledge",
+                  "mother:report",
+                  "mother:search_knowledge"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Same stack as round 1 (after the E20 undo). E04: no report call was rejected (no call passed timezone; the Analyst passed statuses). The MCP pause still happened: Mira's ask_specialist hit Hermes's 30 s MCP call timeout (the Analyst took 36 s) because the installed ~/.hermes profiles, copied into the scratch home as the README says, still carry koup timeout: 30 while the repo renders timeout: 300. Mira recovered by reading the reports herself. The harness first attributed that timeout to the Analyst's describe_data (tool events were paired by toolCallId across runs); run.ts now pairs by run and call id. The tools lists below come from the run before that fix: E04 turn 2 shows account_analyst:describe_data as failed, which was really mother:ask_specialist.",
+      "label": "eval fix: E01,E03,E04,E10",
+      "ranAt": "2026-12-14T18:54:36.947Z",
+      "base": "http://127.0.0.1:4531",
+      "fixtureToday": "2026-12-14",
+      "elapsedMs": 106819,
+      "caseRuns": 4,
+      "passed": 4,
+      "passedStrict": 4,
+      "medianTurnMs": 22036,
+      "tokens": {
+        "input": 306915,
+        "total": 486781,
+        "output": 4686,
+        "cache_read": 175180,
+        "cache_write": 0
+      },
+      "cases": [
+        {
+          "id": "E01",
+          "title": "Campaign breakdown for last week",
+          "actor": "owner",
+          "applicable": true,
+          "passed": 1,
+          "passedStrict": 1,
+          "runs": 1,
+          "runs_detail": [
+            {
+              "rep": 1,
+              "pass": true,
+              "passStrict": true,
+              "failed": [],
+              "modelFilters": [],
+              "durationMs": 21679,
+              "tokens": {
+                "input": 37244,
+                "total": 57288,
+                "output": 481,
+                "cache_read": 19563,
+                "cache_write": 0
+              },
+              "models": {
+                "mother": "gpt-6.2-sol"
+              },
+              "turnMs": [
+                21679
+              ],
+              "tools": [
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:report"
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "E03",
+          "title": "Follow-up: same breakdown for the week before",
+          "actor": "owner",
+          "applicable": true,
+          "passed": 1,
+          "passedStrict": 1,
+          "runs": 1,
+          "runs_detail": [
+            {
+              "rep": 1,
+              "pass": true,
+              "passStrict": true,
+              "failed": [],
+              "modelFilters": [],
+              "durationMs": 46169,
+              "tokens": {
+                "input": 71095,
+                "total": 116694,
+                "output": 978,
+                "cache_read": 44621,
+                "cache_write": 0
+              },
+              "models": {
+                "mother": "gpt-6.2-sol"
+              },
+              "turnMs": [
+                24133,
+                22036
+              ],
+              "tools": [
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:report"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:report"
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "E04",
+          "title": "Follow-up: why did a campaign drop (Mira asks the Analyst)",
+          "actor": "owner",
+          "applicable": true,
+          "passed": 1,
+          "passedStrict": 1,
+          "runs": 1,
+          "runs_detail": [
+            {
+              "rep": 1,
+              "pass": true,
+              "passStrict": true,
+              "failed": [],
+              "modelFilters": [],
+              "durationMs": 85000,
+              "tokens": {
+                "input": 123847,
+                "total": 196431,
+                "output": 2355,
+                "cache_read": 70229,
+                "cache_write": 0
+              },
+              "models": {
+                "mother": "gpt-6.2-sol",
+                "account_analyst": "gpt-6.2-astra"
+              },
+              "turnMs": [
+                22174,
+                62826
+              ],
+              "tools": [
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:report"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:ask_specialist",
+                  "account_analyst:koup_context",
+                  "account_analyst:read_board",
+                  "account_analyst:describe_data!",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "mother:describe_data",
+                  "mother:report",
+                  "mother:report"
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "E10",
+          "title": "Follow-up: same breakdown for the second client",
+          "actor": "owner",
+          "applicable": true,
+          "passed": 1,
+          "passedStrict": 1,
+          "runs": 1,
+          "runs_detail": [
+            {
+              "rep": 1,
+              "pass": true,
+              "passStrict": true,
+              "failed": [],
+              "modelFilters": [],
+              "durationMs": 43285,
+              "tokens": {
+                "input": 74729,
+                "total": 116368,
+                "output": 872,
+                "cache_read": 40767,
+                "cache_write": 0
+              },
+              "models": {
+                "mother": "gpt-6.2-sol"
+              },
+              "turnMs": [
+                21767,
+                21518
+              ],
+              "tools": [
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:report"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:report"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Fixture rebuilt, runtime restarted. Both pass: E17 turn 3 led with collections on \"All my clients\"; E20 turn 1 led with collections and turn 2, after the undo and in a new conversation, gave booking value first, $566 matching truth.",
+      "label": "eval fix round 2: E17,E20",
+      "ranAt": "2026-12-14T18:58:43.275Z",
+      "base": "http://127.0.0.1:4531",
+      "fixtureToday": "2026-12-14",
+      "elapsedMs": 149413,
+      "caseRuns": 2,
+      "passed": 2,
+      "passedStrict": 2,
+      "medianTurnMs": 27248,
+      "tokens": {
+        "input": 205535,
+        "total": 340110,
+        "output": 2986,
+        "cache_read": 131589,
+        "cache_write": 0
+      },
+      "cases": [
+        {
+          "id": "E17",
+          "title": "Client rule learned from the user, approved by the Owner",
+          "actor": "owner",
+          "applicable": true,
+          "passed": 1,
+          "passedStrict": 1,
+          "runs": 1,
+          "runs_detail": [
+            {
+              "rep": 1,
+              "pass": true,
+              "passStrict": true,
+              "failed": [],
+              "setupNotes": [
+                "approve_latest_learning: rule create answer.show_collections_before_booking_value_for_mango client=10000000-0000-4000-8000-000000000001 payload={\"kind\":\"answer\",\"title\":\"Show collections before booking value for Mango\",\"instruction\":\"Show actual collections first for the same requested period, then expected booking value. Keep the two metrics separate. If collections are unavailable, show that first as a DATA_GAP with the reason, not as zer"
+              ],
+              "modelFilters": [],
+              "durationMs": 87893,
+              "tokens": {
+                "input": 116265,
+                "total": 191448,
+                "output": 1686,
+                "cache_read": 73497,
+                "cache_write": 0
+              },
+              "models": {
+                "mother": "gpt-6.2-sol"
+              },
+              "turnMs": [
+                37607,
+                27248,
+                23038
+              ],
+              "tools": [
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:search_knowledge",
+                  "mother:describe_data",
+                  "mother:report",
+                  "mother:query_data",
+                  "mother:query_data",
+                  "mother:search_knowledge",
+                  "mother:search_knowledge"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:list_rules",
+                  "mother:propose_learning"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:conversation_history"
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "id": "E20",
+          "title": "Undo of the E17 rule restores the default",
+          "actor": "owner",
+          "applicable": true,
+          "passed": 1,
+          "passedStrict": 1,
+          "runs": 1,
+          "runs_detail": [
+            {
+              "rep": 1,
+              "pass": true,
+              "passStrict": true,
+              "failed": [],
+              "setupNotes": [
+                "undo_latest_learning: rule create answer.show_collections_before_booking_value_for_mango client=10000000-0000-4000-8000-000000000001 payload={\"kind\":\"answer\",\"title\":\"Show collections before booking value for Mango\",\"instruction\":\"Show actual collections first for the same requested period, then expected booking value. Keep the two metrics separate. If collections are unavailable, show that first as a DATA_GAP with the reason, not as zer"
+              ],
+              "modelFilters": [],
+              "durationMs": 61325,
+              "tokens": {
+                "input": 89270,
+                "total": 148662,
+                "output": 1300,
+                "cache_read": 58092,
+                "cache_write": 0
+              },
+              "models": {
+                "mother": "gpt-6.2-sol"
+              },
+              "turnMs": [
+                26048,
+                35277
+              ],
+              "tools": [
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:search_knowledge",
+                  "mother:report",
+                  "mother:report",
+                  "mother:describe_data"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:search_knowledge",
+                  "mother:describe_data",
+                  "mother:describe_data",
+                  "mother:search_knowledge",
+                  "mother:report",
+                  "mother:query_data",
+                  "mother:booking_counts"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Diagnostic, not part of the requested set: E04 again with the scratch profiles' koup MCP timeout set to 300, as hermes/instructions.test.ts expects the rendered profiles to have. ask_specialist returned the answer in one call, no tool errors, turn 2 took 53 s (129 s in the evaluation above).",
+      "label": "diagnostic: E04 with MCP timeout 300 (repo render)",
+      "ranAt": "2026-12-14T19:00:08.154Z",
+      "base": "http://127.0.0.1:4531",
+      "fixtureToday": "2026-12-14",
+      "elapsedMs": 79541,
+      "caseRuns": 1,
+      "passed": 1,
+      "passedStrict": 1,
+      "medianTurnMs": 26275,
+      "tokens": {
+        "input": 98394,
+        "total": 156434,
+        "output": 1918,
+        "cache_read": 56122,
+        "cache_write": 0
+      },
+      "cases": [
+        {
+          "id": "E04",
+          "title": "Follow-up: why did a campaign drop (Mira asks the Analyst)",
+          "actor": "owner",
+          "applicable": true,
+          "passed": 1,
+          "passedStrict": 1,
+          "runs": 1,
+          "runs_detail": [
+            {
+              "rep": 1,
+              "pass": true,
+              "passStrict": true,
+              "failed": [],
+              "modelFilters": [],
+              "durationMs": 79387,
+              "tokens": {
+                "input": 98394,
+                "total": 156434,
+                "output": 1918,
+                "cache_read": 56122,
+                "cache_write": 0
+              },
+              "models": {
+                "mother": "gpt-6.2-sol",
+                "account_analyst": "gpt-6.2-astra"
+              },
+              "turnMs": [
+                26275,
+                53112
+              ],
+              "tools": [
+                [
+                  "mother:koup_context",
+                  "mother:resolve_client",
+                  "mother:describe_data",
+                  "mother:report"
+                ],
+                [
+                  "mother:koup_context",
+                  "mother:ask_specialist",
+                  "account_analyst:koup_context",
+                  "account_analyst:read_board",
+                  "account_analyst:describe_data",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report",
+                  "account_analyst:report"
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    }
   ]
 }
