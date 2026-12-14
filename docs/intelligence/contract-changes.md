@@ -945,11 +945,13 @@ gap 16.
   `human` figures, Meta lead signals by source, and breakdown levels, pages
   and totals. D1, D2, D3 and D5 are tagged `pinned`, so seven titles now
   reach prompt layer L4.
-- Agency answer rule `answer.breakdown_without_cancelled` (Owner-editable,
-  Mira and the Analyst): a breakdown of bookings by campaign, ad set or ad
-  passes `statuses` without `"cancelled"`, notes "Cancelled bookings are not
-  included." under the table, and includes them only when asked. Report
-  maths is unchanged.
+- Agency answer rule `answer.bookings_count_all_created` (Owner-editable,
+  Mira and the Analyst; founder decision of 2026-12-14): bookings are counted
+  as every booking created in the period, whatever its status now, as Koup
+  Platform advanced analytics does. Breakdowns omit `statuses`, note "Counts
+  every booking created in the period, including ones cancelled later." under
+  the table, and leave cancelled bookings out only when asked. Report maths
+  is unchanged.
 
 ### Revoked client access on your own chat
 

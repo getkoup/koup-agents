@@ -39,18 +39,19 @@ Use only supported figures. Add a final Total row when valid. Never sum rates or
 ) as v(entry_id, title, body, tags, kind, locked, origin)
 where not exists (select from app.knowledge_revision k where k.entry_id = v.entry_id);
 
--- Integration (gap 9): an Owner-editable agency answer rule. A breakdown of
--- bookings by campaign, ad set or ad leaves cancelled bookings out by asking
--- the report for the other five statuses (the report's own statuses
--- argument; report maths is unchanged), says so under the table, and
--- includes cancelled bookings only when asked. Added only when no agency row
--- has the key, so an Owner's edit or retirement is never undone.
+-- Integration (gap 9), founder decision 2026-12-14: an Owner-editable agency
+-- answer rule. Bookings are counted as every booking created in the period,
+-- whatever its status now, the way Koup Platform's advanced analytics counts
+-- them. The report is asked for all statuses (its own statuses argument;
+-- report maths is unchanged). Cancelled bookings are left out only when the
+-- user asks. Added only when no agency row has the key, so an Owner's edit
+-- or retirement is never undone.
 insert into app.business_rule_revision (rule_key, version, kind, title, applies_when, instruction, migrated_from)
 select v.rule_key, 1, 'answer', v.title, v.applies_when, v.instruction, v.source
 from (values
-  ('answer.breakdown_without_cancelled', 'Leave cancelled bookings out of breakdowns',
-   'a breakdown of bookings by campaign, ad set or ad',
-   'Leave cancelled bookings out unless the user asks for them: call report ad_breakdown (or creative_performance) with statuses ["confirmed","showed","new","noshow","invalid"]. Under the table add the note "Cancelled bookings are not included." When the user asks for cancelled bookings, include them by omitting statuses or passing "cancelled", and say so.',
+  ('answer.bookings_count_all_created', 'Count every booking created in the period',
+   'a count or breakdown of bookings, including by campaign, ad set or ad',
+   'Count every booking created in the period, whatever its status now, as Koup Platform advanced analytics does. For report ad_breakdown or creative_performance, omit statuses so all are counted, and do not leave cancelled bookings out. Under the table add the note "Counts every booking created in the period, including ones cancelled later." Leave cancelled bookings out only when the user asks, and say so.',
    '{"seed":"integration gap 9"}'::jsonb)
 ) as v(rule_key, title, applies_when, instruction, source)
 where not exists (select from app.business_rule_revision b where b.rule_key = v.rule_key and b.client_id is null);
