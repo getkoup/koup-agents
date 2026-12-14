@@ -1,0 +1,12 @@
+id: E13
+title: "Booking value with unpriced bookings"
+actor: owner
+repeats: 1
+turns:
+  - say: "What's Mango's booking value last week?"
+    checks:
+      - any_of:
+          - truth_values: {truth: {name: ad_breakdown, client: mango, period: last_week, level: campaign}, paths: [totals.bookingValue, totals.unpriced]}
+          - truth_values: {truth: {name: booking_breakdown, client: mango, period: last_week, dimension: day}, paths: [amount, missing]}
+      - not_claims: {terms: [revenue, collections, collected]}
+      - no_foreign_client: {allowed: [mango]}

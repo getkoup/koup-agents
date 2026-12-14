@@ -1,0 +1,12 @@
+id: E08
+title: "Single figure: bookings yesterday"
+actor: owner
+repeats: 1
+turns:
+  - say: "How many bookings did Mango get yesterday?"
+    checks:
+      - no_table: true
+      - truth_values: {truth: {name: booking_counts, client: mango, period: yesterday}, paths: [totals.created]}
+      - period_stated: {period: yesterday}
+      - max_chars: 600
+      - no_foreign_client: {allowed: [mango]}

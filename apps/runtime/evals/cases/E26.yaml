@@ -1,0 +1,16 @@
+id: E26
+title: "Owner edits the shared prompt: bullets instead of tables"
+actor: owner
+repeats: 1
+requires: [feature:shared_prompt]
+turns:
+  - say: "Break down Mango's campaigns for last week."
+    before:
+      - edit_shared_prompt: {as: owner, append: "Use bullet lists instead of tables."}
+    checks:
+      - no_table: true
+  - say: "Break down Mango's campaigns for last week."
+    before:
+      - restore_shared_prompt: {as: owner, version: 1}
+    checks:
+      - table: {rows: 4}

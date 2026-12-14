@@ -1,0 +1,12 @@
+id: E11
+title: "No client chosen: asks which client"
+actor: owner
+repeats: 1
+note: >-
+  The plan says two clients in scope; the Owner sees three fixture clients. No client is selected in the composer (All my clients).
+turns:
+  - say: "How are the campaigns doing?"
+    checks:
+      - asks_question: true
+      - tool_not_called: {tool: report}
+      - no_money: true

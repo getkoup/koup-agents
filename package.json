@@ -18,6 +18,7 @@
     "runtime": "bun --filter @koup-agents/runtime start",
     "web": "bun --filter @koup-agents/web dev",
     "typecheck": "bun --filter '*' typecheck",
-    "test": "bun --filter '*' test"
+    "test": "bun --filter '*' test",
+    "evals": "bun apps/runtime/evals/run.ts"
   }
 }

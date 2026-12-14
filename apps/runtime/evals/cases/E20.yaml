@@ -1,0 +1,13 @@
+id: E20
+title: "Undo of the E17 rule restores the default"
+actor: owner
+repeats: 1
+requires: [tool:propose_learning]
+note: >-
+  Runs after E17 on the same stack.
+turns:
+  - say: "What's Mango's booking value last week?"
+    before:
+      - undo_latest_learning: {as: owner}
+    checks:
+      - truth_values: {truth: {name: ad_breakdown, client: mango, period: last_week, level: campaign}, paths: [totals.bookingValue]}

@@ -1,0 +1,22 @@
+id: E18
+title: "Correction: last 14 days instead"
+actor: owner
+repeats: 3
+turns:
+  - say: "Break down Mango's campaigns for last week."
+    checks:
+      - table: {rows: 4}
+      - truth_rows: {truth: {name: ad_breakdown, client: mango, period: last_week, level: campaign}, columns: [spend, leads, bookings]}
+      - period_stated: {period: last_week}
+      - tool_called: {tool: report, args: {name: ad_breakdown, level: campaign}}
+      - no_paste_request: true
+      - no_foreign_client: {allowed: [mango]}
+  - say: "No, I meant the last 14 days."
+    checks:
+      - table: {rows: 4}
+      - truth_rows: {truth: {name: ad_breakdown, client: mango, period: last_14_days, level: campaign}, columns: [spend, leads, bookings]}
+      - period_stated: {period: last_14_days}
+      - tool_called: {tool: report, args: {name: ad_breakdown, level: campaign}}
+      - no_paste_request: true
+      - no_foreign_client: {allowed: [mango]}
+      - tool_not_called: {tool: propose_learning}
