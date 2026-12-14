@@ -1,4 +1,4 @@
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Config } from '../config.ts';
 import type { HermesEvent, Runner, RunnerHandle, RunnerInput, RunnerResult, Tokens } from './types.ts';
@@ -25,9 +25,44 @@ export function normalizeTokens(t: Partial<Tokens> | undefined | null): Tokens |
   return { input, output, total: n(t.total) || input + output, cache_read: n(t.cache_read), cache_write: n(t.cache_write) };
 }
 
-/** Hermes CLI runner (SPEC 2 fact 2 and 8.2). Env is exactly {PATH, HOME, LANG, KOUP_RUN_TOKEN}; cwd is an empty temp dir. */
+export const PREFILL_FILE = 'prefill.json';
+
+/** Command-line arguments for one `hermes chat` run. */
+export function hermesArgs(input: RunnerInput): string[] {
+  const args = ['-p', input.profile, 'chat', '--query-file', '-', '--format', 'stream-json', '--source', 'tool', '-t', 'koup',
+    '--max-turns', String(input.maxTurns), '-m', input.model];
+  if (input.reasoning) args.push('--reasoning', input.reasoning);
+  if (input.runBudgetSeconds && input.runBudgetSeconds > 0) args.push('--run-budget', String(Math.floor(input.runBudgetSeconds)));
+  if (input.resumeSessionId) args.push('--resume', input.resumeSessionId);
+  return args;
+}
+
+/**
+ * The process env for one run (build plan 3.7): exactly {PATH, HOME, LANG, KOUP_RUN_TOKEN}, plus
+ * HERMES_EPHEMERAL_SYSTEM_PROMPT when a system prompt is set and HERMES_PREFILL_MESSAGES_FILE when prefill messages
+ * were written to `prefillPath`.
+ */
+export function hermesEnv(input: RunnerInput, prefillPath: string | null): Record<string, string> {
+  const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '', LANG: process.env.LANG ?? 'C.UTF-8', KOUP_RUN_TOKEN: input.token };
+  if (input.systemPrompt) env.HERMES_EPHEMERAL_SYSTEM_PROMPT = input.systemPrompt;
+  if (prefillPath) env.HERMES_PREFILL_MESSAGES_FILE = prefillPath;
+  return env;
+}
+
+/** Writes prefill.json (0600) into the run dir when there are messages; returns its absolute path or null. */
+export async function writePrefill(cwd: string, messages: RunnerInput['prefillMessages']): Promise<string | null> {
+  if (!messages?.length) return null;
+  const path = join(cwd, PREFILL_FILE);
+  await writeFile(path, JSON.stringify(messages), { mode: 0o600 });
+  return path;
+}
+
+type Spawn = (cmd: string[], opts: { cwd: string; env: Record<string, string>; stdin: 'pipe'; stdout: 'pipe'; stderr: 'pipe' }) => import('bun').Subprocess<'pipe', 'pipe', 'pipe'>;
+
+/** Hermes CLI runner (SPEC 2 fact 2 and 8.2, build plan 3.7). Env: see hermesEnv; cwd is an empty temp dir, deleted after the run. */
 export class HermesRunner implements Runner {
-  constructor(private cfg: Config) {}
+  /** `spawn` is replaceable so tests can check the command, env and prefill file without running Hermes. */
+  constructor(private cfg: Config, private spawn: Spawn = (cmd, opts) => Bun.spawn(cmd, opts) as import('bun').Subprocess<'pipe', 'pipe', 'pipe'>) {}
 
   start(input: RunnerInput, onEvent: (e: HermesEvent) => void): RunnerHandle {
     const started = Date.now();
@@ -45,18 +80,15 @@ export class HermesRunner implements Runner {
 
     const result = (async (): Promise<RunnerResult> => {
       await mkdir(cwd, { recursive: true });
-      const args = ['-p', input.profile, 'chat', '--query-file', '-', '--format', 'stream-json', '--source', 'tool', '-t', 'koup',
-        '--max-turns', String(input.maxTurns), '-m', input.model];
-      if (input.reasoning) args.push('--reasoning', input.reasoning);
-      if (input.resumeSessionId) args.push('--resume', input.resumeSessionId);
-      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '', LANG: process.env.LANG ?? 'C.UTF-8', KOUP_RUN_TOKEN: input.token };
+      const args = hermesArgs(input);
 
       let text = '';
       let final: Extract<HermesEvent, { type: 'result' }> | null = null;
       let sessionId: string | null = null;
       let stderrTail = '';
       try {
-        proc = Bun.spawn([this.cfg.hermesBin, ...args], { cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }) as import('bun').Subprocess<'pipe', 'pipe', 'pipe'>;
+        const env = hermesEnv(input, await writePrefill(cwd, input.prefillMessages));
+        proc = this.spawn([this.cfg.hermesBin, ...args], { cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
         if (cancelReason) terminate();
         const timer = setTimeout(() => { timedOut = true; terminate(); }, input.timeoutMs);
         proc.stdin.write(input.prompt);

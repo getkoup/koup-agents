@@ -5,12 +5,13 @@ import { callFn, type Tx } from '../../../packages/mcp/src/db';
 import { ToolError, toToolError } from '../../../packages/mcp/src/errors';
 import { TOOL_SPECS, type ToolName } from '../../../packages/mcp/src/schemas';
 import { runTool, serialize } from '../../../packages/mcp/src/tools';
+import { errorPayload } from '../../../packages/mcp/src/unavailable';
 import { client as mango, other as second, reportFixture } from '../../../packages/mcp/test/report-fixture';
 import { createApp } from '../src/app';
 import { COOKIE, signSession } from '../src/api/http';
 import type { Config } from '../src/config';
 import * as database from '../src/db';
-import type { HermesEvent, Runner, RunnerInput, RunnerResult } from '../src/runner/types';
+import type { HermesEvent, PrefillMessage, Runner, RunnerInput, RunnerResult } from '../src/runner/types';
 
 // Offline signed-in Mango harness for the first acceptance scenario
 // (docs/product-board/program.md). Real chat API, dispatcher, prompts,
@@ -42,6 +43,10 @@ function sqlOn(conn: PGlite | Transaction): any {
 
 export interface Turn {
   input: RunnerInput;
+  /** input.systemPrompt: what Hermes would get as HERMES_EPHEMERAL_SYSTEM_PROMPT ('' = not set). */
+  systemPrompt: string;
+  /** input.prefillMessages: what Hermes would read from HERMES_PREFILL_MESSAGES_FILE ([] = not set). */
+  prefillMessages: PrefillMessage[];
   sessionId: string;
   /** A Hermes tool call: tool_use, the real MCP call, tool_result. */
   tool(name: ToolName, args: Record<string, unknown>): Promise<{ isError: boolean; text: string; json: any }>;
@@ -86,7 +91,8 @@ export function mangoHarness(plant: (ids: { user: string; mango: string; second:
       return { isError: false, text, json: JSON.parse(text) };
     } catch (err) {
       const e = toToolError(err);
-      return { isError: true, text: JSON.stringify({ error: { code: e.code, message: e.message } }), json: { error: { code: e.code } } };
+      // The same body the MCP server returns (server.ts): Unavailable for data gaps, plus the legacy error key.
+      return { isError: true, text: JSON.stringify(errorPayload(e)), json: { error: { code: e.code } } };
     }
   }
 
@@ -98,7 +104,7 @@ export function mangoHarness(plant: (ids: { user: string; mango: string; second:
       const result = new Promise<RunnerResult>(r => { resolve = r; });
       let calls = 0;
       this.turns.push({
-        input, sessionId,
+        input, sessionId, systemPrompt: input.systemPrompt, prefillMessages: input.prefillMessages,
         async tool(name, args) {
           const tool_call_id = input.runId.slice(0, 8) + '-' + ++calls;
           onEvent({ type: 'tool_use', name: 'mcp_koup_' + name, input: args, tool_call_id });

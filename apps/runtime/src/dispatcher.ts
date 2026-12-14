@@ -11,7 +11,9 @@ import { db, issueRunToken, revokeRunToken, type Q, type Tx } from './db.ts';
 import { emitRunEvent } from './events.ts';
 import { SafetyGate } from './gate/gate.ts';
 import { publish, subscribe, TOPIC } from './hub.ts';
-import { buildPrompt } from './prompt.ts';
+import { buildSystemPrompt } from './prompt/assemble.ts';
+import { buildContextPack } from './context/pack.ts';
+import { finishDelegated, runLimits } from './delegation.ts';
 import { clientPreference } from './preferences.ts';
 import { chatCoaching } from './coaching.ts';
 import { reportingSession } from './chat-reporting-rules.ts';
@@ -220,6 +222,15 @@ export class Dispatcher {
       });
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
+    // Conversation context (build plan 3.4, W2). Read before the run is registered so a failure retries cleanly.
+    let pack;
+    try {
+      pack = await buildContextPack(q, card, agent.id);
+    } catch (error) {
+      log('dispatcher','Could not build the conversation context', {cardId:card.id, error:error instanceof Error ? error.name : 'unknown'});
+      await this.failOrRetry(card, 'Cannot verify the conversation history. Try again.');
+      return;
+    }
     const saveSession = async (id: string, key: string, sql: Q = q) => {
       // Never save an isolated workflow as a checkpoint or a reusable session.
       if (isolated) return;
@@ -229,7 +240,8 @@ export class Dispatcher {
         on conflict (conversation_id,agent_id) do update set hermes_session_id=excluded.hermes_session_id,
           access_fingerprint=excluded.access_fingerprint,updated_at=now()`;
     };
-    const timeoutMs = Number(agent.timeout_ms) || this.cfg.runTimeoutMs;
+    // Per-agent timeout and Hermes --run-budget (build plan 3.5, W3). Today: unchanged timeout, no budget.
+    const { timeoutMs, runBudgetSeconds } = runLimits(this.cfg, agent);
     // Stop can cancel the claimed card before launch registers a local handle.
     // Either Mira or the Analyst can take the next question, even after a
     // direct ask. Neither prior session saw this isolated turn. Retire just
@@ -254,15 +266,30 @@ export class Dispatcher {
     await emitRunEvent(q,{ type:'run.started',runId,cardId:card.id,userMessageId:card.input?.messageId ?? root?.input?.messageId,
       resuming:recovery?.resumed ?? false,agentId:agent.id,agentName:agent.name,model:agent.model },ctxIds);
 
-    // Prompt context.
+    // Prompt (build plan 3.3, W4). `systemPrompt.text` goes to HERMES_EPHEMERAL_SYSTEM_PROMPT, `stdin` to Hermes's stdin.
     const [cl] = card.client_id ? await q`select name, ordinal from app.client_roster where client_id = ${card.client_id}` : [null];
-    const prompt = buildPrompt(card, { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
-      replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
-      recovery, reporting: reporting?.guidance, workflow: workflow?.guidance,
-      instructions: agent.instructions, specialist: agent.name, coaching, ...followup,
-      persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions, clientInstructions: preference?.instructions },
-      team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
+    const delegated = card.input?.delegated === true ? { fromAgentId: String(card.input?.from_agent ?? 'mother'), question: String(card.input?.text ?? '') } : undefined;
+    const systemPrompt = await buildSystemPrompt(q, {
+      agent: { id: agent.id, name: agent.name, template_agent_id: agent.template_agent_id ?? null },
+      role: agent.id === 'mother' ? 'coordinator' : 'specialist',
+      user: { id: card.acting_user_id, name: u?.display_name ?? 'unknown', role: u?.role ?? 'unknown',
+        persona: { name: u?.persona_name ?? '', style: u?.persona_style ?? '', instructions: u?.persona_instructions ?? '' } },
+      clientPreference: preference?.instructions,
+      scope: { activeClientId: card.client_id ?? undefined, clients: cl ? [{ id: card.client_id, name: cl.name, timezone: this.cfg.timezone }] : [] },
+      tools: [],
+      specialists: team.map(a => ({ id: String(a.id), name: String(a.name), purpose: '' })),
+      delegated,
+      card: { kind: card.kind, brief: card.input?.brief, data: card.input?.data },
+      now: { iso: new Date().toISOString(), timezone: this.cfg.timezone },
+      legacy: { card, ctx: { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
+        replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
+        recovery, reporting: reporting?.guidance, workflow: workflow?.guidance,
+        instructions: agent.instructions, specialist: agent.name, coaching, ...followup,
+        persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions, clientInstructions: preference?.instructions },
+        team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
+      } },
     });
+    const prompt = systemPrompt.stdin;
 
     // Serialized, ordered event writer with text-delta coalescing.
     let chain: Promise<unknown> = Promise.resolve();
@@ -362,7 +389,7 @@ export class Dispatcher {
     try {
       const handle = this.runner.start({
         runId, profile: agent.hermes_profile, model: agent.model, reasoning: agent.reasoning_effort ?? null, maxTurns: Number(agent.max_turns),
-        prompt, resumeSessionId: resume, token, timeoutMs,
+        prompt, systemPrompt: systemPrompt.text, prefillMessages: pack.messages, resumeSessionId: resume, token, timeoutMs, runBudgetSeconds,
       }, onEvent);
       act.handle = handle;
       if (act.cancelReason) handle.cancel(act.cancelReason);
@@ -432,14 +459,16 @@ export class Dispatcher {
         const [m] = await q.begin(async tx => {
           // Take the same row lock as chat submissions before choosing the reply time.
           await tx`update app.conversation set updated_at = now() where id = ${conversationId}`;
-          const rows = await tx`insert into app.message (conversation_id, role, agent_id, run_id, card_id, content, created_at)
+          // A delegated specialist answer is stored as an internal message by W3 and is not a chat bubble.
+          const internal = await finishDelegated(tx, card, text, { agentId: agent.id, runId, conversationId });
+          const rows: Row[] = internal ? [] : await tx`insert into app.message (conversation_id, role, agent_id, run_id, card_id, content, created_at)
             values (${conversationId}, 'assistant', ${agent.id}, ${runId}, ${card.id}, ${text || '(no answer)'},
               ${nextMessageTime(tx,conversationId)}) returning *`;
           await commitChatRun?.(tx);
           return rows;
         });
-        messageId = m!.id;
-        if (artifact && !act.cancelReason) {
+        messageId = m?.id ?? null;
+        if (m && artifact && !act.cancelReason) {
           try {
             artifactSaved = await q.begin(tx => saveArtifact(tx,card.acting_user_id,conversationId,m!.id));
           } catch (error) {
@@ -448,8 +477,10 @@ export class Dispatcher {
             log('artifacts', 'Could not save answer', { messageId, error: error instanceof Error ? error.name : 'unknown' });
           }
         }
-        const { mapMessage } = await import('./mappers.ts');
-        await emitRunEvent(q, { type: 'message.created', message: mapMessage(m!) }, ctx);
+        if (m) {
+          const { mapMessage } = await import('./mappers.ts');
+          await emitRunEvent(q, { type: 'message.created', message: mapMessage(m) }, ctx);
+        }
       }
       await emitRunEvent(q, { type: 'run.completed', runId, messageId, artifactSaved, tokens: result.tokens, durationMs: Math.round(result.durationMs) }, ctx);
       // Persist the text. A card that handed off keeps waiting for its children.

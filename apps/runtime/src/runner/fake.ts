@@ -12,6 +12,7 @@ export interface FakeScript {
 
 /** A runner that follows the same event stream shape as Hermes. Used by unit and integration tests. */
 export class FakeRunner implements Runner {
+  /** Every input, including systemPrompt and prefillMessages, so scripted tests can assert them. */
   calls: RunnerInput[] = [];
   constructor(private script: (input: RunnerInput) => FakeScript = () => ({ text: 'ok' })) {}
 

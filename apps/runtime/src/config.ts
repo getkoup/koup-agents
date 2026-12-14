@@ -20,6 +20,8 @@ export interface Config {
   maxParallel: number;
   maxInteractive: number;
   runTimeoutMs: number;
+  /** Per-agent run timeout overrides in ms (build plan 3.5 step 6). Empty until W3 adds KOUP_MOTHER_RUN_TIMEOUT_MS. */
+  agentRunTimeoutMs: Record<string, number>;
   leaseSeconds: number;
   timezone: string;
   metaGraphVersion: string;
@@ -47,6 +49,7 @@ export function loadConfig(): Config {
     maxParallel: num('KOUP_MAX_PARALLEL_RUNS', 3),
     maxInteractive: num('KOUP_MAX_INTERACTIVE_RUNS', 2),
     runTimeoutMs: num('KOUP_RUN_TIMEOUT_MS', 300_000),
+    agentRunTimeoutMs: {},
     leaseSeconds: num('KOUP_LEASE_SECONDS', 90),
     timezone: str('KOUP_TIMEZONE', 'Asia/Kolkata'),
     metaGraphVersion: str('KOUP_META_GRAPH_VERSION', 'v21.0'),
