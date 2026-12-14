@@ -511,8 +511,10 @@ smallest change that works. Each item below names what changed.
     makes this exclusive with the detach in `ask_specialist_poll`.
 29. **Results.**
     - `answered` returns the internal message (or the child's `output.text`),
-      plus `evidence` from `app.answer_evidence` for the child card. `gaps` is
-      always `[]`.
+      plus `evidence` from `app.answer_evidence` for the child card, limited
+      to the run that produced the answer (the internal message's `run_id`, or
+      the card's latest succeeded run for the `output.text` fallback). `gaps`
+      is always `[]`.
     - `pending` uses `ASK_SPECIALIST_PENDING_MESSAGE` with the specialist's
       name in place of "The Analyst".
     - A child that failed or was cancelled, or a cancelled parent, throws
