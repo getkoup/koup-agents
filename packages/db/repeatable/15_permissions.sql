@@ -30,7 +30,6 @@ language sql stable security definer set search_path=pg_catalog as $$
      -- W3 (delegation): only the coordinator may ask a specialist (depth limit 1).
      and (p_tool<>'ask_specialist' or a.id='mother')
      -- W5 (knowledge and rules):
-     and p_tool not in ('search_knowledge','get_knowledge','list_rules')
      -- W6 (learning):
      and p_tool<>'propose_learning'
      -- End of the intelligence tool gate.

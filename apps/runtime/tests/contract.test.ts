@@ -12,18 +12,17 @@ import { ToolError, toToolError } from '../../../packages/mcp/src/errors';
 import { SQL_TOOLS, TOOL_SPECS } from '../../../packages/mcp/src/schemas';
 import { runTool, serialize } from '../../../packages/mcp/src/tools';
 import { conversationHistory } from '../../../packages/mcp/src/tools/conversation';
-import { getKnowledge, listRules, searchKnowledge } from '../../../packages/mcp/src/tools/knowledge';
 import { proposeLearning } from '../../../packages/mcp/src/tools/learning';
 import { errorPayload, unavailable } from '../../../packages/mcp/src/unavailable';
 import { client, other, reportFixture } from '../../../packages/mcp/test/report-fixture';
 import type { Config } from '../src/config';
 import { buildContextPack } from '../src/context/pack';
 import { finishDelegated, runLimits } from '../src/delegation';
-import { rulesForPrompt } from '../src/rules';
-import { pinnedKnowledgeForPrompt } from '../src/knowledge';
 import { FakeRunner } from '../src/runner/fake';
 import { HermesRunner, hermesArgs, PREFILL_FILE } from '../src/runner/hermes';
 import type { RunnerInput } from '../src/runner/types';
+
+const W5_TOOLS: readonly string[] = ['search_knowledge', 'get_knowledge', 'list_rules'];
 
 describe('migration 0019 on PGlite', () => {
   let f: Awaited<ReturnType<typeof reportFixture>>;
@@ -54,8 +53,10 @@ describe('migration 0019 on PGlite', () => {
   });
 
   test('heads, knowledge search and effective rules (agency default, client override, retired override)', async () => {
+    // These checks cover 0019 on an empty store; W5 seeds knowledge (0022) and agency rules (0021).
     await asPostgres(`
       -- 0020 seeds the real prompts, so the head view is checked on test-only targets.
+      delete from app.knowledge_revision; delete from app.business_rule_revision where migrated_from ? 'seed';
       insert into app.prompt_revision(target,version,body) values ('zz_shared',1,'one'),('zz_shared',2,'two'),('zz_mother',1,'m');
       insert into app.knowledge_revision(entry_id,version,title,body,tags,kind,origin)
         values (md5('k')::uuid,1,'DM lead','A lead that starts in a direct message.','{pinned,leads}','definition','seed');
@@ -84,7 +85,12 @@ describe('migration 0019 on PGlite', () => {
     await expect(asPostgres(`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when)
       values ('workflow.x',1,'workflow','Flow','When asked')`)).rejects.toThrow();
     await asPostgres(`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when,params)
-      values ('calc.spend',1,'calculation','Spend','Only when named','{"metric":"spend"}')`);
+      values ('calc.spend',1,'calculation','spend','Only when named','{"metric":"spend"}')`);
+    // W5 (0021): a calculation's title is its canonical name and fixes its key.
+    await expect(asPostgres(`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when,params)
+      values ('calc.other',1,'calculation','spend','Only when named','{"metric":"spend"}')`)).rejects.toThrow();
+    await expect(asPostgres(`insert into app.business_rule_revision(rule_key,version,kind,title,applies_when,instruction)
+      values ('calc.note',1,'answer','Note','When asked','Say so.')`)).rejects.toThrow();
   });
 
   test('grants: the API has DML on the new tables, the MCP role has no direct access', async () => {
@@ -97,7 +103,9 @@ describe('migration 0019 on PGlite', () => {
   });
 
   test('a stray agent_tool row cannot switch on a stub tool before its owner does', async () => {
-    await asPostgres(`insert into app.agent_tool select 'analyst', unnest('{${INTELLIGENCE_TOOLS.join(',')}}'::text[])`);
+    // W5's knowledge and rule tools are live; the gate still holds for the rest.
+    const gated = INTELLIGENCE_TOOLS.filter(tool => !W5_TOOLS.includes(tool));
+    await asPostgres(`insert into app.agent_tool select 'analyst', unnest('{${gated.join(',')}}'::text[])`);
     await f.db.exec('set session authorization koup_ai_runtime');
     const mine = (await callFn(f.tx, 'my_tools', {})).tools as string[];
     // W2 removed the gate on conversation_history; the other stubs stay gated.
@@ -106,7 +114,7 @@ describe('migration 0019 on PGlite', () => {
       else expect(mine).not.toContain(tool);
     }
     expect(mine).toContain('report');
-    // The MCP call path then reports a missing grant as NOT_PERMITTED.
+    // The MCP call path then reports a missing grant (no agent_tool row) as NOT_PERMITTED.
     const err = toToolError(await runTool(f.tx, 'search_knowledge', { query: 'leads', limit: 5 }).then(() => null, e => e));
     expect(err.code).toBe('ACCESS_DENIED');
     expect(errorPayload(err)).toMatchObject({ status: 'unavailable', because: { code: 'NOT_PERMITTED' }, error: { code: 'ACCESS_DENIED' } });
@@ -117,7 +125,6 @@ describe('migration 0019 on PGlite', () => {
 
   test('stub handlers throw "not implemented"', async () => {
     const calls = [
-      () => searchKnowledge(f.tx, { query: 'leads' }), () => getKnowledge(f.tx, { id: client }), () => listRules(f.tx, {}),
       () => proposeLearning(f.tx, { target: 'rule', action: 'create', payload: {}, reason: 'because' }),
     ];
     for (const call of calls) {
@@ -151,19 +158,15 @@ describe('MCP tool specs', () => {
     expect(TOOL_SPECS.propose_learning.schema.safeParse({ target: 'rule', action: 'create', payload: {}, reason: 'Owner said so' }).success).toBe(true);
   });
 
-  test('new tools are listed as pending seed data until their workstream grants them', () => {
-    // W3: ask_specialist is Mira's only.
-    expect(AGENT_TOOLS.mother).toContain('ask_specialist');
-    for (const [agent, tools] of Object.entries(AGENT_TOOLS)) if (agent !== 'mother') expect(tools).not.toContain('ask_specialist');
-    for (const tools of Object.values(PENDING_AGENT_TOOLS)) expect(tools).not.toContain('ask_specialist');
-    // W2 granted conversation_history to the two chat agents.
-    const granted = new Set(['conversation_history', 'ask_specialist']);
-    expect(AGENT_TOOLS.mother).toContain('conversation_history');
-    expect(AGENT_TOOLS.account_analyst).toContain('conversation_history');
-    for (const tools of Object.values(PENDING_AGENT_TOOLS)) expect(tools).not.toContain('conversation_history');
-    for (const [agent, tools] of Object.entries(AGENT_TOOLS)) for (const tool of INTELLIGENCE_TOOLS) {
-      if (!granted.has(tool) || !['mother', 'account_analyst'].includes(agent)) expect(tools).not.toContain(tool);
+  test('every intelligence tool but propose_learning is granted to Mira and the Analyst only; ask_specialist to Mira only', () => {
+    const live = INTELLIGENCE_TOOLS.filter(tool => tool !== 'propose_learning');
+    for (const [agent, tools] of Object.entries(AGENT_TOOLS)) for (const tool of live) {
+      const expected = tool === 'ask_specialist' ? agent === 'mother' : agent === 'mother' || agent === 'account_analyst';
+      expect(tools.includes(tool), `${agent} ${tool}`).toBe(expected);
     }
+    // Only the learning workstream's tool is still pending, and it is in no agent's live list.
+    expect(PENDING_AGENT_TOOLS).toEqual({ mother: ['propose_learning'], account_analyst: ['propose_learning'] });
+    for (const tools of Object.values(AGENT_TOOLS)) expect(tools).not.toContain('propose_learning');
   });
 });
 
@@ -269,8 +272,6 @@ describe('W1 stubs keep today’s behaviour', () => {
     const card = { id: 'c', kind: 'question', input: { text: 'How did Mango do yesterday?' }, interactive: true };
     expect(await buildContextPack(q, card, 'mother')).toEqual({ messages: [], omittedTurns: 0, chars: 0 });
     expect(await finishDelegated(q, card, 'text', { agentId: 'mother', runId: 'r', conversationId: null })).toBe(false);
-    expect(await rulesForPrompt(q, null, 'mother')).toEqual([]);
-    expect(await pinnedKnowledgeForPrompt(q, null)).toEqual([]);
     // W3 filled runLimits in (build plan 3.5 timeout table): mother 480 s / 450 s budget, specialists 300 s / 280 s.
     expect(runLimits({ runTimeoutMs: 300_000, agentRunTimeoutMs: { mother: 480_000 } }, { id: 'mother', timeout_ms: 300_000 }))
       .toEqual({ timeoutMs: 480_000, runBudgetSeconds: 450 });

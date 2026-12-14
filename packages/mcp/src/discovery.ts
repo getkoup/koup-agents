@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { resultGaps } from './gaps';
 import { metaReportScope } from '@koup-agents/db';
 import { GHL_REPORTS, isTimeZone } from '@koup-agents/contracts';
 import { VIEW_BY_NAME, VIEWS } from './catalog';
@@ -138,6 +139,7 @@ export async function describeData(tx: Tx, args: {client_id?: string; view?: str
     ...(calculations.length ? {calculations} : {}),
     ...(access.report ? {reportGuide:'Prefer an enabled report. Supply name and client_id. For a requested period pass both from and to (inclusive YYYY-MM-DD, 1–92 days). Most dated reports default to 7 days ending data_as_of or UTC yesterday if absent. Never silently substitute that cutoff for yesterday. Compare like dates, clocks and statuses. Changes alone cannot establish cause.'} : {}),
     coverage,
+    ...(coverage && resultGaps({ coverage }).length ? { gaps: resultGaps({ coverage }) } : {}),
     sources:{
       windsor:coverage?.visibleMetaAccounts === 0 ? 'No enabled Windsor Meta spend account. Other connectors cannot verify spend or reported leads.'
         : 'Meta spend and reported_leads use account days. One counter per row (DM conversations, website leads or instant forms). Form sync cannot certify spend. metaSync and metaComplete here check connections and timestamps only. Verify end-day coverage on a dated result.',

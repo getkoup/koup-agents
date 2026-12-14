@@ -51,15 +51,17 @@ describe('seeded prompts (0020)', () => {
 
 describe('layer assembly', () => {
   test('layers come in order L0..L6 with the fixed core first and the reminder last', async () => {
-    const p = await text({ agent: analyst, scope: { activeClientId: 'c1', clients: [{ id: 'c1', name: 'Acme', timezone: 'UTC' }] } });
+    const p = await text({ agent: analyst, scope: { activeClientId: '00000000-0000-4000-8000-0000000000c1', clients: [{ id: '00000000-0000-4000-8000-0000000000c1', name: 'Acme', timezone: 'UTC' }] } });
     expect(p.text.startsWith(KOUP_CORE + '\n\n')).toBe(true);
     expect(p.text.endsWith('\n\n' + KOUP_CORE_REMINDER)).toBe(true);
     const at = (s: string) => p.text.indexOf(s);
     expect(at('\n<owner_prompt>\n')).toBe(KOUP_CORE.length + 1);
     expect(at('\n<agent_prompt>\n')).toBeGreaterThan(at('\n</owner_prompt>'));
-    expect(at(KNOWLEDGE_POINTER)).toBeGreaterThan(at('\n</agent_prompt>'));
+    // W5 seeds agency answer rules (0021), so L3 is present for every client.
+    expect(at('\n<business_rules>\n')).toBeGreaterThan(at('\n</agent_prompt>'));
+    expect(at(KNOWLEDGE_POINTER)).toBeGreaterThan(at('\n</business_rules>'));
     expect(at('This turn\n')).toBeGreaterThan(at(KNOWLEDGE_POINTER));
-    expect(p.layers.map(l => l.id)).toEqual(['L0', 'L1', 'L2', 'L4', 'L5', 'L6']);
+    expect(p.layers.map(l => l.id)).toEqual(['L0', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6']);
     expect(p.layers[0]).toEqual({ id: 'L0', chars: KOUP_CORE.length });
     expect(p.layers.find(l => l.id === 'L1')!.version).toBeGreaterThanOrEqual(1);
     // The layers record is metadata only: ids, versions and sizes, never text.

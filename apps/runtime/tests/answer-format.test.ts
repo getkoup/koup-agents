@@ -9,7 +9,7 @@ import { reportFixture } from './report-fixture.ts';
 const { q } = reportFixture();
 const mother = { agent: { id: 'mother', name: 'Mother' }, role: 'coordinator' as const };
 const analyst = { agent: { id: 'account_analyst', name: 'Account Analyst' }, role: 'specialist' as const };
-const sample = { activeClientId: 'c3', clients: [{ id: 'c3', name: 'Sample', timezone: 'America/Denver' }] };
+const sample = { activeClientId: '00000000-0000-4000-8000-0000000000c3', clients: [{ id: '00000000-0000-4000-8000-0000000000c3', name: 'Sample', timezone: 'America/Denver' }] };
 
 describe('chat answer format', () => {
   test('every chat agent gets tables by default from the shared prompt, inside <owner_prompt>', async () => {
@@ -30,7 +30,7 @@ describe('chat answer format', () => {
     const mira = (await buildSystemPrompt(q, { ...promptInput({ ...mother, scope: sample }), input: { text: 'How many bookings?' } })).text;
     expect(mira).toContain('You are Mira, the coordinator. Users talk to you; you own every reply they see.');
     expect(mira).toContain('use ask_specialist with one clear question');
-    expect(mira).toContain('- Active client: Sample (id c3, timezone America/Denver).');
+    expect(mira).toContain('- Active client: Sample (id 00000000-0000-4000-8000-0000000000c3, timezone America/Denver).');
     const specialist = (await buildSystemPrompt(q, { ...promptInput(analyst), input: { text: 'How many bookings?' } })).text;
     expect(specialist).toContain('Prefer the named reports (see describe_data).');
     expect(specialist).toContain('Correlation is not cause');

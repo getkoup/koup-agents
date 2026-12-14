@@ -5,9 +5,8 @@ import { preferenceEdit, preferenceHistory, savePreference } from '../preference
 import { bad, forbidden, isUuid, notFound } from '../util.ts';
 import { effectiveAccess } from '../effective-access.ts';
 import { json } from './http.ts';
-import { calculationRuleRoutes } from './routes-calculation-rules.ts';
-import { chatWorkflowRoutes } from './routes-chat-workflows.ts';
-import { reportingRuleRoutes } from './routes-reporting-rules.ts';
+import { knowledgeRoutes } from './routes-knowledge.ts';
+import { ruleRoutes } from './routes-rules.ts';
 import type { Route } from './router.ts';
 
 async function grantTarget(userId: string, isOwner: boolean) {
@@ -68,7 +67,6 @@ export const personalRoutes: Route[] = [
     });
     return {ok:true};
   }},
-  ...reportingRuleRoutes,
-  ...chatWorkflowRoutes,
-  ...calculationRuleRoutes,
+  ...knowledgeRoutes,
+  ...ruleRoutes,
 ];

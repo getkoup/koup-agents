@@ -29,8 +29,8 @@ const READ = ['koup_context', 'list_clients', 'resolve_client', 'describe_data',
 export const AGENT_TOOLS: Record<string, string[]> = {
   // Mira reads data under the Analyst's grants (15_permissions.sql) and asks specialists with ask_specialist.
   // route_to_agent stays: other checks use it as the coordinator's routing grant (coaching, report events, workflows).
-  mother: ['koup_context', 'list_clients', 'resolve_client', 'booking_counts', 'describe_data', 'query_data', 'report', 'read_board', 'get_card', 'update_my_card', 'route_to_agent', 'check_access', 'ask_specialist', 'conversation_history'],
-  account_analyst: [...READ, 'record_finding', 'handoff', 'conversation_history'],
+  mother: ['koup_context', 'list_clients', 'resolve_client', 'booking_counts', 'describe_data', 'query_data', 'report', 'read_board', 'get_card', 'update_my_card', 'route_to_agent', 'check_access', 'ask_specialist', 'conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules'],
+  account_analyst: [...READ, 'record_finding', 'handoff', 'conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules'],
   meta_manager: [...READ, 'propose_change', 'handoff'],
   sales_manager: [...READ, 'record_finding', 'handoff'],
   creative_head: [...READ, 'handoff'],
@@ -48,8 +48,8 @@ export const AGENT_TOOLS: Record<string, string[]> = {
  * row exists, so a stray grant cannot expose a stub.
  */
 export const PENDING_AGENT_TOOLS: Record<string, string[]> = {
-  mother: ['search_knowledge', 'get_knowledge', 'list_rules', 'propose_learning'],
-  account_analyst: ['search_knowledge', 'get_knowledge', 'list_rules', 'propose_learning'],
+  mother: ['propose_learning'],
+  account_analyst: ['propose_learning'],
 };
 
 export const HANDOFF_RULES: [AgentId, AgentId][] = [

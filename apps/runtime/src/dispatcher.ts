@@ -11,13 +11,10 @@ import { emitRunEvent } from './events.ts';
 import { SafetyGate } from './gate/gate.ts';
 import { publish, subscribe, TOPIC } from './hub.ts';
 import { buildSystemPrompt, PromptTooLarge } from './prompt/assemble.ts';
-import { turnRules } from './prompt/bridge.ts';
 import { buildContextPack } from './context/pack.ts';
 import { borrowed, finishDelegated, isDelegated, lenders, runLimits } from './delegation.ts';
 import { clientPreference } from './preferences.ts';
 import { chatCoaching } from './coaching.ts';
-import { reportingSession } from './chat-reporting-rules.ts';
-import { workflowSession } from './chat-workflow.ts';
 import type { HermesEvent, Runner, RunnerHandle, RunnerResult } from './runner/types.ts';
 import { getDataAsOf, isKillSwitchOn } from './settings.ts';
 import { HttpError, log, scrub, type Row } from './util.ts';
@@ -216,26 +213,6 @@ export class Dispatcher {
       return;
     }
     const artifact = !!(card.input?.artifact || root?.input?.artifact);
-    // Approved reporting defaults are part of the session identity. If they
-    // cannot be read, retry later instead of answering or resuming without them.
-    let reporting;
-    try {
-      reporting = await reportingSession(q, card, artifact);
-    } catch (error) {
-      log('dispatcher','Could not verify reporting defaults', {cardId:card.id, error:error instanceof Error ? error.name : 'unknown'});
-      await this.failOrRetry(card, 'Cannot verify the reporting defaults. Try again.');
-      return;
-    }
-    // An approved Owner workflow is resolved fresh for every dispatch from the
-    // stored question, route and grants. Never log the question or the steps.
-    let workflow;
-    try {
-      workflow = await workflowSession(q, card, artifact);
-    } catch (error) {
-      log('dispatcher','Could not verify chat workflows', {cardId:card.id, error:error instanceof Error ? error.name : 'unknown'});
-      await this.failOrRetry(card, 'Cannot verify the chat workflows. Try again.');
-      return;
-    }
     // Chat never resumes a model session (build plan 3.4, W2). The conversation arrives as an access-checked prefill.
     const [u] = await q`select display_name, role, persona_name, persona_style, persona_instructions from app.app_user where id=${card.acting_user_id}`;
     if (!u) throw new Error('Run identity unavailable');
@@ -286,8 +263,6 @@ export class Dispatcher {
           correction: coaching?.revise ? { preference: coaching.preference, revise: coaching.revise } : undefined,
           chatPreference: !coaching?.revise ? coaching?.preference : undefined,
         },
-        // Transitional bridge to the W5 modules: approved reporting defaults and the Owner workflow for this question.
-        turnRules: turnRules(card.client_id ?? null, agent.id === 'mother', reporting?.guidance, workflow?.guidance),
       });
     } catch (error) {
       log('dispatcher','Could not build the system prompt', {cardId:card.id, error:error instanceof Error ? (error as { code?: string }).code ?? error.name : 'unknown'});

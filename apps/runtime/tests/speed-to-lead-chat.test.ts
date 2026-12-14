@@ -153,7 +153,10 @@ describe('speed-to-lead prompt guidance', () => {
 
   test('Mira\'s instructions do not depend on the question', async () => {
     const plain = await sys('mother','How fast did we follow up with Mango’s leads yesterday?','coordinator');
-    expect(plain).not.toContain('speed_to_lead');
+    // The guidance itself lives in knowledge. The only mention left is the seeded daily-review
+    // sales threshold rule (W5, 0021), which L3 shows by its "applies when", whatever the question.
+    expect(plain.replace(/<business_rules>[\s\S]*<\/business_rules>/, '')).not.toContain('speed_to_lead');
+    expect(plain).not.toContain('human.contacted');
     expect(plain).toBe(await sys('mother','What is 2 + 2?','coordinator'));
   });
 

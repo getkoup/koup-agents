@@ -10,10 +10,15 @@ const { pg, q, user, client, second } = reportFixture();
 const period = {from:'2026-12-09',to:'2026-12-11'};
 const pin = {name:'calculation',client_id:client,...period,calculation_name:'web cpl',calculation_source:'agency' as const,calculation_version:1};
 
+// Approved named calculations are business rules of kind 'calculation'.
+const approve = (scope:string|null, name:string, version:number, rule:object, restored:number|null = null) =>
+  q`insert into app.business_rule_revision(rule_key,client_id,version,kind,title,applies_when,params,author_id,restored_version)
+    values (app_private.calculation_rule_key(${name}),${scope},${version},'calculation',${name},
+      ${`Only when the user names "${name}"`},${JSON.stringify(rule)}::jsonb,${user},${restored})`;
+
 beforeAll(async () => {
-  await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
-    (null,'web cpl',1,${JSON.stringify({metric:'cost_per_lead',sources:['website']})}::jsonb,${user}),
-    (null,'cash',1,${JSON.stringify({metric:'collections',currency:'USD'})}::jsonb,${user})`;
+  await approve(null,'web cpl',1,{metric:'cost_per_lead',sources:['website']});
+  await approve(null,'cash',1,{metric:'collections',currency:'USD'});
   await q`insert into app.agent_tool values ('mother','route_to_agent'),('mother','resolve_client')`;
 });
 
@@ -115,21 +120,18 @@ test('a follow-up gets the pinned calculation answer only while it stays effecti
   }
   expect(await names()).toEqual(['client_summary','calculation']);
 
-  // A client override makes the agency pin stale. A reset to the same
-  // agency head restores it. Rolling agency v2 back creates a *new* v3.
-  await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
-    (${client},'web cpl',1,${JSON.stringify({metric:'cost_per_lead',sources:['website','form']})}::jsonb,${user})`;
+  // A client override makes the agency pin stale. Removing the override
+  // (the migrated form of a legacy reset) restores the agency head. Rolling agency v2 back creates a *new* v3.
+  await approve(client,'web cpl',1,{metric:'cost_per_lead',sources:['website','form']});
   expect(await names()).toEqual(['client_summary']);
   const stale = await packText(q,latest);
   expect(stale).not.toContain('$12 per lead');
   expect(stale).not.toContain('calculation_name');
   expect(stale).toContain(HIDDEN_ANSWER_TEXT);
-  await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
-    (${client},'web cpl',2,null,${user})`;
+  await q`delete from app.business_rule_revision where rule_key='calc.web_cpl' and client_id=${client}`;
   expect(await names()).toEqual(['client_summary','calculation']);
-  await q`insert into app.calculation_revision(name,version,rule,author_id,restored_version) values
-    ('web cpl',2,${JSON.stringify({metric:'cost_per_lead',sources:['form']})}::jsonb,${user},null),
-    ('web cpl',3,${JSON.stringify({metric:'cost_per_lead',sources:['website']})}::jsonb,${user},1)`;
+  await approve(null,'web cpl',2,{metric:'cost_per_lead',sources:['form']});
+  await approve(null,'web cpl',3,{metric:'cost_per_lead',sources:['website']},1);
   expect(await names()).toEqual(['client_summary']);
 });
 
