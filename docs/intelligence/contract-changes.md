@@ -700,7 +700,21 @@ smallest change that works. Each item below names what changed.
       `discovery.ts:18`;
     - K5b "Which campaigns after a performance review" covers
       `prompt.ts:78`.
-11. **Pinned entries.** K1, K2 and K3 are tagged `pinned`.
+11. **Pinned entries.** K1, K2 and K3 are tagged `pinned`. Their titles go
+    into L4 inside `<pinned_knowledge>`, escaped like the other delimited
+    blocks; `pinned_knowledge` joins `PROMPT_DELIMITERS` and core rule 7.
+    Titles drop from the end, never mid-block, to keep L4 within 1,500.
+    - Untrusted text outside a delimiter: L5 escapes `<` and `>` in user,
+      persona, client and specialist names, specialist descriptions and the
+      delegated question, and core rule 7 names them as data.
+    - Saves of active rules and knowledge entries are linted
+      (`lintRule`, `lintKnowledge` in `prompt/lint.ts`) in
+      `writeRuleRevision` and `writeKnowledgeRevision`, so every route and a
+      later learning approval through them is covered. Rules get every prompt
+      check. Knowledge gets the delimiter, core, access and gap checks, not
+      `invent_data`, because "make up" is ordinary prose in reference text.
+      Retiring or inheriting is not linted. Every seeded rule and entry
+      passes (knowledge.test.ts).
 12. **Unlocked entries.** K14 (daily thresholds) and K15 (glossary) are
     unlocked. K15 is new text and ends "Owner to confirm these definitions."
 13. **Template branches.** Branches in the source templates are resolved as

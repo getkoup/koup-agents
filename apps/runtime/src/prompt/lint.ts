@@ -1,5 +1,6 @@
 // Prompt lint (build plan 3.6). Owner: W4. Runs on every prompt save and
-// restore, and on learning approval (W6). Lint is not a creativity filter: it
+// restore, on learning approval (W6), and (lintRule, lintKnowledge) on every
+// active rule and knowledge save. Lint is not a creativity filter: it
 // blocks only text that tries to loosen the Koup core (permissions, evidence,
 // missing-data honesty) or to forge the prompt's own delimiters. L0 and L6
 // still win if lint misses something (defence in depth).
@@ -42,6 +43,45 @@ export function lintPrompt(body: string): PromptLintIssue[] {
     issues.push({ rule: check.rule, message: check.message, excerpt: m[0] });
   }
   return issues;
+}
+
+type Fields = Record<string, string | null | undefined>;
+
+/** The delimiter and core-loosening checks, field by field, without the prompt body's empty and length rules. */
+function lintFields(fields: Fields, checks: Check[]): PromptLintIssue[] {
+  const issues: PromptLintIssue[] = [];
+  for (const [field, value] of Object.entries(fields)) {
+    if (!value) continue;
+    const delimiter = DELIMITER_RE.exec(value);
+    if (delimiter) issues.push({ rule: 'delimiter', message: `The ${field} cannot contain Koup’s section markers.`, excerpt: delimiter[0] });
+    const text = value.replace(/\s+/g, ' ');
+    for (const check of checks) {
+      const m = check.re.exec(text);
+      if (m) issues.push({ rule: check.rule, message: check.message.replace('The prompt', `The ${field}`), excerpt: m[0] });
+    }
+  }
+  return issues;
+}
+
+/**
+ * Business rules are instructions in the system prompt (L3), like an Owner prompt, so they get every prompt check.
+ */
+export function lintRule(rule: { title: string; appliesWhen: string; instruction?: string | null }): PromptLintIssue[] {
+  return lintFields({ title: rule.title, '"applies when"': rule.appliesWhen, instruction: rule.instruction }, BLOCKED);
+}
+
+/**
+ * Knowledge titles can be pinned into the system prompt (L4) and bodies reach the model through tool results. They
+ * are reference text, where "make up" and "invent" are ordinary words ("calls make up most bookings"), so only the
+ * delimiter check and the checks that loosen access, the core or gap honesty apply.
+ */
+export function lintKnowledge(entry: { title: string; body: string }): PromptLintIssue[] {
+  return lintFields({ title: entry.title, body: entry.body }, BLOCKED.filter(c => c.rule !== 'invent_data'));
+}
+
+/** Throws a 400 naming every blocking issue of a rule or knowledge save. */
+export function assertGuidanceLint(what: 'rule' | 'knowledge entry', issues: PromptLintIssue[]): void {
+  if (issues.length) throw bad(`This ${what} cannot be saved: ${issues.map(i => i.message).join(' ')}`);
 }
 
 /** Throws a 400 naming every blocking issue. */

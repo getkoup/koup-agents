@@ -38,7 +38,8 @@ type Limits = { [K in keyof typeof L5_LIMITS]: number };
 export const escapeDelimited = (s: string) => s.replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** One line of user-, Admin- or Owner-written text (names, descriptions, questions) outside a delimiter: escaped too. */
+const oneLine = (s: string) => escapeDelimited(s.replace(/\s+/g, ' ').trim());
 const quote = (s: string) => JSON.stringify(s);
 
 export function renderTurnContext(input: PromptInput, turn?: TurnFacts): string {

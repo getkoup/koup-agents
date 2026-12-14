@@ -90,12 +90,16 @@ function rulesLayer(rules: BusinessRule[], full: boolean): string {
   return render(kept);
 }
 
+/**
+ * L4. Pinned titles are Owner-editable, so they sit in <pinned_knowledge>, escaped, where core rule 7 treats them as
+ * data. Titles are dropped from the end (never cut mid-block) to keep L4 within its cap.
+ */
 function knowledgeLayer(pinned: Array<{ title: string }>, withTitles: boolean): string {
   const titles = withTitles ? pinned.slice(0, PINNED_MAX).map(p => p.title.replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
-  let text = KNOWLEDGE_POINTER;
-  if (titles.length) text += '\nPinned entries: ' + titles.join('; ') + '.';
-  if (text.length > PROMPT_LAYER_CAPS.L4) text = text.slice(0, PROMPT_LAYER_CAPS.L4 - 1) + '…';
-  return text;
+  const render = (n: number) => n ? `${KNOWLEDGE_POINTER}\nPinned entries (titles only):\n${block('pinned_knowledge', titles.slice(0, n).join('\n'))}` : KNOWLEDGE_POINTER;
+  let kept = titles.length;
+  while (kept > 0 && render(kept).length > PROMPT_LAYER_CAPS.L4) kept--;
+  return render(kept);
 }
 
 /**

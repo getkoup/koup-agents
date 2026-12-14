@@ -16,6 +16,7 @@ import {
 import type { Q } from './db.ts';
 import { StaleError } from './knowledge.ts';
 import { bad, isoReq, isUuid, notFound, type Row } from './util.ts';
+import { assertGuidanceLint, lintRule } from './prompt/lint.ts';
 
 export interface WriteRuleRevision {
   ruleKey: string;
@@ -91,6 +92,9 @@ export async function writeRuleRevision(tx: Q, input: WriteRuleRevision): Promis
     if (input.ruleKey.startsWith('calc.')) throw bad('The calc. prefix is reserved for named calculations.');
     if (!instruction || instruction.length > RULE_INSTRUCTION_MAX) throw bad(`Instruction must be 1 to ${RULE_INSTRUCTION_MAX} characters.`);
   }
+
+  // Only an active revision reaches a prompt; retiring or inheriting keeps the old text and must stay possible.
+  if ((input.status ?? 'active') === 'active') assertGuidanceLint('rule', lintRule({ title, appliesWhen, instruction }));
 
   await lock(tx, input.ruleKey, input.clientId);
   // A key keeps its kind in every scope, so a client override always means the same thing.
