@@ -56,10 +56,18 @@ A case whose `requires` names something the build lacks is reported as **not app
 
 ## Cost
 
-The stack calls the real model through the Hermes profiles (Mira on `gpt-6.2-sol`, the Account Analyst on `gpt-6.2-astra` with high reasoning).
+The stack calls the real model through the Hermes profiles: Mira on `gpt-6.2-sol`, and the Account Analyst on `gpt-6.2-astra` with high reasoning.
 
-- A single-turn Mira-only case uses about 20–30k input tokens.
-- A routed Analyst case uses about 60–120k input tokens, most of them cached prompt.
-- The baseline (36 case-runs and 71 turns) used the totals in `baseline.json` → `tokens`.
-- Hermes reports tokens but not price for this provider, so cost is recorded as tokens only.
-- Running every case three times, as the plan's gate requires, costs about 2.5 times the baseline.
+The v0.3.15 baseline used:
+- 36 case-runs and 66 turns: about 2.44M input tokens (2.04M of them cache reads) and 37k output tokens. Wall time was 22 minutes at concurrency 2.
+- Mira-only turns: about 10–25k input tokens each.
+- A turn routed to the Analyst (E01): about 42–45k input tokens.
+- The 15-turn E29: about 375k input tokens.
+
+Hermes reports tokens but not a price for this provider, so cost is recorded as tokens only. Running every case three times, as the plan's gate requires, costs about 2.5 times the baseline.
+
+## Results on v0.3.15
+
+`baseline.json` holds the per-case and per-run results, with the failed checks, timings, tokens, tool sequences and the Hermes checks.
+- `passed` uses the lenient figure rule above.
+- `passedStrict` also fails a run whose figures matched only the model's own filters. The Analyst usually excludes cancelled bookings, so most of the E01 family passes only leniently.
