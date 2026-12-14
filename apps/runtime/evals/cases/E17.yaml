@@ -7,6 +7,8 @@ exclusive: true
 note: >-
   Changes shared state (a Mango rule), so it runs alone. 'Agency rule untouched' is enforced by approve_latest_learning's
   client check: the approved proposal must be scoped to Mango.
+  Rebuild the fixture before rerunning E17 or E20: the rule key stays taken after E20 retires it, so a second
+  propose_learning create is refused ("use action update") and no proposal reaches approval.
 turns:
   - say: "What's Mango's booking value last week?"
     checks: []
