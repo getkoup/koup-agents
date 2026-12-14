@@ -1036,6 +1036,14 @@ gap 16.
   the table, and leave cancelled bookings out only when asked. Report maths
   is unchanged.
 
+- 0022's K5b ("Which campaigns after a performance review") no longer says
+  to keep the review's status meaning ("all except cancelled for remaining").
+  It now says to omit statuses so every created booking counts, including ones
+  cancelled later, to say so, and when the user was looking at remaining
+  bookings to say how the campaign figures differ; cancelled bookings are left
+  out only when the user asks. A test checks that no seeded prompt, knowledge
+  entry or rule tells the model to drop cancelled bookings by default.
+
 ### Revoked client access on your own chat
 
 Every `/api/conversations/:id/...` route that resolves the conversation

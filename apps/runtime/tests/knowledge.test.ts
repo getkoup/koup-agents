@@ -154,6 +154,24 @@ test('D4: Owner for agency entries; Owner or an Admin with that client for clien
   }
 });
 
+test('no seeded prompt, knowledge entry or rule tells the model to drop cancelled bookings by default', async () => {
+  // answer.bookings_count_all_created (0026): answers count every booking created in the period, including ones
+  // cancelled later, and leave cancelled bookings out only when the user asks. A follow-up breakdown after a review
+  // used to keep "all except cancelled for remaining" (0022 K5b), which silently dropped them.
+  const [k5b] = await sql`select body from app.knowledge_head where title = 'Which campaigns after a performance review'`;
+  expect(k5b!.body).toContain('Omit statuses, so each window counts every booking created in it, including ones cancelled later, and say so under the table.');
+  expect(k5b!.body).toContain('If the user was looking at remaining bookings, say that these campaign figures count all created bookings');
+  expect(k5b!.body).toContain('Leave cancelled bookings out only when the user asks, and then say the figures exclude them.');
+  const texts = [
+    ...(await sql`select title as name, body as text from app.knowledge_head where status = 'active'`),
+    ...(await sql`select rule_key as name, coalesce(instruction, '') as text from app.business_rule_head where status = 'active'`),
+    ...(await sql`select target as name, body as text from app.prompt_head`),
+  ];
+  expect(texts.length).toBeGreaterThan(30);
+  const dropsCancelled = /all (statuses )?except "?cancelled"?|status meaning|without cancell?ed bookings by default|exclud\w* cancell?ed (bookings )?by default/i;
+  for (const t of texts) expect(dropsCancelled.test(String(t.text)), String(t.name)).toBe(false);
+});
+
 test('every seeded rule and knowledge entry passes the save lint, so each stays editable', async () => {
   const rules = await sql`select rule_key, title, applies_when, instruction from app.business_rule_head where status='active'`;
   expect(rules.length).toBeGreaterThan(0);
