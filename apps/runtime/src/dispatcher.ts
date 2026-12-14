@@ -11,7 +11,8 @@ import { db, issueRunToken, revokeRunToken, type Q, type Tx } from './db.ts';
 import { emitRunEvent } from './events.ts';
 import { SafetyGate } from './gate/gate.ts';
 import { publish, subscribe, TOPIC } from './hub.ts';
-import { buildSystemPrompt } from './prompt/assemble.ts';
+import { buildSystemPrompt, PromptTooLarge } from './prompt/assemble.ts';
+import { turnRules } from './prompt/bridge.ts';
 import { buildContextPack } from './context/pack.ts';
 import { finishDelegated, runLimits } from './delegation.ts';
 import { clientPreference } from './preferences.ts';
@@ -231,6 +232,48 @@ export class Dispatcher {
       await this.failOrRetry(card, 'Cannot verify the conversation history. Try again.');
       return;
     }
+    // Prompt (build plan 3.3, W4). `systemPrompt.text` goes to HERMES_EPHEMERAL_SYSTEM_PROMPT, `stdin` to Hermes's stdin.
+    // Built before the run is registered so a failure (PROMPT_TOO_LARGE, a database error) retries cleanly.
+    let systemPrompt;
+    try {
+      const scopeIds: string[] = card.client_scope ?? (card.client_id ? [card.client_id] : []);
+      const clients = scopeIds.length ? await q`select client_id, name from app.client_roster where client_id = any(${scopeIds}::uuid[]) order by ordinal` : [];
+      const tools = await q`select tool from app.agent_tool where agent_id = ${agent.id}
+        and app_private.tool_allowed(${card.acting_user_id}, ${agent.id}, tool) order by tool`;
+      const purposes = team.length ? await q`select id, description from app.agent where id = any(${team.map(a => a.id)}::text[])` : [];
+      const delegated = card.input?.delegated === true ? { fromAgentId: String(card.input?.from_agent ?? 'mother'), question: String(card.input?.text ?? '') } : undefined;
+      systemPrompt = await buildSystemPrompt(q, {
+        agent: { id: agent.id, name: agent.name, template_agent_id: agent.template_agent_id ?? null },
+        role: agent.id === 'mother' ? 'coordinator' : 'specialist',
+        user: { id: card.acting_user_id, name: u?.display_name ?? 'unknown', role: u?.role ?? 'unknown',
+          persona: { name: u?.persona_name ?? '', style: u?.persona_style ?? '', instructions: u?.persona_instructions ?? '' } },
+        clientPreference: preference?.instructions,
+        scope: { activeClientId: card.client_id ?? undefined, clients: clients.map(c => ({ id: String(c.client_id), name: String(c.name), timezone: this.cfg.timezone })) },
+        tools: tools.map(t => String(t.tool)),
+        specialists: team.map(a => ({ id: String(a.id), name: String(a.name), purpose: String(purposes.find(p => p.id === a.id)?.description ?? '') })),
+        delegated,
+        card: { kind: card.kind, brief: card.input?.brief, data: card.input?.data },
+        now: { iso: new Date().toISOString(), timezone: this.cfg.timezone },
+        input: card.input ?? {},
+        turn: {
+          cardId: card.id, origin: card.origin, parentCardId: card.parent_card_id ?? null, dataAsOf: await getDataAsOf(q),
+          // A routed child of a correction answers the same correction.
+          correctionOf: [card.input?.correctionOf, root?.input?.correctionOf].find((v): v is string => typeof v === 'string') ?? null,
+          retry: recovery, artifact: chatSession && artifact,
+          // Transitional bridges to the W2 and W6 modules (see docs/intelligence/contract-changes.md, W4).
+          recentReports: followup?.recentReports, repeatReports: followup?.repeatReports, clarification: followup?.clarification,
+          correction: coaching?.revise ? { preference: coaching.preference, revise: coaching.revise } : undefined,
+          chatPreference: !coaching?.revise ? coaching?.preference : undefined,
+        },
+        // Transitional bridge to the W5 modules: approved reporting defaults and the Owner workflow for this question.
+        turnRules: turnRules(card.client_id ?? null, agent.id === 'mother', reporting?.guidance, workflow?.guidance),
+      });
+    } catch (error) {
+      log('dispatcher','Could not build the system prompt', {cardId:card.id, error:error instanceof Error ? (error as { code?: string }).code ?? error.name : 'unknown'});
+      await this.failOrRetry(card, error instanceof PromptTooLarge ? error.message : 'Cannot build the agent instructions. Try again.', error instanceof PromptTooLarge);
+      return;
+    }
+    const prompt = systemPrompt.stdin;
     const saveSession = async (id: string, key: string, sql: Q = q) => {
       // Never save an isolated workflow as a checkpoint or a reusable session.
       if (isolated) return;
@@ -265,31 +308,9 @@ export class Dispatcher {
     // before starting it so the terminal event always has an Activity entry.
     await emitRunEvent(q,{ type:'run.started',runId,cardId:card.id,userMessageId:card.input?.messageId ?? root?.input?.messageId,
       resuming:recovery?.resumed ?? false,agentId:agent.id,agentName:agent.name,model:agent.model },ctxIds);
+    // Which prompt layers and versions this run used: counts only, never text (build plan 3.3).
+    await emitRunEvent(q,{ type:'prompt.layers',runId,layers:systemPrompt.layers },ctxIds);
 
-    // Prompt (build plan 3.3, W4). `systemPrompt.text` goes to HERMES_EPHEMERAL_SYSTEM_PROMPT, `stdin` to Hermes's stdin.
-    const [cl] = card.client_id ? await q`select name, ordinal from app.client_roster where client_id = ${card.client_id}` : [null];
-    const delegated = card.input?.delegated === true ? { fromAgentId: String(card.input?.from_agent ?? 'mother'), question: String(card.input?.text ?? '') } : undefined;
-    const systemPrompt = await buildSystemPrompt(q, {
-      agent: { id: agent.id, name: agent.name, template_agent_id: agent.template_agent_id ?? null },
-      role: agent.id === 'mother' ? 'coordinator' : 'specialist',
-      user: { id: card.acting_user_id, name: u?.display_name ?? 'unknown', role: u?.role ?? 'unknown',
-        persona: { name: u?.persona_name ?? '', style: u?.persona_style ?? '', instructions: u?.persona_instructions ?? '' } },
-      clientPreference: preference?.instructions,
-      scope: { activeClientId: card.client_id ?? undefined, clients: cl ? [{ id: card.client_id, name: cl.name, timezone: this.cfg.timezone }] : [] },
-      tools: [],
-      specialists: team.map(a => ({ id: String(a.id), name: String(a.name), purpose: '' })),
-      delegated,
-      card: { kind: card.kind, brief: card.input?.brief, data: card.input?.data },
-      now: { iso: new Date().toISOString(), timezone: this.cfg.timezone },
-      legacy: { card, ctx: { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
-        replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
-        recovery, reporting: reporting?.guidance, workflow: workflow?.guidance,
-        instructions: agent.instructions, specialist: agent.name, coaching, ...followup,
-        persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions, clientInstructions: preference?.instructions },
-        team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
-      } },
-    });
-    const prompt = systemPrompt.stdin;
 
     // Serialized, ordered event writer with text-delta coalescing.
     let chain: Promise<unknown> = Promise.resolve();

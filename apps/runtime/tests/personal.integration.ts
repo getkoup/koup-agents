@@ -5,7 +5,8 @@ import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { db, setDbForTests, type Sql } from '../src/db.ts';
 import { FakeRunner } from '../src/runner/fake.ts';
-import { buildPrompt } from '../src/prompt.ts';
+import { renderTurnContext } from '../src/prompt/turn-context.ts';
+import { promptInput } from './prompt-input.ts';
 import type { ChatTask } from '@koup-agents/contracts';
 import { withActingUser } from '@koup-agents/db';
 
@@ -228,9 +229,9 @@ try {
     const persona={name:'Alba',style:'Concise' as const,instructions:'Focus on new bookings'};
     await call(me,'/persona','PATCH',persona);
     assert.deepEqual((await call(me,'/session')).data.persona,persona);
-    const ctx={persona,clientName:null,clientOrdinal:null,actingName:'Member',actingRole:'account_manager',dataAsOf:null};
-    assert(buildPrompt({kind:'question',agent_id:'mother'},ctx).includes(persona.instructions));
-    assert(!buildPrompt({kind:'daily_run'},ctx).includes(persona.instructions));
+    const turn=(kind:string)=>renderTurnContext(promptInput({agent:{id:'mother',name:'Mother'},role:'coordinator',card:{kind},user:{persona}}));
+    assert(turn('question').includes(persona.instructions));
+    assert(!turn('daily_run').includes(persona.instructions));
     const custom = await call(boss,'/studio/agents','POST',{name:'Test Researcher',templateId:'account_analyst',description:'Checks channel performance',instructions:'Review bookings.',tools:['report'],toolsApproved:true});
     assert.equal((await tx`select app_private.agent_level(${me},${custom.data.id as string}) as level`)[0]?.level,0);
     const conv = await call(me,'/conversations','POST',{pinnedAgentId:'account_analyst'});

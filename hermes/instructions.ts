@@ -3,9 +3,15 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { AGENT_PROFILES, type ProfileDef } from './agents.ts';
 
+/**
+ * SOUL.md is a fixed identity stub (build plan 3.3). Each agent's real instructions are versioned prompts in
+ * app.prompt_revision, assembled per run by apps/runtime/src/prompt and passed in HERMES_EPHEMERAL_SYSTEM_PROMPT,
+ * so an Owner edit applies on the next run without touching the profile.
+ */
+export const SOUL_STUB = 'You are {{name}}, an agent inside Koup, a marketing agency workspace. Your full instructions arrive in the system prompt for each run.';
+
 export function instructionsFor(agent: ProfileDef) {
-  const read = (id: string) => readFileSync(join(import.meta.dir, 'souls', id + '.md'), 'utf8');
-  return read('_common').replaceAll('{{name}}', agent.name) + '\n' + read(agent.agentId);
+  return SOUL_STUB.replaceAll('{{name}}', agent.name) + '\n';
 }
 
 // Restrict a profile refresh to existing instruction files. No CLI, environment,

@@ -45,6 +45,8 @@ export interface Turn {
   input: RunnerInput;
   /** input.systemPrompt: what Hermes would get as HERMES_EPHEMERAL_SYSTEM_PROMPT ('' = not set). */
   systemPrompt: string;
+  /** Everything the model reads apart from prefill: the system prompt, then stdin. */
+  seen: string;
   /** input.prefillMessages: what Hermes would read from HERMES_PREFILL_MESSAGES_FILE ([] = not set). */
   prefillMessages: PrefillMessage[];
   sessionId: string;
@@ -54,7 +56,8 @@ export interface Turn {
 }
 
 export const referencesIn = (prompt: string) => {
-  const line = prompt.split('\n').find(l => l.startsWith('Recent authorized report references (context only): '));
+  // L5 renders the references as one "- " bullet under "This turn".
+  const line = prompt.split('\n').map(l => l.replace(/^- /, '')).find(l => l.startsWith('Recent authorized report references (context only): '));
   return line ? JSON.parse(line.slice(line.indexOf(': ') + 2)) : [];
 };
 
@@ -104,7 +107,7 @@ export function mangoHarness(plant: (ids: { user: string; mango: string; second:
       const result = new Promise<RunnerResult>(r => { resolve = r; });
       let calls = 0;
       this.turns.push({
-        input, sessionId, systemPrompt: input.systemPrompt, prefillMessages: input.prefillMessages,
+        input, sessionId, systemPrompt: input.systemPrompt, seen: input.systemPrompt + '\n\n' + input.prompt, prefillMessages: input.prefillMessages,
         async tool(name, args) {
           const tool_call_id = input.runId.slice(0, 8) + '-' + ++calls;
           onEvent({ type: 'tool_use', name: 'mcp_koup_' + name, input: args, tool_call_id });

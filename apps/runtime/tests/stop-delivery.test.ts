@@ -247,7 +247,7 @@ test('Stop before the reply commits also prevents successful session promotion a
   const c = await chat();
   const card = await c.ask('/artifact Show my booking analysis', 'account_analyst');
   const run = await started(runner.calls.length + 1);
-  expect(run.input.prompt).toContain('explicitly requested an artifact');
+  expect(run.input.systemPrompt).toContain('- The user asked for this answer to be saved as an artifact.');
   // The insert has executed but the reply is not committed or visible yet.
   beforeReplyCommit = () => app.dispatcher.cancelCard(card);
   run.succeed('LATE artifact reply');

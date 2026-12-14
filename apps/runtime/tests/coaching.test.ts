@@ -10,7 +10,8 @@ import { sessionForRun } from '../src/chat-session';
 import { followupContext } from '../src/clarification';
 import { clientPreference } from '../src/preferences';
 import { chatCoaching } from '../src/coaching';
-import { buildPrompt } from '../src/prompt';
+import { renderTurnContext } from '../src/prompt/turn-context';
+import { promptInput } from './prompt-input';
 import { FakeRunner } from '../src/runner/fake';
 import { reportFixture } from './report-fixture';
 
@@ -196,8 +197,12 @@ test('typed correction queues a new scoped question with only the delivered sour
   const coaching = await chatCoaching(q, card!);
   expect(coaching?.revise).toMatchObject({question:'Show leads for my campaign',
     reports:[{name:'lead_sources',client_id:client,from:'2026-11-12',to:'2026-11-14'}]});
-  const prompt = buildPrompt(card!, {coaching,clientName:'Test',clientOrdinal:1,actingRole:'account_manager',actingName:'Member',dataAsOf:null});
-  expect(prompt).toContain('DM messaging conversations separately');
+  // The correction reaches L5 as the user's own words (inside <user_preferences>) plus the verified references.
+  const prompt = renderTurnContext(promptInput(), { cardId, origin: 'user', correctionOf: answer,
+    correction: { preference: coaching!.preference, revise: coaching!.revise } });
+  expect(prompt).toContain('The user is correcting your answer ' + answer);
+  expect(prompt).toContain('Requested correction: ' + correction);
+  expect(prompt).toContain('"lead_sources"');
   expect(prompt).not.toContain('DO NOT COPY');
   expect(prompt).not.toContain('Original response');
   expect(await call(user, '/persona/history')).toEqual(before);
@@ -863,12 +868,21 @@ test('Owner preview, confirmation and restore preserve the specialist grants and
   await call(owner, path, 'POST', {...decision, tools:['query_data']}, 400);
   expect(await call(owner, path, 'POST', decision)).toMatchObject({saved:false, needsToolApproval:false});
   expect(await state()).toEqual(initial);
-  expect(await call(owner, path, 'POST', {...decision, confirm:true})).toMatchObject({saved:true, version:2});
-  expect([...await state()]).toEqual([{...initial[0],instructions:decision.instructions,config_version:2}]);
-  const revert = '/studio/agents/meta_manager/revert';
-  await call(user, revert, 'POST', {version:2, toVersion:1, confirm:true}, 403);
-  expect(await call(owner, revert, 'POST', {version:2, toVersion:1, confirm:true})).toMatchObject({saved:true, version:3});
-  expect([...await state()]).toEqual([{...initial[0],config_version:3}]);
+  // W4: acceptance writes the reviewed text as the agent's next prompt version; grants, tools and the
+  // frozen instructions column stay as they were.
+  const head = async () => (await q`select version, body from app.prompt_head where target='meta_manager'`)[0];
+  const before = await head();
+  expect(await call(owner, path, 'POST', {...decision, confirm:true})).toMatchObject({saved:true, version:1});
+  expect([...await state()]).toEqual([{...initial[0],config_version:1}]);
+  expect(await head()).toEqual({ version:(before?.version ?? 0) + 1, body:decision.instructions });
+  // Restoring is a prompt restore, Owner only.
+  if (before) {
+    const restore = '/prompts/meta_manager/restore';
+    await call(user, restore, 'POST', {version:before.version}, 403);
+    expect(await call(owner, restore, 'POST', {version:before.version})).toMatchObject({revision:{restoredVersion:before.version}});
+    expect((await head())!.body).toBe(before.body);
+  }
+  expect([...await state()]).toEqual([{...initial[0],config_version:1}]);
   const { suggestions } = await call<{suggestions:object[]}>(user, '/agent-suggestions');
-  expect(suggestions).toContainEqual(expect.objectContaining({id:suggestion.id, version:2, status:'accepted', reviewNote:decision.note}));
+  expect(suggestions).toContainEqual(expect.objectContaining({id:suggestion.id, version:1, status:'accepted', reviewNote:decision.note}));
 });

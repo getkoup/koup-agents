@@ -7,6 +7,21 @@ import { db } from './db.ts';
 import { getDailyRun, getDataAsOf, isKillSwitchOn } from './settings.ts';
 import { dateInTz, HttpError, isoReq, type Row } from './util.ts';
 
+/**
+ * The daily review procedure (build plan row 45). It rides on stdin with every
+ * daily_run card's brief (prompt/assemble.ts), so the job keeps working whatever
+ * the Owner writes in the Analyst prompt. The label thresholds are the agency
+ * rules daily.marketing_thresholds and daily.sales_thresholds (W5), listed in L3.
+ */
+export const DAILY_REVIEW_STEPS = [
+  'Daily review steps:',
+  '1. koup_context, then report client_summary for the client (default period), and report ad_breakdown at level ad.',
+  '2. If bookings are below the daily goal, also run report speed_to_lead and report appointment_outcomes.',
+  '3. Decide one label: MARKETING, SALES, NONE or DATA_GAP, using the daily threshold rules. If bookings beat the goal by more than 3x, say the goal looks unset and judge on CPL, CAC and the trend instead.',
+  '4. Call record_finding with the label, a one-paragraph summary, key metrics and evidence.',
+  '5. On MARKETING hand off to meta_manager (name the wasteful ad ids); on SALES hand off to sales_manager, with a short brief and the numbers. Do not hand off on NONE or DATA_GAP.',
+].join('\n');
+
 export interface DailyResult { created: number; skipped: number; clientIds: string[]; date: string }
 
 export async function pickDailyClients(cfg: Config, override?: string[] | null): Promise<string[]> {

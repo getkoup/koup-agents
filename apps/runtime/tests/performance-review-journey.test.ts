@@ -117,8 +117,8 @@ async function investigate(probeDeniedCalls = false) {
   const parentId = await c.ask(QUESTION);
   const mira = await next();
   expect(mira.input.profile).toBe('fixture-mother');
-  expect(mira.input.prompt).toContain(`client: Mango Hand Car Wash (#1, ${mango})`);
-  expect(referencesIn(mira.input.prompt)).toEqual([]);
+  expect(mira.seen).toContain(`- Active client: Mango Hand Car Wash (id ${mango}, timezone `);
+  expect(referencesIn(mira.seen)).toEqual([]);
   // Run deliberate denials only in the access test. The happy path is one route and one report.
   if (probeDeniedCalls) {
     expect((await mira.tool('report', { name: 'performance_review', client_id: mango })).json)
@@ -132,7 +132,7 @@ async function investigate(probeDeniedCalls = false) {
   const analyst = await next();
   const childId = routed.json.card_id as string;
   expect(analyst.input.profile).toBe('fixture-account_analyst');
-  expect(analyst.input.prompt).toContain(QUESTION);
+  expect(analyst.seen).toContain(QUESTION);
   expect(await card(childId)).toMatchObject({ parent_card_id: parentId, root_card_id: parentId, client_id: mango, client_scope: [mango] });
   if (probeDeniedCalls) {
     expect((await analyst.tool('query_data', { view: 'appointments' })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
@@ -208,7 +208,7 @@ test('yesterday’s performance review: resolved dates and zone, conflicting sig
   const id = await c.ask('Which campaigns?');
   const mira = await next();
   expect(await card(id)).toMatchObject({ agent_id: 'mother', client_id: mango, client_scope: [mango] });
-  expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  expect(referencesIn(mira.seen)).toEqual(expectedReference(c.reportNumber));
   const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask',
     question: `Which campaigns? reportNumber ${c.reportNumber}, same client and dates.` });
   expect(routed.json).toMatchObject({ status: 'routed' });
@@ -217,12 +217,13 @@ test('yesterday’s performance review: resolved dates and zone, conflicting sig
   const analyst = await next();
   const childId = routed.json.card_id as string;
   expect(await card(childId)).toMatchObject({ root_card_id: id, client_id: mango, client_scope: [mango] });
-  expect(referencesIn(analyst.input.prompt)).toEqual(expectedReference(c.reportNumber));
-  expect(analyst.input.prompt).toContain('ad_breakdown accepts no timezone');
+  expect(referencesIn(analyst.seen)).toEqual(expectedReference(c.reportNumber));
+  // The ad_breakdown clock wording moved to knowledge (plan 7.5 K9); the seeded Analyst prompt names the report.
+  expect(analyst.seen).toContain('For a breakdown by campaign, ad set or ad use report ad_breakdown at that level');
   for (const turn of [mira, analyst]) {
-    expect(turn.input.prompt).not.toContain(STEP);
-    expect(turn.input.prompt).not.toContain(SPEND_Y);
-    expect(turn.input.prompt).not.toContain('s-y3');
+    expect(turn.seen).not.toContain(STEP);
+    expect(turn.seen).not.toContain(SPEND_Y);
+    expect(turn.seen).not.toContain('s-y3');
   }
   // Fresh, authorized reads: one per dated window of the comparison, from the carried dates.
   const campaigns = async (day: string) => {
@@ -259,7 +260,7 @@ test('negative controls: ordinary chat and a simple count stay with Mira, withou
   const hello = await c.ask('Thanks, that is all for now.');
   const plain = await next();
   expect(plain.input.profile).toBe('fixture-mother');
-  expect(referencesIn(plain.input.prompt)).toEqual([]);
+  expect(referencesIn(plain.seen)).toEqual([]);
   plain.succeed('You are welcome.');
   await done(hello);
 
@@ -288,9 +289,9 @@ test('revoking the Analyst report grant removes the performance review reference
     const id = await c.ask('Which campaigns?');
     const mira = await next();
     expect(await card(id)).toMatchObject({ client_id: mango });
-    expect(referencesIn(mira.input.prompt)).toEqual([]);
+    expect(referencesIn(mira.seen)).toEqual([]);
     expect(mira.input.resumeSessionId).toBeNull();
-    expect(mira.input.prompt).not.toContain(STEP);
+    expect(mira.seen).not.toContain(STEP);
     expect((await mira.tool('booking_counts', { client_id: mango })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
     mira.succeed('Report access is no longer available.');
     await done(id);
@@ -311,7 +312,7 @@ test('a missing Meta source leaves bookings and sales and withholds Meta facts i
     expect(review.meta.current ?? null).toBeNull();
     expect(review.meta.previous ?? null).toBeNull();
     expect(JSON.stringify(review)).not.toContain(SPEND_Y);
-    expect(analyst.input.prompt).not.toContain(SPEND_Y);
+    expect(analyst.seen).not.toContain(SPEND_Y);
   } finally {
     await asPostgres(`insert into src.agency_source_account(id,client_id,platform,status,data_provider,connector,last_synced_at)
       values (md5('meta')::uuid,'${mango}','facebook','active','windsor','facebook',now())`);

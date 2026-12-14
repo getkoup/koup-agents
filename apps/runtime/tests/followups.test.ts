@@ -2,7 +2,8 @@ import { beforeAll, expect, test } from 'bun:test';
 import { BOOKING_STATUSES } from '@koup-agents/contracts';
 import { followupContext, repeatReportSource } from '../src/clarification';
 import { sessionForRun } from '../src/chat-session';
-import { buildPrompt } from '../src/prompt';
+import { REPORT_REFERENCES_PREFIX } from '../src/prompt/turn-context';
+import { turnSeen } from './prompt-input';
 import type { Row } from '../src/util';
 import { reportFixture } from './report-fixture';
 
@@ -123,9 +124,9 @@ test('a cancellation follow-up keeps both verified booking windows through routi
   await tool(run,input,{reportPeriod:resolved,isError:true});
   const expected = [{...input,...resolved,reportNumber}];
   for (const card of [question,analyst,meta]) expect(await refs(card)).toEqual(expected);
-  const prompt = buildPrompt(analyst,{recentReports:expected,clientName:'Mango',clientOrdinal:1,
-    actingName:'Test',actingRole:'account_manager',dataAsOf:'2025-02-01'});
-  expect(prompt).toContain('repeat both resolved windows');
+  // W4: the "repeat both resolved windows" wording is agency knowledge now; the turn carries both windows as data.
+  const prompt = turnSeen({recentReports:expected});
+  expect(prompt).toContain(REPORT_REFERENCES_PREFIX + JSON.stringify(expected));
   expect(prompt).toContain(JSON.stringify(resolved.compare));
   try {
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
@@ -163,18 +164,17 @@ test('“Which campaigns?” carries the compared Denver windows and DM days wit
   await q`delete from app.message where id=${thanks.input.messageId}`;
   const question = await ask(chat,'Which campaigns?','mother',[client]);
   const analyst = await child(question,'account_analyst');
-  const base = {clientName:'Mango',clientOrdinal:1,actingName:'Test',actingRole:'account_manager',dataAsOf:'2026-12-12'};
-  const coordinator = buildPrompt(question,{...base,recentReports:await refs(question)});
-  expect(coordinator).toContain('Ask account_analyst to run ad_breakdown');
+  // W4: the routing and ad_breakdown clock and filter wording moved to the seeded
+  // prompts and knowledge (prompt.ts:257-262). The turn carries the windows only.
+  const asked = await refs(question);
+  expect(asked).toEqual(expected);
+  expect(turnSeen({recentReports:asked},{role:'coordinator'})).toContain(REPORT_REFERENCES_PREFIX + JSON.stringify(asked));
   const carried = await refs(analyst);
   expect(carried).toEqual(expected);
   expect(await refs(question)).toEqual(expected);
-  const prompt = buildPrompt(analyst,{...base,recentReports:carried});
-  for (const text of [JSON.stringify(carried),'once per dated window','every status except "cancelled"',
-    'accepts no timezone, daily grouping or source filter','Meta spend and leads use ad account days',
-    'agency days and count only verified campaign matches','which requested clock, daily grouping or filter is unsupported',
-    'Never change a clock silently, credit a campaign from a DM label or join sources yourself']) expect(prompt).toContain(text);
-  for (const text of ['Ask account_analyst to run','Mango kept']) expect(prompt).not.toContain(text);
+  const prompt = turnSeen({recentReports:carried});
+  expect(prompt).toContain(JSON.stringify(carried));
+  expect(prompt).not.toContain('Mango kept');
   try {
     // A partial grant keeps references only within the remaining permissions.
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{query_data,describe_data}')`;
@@ -311,11 +311,10 @@ test('a queued correction follows a paraphrased specialist lookup back to its qu
     const ctx = await followupContext(q,card);
     expect(ctx.clarification).toEqual({request:question,previousPeriod:period});
     expect(ctx.recentReports).toEqual([{...campaign,...period,reportNumber}]);
-    const prompt = buildPrompt(card,{...ctx,clientName:null,clientOrdinal:null,dataAsOf:null,
-      actingRole:'account_manager',actingName:'Member',replyMode:'chat'});
+    const prompt = turnSeen(ctx);
     expect(prompt).toContain(question);
     expect(prompt).toContain(period.from);
-    expect(prompt).toContain('Never infer authorization');
+    expect(prompt).toContain('- Failed lookup: the previous lookup failed.');
     expect(prompt).not.toContain('Private tool text');
     expect(prompt).not.toContain(second);
   }
@@ -467,9 +466,8 @@ test('short evidence and confidence follow-ups carry only authorized report refe
   const input = {name:'booking_counts',client_id:client,...period,timezone:'UTC'};
   const expected = [{...input,reportNumber:await tool(run,input,{reportPeriod:{...period,timezone:'UTC'}})}];
   const latest = await ask(chat,'Source?','mother',[client]);
-  const base = {clientName:'Mango',clientOrdinal:1,actingName:'Test',actingRole:'account_manager',
-    dataAsOf:null,replyMode:'chat' as const};
-  const guidance = 'If the user asks how sure you are or where a figure came from';
+  // W4: the provenance guidance is knowledge (K7, K8); the turn carries references only.
+  const guidance = REPORT_REFERENCES_PREFIX;
   let inventoryReads = 0;
   const spy = new Proxy(q, {apply(target, receiver, args) {
     const query = Array.isArray(args[0]) ? args[0].join(' ') : '';
@@ -484,8 +482,7 @@ test('short evidence and confidence follow-ups carry only authorized report refe
     'How was pi calculated?', 'Are you sure about Paris being the capital?', 'Source? What is a primary source?']) {
     const context = await followupContext(spy,as(text));
     expect(context).toEqual({});
-    const prompt = buildPrompt(as(text),{...base,...context});
-    expect(prompt).not.toContain('how sure you are or where a figure came from');
+    const prompt = turnSeen(context);
     expect(prompt).not.toContain('Recent authorized report references');
   }
   expect(inventoryReads).toBe(0);
@@ -497,9 +494,8 @@ test('short evidence and confidence follow-ups carry only authorized report refe
   for (const text of followups) {
     const context = await followupContext(spy,as(text));
     expect(context.recentReports, text).toEqual(expected);
-    const prompt = buildPrompt(as(text),{...base,...context});
-    expect(prompt).toContain(guidance);
-    expect(prompt).toContain(JSON.stringify(context.recentReports));
+    const prompt = turnSeen(context);
+    expect(prompt).toContain(guidance + JSON.stringify(context.recentReports));
     // Parameters only: never the previous answer's prose, numbers or result payload.
     expect(prompt).not.toMatch(/Mango had|1739 confirmed|\$48,213|Checking with Analyst/);
   }
@@ -507,13 +503,12 @@ test('short evidence and confidence follow-ups carry only authorized report refe
   const analyst = await child(latest,'account_analyst');
   const routed = await followupContext(q,analyst);
   expect(routed.recentReports).toEqual(expected);
-  expect(buildPrompt(analyst,{...base,...routed})).toContain(guidance);
+  expect(turnSeen(routed)).toContain(guidance);
   async function checkRevoked() {
     for (const card of [latest,analyst,...originQuestions.map(as)]) {
       const context = await followupContext(q,card);
       expect(context.recentReports ?? []).toEqual([]);
-      const prompt = buildPrompt(card,{...base,...context});
-      expect(prompt).not.toContain(guidance);
+      const prompt = turnSeen(context);
       expect(prompt).not.toContain('Recent authorized report references');
     }
   }
@@ -545,9 +540,8 @@ test('short vehicle, deposit and attribution follow-ups keep only authorized dai
   ];
   expected[0]!.reportNumber = await tool(run,campaigns);
   const latest = await ask(chat,'What car models?','mother',[client]);
-  const base = {clientName:'Mango',clientOrdinal:1,actingName:'Test',actingRole:'account_manager',
-    dataAsOf:null,replyMode:'chat' as const};
-  const guidance = 'no vehicle or model, deposit note, first-touch or cross-channel conflict fields';
+  // W4: "fields reports lack" wording (prompt.ts:119) is knowledge now; the turn carries references only.
+  const guidance = REPORT_REFERENCES_PREFIX;
   let businessQueries = 0;
   const spy = new Proxy(q, {apply(target, receiver, args) {
     const query = Array.isArray(args[0]) ? args[0].join(' ') : '';
@@ -560,8 +554,7 @@ test('short vehicle, deposit and attribution follow-ups keep only authorized dai
     'What models of car are reliable?']) {
     const context = await followupContext(spy,as(text));
     expect(context).toEqual({});
-    const prompt = buildPrompt(as(text),{...base,...context});
-    expect(prompt).not.toContain(guidance);
+    const prompt = turnSeen(context);
     expect(prompt).not.toContain('Recent authorized report references');
   }
   expect(businessQueries).toBe(0);
@@ -570,10 +563,8 @@ test('short vehicle, deposit and attribution follow-ups keep only authorized dai
     'What was the first touch?', 'And any deposits?']) {
     const context = await followupContext(spy,as(text));
     expect(context.recentReports).toEqual(expected);
-    const prompt = buildPrompt(as(text),{...base,...context});
-    for (const part of [guidance, JSON.stringify(context.recentReports), 'offer an authorized service breakdown or expected booking value',
-      'Never guess models from services or notes, treat a deposit as received, or say an exact stored match rules out conflict',
-      'across the selected statuses', 'not commission revenue from confirmed or showed bookings']) expect(prompt).toContain(part);
+    const prompt = turnSeen(context);
+    expect(prompt).toContain(guidance + JSON.stringify(context.recentReports));
     // Parameters only: never the previous answer's prose, figures or names.
     expect(prompt).not.toMatch(/Mango had|42 bookings|\$9,310|Spring Promo|Checking with Analyst/);
   }
@@ -581,13 +572,12 @@ test('short vehicle, deposit and attribution follow-ups keep only authorized dai
   const analyst = await child(as('Any deposits?'),'account_analyst');
   const routed = await followupContext(q,analyst);
   expect(routed.recentReports).toEqual(expected);
-  expect(buildPrompt(analyst,{...base,...routed})).toContain(guidance);
+  expect(turnSeen(routed)).toContain(guidance);
   async function checkRevoked() {
     for (const card of [as('Any deposits?'),analyst]) {
       const context = await followupContext(q,card);
       expect(context.recentReports ?? []).toEqual([]);
-      const prompt = buildPrompt(card,{...base,...context});
-      expect(prompt).not.toContain(guidance);
+      const prompt = turnSeen(context);
       expect(prompt).not.toContain('Recent authorized report references');
     }
   }
@@ -658,8 +648,7 @@ test('confirmed repeat waits for the preceding report and carries only verified 
   for (const live of [next,recipient,handoff]) {
     const result = await followupContext(q,live);
     expect(result).toEqual(expected);
-    const prompt = buildPrompt(live,{...result,clientName:'Second',clientOrdinal:2,dataAsOf:null,
-      actingRole:'account_manager',actingName:'Member',replyMode:'chat'});
+    const prompt = turnSeen(result);
     expect(prompt).toContain(second);
     expect(prompt).toContain(period.from);
     expect(prompt).not.toContain(client);

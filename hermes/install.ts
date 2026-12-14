@@ -12,7 +12,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, chmodSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { instructionsFor, syncInstructions } from './instructions.ts';
+import { syncInstructions } from './instructions.ts';
+import { profileFiles, render } from './profile-files.ts';
 import { AGENT_PROFILES, SCHEDULER_PROFILE } from './agents.ts';
 
 const REPO = resolve(dirname(new URL(import.meta.url).pathname), '..');
@@ -50,13 +51,6 @@ function writeIfChanged(path: string, content: string, mode?: number): boolean {
   if (prev !== content) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content); changed = true; }
   if (mode !== undefined && (statSync(path).mode & 0o777) !== mode) { chmodSync(path, mode); changed = true; }
   return changed;
-}
-
-function render(tpl: string, vars: Record<string, string | number>): string {
-  return tpl.replace(/\{\{(\w+)\}\}/g, (_, k: string) => {
-    if (!(k in vars)) throw new Error(`template variable ${k} missing`);
-    return String(vars[k]);
-  });
 }
 
 const profileExists = (p: string): boolean => existsSync(join(PROFILES_DIR, p));
@@ -106,13 +100,10 @@ function install(): void {
   for (const a of AGENT_PROFILES) {
     const created = ensureProfile(a.profile);
     const dir = join(PROFILES_DIR, a.profile);
-    const cfg = render(readFileSync(join(HERE, 'config.template.yaml'), 'utf8'), {
-      model: a.model, timezone: TIMEZONE, maxTurns: a.maxTurns, reasoning: a.reasoning, bunBin: BUN_BIN, repo: REPO,
-    });
-    const soul = instructionsFor(a);
+    const files = profileFiles(a, { timezone: TIMEZONE, bunBin: BUN_BIN, repo: REPO });
     const changed = [
-      writeIfChanged(join(dir, 'config.yaml'), cfg),
-      writeIfChanged(join(dir, 'SOUL.md'), soul),
+      writeIfChanged(join(dir, 'config.yaml'), files['config.yaml']),
+      writeIfChanged(join(dir, 'SOUL.md'), files['SOUL.md']),
       stripRunTokenFromEnvFile(a.profile),
       park ? writeIfChanged(join(dir, 'gateway.parked'), 'koup agent profile: not served by the gateway\n') : false,
     ].some(Boolean);

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { KNOWLEDGE_POINTER } from '../src/prompt/assemble';
 import type { CalculationDraft, CalculationHistory, CalculationPreview, NamedCalculation, WorkflowHistory, WorkflowPreview } from '@koup-agents/contracts';
 import { mango, mangoHarness, referencesIn, second } from './mango-harness';
 
@@ -44,7 +45,7 @@ async function investigate(question = QUESTION, existing?: Awaited<ReturnType<ty
   const mira = await next();
   expect(mira.input.profile).toBe('fixture-mother');
   expect(mira.input.resumeSessionId).toBeNull();
-  expect(mira.input.prompt).toContain(`client: Mango Hand Car Wash (#1, ${mango})`);
+  expect(mira.seen).toContain(`- Active client: Mango Hand Car Wash (id ${mango}, timezone `);
   const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask',
     question: `${QUESTION} Use 9–11 December 2026 on America/Denver against the preceding period.` });
   expect(routed).toMatchObject({ isError: false, json: { status: 'routed' } });
@@ -54,7 +55,7 @@ async function investigate(question = QUESTION, existing?: Awaited<ReturnType<ty
   const childId = routed.json.card_id as string;
   expect(analyst.input.profile).toBe('fixture-account_analyst');
   expect(await card(childId)).toMatchObject({ parent_card_id: parentId, root_card_id: parentId, client_id: mango, client_scope: [mango] });
-  expect(analyst.input.prompt).toContain('9–11 December 2026 on America/Denver');
+  expect(analyst.seen).toContain('9–11 December 2026 on America/Denver');
   // General queries are disabled; the standard report still runs.
   expect((await analyst.tool('query_data', { view: 'appointments' })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
   const report = await analyst.tool('report', { name: 'booking_counts', client_id: mango, ...PERIOD, compare: 'previous_period' });
@@ -105,15 +106,15 @@ test('a published workflow reaches the routed Analyst and leaves only permitted 
   const c = await investigate('Do daily analysis!', prior);
   expect(c.reportNumber).not.toBe(prior.reportNumber);
   for (const turn of [c.mira, c.analyst]) {
-    expect(turn.input.prompt).toContain(JSON.stringify(instructions));
+    expect(turn.seen).toContain(JSON.stringify(instructions));
     expect(turn.input.resumeSessionId).toBeNull();
   }
   const follow = await campaignFollowup(c);
   expect(follow.map(t => t.input.resumeSessionId)).toEqual([null, null]);
   for (const turn of follow) {
-    expect(turn.input.prompt).not.toContain('<owner_workflow_steps>');
-    expect(turn.input.prompt).not.toContain(JSON.stringify(instructions));
-    expect(turn.input.prompt).not.toContain(PRIOR_ANSWER);
+    expect(turn.seen).not.toContain('Owner workflow for this exact question');
+    expect(turn.seen).not.toContain(JSON.stringify(instructions));
+    expect(turn.seen).not.toContain(PRIOR_ANSWER);
   }
 }, 30_000);
 
@@ -122,7 +123,7 @@ test('Stop during a workflow cannot revive the older report session or promote t
   const c = await investigate();
   const stopped = await c.ask('Prepare my update');
   const workflow = await next();
-  expect(workflow.input.prompt).toContain(JSON.stringify(instructions));
+  expect(workflow.seen).toContain(JSON.stringify(instructions));
   const queued = await c.ask('Which campaigns?');
   await call('/conversations/' + c.id + '/cancel', {}, 200);
   const waiting = next();
@@ -132,10 +133,11 @@ test('Stop during a workflow cannot revive the older report session or promote t
   await done(queued);
   expect((await card(stopped)).status).toBe('cancelled');
   expect(follow.input.resumeSessionId).toBeNull();
-  expect(referencesIn(follow.input.prompt)).toEqual([]);
-  expect(follow.input.prompt).not.toContain('Late workflow answer');
-  expect(follow.input.prompt).not.toContain('<owner_workflow_steps>');
-  expect(follow.input.prompt).toContain('ask for clarification');
+  expect(referencesIn(follow.seen)).toEqual([]);
+  expect(follow.seen).not.toContain('Late workflow answer');
+  expect(follow.seen).not.toContain('Owner workflow for this exact question');
+  // The clarification behaviour now comes from the seeded coordinator prompt (0020, plan 7.3).
+  expect(follow.seen).toContain("If you can't tell which client or period the user means and the conversation doesn't settle it, ask one short question.");
 }, 30_000);
 
 test('evidence follow-up: Mira receives the routed Analyst report parameters, not the prior answer, and rereads with the same clock', async () => {
@@ -143,11 +145,12 @@ test('evidence follow-up: Mira receives the routed Analyst report parameters, no
   const id = await c.ask('Agent, how sure are you about where the data came from?');
   const mira = await next();
   expect(await card(id)).toMatchObject({ agent_id: 'mother', client_id: mango, client_scope: [mango] });
-  expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
-  expect(mira.input.prompt).toContain('If the user asks how sure you are or where a figure came from');
-  expect(mira.input.prompt).not.toMatch(PRIOR_FIGURE);
-  expect(mira.input.prompt).not.toContain('Campaign Zeta');
-  expect(mira.input.prompt).not.toContain('Asking the Analyst.');
+  expect(referencesIn(mira.seen)).toEqual(expectedReference(c.reportNumber));
+  // Provenance guidance moved to the knowledge store (plan 7.5 K8); L4 points the agent at it.
+  expect(mira.seen).toContain(KNOWLEDGE_POINTER);
+  expect(mira.seen).not.toMatch(PRIOR_FIGURE);
+  expect(mira.seen).not.toContain('Campaign Zeta');
+  expect(mira.seen).not.toContain('Asking the Analyst.');
   // A fresh, granted single-window read with the carried client, dates and zone.
   const fresh = await mira.tool('booking_counts', { client_id: mango, ...PERIOD });
   expect(fresh.json).toMatchObject({ ...PERIOD, totals: { created: 3, cancelled: 1, remaining: 2 } });
@@ -164,7 +167,7 @@ test('evidence follow-up: Mira receives the routed Analyst report parameters, no
 async function campaignFollowup(c: Awaited<ReturnType<typeof investigate>>) {
   const id = await c.ask('Which campaigns?');
   const mira = await next();
-  expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  expect(referencesIn(mira.seen)).toEqual(expectedReference(c.reportNumber));
   const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask',
     question: `Which campaigns? reportNumber ${c.reportNumber}, same client, dates and America/Denver clock.` });
   expect(routed.json).toMatchObject({ status: 'routed' });
@@ -174,9 +177,10 @@ async function campaignFollowup(c: Awaited<ReturnType<typeof investigate>>) {
   const childId = routed.json.card_id as string;
   expect(await card(childId)).toMatchObject({ root_card_id: id, client_id: mango, client_scope: [mango] });
   // The routed specialist gets the same verified parameters from the database, not from Mira's text.
-  expect(referencesIn(analyst.input.prompt)).toEqual(expectedReference(c.reportNumber));
-  expect(analyst.input.prompt).not.toMatch(PRIOR_FIGURE);
-  expect(analyst.input.prompt).toContain('ad_breakdown accepts no timezone');
+  expect(referencesIn(analyst.seen)).toEqual(expectedReference(c.reportNumber));
+  expect(analyst.seen).not.toMatch(PRIOR_FIGURE);
+  // The ad_breakdown clock wording moved to knowledge (plan 7.5 K9); the seeded Analyst prompt names the report.
+  expect(analyst.seen).toContain('For a breakdown by campaign, ad set or ad use report ad_breakdown at that level');
   const campaigns = await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango,
     from: PERIOD.from, to: PERIOD.to });
   expect(campaigns.isError).toBe(false);
@@ -200,8 +204,7 @@ test('revoking the Analyst report grant removes the reference, the provenance gu
     const id = await c.ask('Which campaigns?');
     const mira = await next();
     expect(await card(id)).toMatchObject({ client_id: mango });
-    expect(referencesIn(mira.input.prompt)).toEqual([]);
-    expect(mira.input.prompt).not.toContain('If the user asks how sure you are');
+    expect(referencesIn(mira.seen)).toEqual([]);
     expect(mira.input.resumeSessionId).toBeNull();
     // The coordinator's direct read depends on the same grant.
     expect((await mira.tool('booking_counts', { client_id: mango, ...PERIOD })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
@@ -237,7 +240,7 @@ test('losing access to Mango hides the investigation chat, so no follow-up can b
   // Control: the same chat with access restored resolves the reference again.
   const id = await c.ask('Which campaigns?');
   const mira = await next();
-  expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  expect(referencesIn(mira.seen)).toEqual(expectedReference(c.reportNumber));
   mira.succeed('Asking the Analyst about campaigns.');
   await done(id);
 }, 30_000);
@@ -336,10 +339,9 @@ test('signed approval changes a fresh Analyst read for one client without changi
   await call('/conversations/'+originalChat.id,undefined,404,owner);
   const same = await originalChat.ask('Explain that.',{clientId:mango,agentId:'account_analyst'});
   const changed = await next();
-  expect(referencesIn(changed.input.prompt)).toEqual([expect.objectContaining({name:'ad_breakdown'})]);
+  expect(referencesIn(changed.seen)).toEqual([expect.objectContaining({name:'ad_breakdown'})]);
   expect(changed.input.resumeSessionId).toBeNull();
-  expect(changed.input.prompt).not.toContain('$60');
-  expect(changed.input.prompt).not.toContain('For a follow-up about a recent calculation reference');
+  expect(changed.seen).not.toContain('$60');
   changed.succeed('The calculation changed. Would you like a new read?');
   await done(same);
   await approve(mango,{kind:'remove'},30);
