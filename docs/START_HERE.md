@@ -2,6 +2,10 @@
 
 Work in the standalone private [getkoup/koup-agents](https://github.com/getkoup/koup-agents) repository. Koup Platform is a separate project.
 
+**Current work · Mira intelligence (unreleased).** The branch builds on `v0.3.15` (`8b0db03`). Mira reads data and asks specialists herself; prompts, knowledge, business rules and learning replace reporting rules, chat workflows and named calculations. Read [How Mira and the agents work](MIRA.md), the [draft release notes](RELEASES.md#unreleased) and the [contract changes](intelligence/contract-changes.md). No release, tag or rollout is authorized.
+
+The checkpoint below describes the earlier #9 calculation rules work. Its features are replaced in this build and kept here as history.
+
 **13 December 2026 · Building [#9 Calculation rules](https://github.com/getkoup/koup-agents/issues/9).** Start with [Mango’s cost per website or form lead](product-board/capabilities.md#teach-a-calculation). The Owner should be able to preview the calculation, approve it for the agency or one client and undo it. Keep the original Platform measure available.
 
 ## Resume a session
@@ -27,6 +31,8 @@ The latest [private source release at this checkpoint](RELEASES.md#version-recor
 
 **For v0.3.12 through v0.3.14**, apply migrations through 0017 and [replay all repeatables in order](RELEASES.md#version-record), including 30 then 90, before starting runtime or MCP.
 
-**For the #9 candidate**, any future rollout needs [migration 0018](../packages/db/migrations/0018_calculation_rules.sql) and all repeatables in order, including 30, [46](../packages/db/repeatable/46_calculations.sql) and 90, before either runtime or MCP starts. No rollout is authorized.
+**For the unreleased Mira build**, follow [Upgrade](MIRA.md#upgrade): back up the database, apply migrations 0019–0027 and every repeatable in order, and re-render the Hermes profiles. Restore the backup to roll back.
+
+**For the #9 candidate** (released as v0.3.15), any rollout needs [migration 0018](../packages/db/migrations/0018_calculation_rules.sql) and all repeatables in order, including 30, [46](../packages/db/repeatable/46_calculations.sql) and 90, before either runtime or MCP starts. No rollout is authorized.
 
 Only the independent reviewer merges the approved commit locally. The coordinator handles [routine reviewed, non-force pushes and issue updates](product-board/release-process.md#approval-boundary) for this private repository. Rollout, provider actions and access changes require separate authorization.

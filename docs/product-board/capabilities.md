@@ -24,6 +24,8 @@ The [v0.3.14 checks](progress.md#daily-performance-review) passed with a scripte
 
 ### Teach a calculation
 
+*Released in v0.3.15 as named calculations. The unreleased Mira build replaces them with Owner-managed [calculation rules](../MIRA.md#business-rules-and-client-overrides), without the signed preview, and does not carry existing calculations over.*
+
 **[#9](https://github.com/getkoup/koup-agents/issues/9)** · “Use spend per qualified lead for Mango.” Ask which leads count. In the synthetic example, USD 120 in spend divided by four website and two form leads gives **USD 20 per lead**. Eight DM leads are excluded. A source label alone cannot prove qualification.
 
 From chat or Settings, preview the inputs, units, clock, filters and exclusions. Check missing values and a zero denominator. Reject unsafe formulas and incompatible currencies. A member can propose a change. The Owner confirms the agency rule or client exception. Show the formula and version in an authorized report. Check access, saved results, Platform measures, unaffected clients, inheritance and rollback.

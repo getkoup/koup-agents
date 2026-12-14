@@ -22,7 +22,7 @@ Check the dates and booking statuses in the connected report. If delivery is inc
 
 For a layout that follows the latest data, type `/dashboard` and confirm the client, focus and period. The Owner can [share a dashboard](DASHBOARDS.md) with eligible teammates. Each reader’s own permissions apply.
 
-[Reporting rules](http://localhost:4400/settings/metrics) explains Windsor leads, GHL bookings and the distinction between expected value and collections. The Owner controls behavior in Agents → Rules and can assign the report, schema discovery and query tools separately. Only the scoped data views are queryable. A saved instruction cannot grant access or redefine the shared calculation. Ordered queries and creative reports support paging with `nextOffset`.
+The [data accuracy guide](DATA_ACCURACY.md) explains Windsor leads, GHL bookings and the distinction between expected value and collections. The Owner shapes answers in **Settings → Prompts**, **Settings → Knowledge** and **Settings → Business rules**, and can assign the report, schema discovery and query tools separately in **Settings → Agents & skills**. See [How Mira and the agents work](MIRA.md). Only the scoped data views are queryable. A saved instruction cannot grant access or redefine the shared calculation. Ordered queries and creative reports support paging with `nextOffset`.
 
 Local tabs use WebSockets on the same loopback hostname as the web app when supported. Ordinary API calls share the web proxy. Event streams remain available for other setups. Tabs suspend subscriptions when hidden and check the active identity before resuming.
 

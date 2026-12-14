@@ -4,11 +4,11 @@
 
 An agency agent team that runs on local Hermes profiles. It reads a masked, read-only view of the Koup production copy. Workspace changes persist locally. External changes to Meta, GHL and WhatsApp are simulated.
 
-Start with the [personal agents and Owner guide](docs/PERSONAL_AGENTS.md). The [original specification](docs/SPEC.md) covers the underlying agency workflows.
+Start with the [personal agents and Owner guide](docs/PERSONAL_AGENTS.md). [How Mira and the agents work](docs/MIRA.md) describes the current build: Mira's tools and delegation, prompt layers, knowledge, business rules, learning, the upgrade steps and the known limits. It is unreleased; see the [draft release notes](docs/RELEASES.md#unreleased). The [original specification](docs/SPEC.md) covers the underlying agency workflows.
 
 The [dashboard and connector guide](docs/DASHBOARDS.md) explains how a saved view queries data for each reader.
 
-Read the [artifact guide](docs/ARTIFACTS.md), [agent setup guide](docs/AGENT_SETTINGS.md) and [reporting rules](docs/DATA_ACCURACY.md) for the main user flows and data limitations. The [connected reports diagram](docs/CONNECTED_REPORTS.md#how-it-works) traces a question through the specialist, permissions and UI components.
+Read the [artifact guide](docs/ARTIFACTS.md), [agent setup guide](docs/AGENT_SETTINGS.md) and [data accuracy guide](docs/DATA_ACCURACY.md) for the main user flows and data limitations. The [connected reports diagram](docs/CONNECTED_REPORTS.md#how-it-works) traces a question through the specialist, permissions and UI components.
 
 ## Start
 
@@ -37,6 +37,11 @@ With `--detach`, both processes keep running after the terminal closes. Logs go 
 - Choose a local identity at sign-in. Maya can open **Settings → People & access → View as** to preview a teammate's workspace in read-only mode. Use **Sign out** to change the signed-in identity.
 - **Briefs** manages personal schedules. **Settings → Daily review** controls the separate agency run. Automatic agency runs depend on the configured scheduler.
 - Maya can stop agent work in **Settings → Safety & limits**.
+- The Owner edits the shared and agent prompts in **Settings → Prompts**, and can test a draft once before saving it. **Settings → Knowledge** and **Settings → Business rules** hold definitions and rules for the agency or one client. **Settings → Learning inbox** lists changes agents propose after a correction; nothing changes until someone approves it. See [How Mira and the agents work](docs/MIRA.md).
+
+## Upgrade from v0.3.15
+
+Back up the database first. Then stop the stack, run `bun run db:migrate` (migrations 0019–0027, then every repeatable file in order) and re-render the Hermes profiles with `bun hermes:install`, so the MCP timeout is 300 seconds and Mira and the Account Analyst get 24 turns. To roll back, restore the backup. Legacy chat workflows and named calculations are not carried over. See [Upgrade](docs/MIRA.md#upgrade) and [A clean start](docs/MIRA.md#a-clean-start).
 
 ## What is simulated
 
@@ -53,7 +58,13 @@ With `--detach`, both processes keep running after the terminal closes. Logs go 
 ## Tests
 
 - Runtime tests: `bun test` in `apps/runtime`.
-- MCP tests write to the app database. Run `bun test` in `packages/mcp` only while the runtime is stopped, because a running runtime would run real agents on the test cards. The tests refuse to start if the runtime is up.
+- Web tests: `bun run test` in `apps/web`.
+- Live-model evals run on an isolated stack with synthetic clients. See the [eval guide](apps/runtime/evals/README.md). The graders run without a model: `bun test apps/runtime/evals/checks.test.ts`.
+- MCP tests write to the app database. Run `bun test` in `packages/mcp` only while the runtime is stopped, because a running runtime would run real agents on the test cards. The tests refuse to start if the runtime is up. The "change flow" test in `mcp.test.ts` fails, as it did on v0.3.15.
+
+## Known limits
+
+The prompt check is a basic phrase check. Workflow rules apply by meaning, not an exact phrase. Calculations have no signed preview before publishing, and only the Owner can propose them. Evals have run on synthetic fixture clients only. See [Known limits](docs/MIRA.md#known-limits).
 
 ## Requirements
 

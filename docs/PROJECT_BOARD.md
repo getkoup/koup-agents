@@ -4,6 +4,8 @@
 
 ## Current work
 
+**Unreleased · Mira intelligence.** Prompts, knowledge, business rules, learning and Mira's delegation are built on top of `v0.3.15` and not yet released. See [How Mira and the agents work](MIRA.md) and the [draft release notes](RELEASES.md#unreleased). The snapshot below predates it.
+
 **13 December 2026 · Start of #9.** This is a snapshot. Use the [private GitHub project](https://github.com/orgs/getkoup/projects/3) for live status and the linked issues for assignments and updates.
 
 - **Building** · [#9 Calculation rules](https://github.com/getkoup/koup-agents/issues/9). See the [worked example](product-board/capabilities.md#teach-a-calculation) and [integration checkpoint](product-board/progress.md#calculation-rules).

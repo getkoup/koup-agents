@@ -2,6 +2,20 @@
 
 [Project board](PROJECT_BOARD.md) · [Release process](product-board/release-process.md) · [Feature sequence](product-board/program.md) · [Operating guide](product-board/operations.md)
 
+## Unreleased
+
+**Draft · not tagged · not production-ready.** The Mira intelligence build on top of `v0.3.15`. No version number, tag, activation or deployment. [How Mira and the agents work](MIRA.md) is the full description.
+
+- **Mira.** Mira reads data with her own tools and asks specialists with `ask_specialist`, which waits for the answer and keeps it internal. `route_to_agent` is no longer granted. Every chat run starts fresh with the access-checked conversation as context. No model session is resumed.
+- **Prompts.** Seven prompt layers around a fixed Koup core. The Owner edits the shared and agent prompts in **Settings → Prompts**, with versions, restore, a basic phrase check and **Test this prompt**, which runs a draft once without saving it, posting to a chat or learning from it.
+- **Knowledge and business rules.** Versioned definitions and rules for the agency or one client, with client overrides and restore. They replace reporting rules, shared chat workflows and named calculations.
+- **Learning.** After a correction, Mira or the Account Analyst may propose one lasting change. It waits in **Settings → Learning inbox** for approval, editing or a decline with a reason, and can be undone. The pending count shows on the sidebar's Settings entry.
+- **Corrections.** Every visible answer can be corrected, including Mira's own data answers. The access checks still apply.
+- **Clean start.** Legacy chat workflows and named calculations are not carried over. Legacy reporting choices become agency business rules. The legacy tables stay in place, unused.
+- **Upgrade.** Back up the database. Apply migrations `0019`–`0027`, then replay every repeatable file in order (`bun run db:migrate`). Re-render the Hermes profiles (`bun hermes:install`) so the MCP timeout is 300 seconds and Mira and the Account Analyst have 24 turns. See [Upgrade](MIRA.md#upgrade).
+- **Rollback.** Restore the pre-upgrade backup. In-place rollback to `v0.3.15` is not supported.
+- **Known limits.** The prompt check only matches phrases. Workflow rules apply by meaning, not an exact phrase. Calculations have no signed preview before publishing, and only the Owner can propose them. The `mcp.test.ts` "change flow" test fails as it did on `v0.3.15`. Evals have run on synthetic fixture clients only. See [Known limits](MIRA.md#known-limits).
+
 ## Batch B release notes
 
 **13 December 2026 · `v0.3.0` · `a590032..5984e27`.** Independent Astra review passed all 73 commits and 98 changed files. The reviewer fast-forwarded local `main` to `5984e271192d113b97c289a01576eb40c2125007`, verified a clean tree and created annotated tag `v0.3.0`. [Final review evidence](product-board/progress.md#batch-b-at-5984e27) includes the delegated smoke checks. [Certify and merge the verified v0.3.0 release locally](t3-thread://v2/3086625d-bb89-4f66-aab5-68e945868546/thread:delegated-task:command%3Amcp%3Ada274655-884b-40b7-bd63-817a9e3988ab%3Adelegate-task%3A8b517775-42ab-42bb-8db8-6686249a4943).
@@ -61,6 +75,8 @@ Open prints a new temporary folder. Use that path for inspection. Each invocatio
 
 **Rollout for v0.3.11.** Keep the prior runtime until numbered migrations through [0016](../packages/db/migrations/0016_reporting_rules.sql) are in place. Then replay all repeatables in order, including 30 and 90, before activating either the new runtime or MCP.
 
+**Rollout for the unreleased build.** See [Upgrade](MIRA.md#upgrade). The steps for v0.3.11 to v0.3.15 describe the earlier rule features, which this build replaces.
+
 **Rollout for v0.3.12 through v0.3.14.** Correction review and daily performance review added no migration. Keep the prior compatible build until migrations through [0017](../packages/db/migrations/0017_chat_workflows.sql) and all [repeatables](../packages/db/repeatable) have run in order, including 30 then 90. Complete this before starting either runtime or MCP. Even an ordinary question can require a workflow lookup.
 
 ## Recovery and limits
@@ -84,6 +100,8 @@ Check the tagged commit against the table. Tags and bundles do not restore clien
 4. The coordinator handles [routine non-force pushes](product-board/release-process.md#approval-boundary) of reviewed `main` and new version tags to private `getkoup/koup-agents`, plus related status, evidence and closure updates, without repeated confirmation.
 
 ## Installed Hermes instructions
+
+From the unreleased build on, `SOUL.md` is a one-line identity stub. Each agent's instructions are versioned prompts in the database, assembled for every run. The commands below still compare and refresh that stub.
 
 Run `bun run hermes:install --check-instructions` from the checkout that will be used. It only lists differences. After confirming the target and backing up custom work, the explicit `--instructions-only` install mode changes existing Koup profiles. It creates a private `SOUL.md.backup-<id>` in each affected profile before writing anything and prints the suffix when it finishes. Check the list again after installation. The command leaves the scheduler, configuration, environment files and existing provider sessions alone.
 

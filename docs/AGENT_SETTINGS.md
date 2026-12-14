@@ -11,6 +11,8 @@ Use **Settings → My agent** to manage preferences and suggestions. Use **Setti
 - **Review private preference** opens **Private scope**. A single-client answer starts with that client only. Choose **All my chats** to apply the preference across your own chats in this workspace. Check the instructions before **Save privately**. Client instructions take priority when that client is selected.
 - **Prepare team proposal** opens **Team review**. Check **Specialist** and **Proposed change**. Generated wording can still contain sensitive details. Remove personal and client information before **Submit for review**. The Owner sees your name and the proposal. Shared instructions change only after Owner approval.
 
+Every answer you can see can be corrected, whichever agent wrote it, including Mira's own data answers. Separately, Mira or the Account Analyst may propose one lasting change after a correction. It waits in **Settings → Learning inbox** until someone who could make that change approves it. See [Corrections and learning](MIRA.md#corrections-and-learning).
+
 Review depends on current access to the answer and its sources. A correction cannot grant permissions, approve work or change official metrics. You can still use **Correct this answer again (optional)** for a new revision in this chat.
 
 **Client picker.** New chats start at **All my clients**. With that choice, naming a client in an ordinary question leaves the picker unchanged. If you already selected one client and the chat recognizes another permitted client in your question, choose **Keep current**, **Switch client** or **Cancel**. Cancelling keeps your draft and selection.

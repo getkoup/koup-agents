@@ -23,10 +23,10 @@ sequenceDiagram
         App->>DB: Save message and queue scoped question
         App->>DB: Claim, recheck, issue short-lived run token
         App->>H: Start profile and send prompt on stdin
-        H->>T: Resolve client and request Analyst
+        H->>T: Resolve client, read data or ask the Analyst
         T->>DB: Check person, route and target access
         DB-->>App: Child card in original turn
-        App->>H: Start or resume Analyst with its own token
+        App->>H: Start a fresh Analyst run with its own token
         H->>T: Request authorized booking breakdown
         T->>DB: Validate tool, scope and source, read masked views
         DB-->>T: Results and coverage
@@ -38,7 +38,7 @@ sequenceDiagram
     end
 ```
 
-This is the usual routed path. A direct specialist chat can skip the coordinator. Since `v0.2.0`, Mira can use [booking counts](../../packages/db/src/booking-counts.ts) directly for one authorized client. Broader report discovery remains [planned](program.md#first-acceptance-scenario).
+This is the delegated path. In the current build Mira reads most data herself under the person's Analyst grants and asks a specialist with `ask_specialist`, which waits for the answer and keeps it internal. A direct specialist chat can skip the coordinator. See [How Mira and the agents work](../MIRA.md).
 
 ### Where to look when a turn goes wrong
 
@@ -47,17 +47,17 @@ This is the usual routed path. A direct specialist chat can skip the coordinator
 | Compose | In-app commands, client picker, explicit artifact intent, drafts, active and queued tasks | [ChatView](../../apps/web/src/components/chat/ChatView.tsx), [Composer](../../apps/web/src/components/chat/Composer.tsx), [commands](../../apps/web/src/components/chat/commands.ts) |
 | Accept | Session and preview policy, chat lock, pinned target, access and outstanding-turn limit of eight. An ordinary question with no selected client can capture all current grants. | [Router](../../apps/runtime/src/api/router.ts), [chat API](../../apps/runtime/src/api/routes-chat.ts) |
 | Dispatch | Checks current eligibility, orders turns, leases work, creates a run, binds a short-lived credential and chooses profile, model and context | [Dispatcher](../../apps/runtime/src/dispatcher.ts), [database helpers](../../packages/db/src/index.ts) |
-| Execute | One CLI child per AI attempt in its own working directory. Input arrives over stdin, JSON lines report initialization, text, tool use, results and final status. | [Hermes adapter](../../apps/runtime/src/runner/hermes.ts), [prompt](../../apps/runtime/src/prompt.ts) |
+| Execute | One CLI child per AI attempt in its own working directory. Input arrives over stdin, JSON lines report initialization, text, tool use, results and final status. | [Hermes adapter](../../apps/runtime/src/runner/hermes.ts), [prompt assembly](../../apps/runtime/src/prompt/assemble.ts), [conversation context](../../apps/runtime/src/context/pack.ts) |
 | Use tools | Model Context Protocol (MCP) exposes named tools. Argument schemas, run authorization, current grants and scoped data readers bound what a call can return. | [MCP server](../../packages/mcp/src/server.ts), [schemas](../../packages/mcp/src/schemas.ts), [transactions](../../packages/mcp/src/db.ts) |
 | Save and reconnect | Events persist in sequence. Loopback can use WebSockets, with server-sent events available. Reconnect rechecks identity and replays from a cursor. A transport reconnect does not launch another model run. | [Events](../../apps/runtime/src/events.ts), [live endpoint](../../apps/runtime/src/api/live.ts), [web transport](../../apps/web/src/lib/sse.ts) |
 
-A user message creates a question card when accepted for work. A card can have several attempts and several child cards. A **run** is one AI attempt. A **session** is a pointer to compatible Hermes history. A **view** is a saved artifact revision. Use these units separately when reading Activity.
+A user message creates a question card when accepted for work. A card can have several attempts and several child cards. A **run** is one AI attempt. A Hermes **session** lasts one run; chat runs never resume one. A **view** is a saved artifact revision. Use these units separately when reading Activity.
 
 ## 2. What does Hermes know?
 
 - [Profile installation](../../hermes/install.ts) defines the built-in AI roles and a scheduler profile. [Shared configuration](../../hermes/config.template.yaml) disables Hermes memory and tool search and selects the Koup toolset. Editing a repository profile template does not prove an already installed profile changed. No profiles were installed for this review.
-- A coordinated request combines the task, person, role, selected client, data cutoff, instructions, allowed team, applicable preferences and bounded evidence. The run credential stays outside the prompt. [Mother](../../hermes/souls/mother.md) handles ordinary questions and routes investigations to the [Analyst](../../hermes/souls/account_analyst.md).
-- The runtime stores an `app.agent_session` per conversation and agent. [Session reuse](../../apps/runtime/src/chat-session.ts) checks the sorted client scope, access, persona and agent configuration. Retry checkpoints belong to a specific card.
+- A coordinated request combines the task, person, role, selected client, data cutoff, instructions, allowed team, applicable preferences and bounded evidence. The run credential stays outside the prompt. The system prompt is assembled per run from the [prompt layers](../MIRA.md#prompt-layers-and-the-fixed-core); `SOUL.md` in each profile is a one-line stub. Mira handles ordinary and data questions and asks specialists with `ask_specialist`.
+- Every chat run starts fresh. [The conversation context](../../apps/runtime/src/context/pack.ts) is read through `app_private.conversation_turns`, which rechecks access on every run. `app.agent_session` is no longer used. Retry checkpoints belong to a specific card.
 - [Clarification](../../apps/runtime/src/clarification.ts) looks up the preceding question and delivered replies, including queued follow-ups. It can attach the unresolved request after a verified lookup miss and up to five authorized report references carrying selected parameters.
 - [Tool authorization](../../packages/db/repeatable/40_mcp.sql) distinguishes interactive routing and a specialist handoff. AI handoffs can answer within the original conversation from the background pool. Human tasks live outside the chat. Recommendations, a proposal, an approval and successful execution are separate outcomes.
 

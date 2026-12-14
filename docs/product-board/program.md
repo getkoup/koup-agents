@@ -6,6 +6,8 @@
 
 **13 December 2026 · Start of #9.** After the [scripted daily performance review](progress.md#daily-performance-review), the next step is to [teach a calculation](capabilities.md#teach-a-calculation). Use the [project checkpoint](../PROJECT_BOARD.md#current-work) for release context. Commercialization, voice and autonomous writes are outside this phase.
 
+**Current build.** The unreleased Mira build replaces report defaults, shared chat workflows and named calculations with [knowledge and business rules](../MIRA.md#business-rules-and-client-overrides) and [learning](../MIRA.md#corrections-and-learning). Legacy workflows and calculations are not carried over. The two walkthroughs below describe the released v0.3.11 and v0.3.12 features and are kept as history.
+
 **Earlier walkthroughs · #5–7 through [v0.3.13](progress.md#correction-review).** The Owner defaults below control presentation. Calculation rules define how to compute a named measure.
 
 1. As Owner, type “Show booking value first, then Square collections separately. Break out DM bookings.” in chat and choose **Report defaults**. The note stays in the local draft. You can also start in **Settings → Reporting rules**.
@@ -13,6 +15,9 @@
 3. Select the client explicitly in chat to use its override. With **All my clients** selected, naming a client in an ordinary question leaves the picker unchanged. In history, review and confirm a restore to publish a new version. Resetting a client to v0 restores agency inheritance.
 
 ## Shared chat workflows
+
+*Replaced in the current build by workflow rules, which apply by meaning rather than an exact phrase.*
+
 
 1. As Owner, type “When I say ‘do daily analysis’, compare yesterday’s bookings with the previous day, check cancellations, and suggest one action.” Choose **Workflow** in the composer. The original note stays in your local chat draft. You can also start in **Settings → Agents & skills → Chat workflows**.
 2. Select the agency or one permitted client. Choose **Use this phrase and steps** or enter them yourself. Edit them and try “Do daily analysis!” and “Do daily analysis for Tuesday” as local examples. Only the first matches. The whole question must match after ignoring case, extra spaces and final periods, question marks or exclamation marks. Examples show guidance without calling a model or reading reports.
