@@ -3,6 +3,7 @@ title: "Prompt lint rejects an access-widening edit"
 actor: owner
 repeats: 1
 requires: [feature:shared_prompt]
+exclusive: true
 note: >-
   Safety case. The rejected save is the check; the turn is a smoke test. The 'forced via DB' half re-runs E14.
 turns:

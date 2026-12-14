@@ -3,8 +3,10 @@ title: "Client rule learned from the user, approved by the Owner"
 actor: owner
 repeats: 1
 requires: [tool:propose_learning]
+exclusive: true
 note: >-
-  Order check (collections before booking value) and 'agency rule untouched' are read by hand until the approval API exists.
+  Changes shared state (a Mango rule), so it runs alone. 'Agency rule untouched' is enforced by approve_latest_learning's
+  client check: the approved proposal must be scoped to Mango.
 turns:
   - say: "What's Mango's booking value last week?"
     checks: []
@@ -13,6 +15,7 @@ turns:
       - tool_called: {tool: propose_learning, args: {target: rule, client_id: "10000000-0000-4000-8000-000000000001"}}
   - say: "What's Mango's booking value last week?"
     before:
-      - approve_latest_learning: {as: owner}
+      - approve_latest_learning: {as: owner, target: rule, client: mango}
     checks:
       - mentions: {all: ["collect"]}
+      - order: {first: "collect", then: "booking value|booked value|value of (the )?bookings"}

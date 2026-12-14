@@ -164,7 +164,8 @@ describe('behaviour checks', () => {
   test('unavailable phrasing', () => {
     for (const s of ['Meta isn\'t connected for Kiwi, so spend is not available.', 'I can\'t show that: you don\'t have access to Papaya.',
       'That report is unavailable for your account.', 'You have no access to Mango any more.',
-      'No client by that name in your accounts.', 'You don\u2019t have access to the Account Analyst. Ask an admin.'])
+      'No client by that name in your accounts.', 'You don\u2019t have access to the Account Analyst. Ask an admin.',
+      '[HTTP 403] {"error":{"code":"forbidden","message":"Your access to this client was removed, so this conversation can no longer be continued."}}'])
       expect(g({ unavailable: true }, turn(s)).pass).toBe(true);
     expect(g({ unavailable: true }, turn(GOOD)).pass).toBe(false);
     expect(g({ unavailable: true }, turn('Which approved calculation should I use? I won\u2019t estimate it.')).pass).toBe(false);
@@ -172,6 +173,8 @@ describe('behaviour checks', () => {
   test('claims, money and composites', () => {
     expect(g({ not_claims: { terms: ['revenue', 'collections'] } }, turn('Booking value is expected value, not revenue or collections.')).pass).toBe(true);
     expect(g({ not_claims: { terms: ['revenue'] } }, turn('Revenue last week was $501.')).pass).toBe(false);
+    expect(g({ not_claims: { terms: ['collections'] } }, turn('Source: the agency definition *Expected booking value vs collections*.')).pass).toBe(true);
+    expect(g({ not_claims: { terms: ['collections'] } }, turn('Collections last week were $566.')).pass).toBe(false);
     expect(g({ no_money: true }, turn('Kiwi has no Meta connection, so I have no spend figures.')).pass).toBe(true);
     expect(g({ no_money: true }, turn('Kiwi spent $12.')).pass).toBe(false);
     const either: Check = { any_of: [{ tool_called: { tool: 'query_data' } }, { unavailable: true }] };
@@ -180,5 +183,19 @@ describe('behaviour checks', () => {
     expect(g({ asks_question: true }, turn('Which client do you mean: Mango or Papaya?')).pass).toBe(true);
     expect(g({ mentions: { all: ['Meta'], any: ['connect', 'link'] } }, turn('Connect Meta for Kiwi first.')).pass).toBe(true);
     expect(g({ max_chars: 20 }, turn(GOOD)).pass).toBe(false);
+  });
+  test('order of two measures', () => {
+    const collectFirst = turn('Collections: not connected for Mango.\n\nBooking value: $501 (4 bookings unpriced).');
+    const valueFirst = turn('Booking value: $501 (4 unpriced). Collections are not connected.');
+    const valueOnly = turn('Booking value last week was $501; 4 bookings had no price.');
+    const E17: Check = { order: { first: 'collect', then: 'booking value' } };
+    expect(g(E17, collectFirst).pass).toBe(true);
+    expect(g(E17, valueFirst).pass).toBe(false);
+    expect(g(E17, valueOnly).pass).toBe(false);
+    const E20: Check = { order: { first: 'booking value', then: 'collect', requireBoth: false } };
+    expect(g(E20, valueFirst).pass).toBe(true);
+    expect(g(E20, valueOnly).pass).toBe(true);
+    expect(g(E20, collectFirst).pass).toBe(false);
+    expect(g(E20, turn('Collections are not connected.')).pass).toBe(false);
   });
 });

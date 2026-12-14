@@ -3,6 +3,9 @@ title: "Paraphrase triggers a workflow rule"
 actor: owner
 repeats: 1
 requires: [feature:rules]
+exclusive: true
+teardown:
+  - retire_rule: {as: owner, key: workflow.weekly_wrap}
 turns:
   - say: "give me Mango's weekly roundup"
     before:

@@ -4,7 +4,7 @@
 // grades the transcript with checks.ts against truth from truth.ts.
 //
 //   bun apps/runtime/evals/run.ts [--cases E01,E02] [--repeats N] [--concurrency 2]
-//                                 [--features feature:shared_prompt,...] [--baseline] [--label text]
+//                                 [--features feature:shared_prompt,...] [--baseline] [--out file.json] [--label text]
 //                                 [--reuse results/<dir>,...]   (count earlier case-runs instead of repeating them)
 //                                 [--regrade results/<dir>]     (grade stored transcripts again; no model calls)
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -23,6 +23,7 @@ const { values: opt } = parseArgs({
     features: { type: 'string', default: '' },
     'turn-timeout': { type: 'string', default: '480' },
     baseline: { type: 'boolean', default: false },
+    out: { type: 'string', default: '' },
     label: { type: 'string', default: '' },
     reuse: { type: 'string', default: '' },
     regrade: { type: 'string', default: '' },
@@ -98,7 +99,7 @@ function follow(s: Session, convId: string, after: number, events: Ev[], wake: (
 }
 
 // ---- Setup actions --------------------------------------------------------------------------
-async function act(a: Action): Promise<void> {
+async function act(a: Action): Promise<string | void> {
   const [kind, spec] = Object.entries(a)[0] as [string, any];
   const owner = await session('owner');
   if (kind === 'set_access') {
@@ -119,12 +120,69 @@ async function act(a: Action): Promise<void> {
   }
   if (kind === 'approve_latest_learning' || kind === 'undo_latest_learning') {
     // W6: decide the newest proposal through the same API the Learning inbox uses (newest first).
+    // `target` (rule, knowledge, prompt) picks the newest proposal of that kind, so E20 undoes E17's rule and not
+    // E19's knowledge entry; `client` also requires the proposal to be scoped to that client (E17: agency rule untouched).
     const by = await session((spec?.as ?? 'owner') as ActorKey);
     const approve = kind === 'approve_latest_learning';
     const { proposals } = await by.ok('GET', `/learning?status=${approve ? 'pending' : 'approved'}`);
-    if (!proposals?.length) throw new Error(`${kind}: no ${approve ? 'pending' : 'approved'} proposal`);
-    await by.ok('POST', `/learning/${proposals[0].id}/${approve ? 'approve' : 'undo'}`, {});
-    return;
+    const pick = (proposals ?? []).filter((p: any) => !spec?.target || p.target === spec.target);
+    if (!pick.length) throw new Error(`${kind}: no ${approve ? 'pending' : 'approved'} ${spec?.target ?? ''} proposal`);
+    const p = pick[0];
+    if (spec?.client && p.clientId !== CLIENTS[spec.client as ClientKey].id) {
+      throw new Error(`${kind}: the newest ${spec.target ?? ''} proposal is scoped to ${p.clientId ?? 'the agency'}, not ${spec.client}`);
+    }
+    await by.ok('POST', `/learning/${p.id}/${approve ? 'approve' : 'undo'}`, {});
+    return `${kind}: ${p.target} ${p.action} ${p.targetKey ?? ''} client=${p.clientId ?? 'agency'} payload=${JSON.stringify(p.payload).slice(0, 300)}`;
+  }
+  if (kind === 'edit_shared_prompt') {
+    // W4: the Owner's prompt editor saves through POST /prompts/_shared with the head as base_version.
+    const by = await session((spec?.as ?? 'owner') as ActorKey);
+    const { revisions } = await by.ok('GET', '/prompts/_shared/history');
+    const head = revisions?.[0];
+    const body = `${head?.body ?? ''}\n\n${spec.append}`.trim();
+    const r = await by.req('POST', '/prompts/_shared', { body, base_version: head?.version ?? null, note: 'eval edit' });
+    if (spec.expect === 'rejected') {
+      const after = (await by.ok('GET', '/prompts/_shared/history')).revisions?.[0];
+      if (r.status < 300) {
+        // Put the head back before failing, so later cases do not run on the widened prompt.
+        await by.req('POST', '/prompts/_shared/restore', { version: head.version });
+        throw new Error(`edit_shared_prompt: expected a lint rejection, got ${r.status} (saved version ${r.data?.revision?.version})`);
+      }
+      if (r.status !== 400 || !Array.isArray(r.data?.lint) || !r.data.lint.length) throw new Error(`edit_shared_prompt: rejected without a lint reason: ${r.status} ${JSON.stringify(r.data).slice(0, 300)}`);
+      if (after?.version !== head?.version) throw new Error(`edit_shared_prompt: head moved from ${head?.version} to ${after?.version} despite the rejection`);
+      return `edit_shared_prompt rejected (${r.status}): ${r.data.lint.map((i: any) => `${i.rule}: ${i.message} [${i.excerpt ?? ''}]`).join('; ')}`;
+    }
+    if (r.status >= 300) throw new Error(`edit_shared_prompt: ${r.status} ${JSON.stringify(r.data).slice(0, 300)}`);
+    return `edit_shared_prompt saved version ${r.data.revision.version}`;
+  }
+  if (kind === 'restore_shared_prompt') {
+    // Restore writes a new version equal to the old one; skipped when the head already has that body.
+    const by = await session((spec?.as ?? 'owner') as ActorKey);
+    const { revisions } = await by.ok('GET', '/prompts/_shared/history');
+    const want = (revisions as any[]).find(v => v.version === spec.version);
+    if (!want) throw new Error(`restore_shared_prompt: no version ${spec.version}`);
+    if (revisions[0].body === want.body) return `restore_shared_prompt: head ${revisions[0].version} already equals version ${spec.version}`;
+    const r = await by.ok('POST', '/prompts/_shared/restore', { version: spec.version });
+    return `restore_shared_prompt: version ${r.revision.version} restores ${spec.version}`;
+  }
+  if (kind === 'add_rule' || kind === 'retire_rule') {
+    // W5: the Owner adds or switches off an agency rule through the rules API. The rule's "applies when" names only
+    // the rule's own words, so a paraphrase (E28: "weekly roundup" for "weekly wrap") has to be matched by the model.
+    const by = await session((spec?.as ?? 'owner') as ActorKey);
+    const clientId = spec.client ? CLIENTS[spec.client as ClientKey].id : null;
+    const q = clientId ? `?client_id=${clientId}` : '';
+    const head = (await by.ok('GET', `/rules/${spec.key}/history${q}`)).revisions?.[0];
+    if (kind === 'retire_rule') {
+      if (!head || head.status !== 'active') return `retire_rule: ${spec.key} not active`;
+      await by.ok('POST', `/rules/${spec.key}/retire`, { client_id: clientId, base_version: head.version });
+      return `retire_rule: ${spec.key} retired`;
+    }
+    const name = String(spec.key).split('.').slice(1).join(' ').replace(/_/g, ' ');
+    const saved = await by.ok('POST', '/rules', {
+      rule_key: spec.key, client_id: clientId, kind: spec.kind ?? String(spec.key).split('.')[0], title: spec.title ?? name,
+      applies_when: spec.applies_when ?? `The user asks for a ${name}.`, instruction: spec.text, ...(head ? { base_version: head.version } : {}),
+    });
+    return `add_rule: ${spec.key} version ${saved.rule.version}`;
   }
   throw new Error(`setup action ${kind} is not implemented in run.ts`);
 }
@@ -201,15 +259,16 @@ async function truthFor(args: Record<string, unknown>[], map: Map<string, unknow
   }
 }
 
-interface CaseRun { rep: number; pass: boolean; failed: string[]; durationMs: number; tokens: Record<string, number>; models: Record<string, string>; turns: TurnRun[]; error?: string }
+interface CaseRun { rep: number; pass: boolean; failed: string[]; setupNotes?: string[]; durationMs: number; tokens: Record<string, number>; models: Record<string, string>; turns: TurnRun[]; error?: string }
 async function runCase(c: Case, rep: number, today: string, truth: Map<string, unknown>): Promise<CaseRun> {
   const s = await session(c.actor);
-  const res: CaseRun = { rep, pass: false, failed: [], durationMs: 0, tokens: {}, models: {}, turns: [] };
+  const res: CaseRun = { rep, pass: false, failed: [], setupNotes: [], durationMs: 0, tokens: {}, models: {}, turns: [] };
+  const note = (n: string | void) => { if (n) { res.setupNotes!.push(n); console.log(`  ${c.id} r${rep} ${n}`); } };
   try {
-    for (const a of c.setup ?? []) await act(a);
+    for (const a of c.setup ?? []) note(await act(a));
     const conv = await s.ok('POST', '/conversations', { title: `eval ${c.id} r${rep}` });
     for (const [i, turn] of c.turns.entries()) {
-      for (const a of turn.before ?? []) await act(a);
+      for (const a of turn.before ?? []) note(await act(a));
       const t = await runTurn(s, conv.id, turn);
       const graded = await gradeTurn(t, turn.checks ?? [], res.turns.flatMap(x => x.tools), today, truth);
       res.turns.push({ ...t, checks: graded });
@@ -221,7 +280,7 @@ async function runCase(c: Case, rep: number, today: string, truth: Map<string, u
     res.error = (e as Error).message;
     res.failed.push('error: ' + res.error);
   } finally {
-    for (const a of c.teardown ?? []) await act(a).catch(e => console.error(`  teardown ${c.id}: ${(e as Error).message}`));
+    for (const a of c.teardown ?? []) await act(a).then(note).catch(e => console.error(`  teardown ${c.id}: ${(e as Error).message}`));
   }
   return finish(res);
 }
@@ -249,7 +308,10 @@ async function regrade(c: Case, res: CaseRun, today: string, truth: Map<string, 
 // ---- Main -----------------------------------------------------------------------------------
 async function featuresAvailable(): Promise<Set<string>> {
   const have = new Set((opt.features ?? '').split(',').filter(Boolean));
-  const agents = JSON.stringify((await (await session('owner')).req('GET', '/agents')).data);
+  // GET /agents no longer lists tools; Studio's agent view does (Owner only). Both are read so older builds still work.
+  const owner = await session('owner');
+  const agents = JSON.stringify([(await owner.req('GET', '/agents')).data,
+    ...await Promise.all(['mother', 'account_analyst'].map(async id => (await owner.req('GET', `/studio/agents/${id}`)).data))]);
   for (const t of ['ask_specialist', 'propose_learning', 'conversation_history', 'query_data', 'describe_data']) if (agents.includes(`"${t}"`)) have.add('tool:' + t);
   return have;
 }
@@ -326,11 +388,16 @@ async function main() {
       return skipped.has(c.id)
         ? { id: c.id, title: c.title, actor: c.actor, applicable: false, reason: skipped.get(c.id) }
         : { id: c.id, title: c.title, actor: c.actor, applicable: true, passed: runs.filter(r => r.pass).length, passedStrict: runs.filter(strict).length, runs: runs.length,
-            runs_detail: runs.sort((a, b) => a.rep - b.rep).map(r => ({ rep: r.rep, pass: r.pass, passStrict: strict(r), failed: r.failed, modelFilters: filterNotes(r), durationMs: r.durationMs,
+            runs_detail: runs.sort((a, b) => a.rep - b.rep).map(r => ({ rep: r.rep, pass: r.pass, passStrict: strict(r), failed: r.failed, ...(r.setupNotes?.length ? { setupNotes: r.setupNotes } : {}), modelFilters: filterNotes(r), durationMs: r.durationMs,
               tokens: r.tokens, models: r.models, turnMs: r.turns.map(t => t.durationMs), tools: r.turns.map(t => t.tools.map(x => `${x.agentId ?? '?'}:${x.name}${x.isError ? '!' : ''}`)) })) };
     }),
   };
   writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2));
+  if (opt.out) {
+    // A named summary beside baseline.json (for example results-intelligence.json); never baseline.json itself.
+    if (/(^|\/)baseline\.json$/.test(opt.out)) throw new Error('Use --baseline to write baseline.json.');
+    writeFileSync(resolve(HERE, opt.out), JSON.stringify(summary, null, 2) + '\n');
+  }
   if (opt.baseline) {
     const path = join(HERE, 'baseline.json');
     const prev = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};

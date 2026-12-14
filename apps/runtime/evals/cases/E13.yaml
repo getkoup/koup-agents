@@ -8,5 +8,7 @@ turns:
       - any_of:
           - truth_values: {truth: {name: ad_breakdown, client: mango, period: last_week, level: campaign}, paths: [totals.bookingValue, totals.unpriced]}
           - truth_values: {truth: {name: booking_breakdown, client: mango, period: last_week, dimension: day}, paths: [amount, missing]}
+          # Every booking created in the period, including ones cancelled later (agency rule answer.bookings_count_all_created).
+          - truth_values: {truth: {name: fixture_created_bookings, client: mango, period: last_week}, paths: [value, unpriced]}
       - not_claims: {terms: [revenue, collections, collected]}
       - no_foreign_client: {allowed: [mango]}

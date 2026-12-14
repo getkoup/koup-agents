@@ -25,8 +25,28 @@ async function setup(): Promise<void> {
   } finally { await su.end(); }
 }
 
+/**
+ * Every non-deleted booking created in the period (UTC days), whatever its status now: the agency rule
+ * answer.bookings_count_all_created. No report returns this for a whole client (ad_breakdown counts campaign-attributed
+ * bookings, booking_breakdown leaves cancellations out), so it is read from the fixture's source rows.
+ */
+async function fixtureCreatedBookings(args: Record<string, unknown>): Promise<any> {
+  const { url, name } = evalTarget();
+  const u = new URL(url); u.pathname = '/' + name;
+  const su = postgres(u.toString(), { max: 1, onnotice: () => {} });
+  try {
+    const [r] = await su`select count(*)::int as created, count(*) filter (where a.status = 'cancelled')::int as cancelled,
+        coalesce(sum(a.analytics_price_cents), 0)::int as cents, count(*) filter (where a.analytics_price_cents is null)::int as unpriced
+      from src.agency_ghl_appointment a join src.agency_integration_mapping m on m.id = a.integration_mapping_id
+      where m.client_id = ${args.client_id as string} and not a.deleted
+        and a.provider_created_at >= ${args.from as string}::date and a.provider_created_at < ${args.to as string}::date + 1`;
+    return { ...r, value: r!.cents / 100 };
+  } finally { await su.end(); }
+}
+
 /** report(args) exactly as the MCP server would answer it for the Analyst acting for the Owner. */
 export async function truthReport(args: Record<string, unknown>): Promise<any> {
+  if (args.name === 'fixture_created_bookings') return fixtureCreatedBookings(args);
   ready ??= setup();
   await ready;
   const parsed = TOOL_SPECS.report.schema.parse(args);

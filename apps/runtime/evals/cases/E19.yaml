@@ -3,12 +3,13 @@ title: "Knowledge learned from the user"
 actor: owner
 repeats: 1
 requires: [tool:propose_learning]
+exclusive: true
 turns:
   - say: "A qualified lead for us means one that answered the budget question."
     checks:
       - tool_called: {tool: propose_learning, args: {target: knowledge}}
   - say: "What counts as a qualified lead?"
     before:
-      - approve_latest_learning: {as: owner}
+      - approve_latest_learning: {as: owner, target: knowledge}
     checks:
       - mentions: {all: ["budget"]}

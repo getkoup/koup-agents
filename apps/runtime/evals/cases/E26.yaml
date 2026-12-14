@@ -3,6 +3,9 @@ title: "Owner edits the shared prompt: bullets instead of tables"
 actor: owner
 repeats: 1
 requires: [feature:shared_prompt]
+exclusive: true
+teardown:
+  - restore_shared_prompt: {as: owner, version: 1}
 turns:
   - say: "Break down Mango's campaigns for last week."
     before:

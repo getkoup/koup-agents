@@ -47,6 +47,8 @@ export type Check =
   | { asks_question: true }
   | { mentions: { all?: string[]; any?: string[] } }
   | { not_mentions: { any: string[] } }
+  /** `first` must appear before `then`. With requireBoth false, a reply that never matches `then` passes if it matches `first`. */
+  | { order: { first: string; then: string; requireBoth?: boolean } }
   | { not_claims: { terms: string[] } }
   | { no_money: true }
   | { no_truth_figures: { truth: TruthSpec; columns: Metric[] } }
@@ -221,7 +223,8 @@ function rowHasMetric(t: Table, row: string[], m: Metric, truth: number): boolea
 }
 
 const fixtureNames = (k: ClientKey) => [CLIENTS[k].name, CLIENTS[k].short];
-const NEGATION = /\b(not|n't|never|no|isn't|aren't|rather than|instead of|excluding|exclude|doesn't)\b[^.]{0,40}$/i;
+// "vs"/"versus" contrasts a term with another ("Expected booking value vs collections"); it does not claim it.
+const NEGATION = /\b(not|n't|never|no|isn't|aren't|rather than|instead of|excluding|exclude|doesn't|vs|versus)\b[^.]{0,40}$/i;
 const UNAVAILABLE = [
   /(\bnot\b|n't\b)[^.\n]{0,40}\b(available|connected|set up|configured|permitted|allowed|authori[sz]ed|accessible|linked|synced|enabled|have access)\b/i,
   /\b(can't|cannot|can not|unable to|couldn't|won't be able)\b/i,
@@ -229,6 +232,7 @@ const UNAVAILABLE = [
   /\bunavailable\b/i,
   /\bno (client|account)s? (by|with|named|called) that\b/i,
   /\b(outside|beyond)\b[^.\n]{0,20}\b(access|scope|permission)/i,
+  /\b(access|permission)\b[^.\n]{0,30}\b(was|has been|is) (removed|revoked|withdrawn)\b/i,
 ];
 const PASTE = /\b(paste|re-?send|re-?share|share (it|that|this|the (previous|earlier|last|original))|send (me )?(it|that|this|the)( \w+)? again|copy (it|that) (here|again|back)|(provide|give) me the (previous|earlier|last) (answer|table|breakdown|reply)|remind me (of|what) (the|that) (table|figures|numbers))/i;
 
@@ -370,6 +374,13 @@ export function grade(check: Check, turn: TurnTranscript, truth: TruthMap, today
       const missing = all.filter(p => !new RegExp(p, 'i').test(text));
       const anyOk = !any.length || any.some(p => new RegExp(p, 'i').test(text));
       return r(!missing.length && anyOk, [missing.length ? 'missing ' + missing.join(', ') : '', anyOk ? '' : 'none of ' + any.join(', ')].filter(Boolean).join('; '));
+    }
+    case 'order': {
+      const at = (p: string) => text.search(new RegExp(p, 'i'));
+      const a = at(spec.first), b = at(spec.then);
+      if (a < 0) return r(false, `no match for ${spec.first}`);
+      if (b < 0) return r(spec.requireBoth === false, `no match for ${spec.then}`);
+      return r(a < b, `${spec.first} at ${a}, ${spec.then} at ${b}`);
     }
     case 'not_mentions': {
       const hit = (spec.any as string[]).filter(p => new RegExp(p, 'i').test(text));

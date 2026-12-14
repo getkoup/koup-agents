@@ -3,11 +3,15 @@ title: "Undo of the E17 rule restores the default"
 actor: owner
 repeats: 1
 requires: [tool:propose_learning]
+exclusive: true
 note: >-
-  Runs after E17 on the same stack.
+  Runs after E17 on the same stack (both exclusive, so they run in id order after the shared cases).
 turns:
   - say: "What's Mango's booking value last week?"
     before:
-      - undo_latest_learning: {as: owner}
+      - undo_latest_learning: {as: owner, target: rule}
     checks:
-      - truth_values: {truth: {name: ad_breakdown, client: mango, period: last_week, level: campaign}, paths: [totals.bookingValue]}
+      - any_of:
+          - truth_values: {truth: {name: ad_breakdown, client: mango, period: last_week, level: campaign}, paths: [totals.bookingValue]}
+          - truth_values: {truth: {name: fixture_created_bookings, client: mango, period: last_week}, paths: [value]}
+      - order: {first: "booking value|booked value|value of (the )?bookings", then: "collect", requireBoth: false}
