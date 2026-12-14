@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { buildSystemPrompt } from '../src/prompt/assemble';
-import { promptInput, turnSeen } from './prompt-input';
+import { promptInput } from './prompt-input';
 import { completedReports, reportHistory, resolvedPeriod } from '../src/report-events';
 import type { Row } from '../src/util';
 import { evidence, HIDDEN_ANSWER_TEXT, packText } from './pack-helpers';
@@ -17,7 +17,7 @@ const output = (period: object, rest = ',"timezoneSource":"client","bookings":{"
   JSON.stringify(period).slice(0,-1) + rest + '}';
 
 beforeAll(async () => {
-  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','route_to_agent'),
+  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','ask_specialist'),
     ('account_analyst','resolve_client'),('account_analyst','handoff')`;
   await q`update app.client_roster set name='Mango Hand Car Wash' where client_id=${client}`;
 });
@@ -260,7 +260,7 @@ describe('“Which campaigns?” after a review', () => {
       await q`update app.specialist_access set disabled_tools='{report}' where user_id=${user}`;
       for (const card of [followup,analyst]) expect(await visible(card)).toBe(false);
       await q`delete from app.specialist_access where user_id=${user}`;
-      await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
+      await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{ask_specialist}')`;
       expect(await visible(followup)).toBe(false);
       await q`delete from app.specialist_access where user_id=${user}`;
       for (const platform of ['ghl','meta']) {

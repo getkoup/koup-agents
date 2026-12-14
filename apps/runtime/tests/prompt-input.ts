@@ -17,13 +17,3 @@ export function promptInput(over: Omit<Partial<PromptInput>, 'user'> & { user?: 
       persona: { name: 'Mira', style: 'Balanced', instructions: '' }, ...user },
   };
 }
-
-/**
- * The L5 turn context the dispatcher renders for a follow-up: the
- * access-checked report references, repeat references and clarification from
- * followupContext (W2 bridge). Replaces the old buildPrompt(card, ctx) checks.
- */
-export function turnSeen(context: { recentReports?: unknown[]; repeatReports?: unknown[]; clarification?: TurnFacts['clarification'] } = {}, over: Partial<PromptInput> = {}): string {
-  return renderTurnContext(promptInput(over), { cardId: 'card', origin: 'user',
-    recentReports: context.recentReports, repeatReports: context.repeatReports, clarification: context.clarification });
-}

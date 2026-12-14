@@ -7,10 +7,9 @@ import { reportFixture } from './report-fixture.ts';
 
 // W4: the provenance wording of prompt.ts:114-125 moved to locked knowledge
 // entries (plan 7.5 K1, K7, K8; seeded by W5). What the prompt still guarantees:
-// the evidence rule in the fixed core, the knowledge pointer in L4, and the
-// access-checked report references in L5 only when there are some.
+// the evidence rule in the fixed core and the knowledge pointer in L4. Earlier
+// answers and their evidence arrive through W2's access-checked context pack.
 const { q } = reportFixture();
-const refs = [{ reportNumber: 1, name: 'booking_counts', client_id: 'c1', from: '2026-12-09', to: '2026-12-11', timezone: 'UTC' }];
 
 describe('answer provenance', () => {
   test('every run carries the evidence core rule and the knowledge pointer', async () => {
@@ -22,21 +21,10 @@ describe('answer provenance', () => {
     }
   });
 
-  test('report references appear only when the turn has authorized ones', () => {
-    const withRefs = renderTurnContext(promptInput(), { cardId: 'q1', origin: 'user', recentReports: refs });
-    expect(withRefs).toContain('- Recent authorized report references (context only): ' + JSON.stringify(refs));
-    for (const turn of [{}, { recentReports: [] }]) {
-      expect(renderTurnContext(promptInput(), { cardId: 'q1', origin: 'user', ...turn })).not.toContain('Recent authorized report references');
-    }
+  // W2: earlier report references reach a run only through the access-checked
+  // context pack (followups.test.ts), never as an L5 line.
+  test('the turn context carries no report references', () => {
+    expect(renderTurnContext(promptInput(), { cardId: 'q1', origin: 'user' })).not.toContain('report references');
   });
 
-  test('references are bounded: whole entries are dropped, never cut mid-JSON', () => {
-    const many = Array.from({ length: 40 }, (_, i) => ({ ...refs[0], reportNumber: i }));
-    const line = renderTurnContext(promptInput(), { cardId: 'q1', origin: 'user', recentReports: many })
-      .split('\n').find(l => l.startsWith('- Recent authorized report references'))!;
-    const parsed = JSON.parse(line.slice(line.indexOf(': ') + 2));
-    expect(parsed.length).toBeGreaterThan(0);
-    expect(parsed.length).toBeLessThan(40);
-    expect(parsed[0].reportNumber).toBe(0);
-  });
 });

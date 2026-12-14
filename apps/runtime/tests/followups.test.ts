@@ -12,7 +12,7 @@ const period = {from:'2026-12-09',to:'2026-12-11'};
 const campaign = {client_id:client,name:'ad_breakdown',level:'campaign' as const,statuses:['confirmed','showed'],limit:15,offset:30};
 
 beforeAll(async () => {
-  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','route_to_agent'),
+  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','ask_specialist'),
     ('account_analyst','resolve_client'),('account_analyst','handoff'),('meta_manager','resolve_client') on conflict do nothing`;
   await q`insert into app.handoff_rule values ('account_analyst','meta_manager') on conflict do nothing`;
   await q`update app.client_roster set name='Mango Hand Car Wash' where client_id=${client}`;
@@ -116,7 +116,7 @@ test('a cancellation follow-up keeps both booking windows through routing and ha
   for (const card of [question,analyst,meta])
     await shown(card,'Bookings fell from 6 to 4.','report booking_counts','compare:{"to":"2025-03-08","from":"2025-03-08"}');
   try {
-    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{ask_specialist}')`;
     await hidden(question,'Bookings fell from 6 to 4.');
     await q`delete from app.specialist_access where user_id=${user} and agent_id='mother'`;
     await q`update app.source_connection set enabled=false where platform='ghl'`;
@@ -151,7 +151,7 @@ test('“Which campaigns?” sees the compared Denver windows and DM days only w
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{query_data,describe_data}')`;
     await q`update app.source_connection set enabled=false where platform='meta'`;
     for (const card of [question,analyst]) await shown(card,'Mango kept 7',...lines);
-    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{ask_specialist}')`;
     // Without the route the coordinator and its routed Analyst lose the compared windows.
     for (const card of [question,analyst]) await hidden(card,'Mango kept 7');
     await q`update app.specialist_access set disabled_tools='{report}' where user_id=${user} and agent_id='account_analyst'`;

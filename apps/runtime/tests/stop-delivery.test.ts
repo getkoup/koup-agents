@@ -97,7 +97,7 @@ beforeAll(async () => {
   await pg.refreshArrayTypes();
   await pg.exec('reset role');
   await q`update app.agent set hermes_profile='fixture-'||id, model='fixture-model', max_turns=5`;
-  await q`insert into app.agent_tool values ('mother','route_to_agent')`;
+  await q`insert into app.agent_tool values ('mother','ask_specialist')`;
   await pg.exec('set role koup_agents_api');
   // Drive ticks by hand: no timers, no sweep, no subscriptions.
   dispatcher['stopped'] = false;

@@ -5,11 +5,6 @@ import type { reportHistory } from './report-events.ts';
 // Follow-up regexes, report re-resolution and session resume were removed in W2 (build plan 3.4):
 // every chat run now gets the access-checked conversation with evidence footers as prefill.
 
-export interface Clarification {
-  request: string;
-  previousPeriod?: { from: string; to: string };
-}
-
 type Report = Awaited<ReturnType<typeof reportHistory>>[number];
 const filters = z.object({
   client_id:z.string().uuid(), name:z.string(),
@@ -33,13 +28,4 @@ export function reportReference({seq,input,period}: Report) {
   const parsed = filters.safeParse(input);
   if (!parsed.success || !Number.isSafeInteger(seq) || seq < 1) return;
   return { reportNumber:seq, ...parsed.data, ...period, ...(input.statuses ? {statuses:input.statuses} : {}) };
-}
-
-export function recentReports(reports: Report[]) {
-  const references = [];
-  for (let i=reports.length-1;i>=0 && references.length<5;i--) {
-    const reference = reportReference(reports[i]!);
-    if (reference) references.push(reference);
-  }
-  return references;
 }

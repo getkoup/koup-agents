@@ -2,11 +2,12 @@ import { test, expect } from 'bun:test';
 import { BOOKING_STATUSES } from '@koup-agents/contracts';
 import { workspaceRequest } from '../src/workspace';
 import { completedReports, resolvedPeriod } from '../src/report-events';
-import { renderTurnContext } from '../src/prompt/turn-context';
-import { promptInput } from './prompt-input';
-import { recentReports } from '../src/clarification';
+import { reportReference } from '../src/clarification';
 import { runTool, serialize } from '../../../packages/mcp/src/tools';
 import { client, reportFixture } from '../../../packages/mcp/test/report-fixture';
+
+/** Registry parameters of completed reports, newest first (what coaching.ts revises from). */
+const references = (reports: ReturnType<typeof completedReports>) => reports.map(reportReference).filter(Boolean).reverse();
 
 test('a serialized 92-day booking comparison preserves both dates and clock in a truncated tool preview', async () => {
   const f = await reportFixture();
@@ -26,7 +27,7 @@ test('a serialized 92-day booking comparison preserves both dates and clock in a
     for (const preview of [text, text.slice(0,500), JSON.stringify({result:text}).slice(0,500)]) {
       expect(resolvedPeriod(preview,true)).toEqual(expected);
       const end = {...base,seq:'2',type:'tool.completed',data:{name:'report',isError:false,outputPreview:preview}};
-      expect(recentReports(completedReports([start,end],true))).toEqual([
+      expect(references(completedReports([start,end],true))).toEqual([
         {name:'booking_counts',client_id:client,reportNumber:1,...expected},
       ]);
     }
@@ -42,10 +43,10 @@ test('follow-ups retain paid campaign filters and dates while payments never gra
   const payments={...start,seq:'25',data:{input:{client_id,name:'square_payments'}}};
   const events=[start,end,payments,{...end,seq:'26'}];
   expect(completedReports(events).map(r=>r.seq)).toEqual([23]);
-  const refs=recentReports(completedReports(events,true));
+  const refs=references(completedReports(events,true));
   expect(refs).toMatchObject([{name:'square_payments',...period},{level:'campaign',statuses:['showed'],...period}]);
   const unfiltered = {...start,data:{input:{client_id,name:'ad_breakdown',offset:20,limit:10}}};
-  expect(recentReports(completedReports([unfiltered,end],true))).toMatchObject([{...period,level:'ad',statuses:[...BOOKING_STATUSES],limit:10,offset:20}]);
+  expect(references(completedReports([unfiltered,end],true))).toMatchObject([{...period,level:'ad',statuses:[...BOOKING_STATUSES],limit:10,offset:20}]);
   expect(completedReports([{...start,data:{input:{...start.data.input,statuses:['irrelevant']}}},end])).toHaveLength(0);
 });
 
@@ -61,7 +62,7 @@ test('Sales context keeps filters and snapshot semantics without becoming a deta
     ];
   });
   expect(completedReports(events)).toEqual([]);
-  const refs=recentReports(completedReports(events,true));
+  const refs=references(completedReports(events,true));
   expect(refs).toMatchObject([{name:'stuck_opportunities',stale_days:15},{name:'appointment_outcomes',...dates},{name:'speed_to_lead',...dates}]);
   expect(refs?.[0]).not.toHaveProperty('from');
   expect(completedReports([{...events[4]!,data:{input:{name:'stuck_opportunities',stale_days:-2}}},events[5]!],true)).toEqual([]);
@@ -89,17 +90,6 @@ test('only a successful in-scope event binds the report, independent of update_o
   expect(completedReports([start,{...end,data:{isError:true}}])).toHaveLength(0);
   expect(completedReports([{...start,data:{input:{name:'creative_uploads'}}},end])[0]?.period).toBeUndefined();
   expect(resolvedPeriod(JSON.stringify({client:'Sample',...period,name:'booking_breakdown',rows:'x'.repeat(10000)}).slice(0,500))).toEqual(period);
-});
-
-// The upload and booking how-to wording left the prompt (W4): describe_data and the knowledge store carry it.
-// What still reaches every chat agent is the access-checked report reference, in the turn context.
-test('recent report references reach both personal and specialist chat prompts',()=>{
-  const refs=[{reportNumber:85,client_id:'a',name:'booking_breakdown',dimension:'day'}];
-  for (const id of ['mother','account_analyst','meta_manager']){
-    const input=promptInput({agent:{id,name:id},role:id==='mother'?'coordinator':'specialist',card:{kind:'question'}});
-    const l5=renderTurnContext(input,{cardId:'c',origin:'user',recentReports:refs});
-    expect(l5).toContain('- Recent authorized report references (context only): '+JSON.stringify(refs));
-  }
 });
 
 test('record detail requires a valid entity, reference and compatible metric filters',()=>{

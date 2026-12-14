@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { BOOKING_STATUSES } from '@koup-agents/contracts';
-import { turnRules } from '../src/prompt/bridge';
+import { buildSystemPrompt } from '../src/prompt/assemble';
+import { promptInput } from './prompt-input';
 import type { Row } from '../src/util';
 import { evidence, HIDDEN_ANSWER_TEXT, packText } from './pack-helpers';
 import { reportFixture } from './report-fixture';
@@ -15,7 +16,7 @@ const statuses = BOOKING_STATUSES.filter(status => status !== 'cancelled');
 // run through the access-checked context pack, so these tests assert the pack.
 
 beforeAll(async () => {
-  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','route_to_agent'),
+  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','ask_specialist'),
     ('account_analyst','resolve_client'),('account_analyst','handoff')`;
 });
 
@@ -172,20 +173,29 @@ test('a booking count answer is hidden once Mira loses booking_counts', async ()
   expect(await packText(q,latest)).toContain('total: 1739');
 });
 
-test('approved collections defaults reach the coordinator and the Analyst as an L3 rule', () => {
-  // W4: the reporting-defaults sentences (prompt.ts:140-156) ride the transitional
-  // bridge into L3 verbatim until W5 seeds them as agency or client rules.
-  const rule = { order: 'booking_value_first' as const, includeCollections: true, separateDm: false };
-  const reporting = { source: 'client' as const, version: 3, rule };
-  for (const [coordinator, ask] of [[true,'ask account_analyst to include'],[false,'also use']] as const) {
-    const [enabled] = turnRules('c1', coordinator, reporting);
-    expect(enabled!.clientId).toBe('c1');
-    expect(enabled!.instruction).toContain(`unless the user asks otherwise, ${ask} permitted square_payments collections`);
-    expect(enabled!.instruction).toContain("The user's explicit request");
-    expect(enabled!.instruction).toContain('a simple count stays a simple count');
-    expect(enabled!.instruction).toContain('If unavailable or denied');
-    const [off] = turnRules('c1', coordinator, { ...reporting, rule: { ...rule, includeCollections: false } });
-    expect(off!.instruction).not.toContain('square_payments');
+test('an approved collections rule reaches the coordinator and the Analyst through L3, for its client only', async () => {
+  // Gap 1: the reporting defaults are business rules (0021 migrates them as
+  // reporting.include_collections); rulesForPrompt is the only path into the prompt.
+  const instruction = 'When reporting booking value for a client and period, unless the user asks otherwise, also use permitted square_payments collections for the same client and period. Report them separately per currency. Never net, convert, match or attribute collections to bookings, campaigns or ads. If unavailable or denied, say so and keep the supported booking figures.';
+  const scope = { activeClientId: client, clients: [{ id: client, name: 'Sample', timezone: 'UTC' }] };
+  const sys = (id: string, over: Parameters<typeof promptInput>[0] = {}) => buildSystemPrompt(q, { ...promptInput({
+    agent: { id, name: id }, role: id === 'mother' ? 'coordinator' : 'specialist', scope, ...over }), input: { text: 'Booking value last week?' } });
+  await q`insert into app.business_rule_revision(rule_key,client_id,version,kind,title,applies_when,instruction)
+    values ('reporting.include_collections',${client},1,'answer','Include collections with booking value',
+      'an answer reports booking value for a client and period',${instruction})`;
+  try {
+    for (const id of ['mother','account_analyst']) {
+      const { text } = await sys(id);
+      expect(text).toContain('[reporting.include_collections, answer, this client]');
+      expect(text).toContain('also use permitted square_payments collections');
+      expect(text).toContain('If unavailable or denied');
+      // No active client: the client's rule is not in scope.
+      expect((await sys(id, { scope: { activeClientId: undefined, clients: [] } })).text).not.toContain('reporting.include_collections');
+    }
+    // A specialist outside the rule's agents does not see it.
+    expect((await sys('meta_manager')).text).not.toContain('reporting.include_collections');
+  } finally {
+    await q`delete from app.business_rule_revision where rule_key='reporting.include_collections' and client_id=${client}`;
   }
-  expect(turnRules('c1', true, { source: 'default', version: 0, rule })).toEqual([]);
 });
+

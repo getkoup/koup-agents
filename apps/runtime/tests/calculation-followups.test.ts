@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { buildSystemPrompt } from '../src/prompt/assemble';
-import { promptInput, turnSeen } from './prompt-input';
+import { promptInput } from './prompt-input';
 import { permittedReports, reportHistory } from '../src/report-events';
 import type { Row } from '../src/util';
 import { evidence, HIDDEN_ANSWER_TEXT, packText } from './pack-helpers';
@@ -19,7 +19,7 @@ const approve = (scope:string|null, name:string, version:number, rule:object, re
 beforeAll(async () => {
   await approve(null,'web cpl',1,{metric:'cost_per_lead',sources:['website']});
   await approve(null,'cash',1,{metric:'collections',currency:'USD'});
-  await q`insert into app.agent_tool values ('mother','route_to_agent'),('mother','resolve_client')`;
+  await q`insert into app.agent_tool values ('mother','ask_specialist'),('mother','resolve_client')`;
 });
 
 let tick = Date.UTC(2026, 11, 12);

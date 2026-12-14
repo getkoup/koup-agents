@@ -766,7 +766,7 @@ test('artifact updates recheck the actual recipient and exact inherited scope at
     input:{artifact:request!.artifact,messageId}};
   const child = {...root,agent_id:'meta_manager',client_scope:[second,client],input:{text:'Refresh both'}};
   await expect(artifactAtDispatch(q,root,undefined)).rejects.toThrow('unavailable');
-  await q`insert into app.agent_tool values ('mother','route_to_agent')`;
+  await q`insert into app.agent_tool values ('mother','ask_specialist')`;
   try {
     expect(await artifactAtDispatch(q,root,undefined)).toBe(request!.text);
     expect(await artifactAtDispatch(q,child,root)).toBeUndefined();
@@ -783,12 +783,12 @@ test('artifact updates recheck the actual recipient and exact inherited scope at
       await q`delete from app.specialist_access where user_id=${user} and agent_id='meta_manager'`;
     }
   } finally {
-    await q`delete from app.agent_tool where agent_id='mother' and tool='route_to_agent'`;
+    await q`delete from app.agent_tool where agent_id='mother' and tool='ask_specialist'`;
   }
 });
 
 test('Mother routes record lists without receiving query access and cannot substitute routing for booking access', async () => {
-  await q`insert into app.agent_tool values ('mother','route_to_agent')`;
+  await q`insert into app.agent_tool values ('mother','ask_specialist')`;
   try {
     for (const reportName of ['record_list','booking_counts']) {
       const id = await answer('/artifact report',{report:'ok',reportName,timezone:'America/New_York'});
@@ -816,7 +816,7 @@ test('Mother routes record lists without receiving query access and cannot subst
       app_private.tool_allowed(${user},'mother','query_data') as query`;
     expect(mother).toEqual({report:false,query:false});
   } finally {
-    await q`delete from app.agent_tool where agent_id='mother' and tool in ('route_to_agent','booking_counts')`;
+    await q`delete from app.agent_tool where agent_id='mother' and tool in ('ask_specialist','booking_counts')`;
   }
 });
 

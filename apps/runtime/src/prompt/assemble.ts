@@ -28,8 +28,6 @@ export interface AssembleInput extends PromptInput {
   input?: Record<string, unknown>;
   /** Card facts for L5 (id, origin, correction, retry, artifact). */
   turn?: TurnFacts;
-  /** Transitional: rules resolved at dispatch by the legacy chat modules (prompt/bridge.ts). Rendered in L3. */
-  turnRules?: BusinessRule[];
 }
 
 export interface AssembledPrompt extends SystemPrompt {
@@ -128,7 +126,6 @@ async function applicableRules(q: Q, input: AssembleInput): Promise<BusinessRule
       if (!seen.has(key)) { seen.add(key); out.push(r); }
     }
   }
-  for (const r of input.turnRules ?? []) if (!seen.has(`${r.ruleKey}:${r.clientId ?? ''}`)) out.push(r);
   return out;
 }
 

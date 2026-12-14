@@ -86,7 +86,7 @@ const h = mangoHarness(() => `
     ${contacts.flatMap(([key, created, replies]) => replies.map(([minutes, source, sender]) =>
       `(gen_random_uuid(),'${mango}',md5('ghl')::uuid,'${key}','conv-${key}','outbound','TYPE_SMS','${source}',` +
       `${sender ? `'${sender}'` : 'null'},'${created}'::timestamptz + interval '${minutes} minutes','delivered','synthetic')`)).join(',\n    ')}`);
-const { q, asPostgres, next, card, done, chat } = h;
+const { q, asPostgres, next, card, done, chat, askPending } = h;
 
 const QUESTION = 'How did Mango do yesterday, why did bookings change, and what should I do today?';
 const PERIOD = { from: Y, to: Y, timezone: ZONE, compare: { from: P, to: P } };
@@ -129,11 +129,9 @@ async function investigate(probeDeniedCalls = false) {
       .toEqual({ error: { code: 'NOT_FOUND' } });
   }
   // The brief carries no dates. The Analyst's report resolves “yesterday” itself.
-  const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask', question: QUESTION });
-  expect(routed).toMatchObject({ isError: false, json: { status: 'routed' } });
+  const { routed, specialist: analyst } = await askPending(mira, { agent_id: 'account_analyst', client_id: mango, question: QUESTION });
   mira.succeed('Asking the Analyst.');
 
-  const analyst = await next();
   const childId = routed.json.card_id as string;
   expect(analyst.input.profile).toBe('fixture-account_analyst');
   expect(analyst.seen).toContain(QUESTION);
@@ -217,12 +215,10 @@ test('yesterday’s performance review: resolved dates and zone, conflicting sig
   const mira = await next();
   expect(await card(id)).toMatchObject({ agent_id: 'mother', client_id: mango, client_scope: [mango] });
   expectReview(mira);
-  const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask',
+  const { routed, specialist: analyst } = await askPending(mira, { agent_id: 'account_analyst', client_id: mango,
     question: `Which campaigns? reportNumber ${c.reportNumber}, same client and dates.` });
-  expect(routed.json).toMatchObject({ status: 'routed' });
   mira.succeed('Asking the Analyst about campaigns.');
 
-  const analyst = await next();
   const childId = routed.json.card_id as string;
   expect(await card(childId)).toMatchObject({ root_card_id: id, client_id: mango, client_scope: [mango] });
   expectReview(analyst);
@@ -260,7 +256,7 @@ test('yesterday’s performance review: resolved dates and zone, conflicting sig
     { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: P, to: P }]);
   const tools = await q`select data->>'name' as name from app.run_event
     where conversation_id=${c.id} and type='tool.started' order by seq`;
-  expect(tools.map(row => row.name)).toEqual(['route_to_agent', 'report', 'route_to_agent', 'report', 'report']);
+  expect(tools.map(row => row.name)).toEqual(['ask_specialist', 'report', 'ask_specialist', 'report', 'report']);
 }, 30_000);
 
 test('negative controls: ordinary chat and a simple count stay with Mira, without routing or a performance review', async () => {

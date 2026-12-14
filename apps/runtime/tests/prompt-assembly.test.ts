@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { Transaction } from '@electric-sql/pglite';
 import {
-  KOUP_CORE, KOUP_CORE_REMINDER, PROMPT_LAYER_CAPS, type BusinessRule, type PromptHistoryResponse,
+  KOUP_CORE, KOUP_CORE_REMINDER, PROMPT_LAYER_CAPS, type PromptHistoryResponse,
   type PromptsListResponse, type SavePromptResponse,
 } from '@koup-agents/contracts';
 import { createApp } from '../src/app';
@@ -17,7 +17,7 @@ import { reportFixture } from './report-fixture';
 
 // W4 prompt layers (build plan 3.3) and the prompts API (3.6), on in-memory
 // PGlite with every migration up to 0020 and the real routes.
-const { pg, q, user } = reportFixture();
+const { pg, q, user, client } = reportFixture();
 const owner = crypto.randomUUID();
 const analyst = { id: 'account_analyst', name: 'Account Analyst' };
 const text = (over: Parameters<typeof promptInput>[0] = {}, extra: Partial<Parameters<typeof buildSystemPrompt>[1]> = {}) =>
@@ -27,11 +27,6 @@ async function asSuperuser<T>(fn: () => Promise<T>) {
   await pg.exec('reset role');
   try { return await fn(); } finally { await pg.exec('set role koup_agents_api'); }
 }
-
-const rule = (i: number, instruction: string): BusinessRule => ({
-  ruleKey: `test.rule_${i}`, clientId: null, version: 1, kind: 'answer', title: `Rule ${i}`, appliesWhen: 'always',
-  instruction, params: null, agents: null, locked: false, createdAt: '2026-12-14T00:00:00.000Z',
-} as unknown as BusinessRule);
 
 describe('seeded prompts (0020)', () => {
   test('the shared prompt and every built-in agent have a lint-clean v1 within the cap', async () => {
@@ -75,15 +70,29 @@ describe('layer assembly', () => {
     expect(p.stdin).toBe('And yesterday?');
   });
 
-  test('rules render in L3; over its cap they fall back to titles and list_rules', async () => {
-    const few = await text({ agent: analyst }, { turnRules: [rule(1, 'Lead with bookings.')] });
-    expect(few.text).toContain('<business_rules>\nBusiness rules (apply each one');
-    expect(few.text).toContain('- Rule 1 [test.rule_1, answer, agency]. Applies when: always\n  Lead with bookings.');
-    const many = await text({ agent: analyst }, { turnRules: Array.from({ length: 12 }, (_, i) => rule(i, 'x'.repeat(700))) });
-    const l3 = many.text.slice(many.text.indexOf('<business_rules>'), many.text.indexOf('</business_rules>'));
-    expect(l3).toContain('titles only; call list_rules');
-    expect(l3).not.toContain('xxxx');
-    expect(many.layers.find(l => l.id === 'L3')!.chars).toBeLessThanOrEqual(PROMPT_LAYER_CAPS.L3);
+  test('rules render in L3 from the rule store; over its cap they fall back to titles and list_rules', async () => {
+    // One path only (gap 1): L3 is rulesForPrompt for the active client, nothing per turn.
+    const scope = { activeClientId: client, clients: [{ id: client, name: 'Acme', timezone: 'UTC' }] };
+    const add = (n: number, instruction: string) => asSuperuser(() => q`insert into app.business_rule_revision
+      (rule_key,client_id,version,kind,title,applies_when,instruction)
+      select 'test.rule_' || i, ${client}::uuid, 1, 'answer', 'Rule ' || i, 'always', ${instruction} from generate_series(1, ${n}) i`);
+    try {
+      await add(1, 'Lead with bookings.');
+      const few = await text({ agent: analyst, scope });
+      expect(few.text).toContain('<business_rules>\nBusiness rules (apply each one');
+      expect(few.text).toContain('- Rule 1 [test.rule_1, answer, this client]. Applies when: always\n  Lead with bookings.');
+      // Another client's rule never reaches this prompt.
+      expect((await text({ agent: analyst })).text).not.toContain('test.rule_1');
+      await asSuperuser(() => q`delete from app.business_rule_revision where rule_key like 'test.rule_%'`);
+      await add(12, 'x'.repeat(700));
+      const many = await text({ agent: analyst, scope });
+      const l3 = many.text.slice(many.text.indexOf('<business_rules>'), many.text.indexOf('</business_rules>'));
+      expect(l3).toContain('titles only; call list_rules');
+      expect(l3).not.toContain('xxxx');
+      expect(many.layers.find(l => l.id === 'L3')!.chars).toBeLessThanOrEqual(PROMPT_LAYER_CAPS.L3);
+    } finally {
+      await asSuperuser(() => q`delete from app.business_rule_revision where rule_key like 'test.rule_%'`);
+    }
   });
 
   test('user and Owner text cannot close a delimiter', async () => {

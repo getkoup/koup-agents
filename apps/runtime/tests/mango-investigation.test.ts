@@ -18,7 +18,9 @@ const h = mangoHarness(() => `
     (md5('d')::uuid,md5('ghl')::uuid,'new','2026-12-11 18:00Z',true),
     (md5('e')::uuid,md5('ghl')::uuid,'new','2026-12-07 17:00Z',false),
     (md5('f')::uuid,md5('ghl')::uuid,'new','2026-12-09 06:00Z',false)`);
-const { runner, dispatcher, q, asPostgres, call, next, card, done, chat } = h;
+const { runner, dispatcher, q, asPostgres, call, next, card, done, chat, askPending } = h;
+/** Mira's reply when the Analyst is still working; the Analyst's answer follows in the chat. */
+const ASKING = 'Asking the Analyst; the answer will follow here.';
 
 const QUESTION = 'How did Mango do yesterday, why did bookings change, and what should I do today?';
 const PERIOD = { from: '2026-12-09', to: '2026-12-11', timezone: 'America/Denver' };
@@ -47,12 +49,10 @@ async function investigate(question = QUESTION, existing?: Awaited<ReturnType<ty
   expect(mira.input.profile).toBe('fixture-mother');
   expect(mira.input.resumeSessionId).toBeNull();
   expect(mira.seen).toContain(`- Active client: Mango Hand Car Wash (id ${mango}, timezone `);
-  const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask',
+  const { routed, specialist: analyst } = await askPending(mira, { agent_id: 'account_analyst', client_id: mango,
     question: `${QUESTION} Use 9–11 December 2026 on America/Denver against the preceding period.` });
-  expect(routed).toMatchObject({ isError: false, json: { status: 'routed' } });
-  mira.succeed('Asking the Analyst.');
+  mira.succeed(ASKING);
 
-  const analyst = await next();
   const childId = routed.json.card_id as string;
   expect(analyst.input.profile).toBe('fixture-account_analyst');
   expect(await card(childId)).toMatchObject({ parent_card_id: parentId, root_card_id: parentId, client_id: mango, client_scope: [mango] });
@@ -76,7 +76,7 @@ async function investigate(question = QUESTION, existing?: Awaited<ReturnType<ty
   expect(route.map(r => r.data)).toMatchObject([{ fromAgentId: 'mother', toAgentId: 'account_analyst', cardId: childId }]);
   const answers = await q`select agent_id, content from app.message where conversation_id=${c.id}
     and role='assistant' and card_id in (${parentId},${childId}) order by created_at`;
-  expect(answers).toEqual([{ agent_id: 'mother', content: 'Asking the Analyst.' }, { agent_id: 'account_analyst', content: PRIOR_ANSWER }]);
+  expect(answers).toEqual([{ agent_id: 'mother', content: ASKING }, { agent_id: 'account_analyst', content: PRIOR_ANSWER }]);
   return { ...c, mira, analyst, reportNumber: Number(started!.seq) };
 }
 
@@ -86,71 +86,89 @@ const COMPARISON = '[evidence] report booking_counts {client:"Mango Hand Car Was
 /** A later run sees the earlier investigation: the question, both answers and the comparison's evidence. */
 function expectInvestigation(turn: Parameters<typeof prefillOf>[0]) {
   const text = prefillOf(turn);
-  for (const part of [QUESTION, 'Asking the Analyst.', PRIOR_ANSWER]) expect(text).toContain(part);
+  for (const part of [QUESTION, ASKING, PRIOR_ANSWER]) expect(text).toContain(part);
   const lines = evidenceIn(turn);
   expect(lines.length).toBeGreaterThan(0);
   expect(lines.every(l => l.startsWith(COMPARISON))).toBe(true);
 }
 
+/**
+ * An Owner publishes a client workflow through the real rules API (a member is refused). The rule reaches
+ * L3 for every Mango turn of Mira and the Analyst; the model applies it by its "applies when", so the test
+ * returns the exact L3 lines and removes the rule afterwards.
+ */
 async function publishWorkflow(phrase: string) {
   const owner = crypto.randomUUID();
   await asPostgres(`insert into app.app_user(id,handle,display_name,role,can_kill_switch)
     values ('${owner}','owner_${owner.slice(0,8)}','Owner','owner',true);
     insert into app.user_client_access values ('${owner}','${mango}')`);
   const instructions = '1. Compare bookings with the previous period.\n2. Check cancellations.\n3. Suggest one action.';
-  const rule = { rule_key: 'workflow.' + phrase.replace(/ /g, '_'), client_id: mango, kind: 'workflow', title: phrase,
-    applies_when: `When the user asks: "${phrase}" or something with the same meaning`, instruction: instructions };
+  const key = 'workflow.' + phrase.replace(/ /g, '_');
+  const appliesWhen = `When the user asks: "${phrase}" or something with the same meaning`;
+  const rule = { rule_key: key, client_id: mango, kind: 'workflow', title: phrase, applies_when: appliesWhen, instruction: instructions };
   await call('/rules', rule, 403); // A member cannot publish a workflow.
   await call('/rules', rule, 200, owner);
-  return instructions;
+  return {
+    head: `- ${phrase} [${key}, workflow, this client]. Applies when: ${appliesWhen}`,
+    steps: '  ' + instructions.replace(/\n/g, '\n  '),
+    remove: () => asPostgres(`delete from app.business_rule_revision where rule_key='${key}'`),
+  };
 }
 
-// W5 moved workflows into business rules; re-enabled against L3 rendering once the integration lands.
-test.skip('a published workflow reaches the routed Analyst and the next question sees the conversation, not the workflow', async () => {
-  const instructions = await publishWorkflow('do daily analysis');
-  // The chat already has a different report.
-  const prior = await investigate();
-  // Chat never stores a model session.
-  expect(await q`select from app.agent_session where conversation_id=${prior.id}`).toHaveLength(0);
-  // Real route_to_agent call. The brief in investigate() does not contain the trigger.
-  const c = await investigate('Do daily analysis!', prior);
-  expect(c.reportNumber).not.toBe(prior.reportNumber);
-  for (const turn of [c.mira, c.analyst]) {
-    expect(turn.seen).toContain(JSON.stringify(instructions));
-    expect(turn.input.resumeSessionId).toBeNull();
-  }
-  const follow = await campaignFollowup(c);
-  expect(follow.map(t => t.input.resumeSessionId)).toEqual([null, null]);
-  for (const turn of follow) {
-    expect(turn.seen).not.toContain('Owner workflow for this exact question');
-    expect(turn.seen).not.toContain(JSON.stringify(instructions));
-    expect(turn.seen).not.toContain(PRIOR_ANSWER);
-  }
-  expect(prefillOf(follow[0]!)).toContain('Do daily analysis!');
+// W5 moved workflows into business rules: a published workflow is an L3 rule for its client, shown with its
+// "applies when" on every turn (Mira and the routed Analyst), never pasted in as forced steps for one question.
+test('a published workflow reaches the routed Analyst and the next question sees the conversation, not a forced workflow', async () => {
+  const workflow = await publishWorkflow('do daily analysis');
+  try {
+    // The chat already has a different report.
+    const prior = await investigate();
+    // Chat never stores a model session.
+    expect(await q`select from app.agent_session where conversation_id=${prior.id}`).toHaveLength(0);
+    // Real ask_specialist call. The brief in investigate() does not contain the trigger.
+    const c = await investigate('Do daily analysis!', prior);
+    expect(c.reportNumber).not.toBe(prior.reportNumber);
+    for (const turn of [c.mira, c.analyst]) {
+      const rules = turn.seen.slice(turn.seen.indexOf('<business_rules>'), turn.seen.indexOf('</business_rules>'));
+      expect(rules).toContain(workflow.head + '\n' + workflow.steps);
+      expect(turn.input.resumeSessionId).toBeNull();
+    }
+    const follow = await campaignFollowup(c);
+    expect(follow.map(t => t.input.resumeSessionId)).toEqual([null, null]);
+    for (const turn of follow) {
+      // The rule is still offered by its "applies when"; nothing tells the model this question triggered it.
+      expect(turn.seen).toContain(workflow.head);
+      expect(turn.seen).not.toContain('Owner workflow for this exact question');
+      expect(turn.seen).not.toContain('<owner_workflow_steps>');
+      expect(turn.seen).not.toContain(PRIOR_ANSWER);
+    }
+    expect(prefillOf(follow[0]!)).toContain('Do daily analysis!');
+  } finally { await workflow.remove(); }
 }, 30_000);
 
-test.skip('Stop during a workflow cannot revive the older report session or promote the late answer', async () => {
-  const instructions = await publishWorkflow('prepare my update');
-  const c = await investigate();
-  const stopped = await c.ask('Prepare my update');
-  const workflow = await next();
-  expect(workflow.seen).toContain(JSON.stringify(instructions));
-  const queued = await c.ask('Which campaigns?');
-  await call('/conversations/' + c.id + '/cancel', {}, 200);
-  const waiting = next();
-  workflow.succeed('Late workflow answer');
-  const follow = await waiting;
-  follow.succeed('Which period do you mean?');
-  await done(queued);
-  expect((await card(stopped)).status).toBe('cancelled');
-  expect(follow.input.resumeSessionId).toBeNull();
-  // The stopped workflow's late answer never reaches the next run, in the prompt or the prefill.
-  expect(follow.seen).not.toContain('Late workflow answer');
-  expect(prefillOf(follow)).not.toContain('Late workflow answer');
-  expectInvestigation(follow);
-  expect(follow.seen).not.toContain('Owner workflow for this exact question');
-  // The clarification behaviour now comes from the seeded coordinator prompt (0020, plan 7.3).
-  expect(follow.seen).toContain("If you can't tell which client or period the user means and the conversation doesn't settle it, ask one short question.");
+test('Stop during a workflow cannot revive the older report session or promote the late answer', async () => {
+  const workflow = await publishWorkflow('prepare my update');
+  try {
+    const c = await investigate();
+    const stopped = await c.ask('Prepare my update');
+    const running = await next();
+    expect(running.seen).toContain(workflow.head + '\n' + workflow.steps);
+    const queued = await c.ask('Which campaigns?');
+    await call('/conversations/' + c.id + '/cancel', {}, 200);
+    const waiting = next();
+    running.succeed('Late workflow answer');
+    const follow = await waiting;
+    follow.succeed('Which period do you mean?');
+    await done(queued);
+    expect((await card(stopped)).status).toBe('cancelled');
+    expect(follow.input.resumeSessionId).toBeNull();
+    // The stopped workflow's late answer never reaches the next run, in the prompt or the prefill.
+    expect(follow.seen).not.toContain('Late workflow answer');
+    expect(prefillOf(follow)).not.toContain('Late workflow answer');
+    expectInvestigation(follow);
+    expect(follow.seen).not.toContain('Owner workflow for this exact question');
+    // The clarification behaviour now comes from the seeded coordinator prompt (0020, plan 7.3).
+    expect(follow.seen).toContain("If you can't tell which client or period the user means and the conversation doesn't settle it, ask one short question.");
+  } finally { await workflow.remove(); }
 }, 30_000);
 
 test('evidence follow-up: Mira sees the routed Analyst answer with its evidence and rereads with the same clock', async () => {
@@ -164,7 +182,7 @@ test('evidence follow-up: Mira sees the routed Analyst answer with its evidence 
   // The earlier answer arrives as prefill, never pasted into the prompt.
   expect(mira.seen).not.toMatch(PRIOR_FIGURE);
   expect(mira.seen).not.toContain('Campaign Zeta');
-  expect(mira.seen).not.toContain('Asking the Analyst.');
+  expect(mira.seen).not.toContain(ASKING);
   // A fresh, granted single-window read with the carried client, dates and zone.
   const fresh = await mira.tool('booking_counts', { client_id: mango, ...PERIOD });
   expect(fresh.json).toMatchObject({ ...PERIOD, totals: { created: 3, cancelled: 1, remaining: 2 } });
@@ -180,12 +198,10 @@ async function campaignFollowup(c: Awaited<ReturnType<typeof investigate>>) {
   const id = await c.ask('Which campaigns?');
   const mira = await next();
   expectInvestigation(mira);
-  const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask',
+  const { routed, specialist: analyst } = await askPending(mira, { agent_id: 'account_analyst', client_id: mango,
     question: `Which campaigns? reportNumber ${c.reportNumber}, same client, dates and America/Denver clock.` });
-  expect(routed.json).toMatchObject({ status: 'routed' });
   mira.succeed('Asking the Analyst about campaigns.');
 
-  const analyst = await next();
   const childId = routed.json.card_id as string;
   expect(await card(childId)).toMatchObject({ root_card_id: id, client_id: mango, client_scope: [mango] });
   // The routed specialist gets the same checked evidence from the database, not from Mira's text.

@@ -28,8 +28,9 @@ export const AGENTS: AgentSeed[] = [
 const READ = ['koup_context', 'list_clients', 'resolve_client', 'describe_data', 'query_data', 'report', 'read_board', 'get_card', 'update_my_card'];
 export const AGENT_TOOLS: Record<string, string[]> = {
   // Mira reads data under the Analyst's grants (15_permissions.sql) and asks specialists with ask_specialist.
-  // route_to_agent stays: other checks use it as the coordinator's routing grant (coaching, report events, workflows).
-  mother: ['koup_context', 'list_clients', 'resolve_client', 'booking_counts', 'describe_data', 'query_data', 'report', 'read_board', 'get_card', 'update_my_card', 'route_to_agent', 'check_access', 'ask_specialist', 'conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules'],
+  // ask_specialist is also the coordinator's routing grant (coaching, report events, evidence). route_to_agent is gone:
+  // no non-chat flow runs Mira (the daily ticket only waits for its Analyst child), so chat was its only use.
+  mother: ['koup_context', 'list_clients', 'resolve_client', 'booking_counts', 'describe_data', 'query_data', 'report', 'read_board', 'get_card', 'update_my_card', 'check_access', 'ask_specialist', 'conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules'],
   account_analyst: [...READ, 'record_finding', 'handoff', 'conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules'],
   meta_manager: [...READ, 'propose_change', 'handoff'],
   sales_manager: [...READ, 'record_finding', 'handoff'],

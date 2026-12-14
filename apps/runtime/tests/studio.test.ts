@@ -252,7 +252,7 @@ describe('settings directory', () => {
     return route.handler({ user } as never, {} as never);
   }
   test('personal roster filters unassigned roles, disabled skills and handoffs requiring assignment access', async () => {
-    const coordinator = { ...agent, id: 'mother', name: 'Coordinator', tools: ['route_to_agent'], allowed: ['route_to_agent'] };
+    const coordinator = { ...agent, id: 'mother', name: 'Coordinator', tools: ['ask_specialist'], allowed: ['ask_specialist'] };
     const result = await read('/agent-capabilities', [coordinator, agent, ...others]);
     expect(result).toMatchObject({ agents: [
       { myHandoffs: ['Analyst', 'Sales'] },
@@ -279,7 +279,7 @@ describe('settings directory', () => {
     expect(await read('/agent-capabilities', [qc, { ...reviewer, level: 1 }])).toMatchObject({ agents: [{ tools: [], myHandoffs: [] }] });
   });
   test('a transfer needs at least one recipient, while independent skills remain usable', async () => {
-    const coordinator = { ...agent, id: 'mother', tools: ['route_to_agent'], allowed: ['route_to_agent'] };
+    const coordinator = { ...agent, id: 'mother', tools: ['ask_specialist'], allowed: ['ask_specialist'] };
     expect(await read('/agent-capabilities', [coordinator])).toMatchObject({ agents: [{ tools: [], myHandoffs: [] }] });
     expect(await read('/agent-capabilities', [{ ...agent, allowed: ['handoff', 'query_data'] }])).toMatchObject({
       agents: [{ tools: [{ tool: 'query_data', allowed: true }], myHandoffs: [] }],

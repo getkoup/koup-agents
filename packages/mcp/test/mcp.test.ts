@@ -225,20 +225,23 @@ describe('card and workflow tools', () => {
     expect(board.data.cards[0].client.client_id).toBe(C());
   });
 
-  test('mother: route_to_agent and check_access', async () => {
+  test('mother: check_access, ask_specialist refusals, and no route_to_agent', async () => {
     const { c } = await session({ agent: 'mother' });
     const ok = await call(c, 'check_access', { agent_id: 'account_analyst', client_id: C(), intent: 'ask' });
     expect(ok.data.allowed).toBe(true);
+    // Integration: Mira asks specialists with ask_specialist; route_to_agent is closed to her.
     const routed = await call(c, 'route_to_agent', { agent_id: 'account_analyst', client_id: C(), intent: 'ask', question: 'How are leads doing?' });
-    expect(routed.data.status).toBe('routed');
+    expect(routed.data.error.code).toBe('ACCESS_DENIED');
+    const notPermitted = { status: 'unavailable', because: { code: 'NOT_PERMITTED' } };
     const sam = await session({ agent: 'mother', user: USER(6) });             // Sales Lead: no Meta access
-    const denied = await call(sam.c, 'route_to_agent', { agent_id: 'meta_manager', intent: 'assign', question: 'Pause an ad' });
-    expect(denied.data.status).toBe('denied');
-    expect(denied.data.reason).toBe('agent_access');
+    const denied = await call(sam.c, 'ask_specialist', { agent_id: 'meta_manager', question: 'Pause an ad' });
+    expect(denied.data).toMatchObject(notPermitted);
     const outside = clients.find((x) => !asha.includes(x.client_id))!;
     const am = await session({ agent: 'mother', user: USER(3) });
-    const out = await call(am.c, 'route_to_agent', { agent_id: 'account_analyst', client_id: outside.client_id, intent: 'ask', question: 'hi' });
-    expect(['denied']).toContain(out.data.status);
+    const out = await call(am.c, 'ask_specialist', { agent_id: 'account_analyst', client_id: outside.client_id, question: 'hi' });
+    expect(out.data).toMatchObject(notPermitted);
+    // A refusal creates no card.
+    expect((await db`select 1 from app.card where agent_id in ('meta_manager','account_analyst') and input->>'text' in ('Pause an ad','hi')`).length).toBe(0);
   });
 
   test('change flow: propose, review, confirm, follow-up', async () => {

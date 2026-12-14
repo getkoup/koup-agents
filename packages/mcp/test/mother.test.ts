@@ -172,14 +172,32 @@ test('the coordinator can request only one named calculation, without routing or
   await expect(runTool(f.tx,'booking_counts',{ client_id:other })).rejects.toThrow(/NOT_FOUND/);
 });
 
-test('a booking investigation still routes to Analyst with ask-only access and the original scope', async () => {
-  const question = 'Why did bookings fall last week?';
-  const route = { agent_id:'account_analyst', client_id:client, question };
-  expect(await runTool(f.tx,'route_to_agent',{ ...route, intent:'assign' })).toMatchObject({ status:'denied', reason:'agent_access' });
-  expect(await runTool(f.tx,'route_to_agent',{ ...route, intent:'ask' })).toMatchObject({ status:'routed' });
-  expect(await runTool(f.tx,'read_board',{ client_id:client })).toMatchObject({
-    cards:[{ kind:'question', agent_id:'account_analyst', client:{ client_id:client }, title:question }],
-  });
+// Integration: Mira asks the Analyst with ask_specialist (delegation.test.ts in apps/runtime covers the ask, its
+// card scope and ask-only access). route_to_agent is closed to her, even with a stray grant, and 0025 moves an
+// upgraded workspace (the grant row and a person's "routing off" switch) to ask_specialist.
+test('Mira cannot route_to_agent even with a stray grant, and 0025 carries an upgraded workspace to ask_specialist', async () => {
+  const route = { agent_id:'account_analyst', client_id:client, question:'Why did bookings fall last week?', intent:'ask' };
+  await f.setup(`insert into app.agent_tool values ('mother','route_to_agent') on conflict do nothing;
+    insert into app.specialist_access(user_id,agent_id,disabled_tools) values (md5('user')::uuid,'mother','{route_to_agent,booking_counts}')
+    on conflict (user_id,agent_id) do update set disabled_tools=excluded.disabled_tools`);
+  expect(await tools()).not.toContain('route_to_agent');
+  await refused(() => runTool(f.tx,'route_to_agent',route), /ACCESS_DENIED/);
+  await refused(() => check('route_to_agent'), /ACCESS_DENIED/);
+  expect(await runTool(f.tx,'read_board',{ client_id:client })).toEqual({ cards:[] });
+
+  const migration = await Bun.file(new URL('../../db/migrations/0025_intelligence_integration.sql', import.meta.url)).text();
+  await f.setup(migration);
+  await f.setup(migration);
+  await f.db.exec('set session authorization postgres');
+  const [state] = await f.db.query<{ grant: boolean; disabled: string[]; analyst: string[] }>(`select
+    exists(select from app.agent_tool where agent_id='mother' and tool='route_to_agent') as grant,
+    (select disabled_tools from app.specialist_access where user_id=md5('user')::uuid and agent_id='mother') as disabled,
+    array(select tool from app.agent_tool where agent_id='account_analyst' and tool in
+      ('conversation_history','search_knowledge','get_knowledge','list_rules') order by tool) as analyst`).then(r => r.rows)
+    .finally(() => f.db.exec('set session authorization koup_ai_runtime'));
+  expect(state).toEqual({ grant:false, disabled:['ask_specialist','booking_counts'], analyst:['conversation_history','get_knowledge','list_rules','search_knowledge'] });
+  // The person's switch now turns off Mira's asking, as it turned off her routing.
+  expect(await tools()).not.toContain('ask_specialist');
 });
 
 test('MCP advertises only the narrow inputs and dispatch rejects substituted reports, filters and identities', async () => {

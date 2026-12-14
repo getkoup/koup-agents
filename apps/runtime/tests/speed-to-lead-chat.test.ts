@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { buildSystemPrompt } from '../src/prompt/assemble';
-import { promptInput, turnSeen } from './prompt-input';
+import { promptInput } from './prompt-input';
 import type { Row } from '../src/util';
 import { evidence, HIDDEN_ANSWER_TEXT, packText } from './pack-helpers';
 import { reportFixture } from './report-fixture';
@@ -11,7 +11,7 @@ const yesterday = {from:'2026-12-12',to:'2026-12-12'};
 const speed = {name:'speed_to_lead',client_id:client,...yesterday};
 
 beforeAll(async () => {
-  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','route_to_agent'),
+  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','ask_specialist'),
     ('account_analyst','resolve_client'),('account_analyst','handoff')`;
   await q`update app.client_roster set name='Mango Hand Car Wash' where client_id=${client}`;
 });
@@ -121,7 +121,7 @@ test('the earlier answer is rechecked for report, route, source and client acces
     await q`update app.specialist_access set disabled_tools='{report}' where user_id=${user}`;
     for (const card of [followup,analyst]) expect(await visible(card)).toBe(false);
     await q`delete from app.specialist_access where user_id=${user}`;
-    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{ask_specialist}')`;
     expect(await visible(followup)).toBe(false);
     await q`delete from app.specialist_access where user_id=${user}`;
     await q`update app.source_connection set enabled=false where platform='ghl'`;

@@ -35,7 +35,7 @@ beforeAll(async () => {
   await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
   await q`insert into app.support_preview(owner_id,user_id,id) values (${owner},${user},${previewId})`;
   await q`insert into app.handoff_rule values ('account_analyst','meta_manager'),('meta_manager','creative_head')`;
-  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','route_to_agent'),
+  await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','ask_specialist'),
     ('account_analyst','handoff'),('meta_manager','handoff')`;
   await q`insert into app.agent(id,name,kind,access_group,description,sort) values ('account_success','Success','ai','analyst','',5)`;
   await pg.exec('set role koup_agents_api');

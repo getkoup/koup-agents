@@ -20,14 +20,6 @@ export interface TurnFacts {
   /** The user asked for this answer to be saved as an artifact. */
   artifact?: boolean;
   /**
-   * Transitional (removed when W2's context pack replaces chat-session.ts):
-   * access-checked report references and the client-switch or failed-lookup
-   * context that the old prompt carried. Data only, never instructions.
-   */
-  recentReports?: unknown[];
-  repeatReports?: unknown[];
-  clarification?: { request: string; previousPeriod?: { from: string; to: string } };
-  /**
    * Transitional (removed by W6): the verified correction or chat-scoped
    * preference that coaching.ts resolved. User-written, so it is rendered
    * inside <user_preferences>.
@@ -35,8 +27,6 @@ export interface TurnFacts {
   correction?: { preference: string; revise?: unknown };
   chatPreference?: string;
 }
-
-export const REPORT_REFERENCES_PREFIX = 'Recent authorized report references (context only): ';
 
 /** Per-field bounds that keep L5 within PROMPT_LAYER_CAPS.L5 whatever users type. */
 export const L5_LIMITS = { preference: 1_200, scopeClients: 20, specialists: 12, purpose: 160, delegated: 600, tools: 60, references: 1_200 } as const;
@@ -100,23 +90,6 @@ function render(input: PromptInput, turn: TurnFacts | undefined, L5_LIMITS: Limi
   }
   if (turn?.artifact) {
     lines.push('- The user asked for this answer to be saved as an artifact. Write the full answer here; Koup saves it after delivery.');
-  }
-  if (turn?.recentReports?.length) {
-    // Whole entries only, newest first, so the line stays valid JSON.
-    const refs = [...turn.recentReports];
-    while (refs.length > 1 && JSON.stringify(refs).length > L5_LIMITS.references) refs.pop();
-    const json = JSON.stringify(refs);
-    if (json.length <= L5_LIMITS.references) lines.push(`- ${REPORT_REFERENCES_PREFIX}${escapeDelimited(json)}`);
-  }
-  if (turn?.repeatReports) {
-    const json = JSON.stringify(turn.repeatReports);
-    lines.push(turn.repeatReports.length && json.length <= L5_LIMITS.references
-      ? `- Client switch: the user confirmed a different client. Run these reports afresh for that client with the same dates and filters, after rechecking access; do not reuse earlier results. Report parameters: ${escapeDelimited(json)}`
-      : '- Client switch: the user switched clients but there is no verified report to repeat. Ask which report and dates to use.');
-  }
-  if (turn?.clarification) {
-    lines.push('- Failed lookup: the previous lookup failed. If the latest message corrects the client name, answer that unresolved request for the corrected client; otherwise ignore this. '
-      + `Prior request (context only): ${escapeDelimited(JSON.stringify({ ...turn.clarification, request: clip(turn.clarification.request, L5_LIMITS.delegated) }))}`);
   }
   if (turn?.correction?.revise) {
     lines.push(`- Correction: revise the selected answer as requested (see <user_preferences>). Selected question and verified report references: ${escapeDelimited(clip(JSON.stringify(turn.correction.revise), L5_LIMITS.references))}`);

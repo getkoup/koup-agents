@@ -270,7 +270,7 @@ export class Dispatcher {
       return;
     }
     const prompt = systemPrompt.stdin;
-    // Per-agent timeout and Hermes --run-budget (build plan 3.5, W3). Today: unchanged timeout, no budget.
+    // Per-agent timeout and Hermes --run-budget (build plan 3.5, W3): Mira 480 s / 450 s, specialists 300 s / 280 s.
     const { timeoutMs, runBudgetSeconds } = runLimits(this.cfg, agent);
     // Stop can cancel the claimed card before launch registers a local handle.
     const [run] = await q`insert into app.run (card_id, agent_id, hermes_profile, model, reasoning_effort, resumed, status, started_at)
@@ -343,10 +343,10 @@ export class Dispatcher {
             ? resolvedPeriod(out, reportName === 'performance_review' ? 'review' : booking) : undefined;
           emit({ type: 'tool.completed', runId, toolCallId, name, ...(period ? { reportPeriod: period } : {}),
             ...(pending?.ambiguous ? { ambiguous: true } : {}), isError: !!e.is_error, durationMs: e.duration_ms ?? 0, outputPreview: scrub(out).slice(0, 500) });
-          if ((name === 'route_to_agent' || name === 'handoff') && !e.is_error && pending && !pending.ambiguous) {
+          if (name === 'handoff' && !e.is_error && pending && !pending.ambiguous) {
             const routed = parseRoute(out);
             const args = pending?.input as Row | undefined;
-            const to = routed?.status === 'routed' ? String(name === 'handoff' ? args?.to_agent ?? '' : args?.agent_id ?? '') : '';
+            const to = routed?.status === 'routed' ? String(args?.to_agent ?? '') : '';
             if (routed && to) emit({ type: 'route', runId, fromAgentId: agent.id, toAgentId: to as never, cardId: routed.card_id });
           }
           // ask_specialist (build plan 3.5): an answered call is part of Mira's own reply, so it is not a route. A

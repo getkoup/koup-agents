@@ -11,7 +11,7 @@ const { q, user, other, client, second } = reportFixture();
 const period = { from: '2026-12-09', to: '2026-12-11' };
 
 beforeAll(async () => {
-  await q`insert into app.agent_tool values ('mother','route_to_agent') on conflict do nothing`;
+  await q`insert into app.agent_tool values ('mother','ask_specialist') on conflict do nothing`;
   await q`update app.client_roster set name='Mango Hand Car Wash' where client_id=${client}`;
 });
 

@@ -50,7 +50,7 @@ async function authorizedRoute(q: Q, user: string, chat: string, targets: string
         and (f.client_scope is null or c.client_scope <@ f.client_scope)
         and (c.client_id is null or c.client_scope <@ array[c.client_id])
         and app_private.card_access_ok(c)
-        and app_private.tool_allowed(${user},f.agent_id,case when c.kind='question' then 'route_to_agent' else 'handoff' end)
+        and app_private.tool_allowed(${user},f.agent_id,case when c.kind='question' then 'ask_specialist' else 'handoff' end)
     )
     select root.id, root.input, root.client_id, root.client_scope, d.parent_card_id, d.agent_id, d.kind,
       d.client_scope as recipient_scope, coalesce(d.input->>'intent','ask') as recipient_intent, f.assigned
@@ -96,7 +96,7 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
   const target = recipient ?? row.agent_id;
   if (row.queried) {
     const [grant] = await q`select app_private.tool_allowed(${user},${target},
-      ${target === 'mother' ? 'route_to_agent' : 'query_data'}) as allowed`;
+      ${target === 'mother' ? 'ask_specialist' : 'query_data'}) as allowed`;
     if (!grant?.allowed) throw unavailable();
   }
   const history = row.report_count ? await reportHistory(q, user, chat, {runs:[row.run_id]}) : [];

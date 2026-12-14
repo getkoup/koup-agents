@@ -43,7 +43,7 @@ beforeAll(async () => {
   });
   const mock = spyOn(database, 'db').mockReturnValue(sql as unknown as database.Sql);
   restore = () => mock.mockRestore();
-  await q`insert into app.agent_tool values ('mother','route_to_agent')`;
+  await q`insert into app.agent_tool values ('mother','ask_specialist')`;
   await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
 });
 
@@ -291,7 +291,7 @@ test('a routed correction follows the inherited singleton scope and fails closed
   for (const override of [{client_id:second},{client_scope:[client,second]},{client_scope:[second]},{client_scope:null}]) {
     await expect(chatCoaching(q,{...child,...override})).rejects.toThrow('unavailable');
   }
-  for (const [agent,tool] of [['account_analyst','report'],['meta_manager','report'],['mother','route_to_agent']] as const) {
+  for (const [agent,tool] of [['account_analyst','report'],['meta_manager','report'],['mother','ask_specialist']] as const) {
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},${agent},array[${tool}]::text[])`;
     try {
       await expect(chatCoaching(q,child!)).rejects.toThrow('unavailable');
@@ -494,7 +494,7 @@ test('a level 2 Mother assignment reaches Meta and Creative without carrying or 
       await expect(chatCoaching(q,creative)).rejects.toThrow('unavailable');
     }
     await q`update app.card set input=${JSON.stringify(meta.input)}::jsonb where id=${meta.id}`;
-    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
+    await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{ask_specialist}')`;
     try {
       await expect(chatCoaching(q,creative)).rejects.toThrow('unavailable');
       // Detach the assignment while keeping the real user message, sender
@@ -557,7 +557,7 @@ for (const viaMother of [false,true]) {
     }
     const first = viaMother ? 'mother' : 'account_analyst';
     const disable = () => q`insert into app.specialist_access(user_id,agent_id,disabled_tools)
-      values (${user},${first},${viaMother ? ['route_to_agent'] : ['handoff']}::text[])`;
+      values (${user},${first},${viaMother ? ['ask_specialist'] : ['handoff']}::text[])`;
     const restore = () => q`delete from app.specialist_access where user_id=${user} and agent_id=${first}`;
     await q`insert into app.agent_tool values ('account_analyst','handoff'),('meta_manager','handoff')`;
     await q`insert into app.handoff_rule values ('account_analyst','meta_manager'),('meta_manager','creative_head')`;

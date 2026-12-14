@@ -29,6 +29,8 @@ language sql stable security definer set search_path=pg_catalog as $$
      -- W2 (conversation memory):
      -- W3 (delegation): only the coordinator may ask a specialist (depth limit 1).
      and (p_tool<>'ask_specialist' or a.id='mother')
+     -- Integration: Mira delegates with ask_specialist only; a stray row cannot bring route_to_agent back.
+     and (p_tool<>'route_to_agent' or a.id<>'mother')
      -- W5 (knowledge and rules):
      -- W6 (learning):
      and p_tool<>'propose_learning'

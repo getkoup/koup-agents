@@ -220,8 +220,22 @@ export function mangoHarness(plant: (ids: { user: string; mango: string; second:
     return { id, ask };
   }
 
+  /**
+   * Mira asks a specialist and stops waiting before it answers: the pending result is the routing stub
+   * (a route event, and the specialist's late answer posts in chat). Returns the result and the specialist's turn.
+   */
+  async function askPending(mira: Turn, args: Record<string, unknown>) {
+    const asked = mira.tool('ask_specialist', args);
+    const specialist = await next();
+    askClock.skewMs = 10 * 60_000;
+    let routed;
+    try { routed = await asked; } finally { askClock.skewMs = 0; }
+    expect(routed).toMatchObject({ isError: false, json: { status: 'pending' } });
+    return { routed, specialist };
+  }
+
   return {
     get user() { return user; },
-    runner, dispatcher, q, asPostgres, call, until, next, card, done, chat, askClock,
+    runner, dispatcher, q, asPostgres, call, until, next, card, done, chat, askClock, askPending,
   };
 }

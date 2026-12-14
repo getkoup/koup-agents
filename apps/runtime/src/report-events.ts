@@ -212,8 +212,8 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
       and app_private.tool_allowed(${user},r.agent_id,e.data->>'name')
       and (${recipient ?? null}::text is null or case
         when ${recipient ?? null}::text='mother' then app_private.tool_allowed(${user},'mother',
-          case when r.agent_id='mother' or e.data->'input'->>'name'='booking_counts' then 'booking_counts' else 'route_to_agent' end)
-          and (e.data->'input'->'compare' is null or app_private.tool_allowed(${user},'mother','route_to_agent'))
+          case when r.agent_id='mother' or e.data->'input'->>'name'='booking_counts' then 'booking_counts' else 'ask_specialist' end)
+          and (e.data->'input'->'compare' is null or app_private.tool_allowed(${user},'mother','ask_specialist'))
         else app_private.tool_allowed(${user},${recipient ?? null},'report') and
           (e.data->'input'->>'name' is distinct from 'record_list' or app_private.tool_allowed(${user},${recipient ?? null},'query_data')) end)
       and (e.data->'input'->>'name' is distinct from 'lead_quality' or app_private.connection_complete(u.client_id,'meta'))

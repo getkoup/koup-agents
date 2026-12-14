@@ -28,9 +28,10 @@ create or replace function app_private.evidence_allowed(p_user uuid, p_recipient
 language sql stable security definer set search_path=pg_catalog as $$
   select app_private.tool_allowed(p_user,p_agent,p_tool)
     and (p_recipient is null or p_recipient=p_agent or case
+      -- Mira obtains a specialist's figures by asking it (ask_specialist is her routing grant).
       when p_recipient='mother' then app_private.tool_allowed(p_user,'mother',
-          case when p_tool='booking_counts' then 'booking_counts' else 'route_to_agent' end)
-        and (p_args->'compare' is null or app_private.tool_allowed(p_user,'mother','route_to_agent'))
+          case when p_tool='booking_counts' then 'booking_counts' else 'ask_specialist' end)
+        and (p_args->'compare' is null or app_private.tool_allowed(p_user,'mother','ask_specialist'))
       else app_private.tool_allowed(p_user,p_recipient,case when p_tool='booking_counts' then 'report' else p_tool end)
         and (p_args->>'name' is distinct from 'record_list' or app_private.tool_allowed(p_user,p_recipient,'query_data')) end)
     and (p_client is null or case

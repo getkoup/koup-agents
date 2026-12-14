@@ -43,7 +43,7 @@ beforeAll(async () => {
   for (const path of ['migrations/0012_support_preview','migrations/0013_support_revocation','repeatable/90_grants']) {
     await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
   }
-  await q`insert into app.agent_tool values ('mother','route_to_agent')`;
+  await q`insert into app.agent_tool values ('mother','ask_specialist')`;
   await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
   await q`insert into app.support_preview(owner_id,user_id,id) values (${owner},${user},${preview})`;
   await pg.exec('set role koup_agents_api');
@@ -296,7 +296,7 @@ test('a routed Mother → Analyst correction offers the lesson only on the speci
   expect(await call(user, endpoint)).toEqual(expected);
 
   // Mother's routing grant and the specialist's report grant are rechecked.
-  for (const [agent, tool] of [['mother','route_to_agent'],['account_analyst','report']]) {
+  for (const [agent, tool] of [['mother','ask_specialist'],['account_analyst','report']]) {
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},${agent},${[tool]}::text[])`;
     try {
       await call(user, endpoint, 'GET', undefined, 404);

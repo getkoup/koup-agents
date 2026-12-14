@@ -33,7 +33,7 @@ const runner: Runner = { start(input, emit) {
   const coordinator = input.systemPrompt.includes('- Specialists you may ask');
   const routing = coordinator && route;
   return new FakeRunner(() => ({
-    text: routing ? 'Asking the Analyst.' : input.systemPrompt.includes(ASKED) && !input.prompt.includes(ONE_OFF)
+    text: routing ? 'The Analyst is still working; the answer will appear in this chat.' : input.systemPrompt.includes(ASKED) && !input.prompt.includes(ONE_OFF)
       ? 'Bookings rose by 12, led by the spring campaign. Next, raise its budget.\nFor next time: ' + PROPOSAL
       : 'Bookings rose by 12 this week.',
     effect: async () => {
@@ -41,12 +41,13 @@ const runner: Runner = { start(input, emit) {
       route = false;
       const parent = /card_id: ([0-9a-f-]{36})/.exec(input.systemPrompt)![1]!;
       const [p] = await q`select conversation_id, input, client_id, client_scope from app.card where id=${parent}`;
-      const child = { text: 'How did bookings change?', intent: 'ask', routed_from: 'mother', source_card_id: parent, messageId: p!.input.messageId };
-      emit({type:'tool_use', name:'route_to_agent', input:{agent_id:'account_analyst'}});
+      // What ask_specialist_start writes for a wait that ends pending (51_delegation.sql).
+      const child = { text: 'How did bookings change?', intent: 'ask', delegated: true, from_agent: 'mother', source_card_id: parent, messageId: p!.input.messageId };
+      emit({type:'tool_use', name:'ask_specialist', input:{agent_id:'account_analyst'}});
       const [routed] = await asSuperuser(() => q`select app_private.spawn_card(${parent}::uuid,'account_analyst','question'::app.card_kind,
         ${p!.client_id}::uuid,'Routed',${JSON.stringify(child)}::jsonb,'user'::app.card_origin,${p!.client_scope}::uuid[],
         true,${p!.conversation_id}::uuid,null,'agent','mother') as card_id`);
-      emit({type:'tool_result', name:'route_to_agent', output:{status:'routed',card_id:routed!.card_id}});
+      emit({type:'tool_result', name:'ask_specialist', output:{status:'pending',card_id:routed!.card_id}});
     },
   })).start(input, emit);
 } };
@@ -86,7 +87,7 @@ beforeAll(async () => {
   await asSuperuser(async () => {
     await q`insert into app.app_user(id,handle,display_name,role,can_kill_switch) values (${owner},'owner','Owner','owner',true)`;
     await q`update app.agent set hermes_profile='fixture-'||id, model='fixture-model', max_turns=5`;
-    await q`insert into app.agent_tool values ('mother','route_to_agent')`;
+    await q`insert into app.agent_tool values ('mother','ask_specialist')`;
   });
   dispatcher['stopped'] = false;
   dispatcher['lastSweep'] = Number.MAX_SAFE_INTEGER;

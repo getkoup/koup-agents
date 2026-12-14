@@ -20,7 +20,7 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
 export const TEMPLATE_IDS = ['account_analyst', 'sales_manager', 'creative_head'];
 /** Functions tied to one built-in role. Never granted, moved or removed from the studio. */
 export const RESERVED_TOOLS: ReadonlySet<string> = new Set([
-  'route_to_agent', 'check_access', 'booking_counts', 'propose_change', 'submit_review', 'confirm_change', 'complete_follow_up',
+  'route_to_agent', 'ask_specialist', 'check_access', 'booking_counts', 'propose_change', 'submit_review', 'confirm_change', 'complete_follow_up',
   'read_client_group', 'post_to_client_group', 'submit_creative', 'submit_qc',
 ]);
 /** Without these an agent cannot read or finish its own work. */
@@ -47,6 +47,7 @@ const TOOL_INFO: Record<string, { label: string; description: string }> = {
   record_finding: { label: 'Record a finding', description: 'Save a labelled conclusion with evidence on its card.' },
   handoff: { label: 'Hand work to others', description: 'Pass work for one client to an approved agent.' },
   route_to_agent: { label: 'Route questions', description: 'Send a question to the right agent.' },
+  ask_specialist: { label: 'Ask specialists', description: 'Ask a specialist a question and use its answer in the reply.' },
   check_access: { label: 'Check access', description: 'Check if a route is allowed.' },
   propose_change: { label: 'Propose ad changes', description: 'Send a change to the safety check.' },
   submit_review: { label: 'Review changes', description: 'Give the independent safety verdict.' },
@@ -582,7 +583,7 @@ function skillAccess(r: SkillRow, rows: SkillRow[]) {
   const recipients: string[] = fixed?.to ?? r.recipients;
   const targets = rows.filter((b) => recipients.includes(b.id));
   // The coordinator routes questions dynamically. A human handoff creates an assignment.
-  const transfer = r.id === 'mother' ? 'route_to_agent' : fixed?.skill ?? 'handoff';
+  const transfer = r.id === 'mother' ? 'ask_specialist' : fixed?.skill ?? 'handoff';
   const myHandoffs = !allowed.has(transfer) ? [] : r.id === 'mother'
     ? rows.filter((b) => b.id !== 'mother' && assigned(b))
     : targets.filter((b) => b.enabled && N(b.level) >= (b.kind === 'human' ? 2 : 1));
