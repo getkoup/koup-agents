@@ -52,7 +52,7 @@ export async function pinnedArtifacts(q: Q, user: string) {
             and e.data->>'name' in ('report','booking_counts')) as reports
         from (select message_id from selected union select artifact_id from selected) ids
         join app.artifact_view v on v.message_id=ids.message_id
-        join app.message a on a.id=v.message_id and a.conversation_id=v.conversation_id and a.role='assistant'
+        join app.message a on a.id=v.message_id and a.conversation_id=v.conversation_id and a.role='assistant' and a.visibility='chat'
         join app.card k on k.id=a.card_id and k.conversation_id=a.conversation_id and k.acting_user_id=${user}
         join app.card root_card on root_card.id=coalesce(k.root_card_id,k.id) and root_card.conversation_id=k.conversation_id
           and root_card.acting_user_id=k.acting_user_id and app_private.card_access_ok(root_card)

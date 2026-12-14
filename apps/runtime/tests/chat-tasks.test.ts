@@ -12,6 +12,8 @@ test('a timed-out booking read can be retried until the coordinator starts a han
     for (const file of ['migrations/0001_init','migrations/0002_personal','migrations/0003_studio','repeatable/15_permissions']) {
       await pg.exec(await Bun.file(new URL('../../../packages/db/' + file + '.sql', import.meta.url)).text());
     }
+    // The message visibility column from 0019 (W3), which chat tasks read.
+    await pg.exec(`alter table app.message add column visibility text not null default 'chat' check (visibility in ('chat','internal'))`);
     await q`insert into app.app_user(id,handle,display_name,role) values (${user},'member','Member','account_manager')`;
     await q`insert into app.agent(id,name,kind,access_group,description,sort) values ('mother','Mira','ai','front','',1)`;
     await q`insert into app.conversation(id,user_id) values (${chat},${user})`;
@@ -23,7 +25,7 @@ test('a timed-out booking read can be retried until the coordinator starts a han
     await q`insert into app.run_event(card_id,type,data) values
       (${card},'tool.started','{"name":"booking_counts"}'),(${card},'tool.completed','{"name":"booking_counts"}')`;
     expect(await chatTasks(q,chat,user)).toMatchObject([{ cardId:card, canRetry:true }]);
-    await q`insert into app.run_event(card_id,type,data) values (${card},'tool.started','{"name":"route_to_agent"}')`;
+    await q`insert into app.run_event(card_id,type,data) values (${card},'tool.started','{"name":"ask_specialist"}')`;
     expect(await chatTasks(q,chat,user)).toMatchObject([{ cardId:card, canRetry:false }]);
   } finally { await pg.close(); }
 }, 20_000);

@@ -63,7 +63,7 @@ async function authorizedViews(q: Q, user: string, chat: string, message?: strin
       select p.* from app.artifact_view p join originals a on p.message_id=a.pinned_message_id
         and p.artifact_id=a.message_id and a.pinned
     ) v join app.artifact_view root on root.message_id=v.artifact_id and root.conversation_id=v.conversation_id
-    join app.message m on m.id=v.message_id and m.conversation_id=v.conversation_id and m.role='assistant'
+    join app.message m on m.id=v.message_id and m.conversation_id=v.conversation_id and m.role='assistant' and m.visibility='chat'
     join app.run r on r.id=m.run_id and r.status='succeeded' and r.card_id=m.card_id and r.agent_id=m.agent_id
     join app.card c on c.id=r.card_id and c.agent_id=r.agent_id and c.conversation_id=v.conversation_id and c.acting_user_id=${user}
     left join app.card request on ${!!revisions}::boolean and v.action in ('add','refresh')
@@ -154,7 +154,7 @@ export async function artifactBoard(q: Q, user: string, chat: string, link: stri
   const [preview] = await q<{id:string;run_id:string;content:string}[]>`
     select m.id,m.run_id,m.content from app.message m join app.run r on r.id=m.run_id and r.card_id=m.card_id
     join app.card c on c.id=r.card_id and c.conversation_id=m.conversation_id and c.acting_user_id=${user}
-    where m.id=${link} and m.conversation_id=${chat} and m.role='assistant' and r.status='succeeded'
+    where m.id=${link} and m.conversation_id=${chat} and m.role='assistant' and m.visibility='chat' and r.status='succeeded'
       and c.status not in ('failed','cancelled')
       and app_private.conversation_visible(${user},m.conversation_id) and app_private.card_access_ok(c)
       and r.agent_id=m.agent_id and r.agent_id=c.agent_id and app_private.artifact_tools_allowed(c,r.id)
@@ -260,7 +260,7 @@ export async function saveArtifact(q: Q, user: string, chat: string, message: st
     join app.card c on c.id=r.card_id and c.agent_id=r.agent_id and c.conversation_id=m.conversation_id
     join app.card root on root.id=coalesce(c.root_card_id,c.id) and root.conversation_id=m.conversation_id
     join app.message question on question.id::text=root.input->>'messageId' and question.conversation_id=m.conversation_id
-    where m.id=${message} and m.conversation_id=${chat} and m.role='assistant'
+    where m.id=${message} and m.conversation_id=${chat} and m.role='assistant' and m.visibility='chat'
       and r.status='succeeded' and c.status not in ('cancelled','failed') and c.kind in ('question','handoff')
       and root.kind='question' and root.origin='user' and root.acting_user_id=${user} and c.acting_user_id=${user}
       and question.role='user' and question.author_user_id=${user}

@@ -82,7 +82,7 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
     join app.message question on question.conversation_id=root.conversation_id
       and question.id::text=coalesce(root.input->>'correctedQuestionId',root.input->>'messageId')
       and question.role='user' and question.author_user_id=root.acting_user_id and question.created_at<m.created_at
-    where m.id=${id} and m.conversation_id=${chat} and m.role='assistant' and r.status='succeeded'
+    where m.id=${id} and m.conversation_id=${chat} and m.role='assistant' and m.visibility='chat' and r.status='succeeded'
       and c.acting_user_id=${user} and root.acting_user_id=c.acting_user_id
       and root.origin='user' and root.kind='question' and root.interactive and c.kind in ('question','handoff')
       and c.status not in ('failed','cancelled') and root.status not in ('failed','cancelled')
@@ -147,14 +147,14 @@ async function correctionLesson(q: Q, user: string, chat: string, id: string): P
       and correction.author_user_id=${user} and correction.agent_id is null
       and correction.card_id is null and correction.run_id is null and correction.created_at<m.created_at
     join app.message source on source.id::text=root.input->>'correctionOf'
-      and source.conversation_id=root.conversation_id and source.role='assistant'
+      and source.conversation_id=root.conversation_id and source.role='assistant' and source.visibility='chat'
       and source.run_id is not null and source.created_at<correction.created_at
     join app.card original on original.id=source.card_id and original.status='done'
     join app.card original_root on original_root.id=coalesce(original.root_card_id,original.id)
     join app.message question on question.id::text=root.input->>'correctedQuestionId'
       and question.conversation_id=root.conversation_id and question.role='user'
       and question.author_user_id=${user} and question.created_at<source.created_at
-    where m.id=${id} and m.conversation_id=${chat} and m.role='assistant'
+    where m.id=${id} and m.conversation_id=${chat} and m.role='assistant' and m.visibility='chat'
       and c.acting_user_id=${user} and root.acting_user_id=${user} and root.created_by_user_id=${user}
       and root.parent_card_id is null and root.root_card_id is null
       and c.status='done' and root.status in ('waiting_child','done')
@@ -176,7 +176,7 @@ async function correctionLesson(q: Q, user: string, chat: string, id: string): P
         and (f.status in ('queued','running','waiting_human','failed','cancelled')
           or (f.status='waiting_child' and f.lease_owner is not null)))
       and not exists(select from app.message later join app.card f on f.id=later.card_id
-        where later.conversation_id=m.conversation_id and later.role='assistant'
+        where later.conversation_id=m.conversation_id and later.role='assistant' and later.visibility='chat'
           and coalesce(f.root_card_id,f.id)=root.id and (later.created_at,later.id)>(m.created_at,m.id)
           and not exists(select from app.run_event e where e.run_id=later.run_id and e.type='route'))`;
   if (!row || !isUuid(row.source_id) || !isUuid(row.question_id)) return;
@@ -211,14 +211,14 @@ export async function resolveCorrection(q: Q, user: string, chat: string, body: 
     const [last] = await q`select m.id,coalesce(c.root_card_id,c.id) as root,
         exists(select from app.run_event e where e.run_id=m.run_id and e.type='route') as routed
       from app.message m left join app.card c on c.id=m.card_id
-      where m.conversation_id=${chat} and m.role='assistant'
+      where m.conversation_id=${chat} and m.role='assistant' and m.visibility='chat'
       order by m.created_at desc,m.id desc limit 1`;
     id = last?.id;
     // Parent and specialist can finish in either order. Never skip a refusal
     // or fall back to an unrelated turn when this route has no answer yet.
     if (last?.routed) {
       const [reply] = await q`select m.id from app.message m join app.card c on c.id=m.card_id
-        where m.conversation_id=${chat} and m.role='assistant' and c.root_card_id=${last.root}
+        where m.conversation_id=${chat} and m.role='assistant' and m.visibility='chat' and c.root_card_id=${last.root}
           and not exists(select from app.run_event e where e.run_id=m.run_id and e.type='route')
         order by m.created_at desc,m.id desc limit 1`;
       if (!reply) throw unavailable();
@@ -284,12 +284,12 @@ export async function chatCoaching(q: Q, card: Row): Promise<Coaching | undefine
     join app.card root on root.id=${card.root_card_id ?? card.id} and root.acting_user_id=c.acting_user_id
       and root.conversation_id=c.conversation_id and root.parent_card_id is null and root.root_card_id is null
     left join app.message source on source.id::text=c.input->>'correctionOf' and source.conversation_id=c.conversation_id
-      and source.role='assistant'
+      and source.role='assistant' and source.visibility='chat'
     join lateral (
       select array_agg(d.id) as delivered from app.card d
       join app.run r on r.card_id=d.id and r.agent_id=d.agent_id and r.status='succeeded'
       join app.message m on m.run_id=r.id and m.card_id=d.id and m.conversation_id=d.conversation_id
-        and m.agent_id=r.agent_id and m.role='assistant'
+        and m.agent_id=r.agent_id and m.role='assistant' and m.visibility='chat'
       where (d.id=c.id or d.root_card_id=c.id) and d.acting_user_id=c.acting_user_id
         and d.conversation_id=c.conversation_id and d.status='done' and app_private.card_access_ok(d)
         and (d.client_id is null or d.client_scope <@ array[d.client_id])

@@ -92,6 +92,45 @@ test('Mira asks the Analyst, gets the answer and evidence as the tool result, an
   expect(await routes(parentId)).toEqual([]);
 }, 30_000);
 
+// Integration (gap 4): the specialist's answer to an ask is internal. Nothing that feeds the person or a feature
+// may read it: the transcript, coaching, corrections and artifacts all see Mira's reply only.
+test('an internal specialist answer cannot be coached, corrected or saved, and never appears in the transcript', async () => {
+  const c = await chat();
+  const parentId = await c.ask('Why did Mango prospecting drop?');
+  const mira = await next();
+  const asked = mira.tool('ask_specialist', { ...ASK, client_id: mango });
+  const analyst = await next();
+  const [child] = await children(parentId);
+  const read = await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: '2025-03-08', to: '2025-03-09' });
+  expect(read.isError, read.text).toBe(false);
+  const INTERNAL = 'Internal: prospecting spend fell from 80 to 20.';
+  analyst.succeed(INTERNAL);
+  expect((await asked).json).toMatchObject({ status: 'answered', answer: INTERNAL });
+  await done(child.id);
+  const FINAL = 'Prospecting dropped because its spend fell to 20.';
+  mira.succeed(FINAL);
+  await done(parentId);
+
+  const [internal] = await q`select id from app.message where card_id=${child.id} and visibility='internal'`;
+  const [reply] = await q`select id from app.message where card_id=${parentId} and visibility='chat'`;
+  expect(internal && reply).toBeTruthy();
+  expect(await transcript(c.id)).toEqual(['user::Why did Mango prospecting drop?', `assistant:mother:${FINAL}`]);
+  const refusals = async () => {
+    await call(`/conversations/${c.id}/coaching/${internal!.id}`, undefined, 404);
+    await call(`/conversations/${c.id}/messages`, { content: 'Use account days instead.', correctionOf: internal!.id, clientId: mango }, 404);
+    await call(`/conversations/${c.id}/artifacts`, { messageId: internal!.id }, 404);
+    const board = await call<{ views: unknown[]; previewId?: string }>(`/conversations/${c.id}/artifacts?messageId=${internal!.id}`, undefined, 200);
+    expect(board.previewId).toBeUndefined();
+  };
+  await refusals();
+  // Control: the same row shown in chat is coachable, so the refusal above comes from its visibility alone.
+  await asPostgres(`update app.message set visibility='chat' where id='${internal!.id}'`);
+  try {
+    expect((await call<{ answerId?: string }>(`/conversations/${c.id}/coaching/${internal!.id}`, undefined, 200))).toBeTruthy();
+  } finally { await asPostgres(`update app.message set visibility='internal' where id='${internal!.id}'`); }
+  await refusals();
+}, 30_000);
+
 test('a wait that times out returns pending and the late answer arrives as a chat bubble', async () => {
   const c = await chat();
   const parentId = await c.ask('Why did prospecting drop?');

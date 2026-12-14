@@ -51,7 +51,7 @@ export async function chatTasks(q: Q, conversationId: string, userId: string): P
     (c.status='done' and root.status in ('waiting_child','done')
       and jsonb_typeof(root.input->'correctionOf')='string' and last_run.status='succeeded'
       and exists(select from app.message m where m.run_id=last_run.id and m.card_id=c.id
-        and m.conversation_id=c.conversation_id and m.role='assistant')
+        and m.conversation_id=c.conversation_id and m.role='assistant' and m.visibility='chat')
       and not exists(select from app.run_event e where e.run_id=last_run.id and e.type='route')) as revised,
     (select m.id::text from app.message m where m.conversation_id=${conversationId} and m.role='user'
       order by m.created_at desc, m.id desc limit 1) as latest
