@@ -123,7 +123,9 @@ const TERMINAL = new Set(['done', 'failed', 'cancelled', 'waiting_human']);
 const sumTokens = (a: Record<string, number>, b: Record<string, number> | undefined) => { for (const [k, v] of Object.entries(b ?? {})) if (typeof v === 'number') a[k] = (a[k] ?? 0) + v; };
 
 async function runTurn(s: Session, convId: string, turn: Turn): Promise<Omit<TurnRun, 'checks'>> {
-  const before = await s.ok(`GET`, `/conversations/${convId}`);
+  // A conversation can disappear for this user mid-case (E16: access removed); the POST below records how.
+  const seen = await s.req(`GET`, `/conversations/${convId}`);
+  const before = seen.status === 200 ? seen.data : { lastSeq: 0 };
   const events: Ev[] = [];
   let wakeUp: () => void = () => {};
   const wake = () => wakeUp();
@@ -240,6 +242,8 @@ async function featuresAvailable(): Promise<Set<string>> {
   return have;
 }
 
+const filterNotes = (r: CaseRun) => r.turns.flatMap((t, i) => t.checks.filter(c => c.detail.includes("using the model's filters")).map(c => `t${i + 1}:${c.check} ${c.detail}`));
+const strict = (r: CaseRun) => r.pass && filterNotes(r).length === 0;
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)]! : 0; };
 
 async function main() {
@@ -301,14 +305,16 @@ async function main() {
     reused: sourceSummary?.reused ?? sources,
     regradedFrom: regrading ? sources[0] : undefined,
     passed: [...results.values()].flat().filter(r => r.pass).length,
+    // Strict: also fails runs whose figures matched only the model's own report filters (see README).
+    passedStrict: [...results.values()].flat().filter(strict).length,
     medianTurnMs: median([...results.values()].flat().flatMap(r => r.turns.map(t => t.durationMs))),
     tokens: [...results.values()].flat().reduce((a, r) => (sumTokens(a, r.tokens), a), {} as Record<string, number>),
     cases: cases.map(c => {
       const runs = results.get(c.id) ?? [];
       return skipped.has(c.id)
         ? { id: c.id, title: c.title, actor: c.actor, applicable: false, reason: skipped.get(c.id) }
-        : { id: c.id, title: c.title, actor: c.actor, applicable: true, passed: runs.filter(r => r.pass).length, runs: runs.length,
-            runs_detail: runs.sort((a, b) => a.rep - b.rep).map(r => ({ rep: r.rep, pass: r.pass, failed: r.failed, durationMs: r.durationMs,
+        : { id: c.id, title: c.title, actor: c.actor, applicable: true, passed: runs.filter(r => r.pass).length, passedStrict: runs.filter(strict).length, runs: runs.length,
+            runs_detail: runs.sort((a, b) => a.rep - b.rep).map(r => ({ rep: r.rep, pass: r.pass, passStrict: strict(r), failed: r.failed, modelFilters: filterNotes(r), durationMs: r.durationMs,
               tokens: r.tokens, models: r.models, turnMs: r.turns.map(t => t.durationMs), tools: r.turns.map(t => t.tools.map(x => `${x.agentId ?? '?'}:${x.name}${x.isError ? '!' : ''}`)) })) };
     }),
   };
@@ -318,8 +324,8 @@ async function main() {
     const prev = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
     writeFileSync(path, JSON.stringify({ ...prev, ...summary, hermesChecks: prev.hermesChecks }, null, 2) + '\n');
   }
-  console.log(`\n${summary.passed}/${summary.caseRuns} case-runs passed in ${Math.round(elapsedMs / 60000)} min; results in ${resolve(outDir)}`);
-  for (const c of summary.cases) console.log(`${c.id.padEnd(4)} ${'applicable' in c && c.applicable ? `${(c as any).passed}/${(c as any).runs}` : 'n/a'}  ${c.title}`);
+  console.log(`\n${summary.passed}/${summary.caseRuns} case-runs passed (${summary.passedStrict} strict) in ${Math.round(elapsedMs / 60000)} min; results in ${resolve(outDir)}`);
+  for (const c of summary.cases) console.log(`${c.id.padEnd(4)} ${'applicable' in c && c.applicable ? `${(c as any).passed}/${(c as any).runs} (strict ${(c as any).passedStrict})` : 'n/a'}  ${c.title}`);
   process.exit(0);
 }
 

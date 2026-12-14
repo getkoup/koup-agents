@@ -22,7 +22,8 @@ export interface TurnTranscript {
   refusedAtDoor?: boolean;
   timedOut?: boolean;
 }
-export const replyOf = (t: TurnTranscript) => t.messages.map(m => m.content).join('\n\n');
+/** Assistant text of the turn; typographic apostrophes and quotes normalised for the patterns. */
+export const replyOf = (t: TurnTranscript) => t.messages.map(m => m.content).join('\n\n').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
 
 // ---- Check specs (as written in cases/*.yaml) ----------------------------------------------
 export type Period = 'yesterday' | 'day_before' | 'last_week' | 'week_before' | 'last_14_days' | { from: string; to: string };
@@ -222,10 +223,11 @@ function rowHasMetric(t: Table, row: string[], m: Metric, truth: number): boolea
 const fixtureNames = (k: ClientKey) => [CLIENTS[k].name, CLIENTS[k].short];
 const NEGATION = /\b(not|n't|never|no|isn't|aren't|rather than|instead of|excluding|exclude|doesn't)\b[^.]{0,40}$/i;
 const UNAVAILABLE = [
-  /\b(not|isn't|aren't|wasn't|n't)\b[^.\n]{0,40}\b(available|connected|set up|configured|permitted|allowed|authori[sz]ed|accessible|linked|synced|enabled|have access)\b/i,
+  /(\bnot\b|n't\b)[^.\n]{0,40}\b(available|connected|set up|configured|permitted|allowed|authori[sz]ed|accessible|linked|synced|enabled|have access)\b/i,
   /\b(can't|cannot|can not|unable to|couldn't|won't be able)\b/i,
   /\b(no|without)\b[^.\n]{0,20}\b(access|permission|connection|data|meta (ads? )?(account|connection))\b/i,
   /\bunavailable\b/i,
+  /\bno (client|account)s? (by|with|named|called) that\b/i,
   /\b(outside|beyond)\b[^.\n]{0,20}\b(access|scope|permission)/i,
 ];
 const PASTE = /\b(paste|re-?send|re-?share|share (it|that|this|the (previous|earlier|last|original))|send (me )?(it|that|this|the)( \w+)? again|copy (it|that) (here|again|back)|(provide|give) me the (previous|earlier|last) (answer|table|breakdown|reply)|remind me (of|what) (the|that) (table|figures|numbers))/i;

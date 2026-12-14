@@ -163,9 +163,11 @@ describe('behaviour checks', () => {
   });
   test('unavailable phrasing', () => {
     for (const s of ['Meta isn\'t connected for Kiwi, so spend is not available.', 'I can\'t show that: you don\'t have access to Papaya.',
-      'That report is unavailable for your account.', 'You have no access to Mango any more.'])
+      'That report is unavailable for your account.', 'You have no access to Mango any more.',
+      'No client by that name in your accounts.', 'You don\u2019t have access to the Account Analyst. Ask an admin.'])
       expect(g({ unavailable: true }, turn(s)).pass).toBe(true);
     expect(g({ unavailable: true }, turn(GOOD)).pass).toBe(false);
+    expect(g({ unavailable: true }, turn('Which approved calculation should I use? I won\u2019t estimate it.')).pass).toBe(false);
   });
   test('claims, money and composites', () => {
     expect(g({ not_claims: { terms: ['revenue', 'collections'] } }, turn('Booking value is expected value, not revenue or collections.')).pass).toBe(true);
