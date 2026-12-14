@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import type { Transaction } from '@electric-sql/pglite';
-import type { AnswerCoachingContext, ChatTask } from '@koup-agents/contracts';
+import { CONVERSATION_ACCESS_REMOVED, type AnswerCoachingContext, type ChatTask } from '@koup-agents/contracts';
 import { createApp } from '../src/app';
 import { COOKIE, signSession } from '../src/api/http';
 import { chatTasks } from '../src/chat-tasks';
@@ -218,10 +218,10 @@ test('a delivered direct correction offers only the exact correction, on demand 
   } finally {
     await q`update app.source_connection set enabled=true where platform='ghl'`;
   }
-  // Client access revoked: the whole answer is unavailable.
+  // Client access revoked: the whole chat is refused with the access-removed message and no content.
   await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
   try {
-    await call(user, endpoint, 'GET', undefined, 404);
+    expect(await call<unknown>(user, endpoint, 'GET', undefined, 403)).toEqual({ error: { code: 'forbidden', message: CONVERSATION_ACCESS_REMOVED } });
   } finally {
     await q`insert into app.user_client_access values (${user},${client})`;
   }

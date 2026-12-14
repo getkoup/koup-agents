@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { CONVERSATION_ACCESS_REMOVED } from '@koup-agents/contracts';
 import { mango, mangoHarness, second, type Turn } from './mango-harness';
 
 // W3 (Mira intelligence build plan 3.5): Mira asks a specialist with ask_specialist and
@@ -166,11 +167,55 @@ test('the full delegated answer is readable by the person who asked, and only wh
   await asPostgres(`update app.specialist_access set disabled_tools='{query_data,report}' where user_id='${h.user}' and agent_id='account_analyst'`);
   try { await call(path, undefined, 404); }
   finally { await asPostgres(`update app.specialist_access set disabled_tools='{query_data}' where user_id='${h.user}' and agent_id='account_analyst'`); }
-  // Losing Mango hides it too.
+  // Losing Mango hides it too: the whole chat is refused (403, no content; see the revoked-access test below).
   await asPostgres(`delete from app.user_client_access where user_id='${h.user}' and client_id='${mango}'`);
-  try { await call(path, undefined, 404); }
+  try { expect(await call(path, undefined, 403)).toEqual({ error: { code: 'forbidden', message: CONVERSATION_ACCESS_REMOVED } }); }
   finally { await asPostgres(`insert into app.user_client_access values ('${h.user}','${mango}')`); }
   expect(await call(path, undefined, 200)).toMatchObject({ answer: LONG });
+}, 30_000);
+
+// Integration gap 10: your own chat that used a client you lost says so, with
+// none of its content; anyone else's chat stays "No such conversation.".
+test('a chat whose client access was removed is refused with a clear message and no data; other people still get 404', async () => {
+  const c = await chat();
+  const parentId = await c.ask('Why did Mango prospecting drop?');
+  const mira = await next();
+  const asked = mira.tool('ask_specialist', { ...ASK, client_id: mango });
+  const analyst = await next();
+  const [child] = await children(parentId);
+  analyst.succeed('Mango prospecting spend fell from 80 to 20.');
+  await asked;
+  await done(child.id);
+  mira.succeed('Mango prospecting dropped with its spend.');
+  await done(parentId);
+  const before = await transcript(c.id);
+  expect(before.join('\n')).toContain('Mango prospecting dropped');
+
+  const other = crypto.randomUUID();
+  await asPostgres(`insert into app.app_user(id,handle,display_name,role) values ('${other}','lost_${other.slice(0,8)}','Other','account_manager');
+    insert into app.user_client_access values ('${other}','${mango}')`);
+  await asPostgres(`delete from app.user_client_access where user_id='${h.user}' and client_id='${mango}'`);
+  try {
+    const refused = { error: { code: 'forbidden', message: CONVERSATION_ACCESS_REMOVED } };
+    for (const path of [`/conversations/${c.id}`, `/conversations/${c.id}/tasks`, `/conversations/${c.id}/artifacts`,
+      `/conversations/${c.id}/delegations/${child.id}/answer`]) {
+      const body = await call(path, undefined, 403);
+      expect(body, path).toEqual(refused);
+      expect(JSON.stringify(body)).not.toContain('prospecting');
+    }
+    // Continuing the chat is refused the same way, and nothing is queued.
+    const cards = (await q`select count(*)::int as n from app.card where conversation_id=${c.id}`)[0]!.n;
+    expect(await call(`/conversations/${c.id}/messages`, { content: 'And yesterday?' }, 403)).toEqual(refused);
+    expect((await q`select count(*)::int as n from app.card where conversation_id=${c.id}`)[0]!.n).toBe(cards);
+    // The chat list leaves it out.
+    const list = await call<{ conversations: { id: string }[] }>('/conversations', undefined, 200);
+    expect(list.conversations.map(x => x.id)).not.toContain(c.id);
+    // Someone else (even with Mango access) and an unknown id still get 404, so the message never confirms another person's chat.
+    expect(await call(`/conversations/${c.id}`, undefined, 404, other)).toEqual({ error: { code: 'not_found', message: 'No such conversation.' } });
+    expect(await call(`/conversations/${crypto.randomUUID()}`, undefined, 404)).toEqual({ error: { code: 'not_found', message: 'No such conversation.' } });
+  } finally { await asPostgres(`insert into app.user_client_access values ('${h.user}','${mango}')`); }
+  // Access restored: the chat opens again, unchanged.
+  expect(await transcript(c.id)).toEqual(before);
 }, 30_000);
 
 test('a wait that times out returns pending and the late answer arrives as a chat bubble', async () => {

@@ -4,6 +4,7 @@ import { Suspense, type ReactNode, useCallback, useEffect, useLayoutEffect, useM
 import { useRouter, useSearchParams } from 'next/navigation';
 import { timeline } from './timeline';
 import type { AgentId, ChatTask, Conversation, Message, Uuid } from '@koup-agents/contracts';
+import { chatLoadError } from './chatLoadError';
 import { api, ApiRequestError, errorMessage } from '@/lib/api';
 import { openStream, type StreamState } from '@/lib/sse';
 import { useBoardEvents } from '@/lib/hooks';
@@ -511,10 +512,9 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const empty = !conversationId;
 
   if (loadError) {
-    const refused = loadError instanceof ApiRequestError && (loadError.status === 403 || loadError.status === 404);
     return (
       <div className="flex h-full flex-col items-center justify-center px-6">
-        <ErrorState error={refused ? new ApiRequestError(403, 'forbidden', 'This chat does not exist, or it belongs to someone else.') : loadError} onRetry={() => setLoadAttempt(n => n + 1)} />
+        <ErrorState error={chatLoadError(loadError)} onRetry={() => setLoadAttempt(n => n + 1)} />
         <Link href="/" className="text-[13.5px] underline decoration-line-strong underline-offset-4 hover:decoration-fg">Start a new chat</Link>
       </div>
     );
@@ -871,3 +871,4 @@ function Refusal({ text }: { text: string }) {
     </div>
   );
 }
+

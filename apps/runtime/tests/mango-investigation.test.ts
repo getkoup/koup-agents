@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { KNOWLEDGE_POINTER } from '../src/prompt/assemble';
 import type { BookingStatus, CalculationRule, NamedCalculation, RulePreview } from '@koup-agents/contracts';
-import { HIDDEN_ANSWER_TEXT } from '@koup-agents/contracts';
+import { CONVERSATION_ACCESS_REMOVED, HIDDEN_ANSWER_TEXT } from '@koup-agents/contracts';
 import { evidenceIn, mango, mangoHarness, prefillOf, second } from './mango-harness';
 
 // First acceptance scenario (docs/product-board/program.md), offline. Real chat
@@ -254,7 +254,9 @@ test('losing access to Mango hides the investigation chat, so no follow-up can b
   await asPostgres(`delete from app.user_client_access where user_id='${h.user}' and client_id='${mango}'`);
   try {
     for (const body of [{ clientId: mango }, { clientId: second }, {}]) {
-      await call(`/conversations/${c.id}/messages`, { content: 'Which campaigns?', ...body }, 404);
+      // The person's own chat: refused with the access-removed message and no content (integration gap 10).
+      expect(await call(`/conversations/${c.id}/messages`, { content: 'Which campaigns?', ...body }, 403))
+        .toEqual({ error: { code: 'forbidden', message: CONVERSATION_ACCESS_REMOVED } });
     }
     await dispatcher.tick();
     expect(runner.turns.length).toBe(before);

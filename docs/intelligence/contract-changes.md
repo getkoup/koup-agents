@@ -931,3 +931,36 @@ gap 16.
   `base_version`).
 - Web: "Use the agency default again" next to "Turn off here" on a client's
   own rows (active or switched off) whose key has an active agency rule.
+
+### Source-data facts and the cancelled-bookings rule (migration 0026)
+
+`packages/db/migrations/0026_integration_seeds.sql`:
+
+- Eight locked agency knowledge entries (`md5('koup-knowledge:D1'..'D8')`)
+  that the old prompts carried and 0020/0022 did not, each copied verbatim
+  from f6c7e12 with `origin` naming the files and lines: whole-dollar money,
+  ad/ad-set/campaign status sync, booking clocks with cancellations and
+  default goals (plus "booking_counts has no prices"), booking tables, totals
+  and freshness wording, location from `area_answer`, quoting the speed-to-lead
+  `human` figures, Meta lead signals by source, and breakdown levels, pages
+  and totals. D1, D2, D3 and D5 are tagged `pinned`, so seven titles now
+  reach prompt layer L4.
+- Agency answer rule `answer.breakdown_without_cancelled` (Owner-editable,
+  Mira and the Analyst): a breakdown of bookings by campaign, ad set or ad
+  passes `statuses` without `"cancelled"`, notes "Cancelled bookings are not
+  included." under the table, and includes them only when asked. Report
+  maths is unchanged.
+
+### Revoked client access on your own chat
+
+Every `/api/conversations/:id/...` route that resolves the conversation
+returns 403 `{ error: { code: 'forbidden', message:
+CONVERSATION_ACCESS_REMOVED } }` when the conversation is the caller's own
+but a card in it needs client access they no longer have. No content is
+returned and no message can be sent. Anyone else's (or an unknown)
+conversation stays 404 "No such conversation.". The constant is exported
+from `@koup-agents/contracts`; the web chat shows it, and keeps the generic
+"does not exist, or belongs to someone else" text for every other refusal.
+Tests that previously expected 404 after the owner lost client access
+(`mango-investigation`, `correction-lesson`, the delegated-answer test) now
+expect this 403 body.

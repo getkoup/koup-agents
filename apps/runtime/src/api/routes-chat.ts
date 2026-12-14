@@ -13,7 +13,8 @@ import { emitRunEvent } from '../events.ts';
 import { db, type Q } from '../db.ts';
 import { subscribe, TOPIC } from '../hub.ts';
 import { mapConversation, mapMessage } from '../mappers.ts';
-import { bad, conflict, isUuid, notFound, type Row } from '../util.ts';
+import { CONVERSATION_ACCESS_REMOVED } from '@koup-agents/contracts';
+import { bad, conflict, forbidden, isUuid, notFound, type Row } from '../util.ts';
 import { LiveStream } from './live.ts';
 import { json, type Ctx } from './http.ts';
 import type { Route } from './router.ts';
@@ -22,8 +23,14 @@ async function ownConversation(c: Ctx): Promise<Row> {
   const id = c.params.id!;
   if (!isUuid(id)) throw notFound('No such conversation.');
   const [r] = await db()`select * from app.conversation where id = ${id} and app_private.conversation_visible(${c.user.id},id)`;
-  if (!r) throw notFound('No such conversation.');
-  return r;
+  if (r) return r;
+  // The person's own conversation that they can no longer see in full: a
+  // card in it needs client access they lost. Say so without any of its
+  // content. Anyone else's conversation stays "No such conversation.".
+  const [own] = await db()`select 1 from app.conversation x join app.app_user u on u.id = x.user_id
+    where x.id = ${id} and x.user_id = ${c.user.id} and u.active`;
+  if (own) throw forbidden(CONVERSATION_ACCESS_REMOVED);
+  throw notFound('No such conversation.');
 }
 
 async function assertChatAgent(agentId: string, q: Q = db()): Promise<Row> {

@@ -82,6 +82,12 @@ export interface Agent {
   description: string; myLevel: AccessLevel; status: { running: number; queued: number; lastRunAt: Iso | null };
 }
 export interface Conversation { id: Uuid; title: string; pinnedAgentId: AgentId | null; createdAt: Iso; updatedAt: Iso }
+/**
+ * 403 for the person's own conversation after they lost access to a client it
+ * used. No content of the conversation is returned. Anyone else's
+ * conversation is 404 "No such conversation.".
+ */
+export const CONVERSATION_ACCESS_REMOVED = 'Your access to this client was removed, so this conversation can no longer be continued.';
 export interface ChatTask {
   cardId: Uuid; userMessageId: Uuid; agentId: AgentId;
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
