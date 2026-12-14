@@ -113,6 +113,8 @@ create table app.learning_proposal (
   status text not null default 'pending' check (status in ('pending','approved','declined','stale','undone')),
   decided_by uuid references app.app_user(id),
   decided_at timestamptz,
+  -- The decider's optional reason for a decline, shown to those who may see the proposal.
+  decline_note text check (decline_note is null or length(decline_note) <= 500),
   applied jsonb,
   undone_by uuid references app.app_user(id),
   undone_at timestamptz,

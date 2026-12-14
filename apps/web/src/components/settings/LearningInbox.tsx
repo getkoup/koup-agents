@@ -216,7 +216,7 @@ export function ProposalCard({ proposal: p, client, clients, prompts, readOnly, 
       {mode === 'edit' && <ProposalEditor proposal={p} value={edit} onChange={setEdit} disabled={!!busy} />}
       {mode === 'decline' && (
         <div className="mt-3">
-          <Field label="Note (optional)" hint="Saved with the decision. The agent does not see it.">
+          <Field label="Note (optional)" hint="Shown with the declined proposal to those who can review it. The agent does not see it.">
             {(id) => <Input id={id} value={note} maxLength={300} onChange={e => setNote(e.target.value)} placeholder="Already covered by the shared prompt" />}
           </Field>
         </div>
@@ -230,6 +230,9 @@ export function ProposalCard({ proposal: p, client, clients, prompts, readOnly, 
           {p.status === 'undone' && p.undoneAt ? `Undone ${dateTime(p.undoneAt)}` : `Decided ${dateTime(p.decidedAt)}`}
           {p.applied && ` · wrote version ${p.applied.version}`}
         </p>
+      )}
+      {p.status === 'declined' && p.declineNote && (
+        <p className="mt-1 text-[13px] [overflow-wrap:anywhere]"><span className="text-muted">Reason for declining: </span>{p.declineNote}</p>
       )}
     </article>
   );

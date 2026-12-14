@@ -187,6 +187,8 @@ export interface LearningProposal {
   id: Uuid; target: LearningTarget; action: LearningAction; targetKey: string | null; clientId: Uuid | null; baseVersion: number | null;
   payload: Record<string, unknown>; reason: string; conversationId: Uuid | null; sourceMessageId: Uuid | null;
   proposedByAgentId: string; proposedForUserId: Uuid; status: LearningStatus; decidedBy: Uuid | null; decidedAt: Iso | null;
+  /** The decider's reason for a decline, when they gave one. */
+  declineNote: string | null;
   applied: AppliedRevision | null; undoneBy: Uuid | null; undoneAt: Iso | null; createdAt: Iso;
 }
 

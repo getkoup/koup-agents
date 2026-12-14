@@ -34,7 +34,7 @@ function seed(): State {
       id: newId(), target: 'prompt', action: 'update', targetKey: '_shared', clientId: null, baseVersion: 2,
       payload: { target: '_shared', body_patch: { find: 'Use a table for three or more numbers.', replace: 'Use a table for two or more numbers.' } },
       reason: 'The user asked for a table for two numbers twice this week.', conversationId: null, sourceMessageId: null, proposedByAgentId: 'mother',
-      proposedForUserId: newId(), status: 'pending', decidedBy: null, decidedAt: null, applied: null, undoneBy: null, undoneAt: null, createdAt: t,
+      proposedForUserId: newId(), status: 'pending', decidedBy: null, decidedAt: null, declineNote: null, applied: null, undoneBy: null, undoneAt: null, createdAt: t,
     }],
   };
   return state;
@@ -158,7 +158,7 @@ export async function intelligence(user: SeedUser, method: string, path: string[
     if (method === 'GET' && !b) return h.json({ proposals: s.learning.filter(p => !q.get('status') || p.status === q.get('status')) });
     const p = s.learning.find(x => x.id === b);
     if (!p) return h.fail('not_found', 'No such proposal.');
-    if (method === 'POST' && c === 'decline') { Object.assign(p, { status: 'declined', decidedBy: user.id, decidedAt: nowIso() }); return h.json({ proposal: p }); }
+    if (method === 'POST' && c === 'decline') { const bd = await h.body<{ note?: string }>(); Object.assign(p, { status: 'declined', decidedBy: user.id, decidedAt: nowIso(), declineNote: bd.note?.trim() || null }); return h.json({ proposal: p }); }
     if (method === 'POST' && c === 'undo') { Object.assign(p, { status: 'undone', undoneBy: user.id, undoneAt: nowIso() }); return h.json({ proposal: p }); }
     if (method === 'POST' && c === 'approve') {
       const bd = await h.body<{ edited_payload?: Record<string, unknown> }>();

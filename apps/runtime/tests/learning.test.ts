@@ -277,7 +277,11 @@ test('decline leaves every head alone, is audited, and cannot be approved later'
   await decline(id, 403, h.user);
   await decline(id, 404, ADMIN_KIWI);
   const out = (await decline(id, 200, ADMIN, { note: 'They open on Mondays now.' })).proposal;
-  expect(out).toMatchObject({ status: 'declined', decidedBy: ADMIN, applied: null });
+  expect(out).toMatchObject({ status: 'declined', decidedBy: ADMIN, applied: null, declineNote: 'They open on Mondays now.' });
+  // The reason comes back to those who may see the proposal, and to no one else.
+  const listed = async (actor: string) => (await call<{ proposals: Proposal[] }>('/learning?status=declined', undefined, 200, actor)).proposals.find(p => p.id === id);
+  expect((await listed(ADMIN))?.declineNote).toBe('They open on Mondays now.');
+  expect(await listed(ADMIN_KIWI)).toBeUndefined();
   expect(await durable()).toEqual(before);
   expect((await q`select details from app.audit_log where action='learning_decline' and target_id=${id}`)[0]!.details)
     .toMatchObject({ note: 'They open on Mondays now.' });

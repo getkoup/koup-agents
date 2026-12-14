@@ -43,7 +43,7 @@ export function learningProposal(r: Row): LearningProposal {
     baseVersion: r.base_version == null ? null : Number(r.base_version), payload: r.payload ?? {}, reason: r.reason,
     conversationId: r.conversation_id ?? null, sourceMessageId: r.source_message_id ?? null, proposedByAgentId: r.proposed_by_agent_id,
     proposedForUserId: r.proposed_for_user_id, status: r.status, decidedBy: r.decided_by ?? null,
-    decidedAt: r.decided_at ? isoReq(r.decided_at) : null, applied: (r.applied ?? null) as AppliedRevision | null,
+    decidedAt: r.decided_at ? isoReq(r.decided_at) : null, declineNote: r.decline_note ?? null, applied: (r.applied ?? null) as AppliedRevision | null,
     undoneBy: r.undone_by ?? null, undoneAt: r.undone_at ? isoReq(r.undone_at) : null, createdAt: isoReq(r.created_at),
   };
 }
@@ -198,13 +198,13 @@ async function guarded<T>(tx: Q, write: (sp: Q) => Promise<T>): Promise<T | { st
 
 type Change =
   | { status: 'stale' }
-  | { status: 'declined'; by: string }
+  | { status: 'declined'; by: string; note: string | null }
   | { status: 'approved'; by: string; applied: AppliedRevision; payload: Payload }
   | { status: 'undone'; by: string };
 
 async function finish(tx: Q, id: string, c: Change): Promise<LearningProposal> {
   const [row] = c.status === 'stale' ? await tx`update app.learning_proposal set status='stale' where id=${id} returning *`
-    : c.status === 'declined' ? await tx`update app.learning_proposal set status='declined', decided_by=${c.by}, decided_at=now()
+    : c.status === 'declined' ? await tx`update app.learning_proposal set status='declined', decided_by=${c.by}, decided_at=now(), decline_note=${c.note}
         where id=${id} returning *`
     : c.status === 'approved' ? await tx`update app.learning_proposal set status='approved', decided_by=${c.by}, decided_at=now(),
         applied=${JSON.stringify(c.applied)}::text::jsonb, payload=${JSON.stringify(c.payload)}::text::jsonb where id=${id} returning *`
@@ -313,7 +313,7 @@ export async function declineLearning(tx: Q, user: User, id: string, note?: stri
   const row = await lockProposal(tx, id);
   await requireDecider(tx, user, row, row.payload ?? {});
   if (row.status !== 'pending' && row.status !== 'stale') throw bad(`This proposal is already ${row.status}.`);
-  const proposal = await finish(tx, id, { status: 'declined', by: user.id });
+  const proposal = await finish(tx, id, { status: 'declined', by: user.id, note: note?.trim() || null });
   await audit(tx, { actorKind: 'user', actorUserId: user.id, action: 'learning_decline', targetType: 'learning_proposal', targetId: id,
     clientId: row.client_id ?? null, outcome: 'allowed', details: { target: row.target, action: row.action, ...(note ? { note } : {}) } });
   return proposal;

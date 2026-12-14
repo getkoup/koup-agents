@@ -17,7 +17,7 @@ const proposal = (over: Partial<LearningProposal>): LearningProposal => ({
   id: '00000000-0000-4000-8000-0000000000f1', target: 'prompt', action: 'update', targetKey: '_shared', clientId: null, baseVersion: 4,
   payload: { target: '_shared', body_patch: { find: 'Use tables.', replace: 'Use tables for every number.' } },
   reason: 'The user asked for tables twice.', conversationId: null, sourceMessageId: null, proposedByAgentId: 'mother', proposedForUserId: '00000000-0000-4000-8000-000000000001',
-  status: 'pending', decidedBy: null, decidedAt: null, applied: null, undoneBy: null, undoneAt: null, createdAt: '2026-12-02T10:00:00Z', ...over,
+  status: 'pending', decidedBy: null, decidedAt: null, declineNote: null, applied: null, undoneBy: null, undoneAt: null, createdAt: '2026-12-02T10:00:00Z', ...over,
 });
 const KNOWLEDGE = proposal({ target: 'knowledge', action: 'create', targetKey: null, clientId: MANGO, baseVersion: null,
   payload: { title: 'DM lead', body: 'A lead from a DM conversation.', kind: 'definition', tags: ['leads'] }, reason: 'Corrected twice.' });
@@ -84,4 +84,13 @@ test('the inbox loads without calling the api during render and offers every sta
   const html = renderToStaticMarkup(<LearningPanel client={unused} clients={clients} readOnly={false} />);
   match(html, /aria-label="Loading"/);
   for (const label of ['Pending', 'Approved', 'Undone', 'Declined', 'Out of date']) match(html, new RegExp(label));
+});
+
+test('a declined proposal shows the reason it was declined, when one was given', () => {
+  const withNote = renderToStaticMarkup(<ProposalCard proposal={proposal({ status: 'declined', decidedAt: '2026-12-03T10:00:00Z', declineNote: 'Already covered by the shared prompt' })}
+    client={unused} clients={clients} prompts={prompts} readOnly={false} onDecided={() => {}} />);
+  match(withNote, /Reason for declining: <\/span>Already covered by the shared prompt/);
+  const without = renderToStaticMarkup(<ProposalCard proposal={proposal({ status: 'declined', decidedAt: '2026-12-03T10:00:00Z' })}
+    client={unused} clients={clients} prompts={prompts} readOnly={false} onDecided={() => {}} />);
+  doesNotMatch(without, /Reason for declining/);
 });
