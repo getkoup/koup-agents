@@ -137,6 +137,11 @@ export interface AskSpecialistAnswered { status: 'answered'; agent_id: string; c
 export interface AskSpecialistPending { status: 'pending'; card_id: Uuid; message: string }
 export type AskSpecialistResult = AskSpecialistAnswered | AskSpecialistPending | Unavailable;
 export const ASK_SPECIALIST_DEFAULT_WAIT = 240;
+/**
+ * GET /api/conversations/:id/delegations/:cardId/answer: the full answer of a delegated specialist card, for the
+ * person who asked. Tool events keep only 500 characters. 404 when the card is not theirs or no longer allowed.
+ */
+export interface DelegatedAnswer { cardId: Uuid; agentId: string; answer: string }
 export const ASK_SPECIALIST_PENDING_MESSAGE = 'The Analyst is still working; their answer will appear in this chat when ready.';
 
 // ---- Learning (3.2, 3.6) -----------------------------------------------------------------------------------------

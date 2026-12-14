@@ -5,6 +5,7 @@
 // - runLimits sets the per-agent run timeout and the Hermes --run-budget.
 // - slotLender decides which running coordinator lends its interactive slot to a
 //   delegated child, so two concurrent chats cannot deadlock (see Dispatcher.fill).
+import type { DelegatedAnswer } from '@koup-agents/contracts';
 import type { Config } from './config.ts';
 import type { Q } from './db.ts';
 import { nextMessageTime } from './chat-tasks.ts';
@@ -40,6 +41,30 @@ export async function finishDelegated(tx: Q, card: Row, text: string, ctx: Deleg
     values (${ctx.conversationId}, 'assistant', ${ctx.agentId}, ${ctx.runId}, ${card.id}, ${text || '(no answer)'}, 'internal',
       ${nextMessageTime(tx as never, ctx.conversationId)})`;
   return true;
+}
+
+/**
+ * The full answer a delegated specialist gave, for the person who asked (the chat's tool event keeps 500 characters).
+ * Only for that person's own chat and card family, while they can still see the chat and both cards, and only while
+ * every read behind the answer would still reach Mira for them: the same evidence and client checks that hide an
+ * earlier answer from the conversation history (53_context.sql). Anything else is "not found", never a reason.
+ */
+export async function delegatedAnswer(q: Q, user: string, chat: string, cardId: string): Promise<DelegatedAnswer | null> {
+  const [row] = await q`select child.id, child.agent_id, m.content
+    from app.card child
+    join app.card parent on parent.id=child.parent_card_id and parent.conversation_id=child.conversation_id
+    join app.message m on m.card_id=child.id and m.conversation_id=child.conversation_id
+      and m.role='assistant' and m.agent_id=child.agent_id
+    where child.id=${cardId} and child.conversation_id=${chat} and child.input->>'delegated'='true'
+      and child.acting_user_id=${user} and parent.acting_user_id=${user} and child.status='done'
+      and app_private.conversation_visible(${user},${chat})
+      and app_private.card_access_ok(child) and app_private.card_access_ok(parent)
+      and not exists(select from app.answer_evidence e where e.card_id=child.id
+        and ((e.client_id is not null and not exists(select from app.user_client_access a
+              where a.user_id=${user} and a.client_id=e.client_id))
+          or not app_private.evidence_allowed(${user},parent.agent_id,e.agent_id,e.tool,e.client_id,e.args)))
+    order by m.created_at desc, m.id desc limit 1`;
+  return row ? { cardId: row.id, agentId: row.agent_id, answer: row.content } : null;
 }
 
 export interface RunLimits { timeoutMs: number; runBudgetSeconds: number | null }

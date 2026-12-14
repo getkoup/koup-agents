@@ -67,6 +67,19 @@ test('the step shows the question, then the internal answer and a way to open th
   strictEqual(renderToStaticMarkup(<DelegationSteps tools={[tool({ name: 'report' })]} />), '');
 });
 
+test('a cut-short answer offers the full answer when the chat can load it, and the task link otherwise', () => {
+  const long = JSON.stringify({ status: 'answered', agent_id: 'account_analyst', card_id: CARD, answer: 'Start. ' + 'y'.repeat(600) }).slice(0, 500);
+  const [cut] = delegationsOf([tool({ status: 'done', outputPreview: long })]);
+  const withLoader = renderToStaticMarkup(<DelegationStep delegation={cut} onOpenCard={() => {}} loadFullAnswer={async () => 'full'} />);
+  match(withLoader, /data-role="delegation-full"/); match(withLoader, /Show the full answer/); match(withLoader, /Open task/);
+  doesNotMatch(withLoader, /Read the full answer on the task/);
+  const without = renderToStaticMarkup(<DelegationStep delegation={cut} onOpenCard={() => {}} />);
+  doesNotMatch(without, /Show the full answer/); match(without, /Read the full answer on the task/);
+  // A complete answer needs no loader.
+  const [whole] = delegationsOf([tool({ status: 'done', outputPreview: answered })]);
+  doesNotMatch(renderToStaticMarkup(<DelegationStep delegation={whole} loadFullAnswer={async () => 'full'} />), /Show the full answer/);
+});
+
 test('the live progress line says Mira is asking a specialist', () => {
   const run = { tools: [tool({})], text: '', agentId: 'mother' } as unknown as RunView;
   strictEqual(progressLabel(run), 'Asking a specialist');

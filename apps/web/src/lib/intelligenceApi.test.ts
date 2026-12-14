@@ -114,3 +114,11 @@ test('blocking prompt lint comes back with its reasons', async () => {
   const f = failure(e);
   strictEqual(f.kind, 'lint');
 });
+
+test('the full delegated answer is read from the chat it belongs to', async () => {
+  const CHAT = '00000000-0000-4000-8000-0000000000a1';
+  const CARD = '00000000-0000-4000-8000-0000000000d1';
+  const calls = mockFetch(200, { cardId: CARD, agentId: 'account_analyst', answer: 'Whole answer.' });
+  deepStrictEqual(await api.delegatedAnswer(CHAT, CARD), { cardId: CARD, agentId: 'account_analyst', answer: 'Whole answer.' });
+  deepStrictEqual(calls.map(c => `${c.method} ${c.url}`), [`GET /api/conversations/${CHAT}/delegations/${CARD}/answer`]);
+});

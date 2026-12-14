@@ -5,7 +5,7 @@ import type {
   ApproveLearningRequest, DeclineLearningRequest, KnowledgeHistoryResponse, KnowledgeListQuery, KnowledgeListResponse, LearningDecisionResponse,
   LearningListQuery, LearningListResponse, PreviewRuleRequest, PreviewRuleResponse, PromptHistoryResponse, PromptsListResponse, RestoreKnowledgeRequest,
   RestorePromptRequest, RestorePromptResponse, RestoreRuleRequest, RetireKnowledgeRequest, RetireRuleRequest, RuleHistoryResponse, RulesListQuery,
-  RulesListResponse, SaveKnowledgeRequest, SaveKnowledgeResponse, SavePromptRequest, SavePromptResponse, SaveRuleRequest, SaveRuleResponse,
+  RulesListResponse, SaveKnowledgeRequest, SaveKnowledgeResponse, SavePromptRequest, SavePromptResponse, SaveRuleRequest, SaveRuleResponse, DelegatedAnswer,
 } from '@koup-agents/contracts';
 
 /** Empty = same-origin /api (served by our proxy or mock). Set NEXT_PUBLIC_RUNTIME_URL to call the runtime directly. */
@@ -95,6 +95,8 @@ export const api = {
   retryQuestion: (id: Uuid, cardId: Uuid, runId: Uuid) => post<{ cardId: Uuid }>(`/conversations/${id}/retry`, { cardId, runId }),
   unqueue: (id: Uuid, cardId: Uuid) => post<{ ok: true }>(`/conversations/${id}/unqueue`, { cardId }),
   cancelConversation: (id: Uuid) => post<{ ok: true }>(`/conversations/${id}/cancel`),
+  /** The full answer of a delegated specialist card in this chat; the tool event keeps only 500 characters. */
+  delegatedAnswer: (id: Uuid, cardId: Uuid) => get<DelegatedAnswer>(`/conversations/${id}/delegations/${cardId}/answer`),
 
   cards: (q?: { mine?: number; live?: number; lane?: Lane; clientId?: Uuid; kind?: CardKind; agentId?: AgentId; limit?: number }) => get<{ cards: Card[] }>('/cards', q),
   card: (id: Uuid) => get<CardDetail>(`/cards/${id}`),

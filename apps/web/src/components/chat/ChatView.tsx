@@ -589,7 +589,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
                     </div>
                   )}
                   {items.map(item => {
-                    if (item.kind === 'run') return <RunBlock key={item.run.runId} run={item.run} routed={routedTo.has(item.run.cardId)} />;
+                    if (item.kind === 'run') return <RunBlock key={item.run.runId} run={item.run} routed={routedTo.has(item.run.cardId)} conversationId={conversationId} />;
                     if (item.kind === 'task') {
                       const task = item.task;
                       return <TaskStatus key={task.cardId} task={task} busy={!!retrying || sending}
@@ -764,10 +764,13 @@ function isHandoff(message: Message, run?: RunView) {
   return (message.agentId ?? run?.agentId) === MOTHER && !!run?.routes.length && !delegated(run);
 }
 
-function RunDelegations({ run, className }: { run?: RunView; className?: string }) {
+function RunDelegations({ run, conversationId, className }: { run?: RunView; conversationId?: Uuid; className?: string }) {
   const openCard = useOpenCard();
   if (!run || !delegated(run)) return null;
-  return <DelegationSteps tools={run.tools} routes={run.routes} onOpenCard={openCard} className={className} />;
+  // Tool events keep 500 characters of the answer; the person who asked can load the rest (access-checked).
+  const loadFullAnswer = conversationId
+    ? async (cardId: Uuid) => (await api.delegatedAnswer(conversationId, cardId)).answer : undefined;
+  return <DelegationSteps tools={run.tools} routes={run.routes} onOpenCard={openCard} loadFullAnswer={loadFullAnswer} className={className} />;
 }
 
 function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, historicalUpload, minimized, current, selectedClient, question, revised }: {
@@ -804,7 +807,7 @@ function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, ar
   return (
     <div className="group min-w-0" data-role="assistant">
       <AnswerHeader agentId={aid} routed={routed} title={dateTime(message.createdAt)} />
-      <RunDelegations run={run} className="mb-2.5" />
+      <RunDelegations run={run} conversationId={message.conversationId} className="mb-2.5" />
       <Markdown text={text} artifact={!artifact ? undefined : minimized ? 'minimized' : 'inline'} />
       <div className="-ml-1.5 mt-1.5 flex flex-wrap items-center gap-0.5">
         {onOpen && artifact && <button type="button" onClick={e => onOpen(e.currentTarget)}
@@ -840,7 +843,7 @@ function TaskStatus({ task, onChange, busy }: { task: ChatTask; onChange?: () =>
   </div>;
 }
 
-function RunBlock({ run, routed }: { run: RunView; routed: boolean }) {
+function RunBlock({ run, routed, conversationId }: { run: RunView; routed: boolean; conversationId?: Uuid }) {
   const { label, personal } = useAgentLabels();
   const live = run.status === 'running';
   if (run.agentId === MOTHER && run.routes.length > 0 && !run.text.trim() && !delegated(run)) {
@@ -849,7 +852,7 @@ function RunBlock({ run, routed }: { run: RunView; routed: boolean }) {
   return (
     <div data-role="assistant-live">
       <AnswerHeader agentId={run.agentId} routed={routed}  />
-      <RunDelegations run={run} className="mb-2" />
+      <RunDelegations run={run} conversationId={conversationId} className="mb-2" />
       <div className={cx(run.text && 'mb-2.5')}><ActivityLine run={run} /></div>
       {run.text && <div className={cx(live && 'caret')}><Markdown text={run.text} live={live} /></div>}
     </div>

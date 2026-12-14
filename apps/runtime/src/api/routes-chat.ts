@@ -8,6 +8,7 @@ import { audit } from '../audit.ts';
 import { createCard } from '../cards.ts';
 import { answerCoaching, resolveCorrection } from '../coaching.ts';
 import { chatTasks, lockConversation, nextMessageTime, removeQueuedQuestion, retryQuestion } from '../chat-tasks.ts';
+import { delegatedAnswer } from '../delegation.ts';
 import { emitRunEvent } from '../events.ts';
 import { db, type Q } from '../db.ts';
 import { subscribe, TOPIC } from '../hub.ts';
@@ -37,6 +38,13 @@ export const chatRoutes: Route[] = [
   { method: 'GET', path: '/conversations/:id/coaching/:answer', auth: 'user', async handler(c) {
     const conv = await ownConversation(c);
     return privateResult(await answerCoaching(db(), c.user.id, conv.id, c.params.answer!));
+  } },
+  { method: 'GET', path: '/conversations/:id/delegations/:cardId/answer', auth: 'user', async handler(c) {
+    const conv = await ownConversation(c);
+    const cardId = c.params.cardId!;
+    const answer = isUuid(cardId) ? await delegatedAnswer(db(), c.user.id, conv.id, cardId) : null;
+    if (!answer) throw notFound('This answer is not available.');
+    return privateResult(answer);
   } },
   { method: 'GET', path: '/artifacts/pinned', auth: 'user', async handler(c) {
     if (c.url.searchParams.size) throw bad('The pinned library uses your current account.');

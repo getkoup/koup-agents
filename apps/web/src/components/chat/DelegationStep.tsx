@@ -1,4 +1,5 @@
 'use client';
+import { useState } from 'react';
 import { agentName } from '@/lib/format';
 import { Icon } from '../icons';
 import { cx } from '../ui';
@@ -105,7 +106,20 @@ export function delegationLabel(d: Delegation): string {
 }
 
 /** A collapsible step: the question asked and, once finished, the specialist's internal answer. */
-export function DelegationStep({ delegation: d, onOpenCard }: { delegation: Delegation; onOpenCard?: (cardId: string) => void }) {
+export function DelegationStep({ delegation: d, onOpenCard, loadFullAnswer }: {
+  delegation: Delegation; onOpenCard?: (cardId: string) => void;
+  /** Loads the whole answer when the preview was cut short (GET /conversations/:id/delegations/:cardId/answer). */
+  loadFullAnswer?: (cardId: string) => Promise<string>;
+}) {
+  const [full, setFull] = useState<{ state: 'idle' | 'loading' | 'failed' } | { state: 'loaded'; text: string }>({ state: 'idle' });
+  const canLoad = d.state === 'answered' && d.truncated && !!d.cardId && !!loadFullAnswer;
+  const showFull = () => {
+    if (!canLoad || full.state === 'loading') return;
+    setFull({ state: 'loading' });
+    loadFullAnswer!(d.cardId!).then(text => setFull({ state: 'loaded', text }), () => setFull({ state: 'failed' }));
+  };
+  const answer = full.state === 'loaded' ? full.text : d.answer;
+  const cut = d.truncated && full.state !== 'loaded';
   const icon = d.state === 'asking' ? null : d.state === 'answered' ? 'route' : d.state === 'pending' ? 'clock' : 'alert';
   return (
     <details data-role="delegation" className="group/deleg text-[13px] text-muted">
@@ -125,7 +139,14 @@ export function DelegationStep({ delegation: d, onOpenCard }: { delegation: Dele
         {d.state === 'answered' && (
           <div>
             <p className="text-[11.5px] font-medium uppercase tracking-[0.06em] text-faint">Internal answer</p>
-            <p className="mt-0.5 whitespace-pre-wrap text-fg/85 [overflow-wrap:anywhere]">{d.answer || 'The answer is on the task.'}{d.truncated && '…'}</p>
+            <p className="mt-0.5 whitespace-pre-wrap text-fg/85 [overflow-wrap:anywhere]">{answer || 'The answer is on the task.'}{cut && '…'}</p>
+            {canLoad && full.state !== 'loaded' && (
+              <button type="button" onClick={showFull} disabled={full.state === 'loading'} data-role="delegation-full"
+                className="mt-1 text-[12.5px] text-muted underline decoration-line-strong underline-offset-4 hover:text-fg disabled:opacity-60">
+                {full.state === 'loading' ? 'Loading the full answer…' : 'Show the full answer'}
+              </button>
+            )}
+            {full.state === 'failed' && <p role="alert" className="mt-1 text-[12.5px]">The full answer isn’t available to you.</p>}
           </div>
         )}
         {d.state === 'pending' && <p>{d.message || 'Still working. The answer will appear in this chat when ready.'}</p>}
@@ -134,7 +155,7 @@ export function DelegationStep({ delegation: d, onOpenCard }: { delegation: Dele
         {d.state === 'stopped' && <p>This run stopped before the specialist replied.</p>}
         {d.cardId && onOpenCard && (
           <button type="button" onClick={() => onOpenCard(d.cardId!)} className="inline-flex w-fit items-center gap-1 text-[12.5px] text-muted underline decoration-line-strong underline-offset-4 hover:text-fg">
-            {d.truncated ? 'Read the full answer on the task' : 'Open task'}<Icon name="arrowRight" size={12} />
+            {cut && !canLoad ? 'Read the full answer on the task' : 'Open task'}<Icon name="arrowRight" size={12} />
           </button>
         )}
       </div>
@@ -142,8 +163,10 @@ export function DelegationStep({ delegation: d, onOpenCard }: { delegation: Dele
   );
 }
 
-export function DelegationSteps({ tools, routes, onOpenCard, className }: { tools: ToolView[]; routes?: RouteView[]; onOpenCard?: (cardId: string) => void; className?: string }) {
+export function DelegationSteps({ tools, routes, onOpenCard, loadFullAnswer, className }: {
+  tools: ToolView[]; routes?: RouteView[]; onOpenCard?: (cardId: string) => void; loadFullAnswer?: (cardId: string) => Promise<string>; className?: string;
+}) {
   const list = delegationsOf(tools, routes);
   if (!list.length) return null;
-  return <div className={cx('flex flex-col gap-1', className)}>{list.map(d => <DelegationStep key={d.key} delegation={d} onOpenCard={onOpenCard} />)}</div>;
+  return <div className={cx('flex flex-col gap-1', className)}>{list.map(d => <DelegationStep key={d.key} delegation={d} onOpenCard={onOpenCard} loadFullAnswer={loadFullAnswer} />)}</div>;
 }

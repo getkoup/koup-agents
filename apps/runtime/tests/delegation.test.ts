@@ -131,6 +131,48 @@ test('an internal specialist answer cannot be coached, corrected or saved, and n
   await refusals();
 }, 30_000);
 
+// Integration (gap 5): tool events keep 500 characters of the ask_specialist result. The person who asked can read
+// the specialist's full answer through an access-checked endpoint; nobody else can, and a lost grant hides it.
+test('the full delegated answer is readable by the person who asked, and only while their grants allow it', async () => {
+  const c = await chat();
+  const parentId = await c.ask('Why did Mango prospecting drop, in detail?');
+  const mira = await next();
+  const asked = mira.tool('ask_specialist', { ...ASK, client_id: mango });
+  const analyst = await next();
+  const [child] = await children(parentId);
+  expect((await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: '2025-03-08', to: '2025-03-09' })).isError).toBe(false);
+  const LONG = 'Prospecting spend fell from 80 to 20. ' + 'Lead forms followed the spend down, day by day. '.repeat(20) + 'END.';
+  expect(LONG.length).toBeGreaterThan(600);
+  analyst.succeed(LONG);
+  await asked;
+  await done(child.id);
+  mira.succeed('Prospecting dropped with its spend.');
+  await done(parentId);
+
+  // The chat event is cut short; the endpoint returns the whole answer.
+  const [event] = await q`select data from app.run_event where card_id=${parentId} and type='tool.completed' and data->>'name'='ask_specialist'`;
+  expect(String(event!.data.outputPreview).length).toBeLessThanOrEqual(500);
+  const path = `/conversations/${c.id}/delegations/${child.id}/answer`;
+  expect(await call(path, undefined, 200)).toEqual({ cardId: child.id, agentId: 'account_analyst', answer: LONG });
+  // Not a delegated card, or not a card at all.
+  await call(`/conversations/${c.id}/delegations/${parentId}/answer`, undefined, 404);
+  await call(`/conversations/${c.id}/delegations/${crypto.randomUUID()}/answer`, undefined, 404);
+  // Another person, even one with access to Mango, cannot read it.
+  const other = crypto.randomUUID();
+  await asPostgres(`insert into app.app_user(id,handle,display_name,role) values ('${other}','other_${other.slice(0,8)}','Other','account_manager');
+    insert into app.user_client_access values ('${other}','${mango}')`);
+  await call(path, undefined, 404, other);
+  // The Analyst's report grant behind the answer is switched off for the asker: hidden, like the history hides it.
+  await asPostgres(`update app.specialist_access set disabled_tools='{query_data,report}' where user_id='${h.user}' and agent_id='account_analyst'`);
+  try { await call(path, undefined, 404); }
+  finally { await asPostgres(`update app.specialist_access set disabled_tools='{query_data}' where user_id='${h.user}' and agent_id='account_analyst'`); }
+  // Losing Mango hides it too.
+  await asPostgres(`delete from app.user_client_access where user_id='${h.user}' and client_id='${mango}'`);
+  try { await call(path, undefined, 404); }
+  finally { await asPostgres(`insert into app.user_client_access values ('${h.user}','${mango}')`); }
+  expect(await call(path, undefined, 200)).toMatchObject({ answer: LONG });
+}, 30_000);
+
 test('a wait that times out returns pending and the late answer arrives as a chat bubble', async () => {
   const c = await chat();
   const parentId = await c.ask('Why did prospecting drop?');
