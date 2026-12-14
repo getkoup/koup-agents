@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { KNOWLEDGE_KINDS, type KnowledgeEntry, type KnowledgeKind, type StaleConflict } from '@koup-agents/contracts';
 import type { Q } from './db.ts';
 import { bad, forbidden, HttpError, isoReq, isUuid, notFound, type Row } from './util.ts';
+import { assertGuidanceLint, lintKnowledge } from './prompt/lint.ts';
 
 export interface WriteKnowledgeRevision {
   /** Omit to create a new entry. */
@@ -78,6 +79,8 @@ export async function writeKnowledgeRevision(tx: Q, input: WriteKnowledgeRevisio
   if (input.clientId !== null && !isUuid(input.clientId)) throw bad('Choose a client.');
   const tags = normaliseTags(input.tags);
   const status = input.status ?? 'active';
+  // Only an active entry is searched or pinned; retiring keeps the old text and must stay possible.
+  if (status === 'active') assertGuidanceLint('knowledge entry', lintKnowledge({ title, body: input.body }));
 
   let entryId = input.entryId;
   let version = 1;

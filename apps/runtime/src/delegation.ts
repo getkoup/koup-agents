@@ -92,7 +92,7 @@ export async function delegatedAnswer(q: Q, user: string, chat: string, cardId: 
       and not exists(select from app.answer_evidence e where e.card_id=child.id
         and ((e.client_id is not null and not exists(select from app.user_client_access a
               where a.user_id=${user} and a.client_id=e.client_id))
-          or not app_private.evidence_allowed(${user},parent.agent_id,e.agent_id,e.tool,e.client_id,e.args)))
+          or not app_private.evidence_allowed(${user},parent.agent_id,e.agent_id,e.tool,e.client_id,e.args,e.created_at)))
     order by m.created_at desc, m.id desc limit 1`;
   return row ? { cardId: row.id, agentId: row.agent_id, answer: row.content } : null;
 }

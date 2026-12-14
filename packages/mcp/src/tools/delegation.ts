@@ -20,7 +20,7 @@ import { isUnavailable } from '../unavailable';
 export interface DelegationIo {
   /** Runs fn in its own transaction with the run token and commits it. */
   commit<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
-  /** Runs one read. It may share the caller's transaction, which then stays active instead of idle. */
+  /** Runs one read in its own short transaction. */
   read<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   sleep(ms: number): Promise<void>;
   now(): number;
@@ -29,15 +29,15 @@ export interface DelegationIo {
 export const POLL_MS = 1000;
 
 /**
- * The MCP server runs every tool inside one transaction (withToken). The child card must be committed before the
- * dispatcher can claim it, so the start and the final detach use their own transaction. The polls reuse the call's
- * transaction: each poll is a fresh statement under READ COMMITTED, and the transaction never sits idle long enough
- * to hit koup_ai_runtime's idle_in_transaction_session_timeout.
+ * ask_specialist runs outside the per-call transaction the other tools use (tools.callTool): the start, every poll
+ * and the final detach are each their own short transaction. The child card must be committed before the dispatcher
+ * can claim it, and holding a connection for the whole wait would let two parallel asks take both connections of
+ * the server's pool (db.ts, max 2) while each waits for a third to commit its start, which never comes.
  */
-export function serverIo(tx: Tx): DelegationIo {
+export function serverIo(): DelegationIo {
   return {
     commit: fn => withToken(fn),
-    read: fn => fn(tx),
+    read: fn => withToken(fn),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     now: () => Date.now(),
   };
@@ -47,7 +47,7 @@ interface Started { status: 'started'; card_id: string; agent_name: string }
 interface Poll { status: 'answered' | 'running' | 'failed' | 'cancelled'; answer?: string; evidence?: Evidence[]; message?: string; parent?: boolean }
 
 /** ask_specialist: start a delegated child card, poll until it settles or wait_seconds passes. */
-export async function askSpecialist(tx: Tx, args: AskSpecialistArgs, io: DelegationIo = serverIo(tx)): Promise<AskSpecialistResult> {
+export async function askSpecialist(args: AskSpecialistArgs, io: DelegationIo = serverIo()): Promise<AskSpecialistResult> {
   const wait = (args.wait_seconds ?? ASK_SPECIALIST_DEFAULT_WAIT) * 1000;
   const started = await io.commit(t => callFn(t, 'ask_specialist_start', {
     agent_id: args.agent_id, question: args.question, ...(args.client_id ? { client_id: args.client_id } : {}),

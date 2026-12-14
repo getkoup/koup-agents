@@ -353,3 +353,29 @@ test('two chats asking at once do not deadlock on two interactive slots, and len
     await done(p3);
   } finally { cfg.maxInteractive = before; }
 }, 30_000);
+
+test('an answered ask returns only the evidence of the run that produced the answer, not of an earlier failed attempt', async () => {
+  const c = await chat();
+  const parentId = await c.ask('Why did prospecting drop?');
+  const mira = await next();
+  const asked = mira.tool('ask_specialist', { ...ASK, client_id: mango });
+  const analyst = await next();
+  const [child] = await children(parentId);
+  // An earlier attempt on the same child card that read retargeting and then failed.
+  await asPostgres(`
+    insert into app.run (id, card_id, agent_id, hermes_profile, model, status, started_at, finished_at)
+      values (md5('failed-attempt')::uuid, '${child.id}', 'account_analyst', 'fixture', 'fixture', 'failed', now() - interval '1 minute', now());
+    insert into app.answer_evidence (run_id, card_id, conversation_id, agent_id, client_id, tool, args, digest)
+      values (md5('failed-attempt')::uuid, '${child.id}', '${c.id}', 'account_analyst', '${mango}', 'report',
+        '{"name":"ad_breakdown","level":"campaign","client_id":"${mango}","from":"2025-03-08","to":"2025-03-08"}', 'stale retargeting read')`);
+  const read = await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango, from: '2025-03-09', to: '2025-03-09' });
+  expect(read.isError, read.text).toBe(false);
+  analyst.succeed('Prospecting spend fell to 20.');
+  const result = await asked;
+  expect(result.json.status).toBe('answered');
+  expect(result.json.evidence.map((e: { args: { from: string } }) => e.args.from)).toEqual(['2025-03-09']);
+  expect(JSON.stringify(result.json.evidence)).not.toContain('stale retargeting read');
+  await done(child.id);
+  mira.succeed('It fell to 20.');
+  await done(parentId);
+}, 30_000);

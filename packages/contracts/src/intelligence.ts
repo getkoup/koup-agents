@@ -84,9 +84,15 @@ export type PromptLayerId = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6';
 export interface PromptLayer { id: PromptLayerId | string; version?: number; chars: number }
 export interface SystemPrompt { text: string; layers: PromptLayer[] }
 export const PROMPT_TOTAL_CAP = 48_000;
+/**
+ * The system prompt travels in one environment variable (HERMES_EPHEMERAL_SYSTEM_PROMPT), and Linux limits one
+ * variable to 131,072 bytes including its name, `=` and the terminating NUL. The assembled prompt must also fit
+ * this many UTF-8 bytes; the rest is margin.
+ */
+export const PROMPT_TOTAL_BYTES = 120_000;
 export const PROMPT_LAYER_CAPS: Record<PromptLayerId, number> = { L0: 2_500, L1: 12_000, L2: 12_000, L3: 6_000, L4: 1_500, L5: 4_000, L6: 200 };
 /** Owner-editable text delimiters. `<` and `>` inside them are escaped. */
-export const PROMPT_DELIMITERS = ['owner_prompt', 'agent_prompt', 'business_rules', 'user_preferences'] as const;
+export const PROMPT_DELIMITERS = ['owner_prompt', 'agent_prompt', 'business_rules', 'pinned_knowledge', 'user_preferences'] as const;
 export const SHARED_PROMPT_TARGET = '_shared';
 
 // ---- Knowledge (3.1, 3.2, 3.6) -----------------------------------------------------------------------------------

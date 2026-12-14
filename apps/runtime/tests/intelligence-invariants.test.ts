@@ -8,7 +8,8 @@
 //   3. No chat card is started with resumeSessionId.
 //   4. propose_learning never changes a *_head view or writes a revision.
 //   5. A report for Mira equals the same call for the Analyst under the same grants.
-//   6. Named calculation results are byte-identical before and after 0021.
+//   6. 0021 carries no legacy calculation over; the same definitions saved in the
+//      new store give byte-identical results to the legacy resolution.
 //   7. A delegated child never posts a chat message while its parent run is active.
 import { afterAll, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -240,11 +241,14 @@ test('2 and 3: every prompt starts with the Koup core and ends with its reminder
   expect(seen.some(s => s.card.interactive && s.card.parent_card_id)).toBe(true);
 });
 
-// 6. Migration fidelity for results: each fixture calculation is resolved on the
-// schema before 0021 (legacy calculation_revision, legacy resolution), then
-// after 0021 (business rules, app_private.calculation_effective), and its result
-// on the fixed example ledger must be byte-identical.
-test('6: named calculation results are byte-identical before and after 0021', async () => {
+// 6. Clean start (contract-changes.md, W5 item 5): each fixture calculation is
+// resolved on the schema before 0021 (legacy calculation_revision, legacy
+// resolution). After 0021 no client resolves any calculation, and the legacy
+// rows are untouched. Once the Owner saves the same definitions in the new
+// store (business rules, app_private.calculation_effective), each result on
+// the fixed example ledger is byte-identical to the legacy one (versions
+// restart in the new store, so they are not compared).
+test('6: 0021 carries no calculation over; the same definitions in the new store give identical results', async () => {
   const dir = resolve(import.meta.dir, '../../../packages/db/migrations');
   const pg = new PGlite();
   const exec = (file: string) => pg.exec(expandSql(readFileSync(resolve(dir, file), 'utf8'))
@@ -279,8 +283,8 @@ test('6: named calculation results are byte-identical before and after 0021', as
     // Legacy resolution, as the pre-0021 runtime did it: the client head unless null, else the agency head.
     const headOf = (client: string | null, name: string) =>
       CALCS.filter(r => r.client === client && r.name === name).sort((a, b) => b.version - a.version)[0];
-    const result = (source: string, version: number, rule: unknown) =>
-      JSON.stringify({ source, version, example: calculationExample(parseCalculationRule(rule) as CalculationRule) });
+    const result = (source: string, _version: number, rule: unknown) =>
+      JSON.stringify({ source, example: calculationExample(parseCalculationRule(rule) as CalculationRule) });
     const before = new Map<string, string>();
     for (const client of [A, B, C]) {
       for (const name of new Set(CALCS.map(r => r.name))) {
@@ -292,11 +296,23 @@ test('6: named calculation results are byte-identical before and after 0021', as
     expect(before.size).toBe(9);
     await exec('0021_migrate_rules.sql');
     await pg.exec(readFileSync(resolve(dir, '../repeatable/46_calculations.sql'), 'utf8'));
+    const effective = async (client: string) => (await pg.query<{ calc_name: string; calc_source: string; calc_version: number; calc_rule: unknown }>(
+      `select calc_name, calc_source, calc_version, calc_rule from app_private.calculation_effective($1::uuid)`, [client])).rows;
+    for (const client of [A, B, C]) expect([client, await effective(client)]).toEqual([client, []]);
+    expect((await pg.query(`select count(*)::int as n from app.calculation_revision`)).rows).toEqual([{ n: CALCS.length }]);
+    // The Owner re-creates each scope's current definition in the new store.
+    for (const scope of [null, A, B, C]) {
+      for (const name of new Set(CALCS.map(r => r.name))) {
+        const h = headOf(scope, name);
+        if (!h?.rule) continue;
+        await pg.query(`insert into app.business_rule_revision(rule_key,client_id,version,kind,title,applies_when,params,author_id)
+          values (app_private.calculation_rule_key($1),$2,1,'calculation',$1,$3,$4,$5)`,
+          [name, scope, `Only when the user names "${name}"`, JSON.stringify(h.rule), owner]);
+      }
+    }
     const after = new Map<string, string>();
     for (const client of [A, B, C]) {
-      const rows = (await pg.query<{ calc_name: string; calc_source: string; calc_version: number; calc_rule: unknown }>(
-        `select calc_name, calc_source, calc_version, calc_rule from app_private.calculation_effective($1::uuid)`, [client])).rows;
-      for (const r of rows) after.set(`${client}:${r.calc_name}`, result(r.calc_source, Number(r.calc_version), r.calc_rule));
+      for (const r of await effective(client)) after.set(`${client}:${r.calc_name}`, result(r.calc_source, Number(r.calc_version), r.calc_rule));
     }
     expect(after).toEqual(before);
   } finally {

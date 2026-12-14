@@ -16,6 +16,7 @@ import {
 import type { Q } from './db.ts';
 import { StaleError } from './knowledge.ts';
 import { bad, isoReq, isUuid, notFound, type Row } from './util.ts';
+import { assertGuidanceLint, lintRule } from './prompt/lint.ts';
 
 export interface WriteRuleRevision {
   ruleKey: string;
@@ -72,7 +73,8 @@ export async function writeRuleRevision(tx: Q, input: WriteRuleRevision): Promis
   if (input.clientId !== null && !isUuid(input.clientId)) throw bad('Choose a client.');
   if (input.status === 'inherited' && input.clientId === null) throw bad('Only a client override can fall back to the agency rule.');
   const title = input.title.trim();
-  if (title.length < 3 || title.length > 120) throw bad('Title must be 3 to 120 characters.');
+  // A calculation's title is its canonical name (2 to 40 letters, checked below).
+  if (input.kind !== 'calculation' && (title.length < 3 || title.length > 120)) throw bad('Title must be 3 to 120 characters.');
   const appliesWhen = input.appliesWhen.trim();
   if (appliesWhen.length < 3 || appliesWhen.length > 400) throw bad('"Applies when" must be 3 to 400 characters.');
   const agents = [...new Set(input.agents ?? DEFAULT_AGENTS)];
@@ -90,6 +92,9 @@ export async function writeRuleRevision(tx: Q, input: WriteRuleRevision): Promis
     if (input.ruleKey.startsWith('calc.')) throw bad('The calc. prefix is reserved for named calculations.');
     if (!instruction || instruction.length > RULE_INSTRUCTION_MAX) throw bad(`Instruction must be 1 to ${RULE_INSTRUCTION_MAX} characters.`);
   }
+
+  // Only an active revision reaches a prompt; retiring or inheriting keeps the old text and must stay possible.
+  if ((input.status ?? 'active') === 'active') assertGuidanceLint('rule', lintRule({ title, appliesWhen, instruction }));
 
   await lock(tx, input.ruleKey, input.clientId);
   // A key keeps its kind in every scope, so a client override always means the same thing.

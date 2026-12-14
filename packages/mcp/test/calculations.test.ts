@@ -62,11 +62,10 @@ const pin = (calculation_name: string, calculation_source: string, calculation_v
   call('report', { name:'calculation', client_id:client, ...period, calculation_name, calculation_source, calculation_version, ...extra });
 const discovered = async () => (await call('describe_data', { client_id:client })).calculations;
 
-// Approved calculations are business rules of kind 'calculation' (migration
-// 0021). Rows are given in the legacy shape [scope, name, version, rule] and
-// stored the way 0021 copies them: only each scope's latest revision, with its
-// version, and nothing for a null rule (an agency removal, or a client reset
-// that inherits the agency revision).
+// Approved calculations are business rules of kind 'calculation'. Rows are
+// given as [scope, name, version, rule] histories; only each scope's latest
+// revision is stored, with its version, and nothing for a null rule (an agency
+// removal, or a client reset that inherits the agency revision).
 const revise = (rows: [string | null, string, number, object | null][]) => {
   const heads = new Map<string, [string | null, string, number, object | null]>();
   for (const row of rows) {
@@ -241,7 +240,7 @@ test('partial account access hides affected names and makes a previously known p
     expect(await pin('exact cpb','agency',1)).toMatchObject({ status:'unavailable',value:null });
     const check = await f.setup(`set session authorization koup_agents_api;
       select app_private.calculation_reference_allowed('${client}',
-        '{"calculation_name":"exact cpb","calculation_source":"agency","calculation_version":1}') as allowed`);
+        '{"calculation_name":"exact cpb","calculation_source":"agency","calculation_version":1}',now()) as allowed`);
     expect(check.flatMap(statement => statement.rows)).toEqual([{allowed:false}]);
   } finally {
     await f.setup(`delete from app.source_account_access where account_id=${id('blocked')};
@@ -252,14 +251,14 @@ test('partial account access hides affected names and makes a previously known p
 test('the API recheck accepts only the exact effective pin with its sources switched on', async () => {
   await f.setup(`reset session authorization; set session authorization koup_agents_api;
     create temp table checks as select
-      app_private.calculation_reference_allowed('${client}','{"calculation_name":"web cpl","calculation_source":"agency","calculation_version":1}') as current,
-      app_private.calculation_reference_allowed('${client}','{"calculation_name":"dm leads","calculation_source":"agency","calculation_version":1}') as stale,
-      app_private.calculation_reference_allowed('${client}','{"calculation_name":"web cpl","calculation_source":"agency","calculation_version":"1"}') as text_version,
-      app_private.calculation_reference_allowed('${other}','{"calculation_name":"web cpl","calculation_source":"agency","calculation_version":1}') as inherited;
+      app_private.calculation_reference_allowed('${client}','{"calculation_name":"web cpl","calculation_source":"agency","calculation_version":1}',now()) as current,
+      app_private.calculation_reference_allowed('${client}','{"calculation_name":"dm leads","calculation_source":"agency","calculation_version":1}',now()) as stale,
+      app_private.calculation_reference_allowed('${client}','{"calculation_name":"web cpl","calculation_source":"agency","calculation_version":"1"}',now()) as text_version,
+      app_private.calculation_reference_allowed('${other}','{"calculation_name":"web cpl","calculation_source":"agency","calculation_version":1}',now()) as inherited;
     reset session authorization; update app.source_connection set enabled=false where platform='meta'; set session authorization koup_agents_api;
     insert into checks select
-      app_private.calculation_reference_allowed('${client}','{"calculation_name":"web cpl","calculation_source":"agency","calculation_version":1}'),
-      app_private.calculation_reference_allowed('${client}','{"calculation_name":"expected value","calculation_source":"agency","calculation_version":1}'),
+      app_private.calculation_reference_allowed('${client}','{"calculation_name":"web cpl","calculation_source":"agency","calculation_version":1}',now()),
+      app_private.calculation_reference_allowed('${client}','{"calculation_name":"expected value","calculation_source":"agency","calculation_version":1}',now()),
       null, null;
     reset session authorization; update app.source_connection set enabled=true; grant select on checks to koup_ai_runtime`);
   const rows: unknown[] = [...await f.tx.unsafe('select * from checks', [])];
@@ -267,4 +266,21 @@ test('the API recheck accepts only the exact effective pin with its sources swit
     { current:true, stale:false, text_version:false, inherited:true },
     { current:false, stale:true, text_version:null, inherited:null },
   ]);
+});
+
+// 0021 copies no legacy calculation, so a reference pinned before the upgrade
+// names a rule that no longer exists. If a new rule later takes the same name,
+// source and version, the old reference must still fail closed.
+test('a reference made before its revision existed never resolves to it', async () => {
+  const pinned = '{"calculation_name":"web cpl","calculation_source":"agency","calculation_version":1}';
+  await f.setup(`reset session authorization; set session authorization koup_agents_api;
+    create temp table pre_upgrade as select
+      app_private.calculation_reference_allowed('${client}','${pinned}',now()) as current,
+      app_private.calculation_reference_allowed('${client}','${pinned}',
+        (select created_at - interval '1 second' from app.business_rule_revision
+          where rule_key='calc.web_cpl' and client_id is null and version=1)) as before_upgrade,
+      app_private.calculation_reference_allowed('${client}','${pinned}',null) as unknown_time;
+    reset session authorization; grant select on pre_upgrade to koup_ai_runtime`);
+  expect([...await f.tx.unsafe('select * from pre_upgrade', [])] as Record<string, unknown>[])
+    .toEqual([{ current:true, before_upgrade:false, unknown_time:false }]);
 });

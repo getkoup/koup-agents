@@ -1,6 +1,6 @@
 import { describeData } from './discovery';
 import { recordEvidence } from './evidence';
-import { callFn, type Tx } from './db';
+import { callFn, withToken, type Tx } from './db';
 import { ToolError } from './errors';
 import { queryData, type QueryArgs } from './query';
 import { runReport, type ReportArgs } from './reports';
@@ -13,11 +13,45 @@ import { withLegacyError } from './unavailable';
 
 const MAX_CHARS = 20_000;
 
+/**
+ * One MCP tool call as the server runs it: one transaction (withToken), except ask_specialist, which waits for
+ * another agent and so must not hold a connection while it waits (see serverIo in tools/delegation.ts). It records
+ * no evidence or client read of its own; the specialist's run records those.
+ */
+export async function callTool(name: ToolName, args: Record<string, unknown>): Promise<unknown> {
+  if (name === 'ask_specialist') return askSpecialist(args as unknown as Parameters<typeof askSpecialist>[0]);
+  return withToken((tx) => runTool(tx, name, args));
+}
+
 export async function runTool(tx: Tx, name: ToolName, args: Record<string, unknown>): Promise<unknown> {
-  if (SQL_TOOLS.has(name)) return callFn(tx, name, args);
-  const result = await runReadTool(tx, name, args);
-  await recordEvidence(tx, name, args, result); // W2: evidence hook
+  const result = SQL_TOOLS.has(name) ? await callFn(tx, name, args) : await runReadTool(tx, name, args);
+  if (!SQL_TOOLS.has(name)) await recordEvidence(tx, name, args, result); // W2: evidence hook
+  await recordClientRead(tx, name, args, result);
   return result;
+}
+
+/**
+ * Tools that return client data but are not evidence tools. Each successful call records which client it read
+ * (app_mcp.record_client_read), so an earlier turn that read a client is hidden from a later run that may not see
+ * it (conversation_turns), exactly as evidence is. null means the read spanned the run's scope.
+ */
+export const CLIENT_READ_TOOLS: ReadonlySet<string> = new Set([
+  'describe_data', 'read_board', 'get_card', 'read_client_group', 'search_knowledge', 'get_knowledge', 'list_rules']);
+// Without client_id these read agency entries only, so there is nothing to record.
+const AGENCY_ONLY_WITHOUT_CLIENT = new Set(['search_knowledge', 'list_rules']);
+
+async function recordClientRead(tx: Tx, name: string, args: Record<string, unknown>, result: unknown): Promise<void> {
+  if (!CLIENT_READ_TOOLS.has(name) || !result || typeof result !== 'object' || 'status' in result && (result as { status?: unknown }).status === 'unavailable') return;
+  const r = result as { client_id?: unknown; card?: { client?: { client_id?: unknown } | null } };
+  const client = typeof args.client_id === 'string' ? args.client_id
+    : name === 'get_card' ? r.card?.client?.client_id
+    : name === 'get_knowledge' ? r.client_id : undefined;
+  if (typeof client !== 'string') {
+    if (AGENCY_ONLY_WITHOUT_CLIENT.has(name)) return;
+    // get_card of an unassigned card and get_knowledge of an agency entry read no client.
+    if (name === 'get_card' || name === 'get_knowledge') return;
+  }
+  await callFn(tx, 'record_client_read', { tool: name, ...(typeof client === 'string' ? { client_id: client } : {}) });
 }
 
 async function runReadTool(tx: Tx, name: ToolName, args: Record<string, unknown>): Promise<unknown> {
@@ -40,7 +74,7 @@ async function runReadTool(tx: Tx, name: ToolName, args: Record<string, unknown>
     case 'report': return runReport(tx, args as unknown as ReportArgs);
     // Mira intelligence tools: handlers live in src/tools/*.ts, one file per owner.
     case 'conversation_history': return conversationHistory(tx, args);
-    case 'ask_specialist': return askSpecialist(tx, args as unknown as Parameters<typeof askSpecialist>[1]);
+    case 'ask_specialist': throw new ToolError('INVALID', 'ask_specialist runs outside a tool transaction (callTool).');
     case 'search_knowledge': return searchKnowledge(tx, args as unknown as Parameters<typeof searchKnowledge>[1]);
     case 'get_knowledge': return getKnowledge(tx, args as unknown as Parameters<typeof getKnowledge>[1]);
     case 'list_rules': return listRules(tx, args);

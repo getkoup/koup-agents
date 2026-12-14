@@ -23,8 +23,11 @@
 -- permittedReports): the author's grant for the tool, the recipient's way to
 -- obtain the same figures, and the report's sources. Client access is checked
 -- by the caller against the card's scope.
+-- p_at is when the evidence was recorded: a pinned calculation only matches a
+-- revision that existed then (calculation_reference_allowed).
+drop function if exists app_private.evidence_allowed(uuid,text,text,text,uuid,jsonb);
 create or replace function app_private.evidence_allowed(p_user uuid, p_recipient text, p_agent text, p_tool text,
-  p_client uuid, p_args jsonb) returns boolean
+  p_client uuid, p_args jsonb, p_at timestamptz) returns boolean
 language sql stable security definer set search_path=pg_catalog as $$
   select app_private.tool_allowed(p_user,p_agent,p_tool)
     and (p_recipient is null or p_recipient=p_agent or case
@@ -45,13 +48,24 @@ language sql stable security definer set search_path=pg_catalog as $$
           and i.platform in ('meta','ghl') and not i.linked)
       when p_args->>'name'='square_payments' then app_private.square_report_allowed(p_client)
       -- Only while the exact pinned revision is still effective for this client.
-      when p_args->>'name'='calculation' then app_private.calculation_reference_allowed(p_client,p_args)
+      when p_args->>'name'='calculation' then app_private.calculation_reference_allowed(p_client,p_args,p_at)
       when p_args->>'name'='record_list' then app_private.tool_allowed(p_user,p_agent,'query_data')
         and app_private.connection_complete(p_client,case when p_args->>'entity'='contact' then 'ghl' else 'meta' end)
       when p_args->>'name' in ('booking_counts','booking_breakdown','lead_sources','speed_to_lead',
         'appointment_outcomes','stuck_opportunities') then app_private.connection_complete(p_client,'ghl')
       when p_args->>'name'='creative_uploads' then app_private.artifact_upload_allowed(p_user,p_agent,p_client)
       else true end)
+$$;
+
+-- Whether a read with no single client, made by card p_card, may hold a client
+-- the current reader cannot see. Such a read covers every client the card
+-- could see: its client_scope, or all of the user's clients when it has none
+-- (then only an unscoped reader, whose p_allowed is all of the user's current
+-- clients, may see it).
+create or replace function app_private.scope_exceeds(p_card app.card, p_scope uuid[], p_allowed uuid[]) returns boolean
+language sql stable security definer set search_path=pg_catalog as $$
+  select case when p_card.client_scope is null then p_scope is not null
+    else not (p_card.client_scope <@ coalesce(p_allowed,'{}'::uuid[])) end
 $$;
 
 -- One row per message, newest first, with pos 1 for the newest. Messages are
@@ -111,12 +125,21 @@ language sql stable security definer set search_path=pg_catalog as $$
     select m.*, m.turn_root is not null and (
         exists(select from app.card k where coalesce(k.root_card_id,k.id)=m.turn_root
           and k.client_id is not null and not (k.client_id=any((select clients from allowed)::uuid[])))
+        -- Client data read outside the evidence tools (describe_data,
+        -- read_board, get_card, read_client_group, knowledge, list_rules).
+        or exists(select from app.client_read x join app.card k on k.id=x.card_id
+          where coalesce(k.root_card_id,k.id)=m.turn_root and (
+            (x.client_id is not null and not (x.client_id=any((select clients from allowed)::uuid[])))
+            or (x.client_id is null and app_private.scope_exceeds(k,p_scope,(select clients from allowed)))))
         or exists(select from app.answer_evidence e join app.card k on k.id=e.card_id
           where coalesce(k.root_card_id,k.id)=m.turn_root
             and ((e.client_id is not null and not (e.client_id=any((select clients from allowed)::uuid[])))
-              or not app_private.evidence_allowed(p_user,p_agent,e.agent_id,e.tool,e.client_id,e.args)
+              -- A read with no single client (a query_data view across
+              -- clients) may hold any client its card could see.
+              or (e.client_id is null and app_private.scope_exceeds(k,p_scope,(select clients from allowed)))
+              or not app_private.evidence_allowed(p_user,p_agent,e.agent_id,e.tool,e.client_id,e.args,e.created_at)
               or (p_via is not null and p_via<>p_agent
-                and not app_private.evidence_allowed(p_user,p_via,e.agent_id,e.tool,e.client_id,e.args))))
+                and not app_private.evidence_allowed(p_user,p_via,e.agent_id,e.tool,e.client_id,e.args,e.created_at))))
       ) as is_hidden
     from msgs m
   )
@@ -168,12 +191,42 @@ begin
     raise exception using errcode='P0001', message='INVALID: args must be an object of at most 4000 characters';
   end if;
   v_client := app_private.arg_uuid(v_args,'client_id',false);
+  -- query_data names its client in an eq filter on client_id, not at the top
+  -- level. A read with no such filter spans clients and records none; the
+  -- turn is then bounded by its card's scope (conversation_turns).
+  if v_client is null and v_tool='query_data' and jsonb_typeof(v_args->'filters')='array' then
+    select (f->>'value')::uuid into v_client from jsonb_array_elements(v_args->'filters') f
+    where f->>'column'='client_id' and f->>'op'='eq' and jsonb_typeof(f->'value')='string'
+      and f->>'value' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    limit 1;
+  end if;
   if v_client is not null then perform app_private.require_client(v_client); end if;
   select c.conversation_id into v_conversation from app.card c where c.id=t.card_id;
   insert into app.answer_evidence(run_id,card_id,conversation_id,agent_id,client_id,tool,args,period,digest)
   values (t.run_id,t.card_id,coalesce(v_conversation,t.conversation_id),t.agent_id,v_client,v_tool,v_args,
     case when jsonb_typeof(args->'period')='object' then args->'period' end,
     left(coalesce(args->>'digest',''),1500));
+  return jsonb_build_object('ok',true);
+end $$;
+
+-- Client-read hook, called by the MCP server after a successful tool call that
+-- reads client data but is not an evidence tool (packages/mcp/src/tools.ts
+-- CLIENT_READ_TOOLS). args: { tool, client_id? }. client_id null means the
+-- read spanned every client in the run's scope (read_board or describe_data
+-- without a client). conversation_turns hides a turn whose reads reach a
+-- client the later reader cannot see. Not an agent tool.
+create or replace function app_mcp.record_client_read(args jsonb) returns jsonb
+language plpgsql security definer set search_path=pg_catalog as $$
+declare t app.run_token; v_tool text; v_client uuid;
+begin
+  v_tool := app_private.arg_text(args,'tool',64,true);
+  if v_tool not in ('describe_data','read_board','get_card','read_client_group','search_knowledge','get_knowledge','list_rules') then
+    raise exception using errcode='P0001', message='INVALID: client reads are recorded for client data tools only';
+  end if;
+  t := app_private.require_tool(v_tool);
+  v_client := app_private.arg_uuid(args,'client_id',false);
+  if v_client is not null then perform app_private.require_client(v_client); end if;
+  insert into app.client_read(run_id,card_id,client_id,tool) values (t.run_id,t.card_id,v_client,v_tool);
   return jsonb_build_object('ok',true);
 end $$;
 

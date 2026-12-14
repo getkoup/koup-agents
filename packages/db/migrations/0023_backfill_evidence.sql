@@ -8,9 +8,14 @@
 --    roster client; the context pack rechecks access to them on every run.
 insert into app.answer_evidence (run_id, card_id, conversation_id, agent_id, client_id, tool, args, period, digest, created_at)
 select r.id, r.card_id, c.conversation_id, r.agent_id,
+  -- query_data names its client in an eq filter on client_id.
   (select cr.client_id from app.client_roster cr
-    where s.data->'input'->>'client_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-      and cr.client_id=(s.data->'input'->>'client_id')::uuid),
+    cross join lateral (select coalesce(s.data->'input'->>'client_id', (
+        select f->>'value' from jsonb_array_elements(case when jsonb_typeof(s.data->'input'->'filters')='array'
+          then s.data->'input'->'filters' else '[]'::jsonb end) f
+        where f->>'column'='client_id' and f->>'op'='eq' limit 1)) as id) c
+    where c.id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      and cr.client_id=c.id::uuid),
   s.data->>'name',
   case when length((s.data->'input')::text)<=4000 then s.data->'input'
     else jsonb_strip_nulls(jsonb_build_object('name',s.data->'input'->'name','client_id',s.data->'input'->'client_id',

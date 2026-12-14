@@ -106,9 +106,13 @@ export async function recordEvidence(tx: Tx, tool: string, args: Obj, result: un
   if (!EVIDENCE_TOOLS.has(tool) || isUnavailable(result)) return;
   let stored: Obj = args;
   if (JSON.stringify(args).length > ARGS_MAX) {
-    // query_data filters can be long; keep the identifying keys only.
+    // query_data filters can be long; keep the identifying keys only, and the
+    // client_id filter that names the client (record_evidence reads it).
     const { client_id, name, view, from, to, timezone, level, entity, dimension } = args;
-    stored = Object.fromEntries(Object.entries({ client_id, name, view, from, to, timezone, level, entity, dimension, truncated: true })
+    const clientFilter = Array.isArray(args.filters)
+      ? args.filters.filter(f => isObj(f) && f.column === 'client_id' && f.op === 'eq').slice(0, 1) : [];
+    stored = Object.fromEntries(Object.entries({ client_id, name, view, from, to, timezone, level, entity, dimension,
+      filters: clientFilter.length ? clientFilter : undefined, truncated: true })
       .filter(([, v]) => v !== undefined));
   }
   await callFn(tx, 'record_evidence', { tool, args: stored, period: evidencePeriod(args, result), digest: evidenceDigest(tool, args, result) });

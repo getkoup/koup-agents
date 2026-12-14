@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { KnowledgeEntry, KnowledgeListResponse } from '@koup-agents/contracts';
 import { pinnedKnowledgeForPrompt, writeKnowledgeRevision } from '../src/knowledge.ts';
+import { lintKnowledge, lintRule } from '../src/prompt/lint.ts';
 import { rulesHarness } from './rules-harness.ts';
 
 const h = rulesHarness();
@@ -151,4 +152,13 @@ test('D4: Owner for agency entries; Owner or an Admin with that client for clien
     expect((await h.handle(viewAs, path, method, body)).status).toBe(403);
     expect((await h.handle(null, path, method, body)).status).toBe(401);
   }
+});
+
+test('every seeded rule and knowledge entry passes the save lint, so each stays editable', async () => {
+  const rules = await sql`select rule_key, title, applies_when, instruction from app.business_rule_head where status='active'`;
+  expect(rules.length).toBeGreaterThan(0);
+  for (const r of rules) expect(lintRule({ title: r.title, appliesWhen: r.applies_when, instruction: r.instruction }), r.rule_key).toEqual([]);
+  const entries = await sql`select title, body from app.knowledge_head where status='active'`;
+  expect(entries.length).toBeGreaterThan(0);
+  for (const e of entries) expect(lintKnowledge({ title: e.title, body: e.body }), e.title).toEqual([]);
 });

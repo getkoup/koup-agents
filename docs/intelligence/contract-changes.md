@@ -240,6 +240,12 @@ smallest change that works. Each item below names what changed.
       retry), with code `PROMPT_TOO_LARGE`.
     - The plan says the total cap cannot be exceeded. It can: escaping turns
       each `<` into 6 characters. The test seeds such a body past lint.
+    - The total is also capped at `PROMPT_TOTAL_BYTES` (120,000 UTF-8
+      bytes). The prompt goes in one environment variable,
+      `HERMES_EPHEMERAL_SYSTEM_PROMPT`, and Linux allows 131,072 bytes per
+      variable including its name; 48,000 characters can be up to 144,000
+      bytes. Trimming (L3 titles, L4 without titles, no L4) applies to either
+      limit.
 14. **L3 in full text is all or nothing.** If full text is over the 6,000
     cap, L3 falls back to titles. Titles mode drops the tail and adds "…
     N more rules; call list_rules".
@@ -318,7 +324,23 @@ smallest change that works. Each item below names what changed.
    - any card in the turn names a client outside the user's current access
      intersected with the card's scope;
    - any evidence in the turn has such a client;
-   - any evidence fails `app_private.evidence_allowed`.
+   - any evidence fails `app_private.evidence_allowed`;
+   - any `app.client_read` row in the turn's card family names such a client;
+   - any evidence or client read with no client comes from a card whose scope
+     the later run cannot fully see (`app_private.scope_exceeds`). A clientless
+     read may hold data from any client its card could see, so it shows only
+     to a run allowed every client of that card's scope; a card with a null
+     scope (all of the asker's clients) shows its clientless reads only to an
+     unscoped run.
+
+   `query_data` evidence takes its client from a `client_id = <uuid>` filter
+   when the args name no top-level `client_id`, and 0023 backfills the same
+   way. Every other tool that reads client data (`describe_data`,
+   `read_board`, `get_card`, `read_client_group`, `search_knowledge`,
+   `get_knowledge`, `list_rules`) records the client it read in
+   `app.client_read` through `app_mcp.record_client_read`. A turn that only
+   restates earlier history without a read is still judged by its card and
+   reads alone.
 
    A question can name the client, so the question is hidden too. One revoked
    read hides the whole turn, because its prose may quote that read.
@@ -345,8 +367,8 @@ smallest change that works. Each item below names what changed.
    `app_mcp.*(args jsonb)` pattern. The run token comes from the session
    setting.
    - It accepts only `report`, `booking_counts` and `query_data`, rechecks the
-     tool and the client, and caps args at 4000 characters and the digest at
-     1500.
+     tool and the client, and caps args at 4000 characters (keeping a
+     `client_id` filter) and the digest at 1500.
 7. **`app_mcp.conversation_history`** validates `limit` (1–20, default 10),
    `include_evidence` and `before_message_id`.
    - It returns `{ turns: [], more: false }` for a card with no conversation.
@@ -466,14 +488,19 @@ smallest change that works. Each item below names what changed.
 
 ### Delegation mechanics
 
-26. **Transactions.** The MCP server runs each tool call in one transaction.
-    `askSpecialist` (`packages/mcp/src/tools/delegation.ts`) therefore:
+26. **Transactions.** The MCP server runs each tool call in one transaction,
+    except `ask_specialist` (`tools.callTool`), which holds no connection
+    while it waits. `askSpecialist` (`packages/mcp/src/tools/delegation.ts`):
     - starts the child in its own committed transaction (`withToken`), so the
       dispatcher can claim it;
-    - polls on the call's own transaction, one statement per second, so that
-      transaction never sits idle past `koup_ai_runtime`'s 60 s
-      `idle_in_transaction_session_timeout`;
+    - polls once per second, each poll its own short transaction;
     - detaches in a committed transaction.
+
+    Holding the call's transaction for the wait would let two parallel asks
+    take both connections of the server's pool (`db.ts`, max 2) while each
+    waits for a third to commit its start: a deadlock until the run times
+    out. `test/ask-specialist-pool.test.ts` sends two asks at once through
+    `callTool` on a two-slot pool.
 
     The I/O is injectable (`DelegationIo`) so that the PGlite harness can drive
     it.
@@ -495,8 +522,10 @@ smallest change that works. Each item below names what changed.
     makes this exclusive with the detach in `ask_specialist_poll`.
 29. **Results.**
     - `answered` returns the internal message (or the child's `output.text`),
-      plus `evidence` from `app.answer_evidence` for the child card. `gaps` is
-      always `[]`.
+      plus `evidence` from `app.answer_evidence` for the child card, limited
+      to the run that produced the answer (the internal message's `run_id`, or
+      the card's latest succeeded run for the `output.text` fallback). `gaps`
+      is always `[]`.
     - `pending` uses `ASK_SPECIALIST_PENDING_MESSAGE` with the specialist's
       name in place of "The Analyst".
     - A child that failed or was cancelled, or a cancelled parent, throws
@@ -619,44 +648,47 @@ smallest change that works. Each item below names what changed.
    retired client head switches the rule off for that client (W1's
    `effective_rules`). To go back to inheriting, the client rows would have to
    be removed. Neither the API nor the UI offers that.
-4. **Calculations.**
-   - The rule title is the calculation name.
+4. **Calculations (new store only).**
+   - The rule title is the calculation name. A calculation title may be 2
+     characters, as `calculation_name_valid` allows; other titles need 3
+     (`business_rule_revision_title_check`).
    - The key is derived from it: `calc.` plus the name with spaces as `_`. Long
      names are cut to 72 characters and given an md5 suffix
      (`app_private.calculation_rule_key`).
-   - Head versions are preserved, so pinned `name`, `source` and `version`
-     references still resolve.
    - New constraints: `business_rule_revision_calculation_name` (a calculation
      needs a valid name as its title, and the key derived from it) and
      `business_rule_revision_calc_prefix` (other kinds may not use `calc.`).
-5. **Workflows.**
-   - The key is `workflow.` plus an ASCII slug of the phrase. An md5 suffix is
-     added when the slug is not exact or is empty.
-   - The title is the phrase, wrapped in “ ” when it is shorter than 3
-     characters.
-   - `applies_when` is `When the user asks: "<phrase>" or something with the
-     same meaning`.
-   - Exact-phrase matching and the isolated workflow session are gone.
-     Matching is now the model's job, from `applies_when` (W4 renders it).
-6. **Pending calculation suggestions.** Undecided `calculation_proposal` rows
-   become pending `learning_proposal` rows:
-   - target `rule`; action `create`, or `update` with `base_version` when a
-     head exists;
-   - credited to `account_analyst`, with `proposed_for_user_id` set to the
-     person who suggested it;
-   - a fixed reason: "Named calculation suggested before the intelligence
-     migration; still awaiting a decision."
-
-   Decided proposals are not copied.
+5. **Clean start for workflows, calculations and calculation suggestions.**
+   The plan (section 6) copies them. The product owner decided this release is
+   a clean start instead: there is no production data to protect. 0021 copies
+   no `chat_workflow_revision`, `calculation_revision` or undecided
+   `calculation_proposal` row; those stores start from the seeded defaults.
+   The review had found that copying broke on legal legacy data (2-letter
+   calculation names, phrases differing only by space versus underscore) and
+   restarted version numbers. A calculation reference pinned before the
+   upgrade (in `run_event` or backfilled `answer_evidence`) never resolves to
+   a rule created later under the same name, source and version:
+   `calculation_reference_allowed(client, input, at)` only accepts a revision
+   created no later than the reference, and `evidence_allowed` passes the
+   evidence's `created_at`.
+   - Workflow rules are written in the new store. Exact-phrase matching and
+     the isolated workflow session are gone; matching is the model's job, from
+     `applies_when` (W4 renders it).
+6. *(Removed: pending calculation suggestions are no longer copied, see 5.)*
 7. **Seeded agency rules.** These are added only when no agency row has the
    key:
    - `answer.breakdown_columns` (plan 7.6 text);
    - `daily.marketing_thresholds`
      (`hermes/souls/account_analyst.md` lines 18 and 22, verbatim);
    - `daily.sales_thresholds` (lines 16 and 19, verbatim).
-8. **Legacy tables are kept.** The legacy tables and their data are not
-   changed, so a rollback is possible. A `do` block at the end of 0021 checks
-   that every copied head appears exactly once.
+8. **Legacy tables are kept, read-only.** The legacy tables and their data are
+   not changed, so the old data can still be looked at. A `do` block at the
+   end of 0021 checks that every copied reporting head appears exactly once.
+   This release is a clean start: legacy workflows, calculations and
+   calculation suggestions are not carried over.
+   Rolling back to v0.3.15 means restoring the pre-upgrade database backup;
+   the plan's section 6.4 in-place rollback is not supported (0025 changes
+   Mira's grants, and v0.3.15 would show internal specialist messages).
 
 ### Migration 0022 (knowledge)
 
@@ -668,7 +700,21 @@ smallest change that works. Each item below names what changed.
       `discovery.ts:18`;
     - K5b "Which campaigns after a performance review" covers
       `prompt.ts:78`.
-11. **Pinned entries.** K1, K2 and K3 are tagged `pinned`.
+11. **Pinned entries.** K1, K2 and K3 are tagged `pinned`. Their titles go
+    into L4 inside `<pinned_knowledge>`, escaped like the other delimited
+    blocks; `pinned_knowledge` joins `PROMPT_DELIMITERS` and core rule 7.
+    Titles drop from the end, never mid-block, to keep L4 within 1,500.
+    - Untrusted text outside a delimiter: L5 escapes `<` and `>` in user,
+      persona, client and specialist names, specialist descriptions and the
+      delegated question, and core rule 7 names them as data.
+    - Saves of active rules and knowledge entries are linted
+      (`lintRule`, `lintKnowledge` in `prompt/lint.ts`) in
+      `writeRuleRevision` and `writeKnowledgeRevision`, so every route and a
+      later learning approval through them is covered. Rules get every prompt
+      check. Knowledge gets the delimiter, core, access and gap checks, not
+      `invent_data`, because "make up" is ordinary prose in reference text.
+      Retiring or inheriting is not linted. Every seeded rule and entry
+      passes (knowledge.test.ts).
 12. **Unlocked entries.** K14 (daily thresholds) and K15 (glossary) are
     unlocked. K15 is new text and ends "Owner to confirm these definitions."
 13. **Template branches.** Branches in the source templates are resolved as
@@ -851,7 +897,7 @@ Migrations 0019–0024 are unchanged; everything new is in
   `reporting.defaults` bridge is gone; nothing in `apps/` or `packages/mcp`
   reads `reporting_rule_revision`, `chat_workflow_revision` or
   `calculation_revision` (only `apps/runtime/tests/migrate-rules.test.ts`,
-  which tests the 0021 migration from those tables). A workflow rule applies
+  which checks that 0021 leaves those tables untouched). A workflow rule applies
   by its own "Applies when"; there is no per-question workflow match. L4 is
   `pinnedKnowledgeForPrompt`.
 - `dispatch()` no longer takes `recentReports`, `repeatReports` or

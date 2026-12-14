@@ -84,7 +84,7 @@ end $$;
 -- answer is posted to the chat instead of being stored internally.
 create or replace function app_mcp.ask_specialist_poll(args jsonb) returns jsonb
 language plpgsql security definer set search_path = pg_catalog as $$
-declare t app.run_token; v_card uuid; v_detach boolean; c app.card; par app.card; v_answer text; v_evidence jsonb;
+declare t app.run_token; v_card uuid; v_detach boolean; c app.card; par app.card; v_answer text; v_evidence jsonb; v_run uuid;
 begin
   t := app_private.require_tool('ask_specialist');
   v_card := app_private.arg_uuid(args, 'card_id', true);
@@ -97,13 +97,19 @@ begin
   end if;
   if not found then raise exception using errcode = 'P0001', message = 'NOT_FOUND: no such delegated card'; end if;
   select * into par from app.card where id = t.card_id;
-  select m.content into v_answer from app.message m
+  -- The evidence returned is only that of the run which produced the answer: a failed or retried attempt on the
+  -- same card may have read other data, and its reads never back this answer.
+  select m.content, m.run_id into v_answer, v_run from app.message m
     where m.card_id = c.id and m.role = 'assistant' and m.visibility = 'internal' order by m.created_at desc limit 1;
-  if v_answer is null and c.status = 'done' then v_answer := c.output ->> 'text'; end if;
+  if v_answer is null and c.status = 'done' then
+    v_answer := c.output ->> 'text';
+    select r.id into v_run from app.run r where r.card_id = c.id and r.status = 'succeeded'
+      order by r.finished_at desc nulls last, r.started_at desc limit 1;
+  end if;
   if v_answer is not null then
     select coalesce(jsonb_agg(jsonb_build_object('tool', e.tool, 'args', e.args, 'client_id', e.client_id, 'period', e.period, 'digest', e.digest)
                     order by e.created_at, e.id), '[]'::jsonb)
-      into v_evidence from app.answer_evidence e where e.card_id = c.id;
+      into v_evidence from app.answer_evidence e where e.card_id = c.id and e.run_id = v_run;
     return jsonb_build_object('status', 'answered', 'answer', v_answer, 'evidence', v_evidence);
   end if;
   if par.status = 'cancelled' then return jsonb_build_object('status', 'cancelled', 'parent', true); end if;

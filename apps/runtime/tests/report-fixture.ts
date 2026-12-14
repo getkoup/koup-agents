@@ -51,7 +51,7 @@ export function reportFixture() {
     await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/46_calculations.sql', import.meta.url)).text());
     const [access] = await q`select
       has_function_privilege('koup_ai_runtime','app_private.calculation_effective(uuid)','EXECUTE') as unrestricted,
-      has_function_privilege('koup_ai_runtime','app_private.calculation_reference_allowed(uuid,jsonb)','EXECUTE') as probe`;
+      has_function_privilege('koup_ai_runtime','app_private.calculation_reference_allowed(uuid,jsonb,timestamptz)','EXECUTE') as probe`;
     if (access?.unrestricted || access?.probe) throw Error('Private calculation helpers must be protected before grants replay');
     // Conversation context and evidence (W2): the access-checked reader used by the context pack.
     await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/53_context.sql', import.meta.url)).text());
