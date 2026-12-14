@@ -20,7 +20,7 @@ const titles = async (actor: string, query: string) =>
 
 test('the seed is agency-wide, locked entries name the commit and source file they were copied from, and pinned titles reach the prompt', async () => {
   const seeded = await sql`select title, kind, locked, origin, client_id, tags from app.knowledge_head order by title`;
-  expect(seeded).toHaveLength(16);
+  expect(seeded).toHaveLength(24); // 0022 (16) + 0026 source-data facts (8)
   for (const s of seeded) {
     expect(s.client_id).toBeNull();
     if (!s.locked) continue;
@@ -38,8 +38,34 @@ test('the seed is agency-wide, locked entries name the commit and source file th
   }
   expect(seeded.filter(s => !s.locked).map(s => s.title).sort()).toEqual(['Daily review thresholds', 'Glossary: CPL, CPB, ROAS, show rate']);
   expect((await pinnedKnowledgeForPrompt(sql as never, null)).map(p => p.title)).toEqual([
-    'DM-labelled bookings', 'Expected booking value vs collections', 'Pricing status: unavailable, unpriced, partial, complete']);
+    'Ad, ad set and campaign status', 'Booking counts: clocks, cancellations and goals', 'DM-labelled bookings',
+    'Expected booking value vs collections', 'Location and out-of-area leads', 'Money is in whole US dollars',
+    'Pricing status: unavailable, unpriced, partial, complete']);
   expect(await pinnedKnowledgeForPrompt(sql as never, null, 1)).toHaveLength(1);
+});
+
+test('0026 restores the source-data facts the old prompts carried, word for word', async () => {
+  const facts = await sql`select title, body, origin from app.knowledge_head where locked and origin like 'code:f6c7e12/%'
+    and entry_id in (select md5('koup-knowledge:D' || n)::uuid from generate_series(1, 8) n) order by title`;
+  expect(facts).toHaveLength(8);
+  const git = (spec: string) => Bun.spawnSync(['git', 'show', spec], { cwd: ROOT });
+  const norm = (t: string) => t.replace(/\\'/g, "'").replace(/\s+/g, ' ');
+  for (const f of facts) {
+    const [, sha, rest] = /^code:([0-9a-f]{7,40})\/(.+)$/.exec(String(f.origin))!;
+    const shown = rest!.split(';').map(part => git(`${sha}:${part.replace(/:[0-9,-]+$/, '')}`));
+    if (shown.some(r => r.exitCode !== 0)) continue; // shallow clone: the origin test above covers the shape
+    const source = norm(shown.map(r => r.stdout.toString()).join('\n'));
+    for (const sentence of String(f.body).split(/(?<=[.!?])\s+|\n/).filter(Boolean)) {
+      expect(source.includes(norm(sentence)), `${f.title}: ${sentence}`).toBe(true);
+    }
+  }
+  const body = (t: string) => String(facts.find(f => f.title === t)!.body);
+  expect(body('Money is in whole US dollars')).toContain('Never divide by 100.');
+  expect(body('Ad, ad set and campaign status')).toContain('Ad-set status exists for about half the ad sets.');
+  expect(body('Booking counts: clocks, cancellations and goals')).toContain('A daily goal may be a default.');
+  expect(body('Booking counts: clocks, cancellations and goals')).toContain('count non-cancelled appointments by UTC creation day');
+  expect(body('Location and out-of-area leads')).toContain('`area_answer`');
+  expect(body('Speed to lead: quote the human figures')).toContain('as well as the overall figure');
 });
 
 test('search ranks title matches first and hides other clients’ entries', async () => {

@@ -22,7 +22,13 @@ const effective = async (clientId: string | null, agent = 'mother') =>
 
 test('seeded agency defaults are present and reach Mira and the Analyst', async () => {
   const keys = (await rulesForPrompt(sql as never, null, 'account_analyst')).map(r => r.ruleKey);
-  expect(keys).toEqual(['answer.breakdown_columns', 'daily.marketing_thresholds', 'daily.sales_thresholds']);
+  expect(keys).toEqual(['answer.breakdown_columns', 'answer.breakdown_without_cancelled', 'daily.marketing_thresholds', 'daily.sales_thresholds']);
+  // 0026: cancelled bookings stay out of breakdowns through the report's own statuses argument.
+  const [cancelled] = (await rulesForPrompt(sql as never, null, 'mother')).filter(r => r.ruleKey === 'answer.breakdown_without_cancelled');
+  expect(cancelled).toMatchObject({ kind: 'answer', clientId: null, version: 1, agents: ['mother', 'account_analyst'],
+    appliesWhen: 'a breakdown of bookings by campaign, ad set or ad' });
+  expect(cancelled!.instruction).toContain('statuses ["confirmed","showed","new","noshow","invalid"]');
+  expect(cancelled!.instruction).toContain('Cancelled bookings are not included.');
   // reporting.separate_dm is off by default today, so nothing is seeded for it.
   expect(keys).not.toContain('reporting.separate_dm');
   expect(await rulesForPrompt(sql as never, null, 'meta_manager')).toEqual([]);
