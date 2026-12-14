@@ -41,7 +41,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['app.prompt_revision','app.prompt_head','app.knowledge_revision','app.knowledge_head',
-      'app.business_rule_revision','app.business_rule_head','app.learning_proposal','app.answer_evidence'] loop
+      'app.business_rule_revision','app.business_rule_head','app.learning_proposal','app.answer_evidence','app.client_read'] loop
     if to_regclass(t) is not null then
       execute format('grant select, insert, update, delete on %s to koup_agents_api', t);
       execute format('revoke all on %s from koup_ai_runtime', t);

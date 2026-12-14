@@ -137,6 +137,86 @@ test('a successful data tool call records evidence for its run; a failed call re
   expect(await count()).toBe(before + 1);
 });
 
+test('query_data evidence records the client named by its client_id filter', async () => {
+  await runTool(f.tx, 'query_data', TOOL_SPECS.query_data.schema.parse({
+    view: 'ad_daily', columns: ['date'], filters: [{ column: 'client_id', op: 'eq', value: client }] }));
+  const [row] = await read(`select tool, client_id from app.answer_evidence where run_id=md5('run')::uuid order by id desc limit 1`);
+  expect(row).toEqual({ tool: 'query_data', client_id: client });
+  // A read across clients (no client filter) records no single client.
+  await runTool(f.tx, 'query_data', TOOL_SPECS.query_data.schema.parse({ view: 'campaigns', columns: ['name'] }));
+  const [wide] = await read(`select tool, client_id from app.answer_evidence where run_id=md5('run')::uuid order by id desc limit 1`);
+  expect(wide).toEqual({ tool: 'query_data', client_id: null });
+});
+
+// Evidence without a single client (a query_data read across clients) may
+// hold any client its card could see, so it is bounded by that card's scope:
+// the turn is shown only to a run that may see that whole scope. Both
+// directions: hidden from a narrower run, shown to the same or a wider one.
+// Client reads by non-evidence tools hide a turn like evidence does.
+test('clientless evidence is bounded by its card scope; client reads hide a turn like evidence', async () => {
+  const t = {
+    q4: '30000000-0000-4000-8000-000000000011', a4: '30000000-0000-4000-8000-000000000012',
+    q5: '30000000-0000-4000-8000-000000000013', a5: '30000000-0000-4000-8000-000000000014',
+    c4: '40000000-0000-4000-8000-000000000011', c5: '40000000-0000-4000-8000-000000000012',
+    r4: '50000000-0000-4000-8000-000000000011', r5: '50000000-0000-4000-8000-000000000012',
+  };
+  const chat = '20000000-0000-4000-8000-000000000002';
+  // q4: asked with no client picked (scope: both clients); its answer used a cross-client query_data read.
+  // q5: asked with First picked; its answer used the same kind of clientless read.
+  await f.setup(`reset session authorization;
+    insert into app.conversation(id,user_id,title) values ('${chat}',md5('user')::uuid,'Chat 2');
+    insert into app.message(id,conversation_id,role,author_user_id,content,created_at) values
+      ('${t.q4}','${chat}','user',md5('user')::uuid,'Q4 which campaigns?','2025-03-11 10:00Z'),
+      ('${t.q5}','${chat}','user',md5('user')::uuid,'Q5 and for First?','2025-03-11 10:02Z');
+    insert into app.card(id,kind,agent_id,title,origin,acting_user_id,client_id,client_scope,conversation_id,input,interactive,status,created_at) values
+      ('${t.c4}','question','analyst','Q4','user',md5('user')::uuid,null,array['${client}'::uuid,'${other}'::uuid],'${chat}',
+        '{"messageId":"${t.q4}"}','true','done','2025-03-11 10:00Z'),
+      ('${t.c5}','question','analyst','Q5','user',md5('user')::uuid,'${client}',array['${client}'::uuid],'${chat}',
+        '{"messageId":"${t.q5}"}','true','done','2025-03-11 10:02Z');
+    insert into app.run(id,card_id,agent_id,hermes_profile,model,status) values
+      ('${t.r4}','${t.c4}','analyst','test','test','succeeded'),('${t.r5}','${t.c5}','analyst','test','test','succeeded');
+    insert into app.message(id,conversation_id,role,agent_id,card_id,run_id,content,created_at) values
+      ('${t.a4}','${chat}','assistant','analyst','${t.c4}','${t.r4}','A4 Second runs Spring DM push (${other}).','2025-03-11 10:01Z'),
+      ('${t.a5}','${chat}','assistant','analyst','${t.c5}','${t.r5}','A5 First runs Spring offer.','2025-03-11 10:03Z');
+    insert into app.answer_evidence(run_id,card_id,conversation_id,agent_id,client_id,tool,args,digest) values
+      ('${t.r4}','${t.c4}','${chat}','analyst',null,'query_data','{"view":"campaigns","columns":["name"]}','rows: 2 rows'),
+      ('${t.r5}','${t.c5}','${chat}','analyst',null,'query_data','{"view":"campaigns","columns":["name"]}','rows: 1 rows')`);
+  const turns = async (scope: string[] | null) => (await read(`select message_id, content, hidden from
+    app_private.conversation_turns(md5('user')::uuid,'${chat}','analyst',null,
+      ${scope ? `array[${scope.map(c => `'${c}'::uuid`).join(',')}]` : 'null'},null,false,null,50) order by pos desc`))
+    .map(r => [r.message_id, r.hidden]);
+  // Scoped to First only: the unpicked turn's clientless read may hold Second's data, so it is hidden;
+  // First's own turn, whose clientless read could only see First, is shown.
+  expect(await turns([client])).toEqual([[t.q4, true], [t.a4, true], [t.q5, false], [t.a5, false]]);
+  expect(JSON.stringify(await read(`select content from app_private.conversation_turns(md5('user')::uuid,'${chat}','analyst',null,
+    array['${client}'::uuid],null,false,null,50)`))).not.toContain(other);
+  // Scoped to Second only: First's turn is hidden too.
+  expect(await turns([other])).toEqual([[t.q4, true], [t.a4, true], [t.q5, true], [t.a5, true]]);
+  // Scoped to both, or unscoped with access to both: everything is shown.
+  expect(await turns([client, other])).toEqual([[t.q4, false], [t.a4, false], [t.q5, false], [t.a5, false]]);
+  expect(await turns(null)).toEqual([[t.q4, false], [t.a4, false], [t.q5, false], [t.a5, false]]);
+  // Without the clientless read, the unpicked turn touches no client and stays visible to First.
+  await f.setup(`reset session authorization; delete from app.answer_evidence where run_id='${t.r4}'`);
+  expect(await turns([client])).toEqual([[t.q4, false], [t.a4, false], [t.q5, false], [t.a5, false]]);
+  // A non-evidence read of Second (here describe_data) hides it again, from First but not from Second.
+  await f.setup(`reset session authorization;
+    insert into app.client_read(run_id,card_id,client_id,tool) values ('${t.r4}','${t.c4}','${other}','describe_data')`);
+  expect(await turns([client])).toEqual([[t.q4, true], [t.a4, true], [t.q5, false], [t.a5, false]]);
+  expect(await turns([client, other])).toEqual([[t.q4, false], [t.a4, false], [t.q5, false], [t.a5, false]]);
+});
+
+test('non-evidence tools that read client data record the client they read', async () => {
+  const reads = async () => read(`select tool, client_id from app.client_read where run_id=md5('run')::uuid order by id`);
+  const start = (await reads()).length;
+  await runTool(f.tx, 'describe_data', TOOL_SPECS.describe_data.schema.parse({ client_id: client }));
+  await runTool(f.tx, 'describe_data', TOOL_SPECS.describe_data.schema.parse({}));
+  expect((await reads()).slice(start)).toEqual([
+    { tool: 'describe_data', client_id: client }, { tool: 'describe_data', client_id: null }]);
+  // A refused read records nothing.
+  await expect(runTool(f.tx, 'describe_data', TOOL_SPECS.describe_data.schema.parse({ client_id: other }))).rejects.toThrow();
+  expect((await reads()).length).toBe(start + 2);
+});
+
 test('the digest keeps counts and allowlisted labels, never contact details or free text', () => {
   const digest = evidenceDigest('report', { name: 'ad_breakdown' }, {
     from: '2025-03-09', totals: { bookings: 4, spend: 240.5 }, note: 'Call Jane on 555-0100',

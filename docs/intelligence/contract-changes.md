@@ -318,7 +318,23 @@ smallest change that works. Each item below names what changed.
    - any card in the turn names a client outside the user's current access
      intersected with the card's scope;
    - any evidence in the turn has such a client;
-   - any evidence fails `app_private.evidence_allowed`.
+   - any evidence fails `app_private.evidence_allowed`;
+   - any `app.client_read` row in the turn's card family names such a client;
+   - any evidence or client read with no client comes from a card whose scope
+     the later run cannot fully see (`app_private.scope_exceeds`). A clientless
+     read may hold data from any client its card could see, so it shows only
+     to a run allowed every client of that card's scope; a card with a null
+     scope (all of the asker's clients) shows its clientless reads only to an
+     unscoped run.
+
+   `query_data` evidence takes its client from a `client_id = <uuid>` filter
+   when the args name no top-level `client_id`, and 0023 backfills the same
+   way. Every other tool that reads client data (`describe_data`,
+   `read_board`, `get_card`, `read_client_group`, `search_knowledge`,
+   `get_knowledge`, `list_rules`) records the client it read in
+   `app.client_read` through `app_mcp.record_client_read`. A turn that only
+   restates earlier history without a read is still judged by its card and
+   reads alone.
 
    A question can name the client, so the question is hidden too. One revoked
    read hides the whole turn, because its prose may quote that read.
@@ -345,8 +361,8 @@ smallest change that works. Each item below names what changed.
    `app_mcp.*(args jsonb)` pattern. The run token comes from the session
    setting.
    - It accepts only `report`, `booking_counts` and `query_data`, rechecks the
-     tool and the client, and caps args at 4000 characters and the digest at
-     1500.
+     tool and the client, and caps args at 4000 characters (keeping a
+     `client_id` filter) and the digest at 1500.
 7. **`app_mcp.conversation_history`** validates `limit` (1–20, default 10),
    `include_evidence` and `before_message_id`.
    - It returns `{ turns: [], more: false }` for a card with no conversation.

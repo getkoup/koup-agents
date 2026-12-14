@@ -143,6 +143,21 @@ create table app.answer_evidence (
 create index answer_evidence_conversation_idx on app.answer_evidence (conversation_id, created_at);
 create index answer_evidence_card_idx on app.answer_evidence (card_id);
 
+-- Client reads that are not evidence: one row per successful call of a tool
+-- that returns client data without being a data tool (describe_data,
+-- read_board, get_card, read_client_group, knowledge, list_rules). A null
+-- client_id means the read spanned the run's whole scope. Only the access
+-- check of earlier turns reads it (53_context.sql).
+create table app.client_read (
+  id bigint generated always as identity primary key,
+  run_id uuid not null references app.run(id) on delete cascade,
+  card_id uuid not null references app.card(id) on delete cascade,
+  client_id uuid references app.client_roster(client_id) on delete cascade,
+  tool text not null,
+  created_at timestamptz not null default clock_timestamp()
+);
+create index client_read_card_idx on app.client_read (card_id);
+
 -- app.message already has agent_id and card_id (0001_init.sql). Only the
 -- visibility of delegated specialist answers is new.
 alter table app.message add column if not exists visibility text not null default 'chat'
