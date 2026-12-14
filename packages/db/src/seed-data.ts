@@ -39,6 +39,17 @@ export const AGENT_TOOLS: Record<string, string[]> = {
   account_success: [...READ, 'confirm_change', 'complete_follow_up', 'handoff'],
 };
 
+/**
+ * Mira intelligence tools (build plan 3.2) that are declared but not yet active. Not seeded into app.agent_tool and
+ * not offered in Studio. When an owner switches a tool on, it moves the tool from here into AGENT_TOOLS and deletes
+ * its line from the gate in app_private.tool_allowed (15_permissions.sql). The gate also refuses these tools if a
+ * row exists, so a stray grant cannot expose a stub.
+ */
+export const PENDING_AGENT_TOOLS: Record<string, string[]> = {
+  mother: ['conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules', 'ask_specialist', 'propose_learning'],
+  account_analyst: ['conversation_history', 'search_knowledge', 'get_knowledge', 'list_rules', 'propose_learning'],
+};
+
 export const HANDOFF_RULES: [AgentId, AgentId][] = [
   ['account_analyst', 'meta_manager'], ['account_analyst', 'sales_manager'],
   ['meta_manager', 'creative_head'], ['meta_manager', 'client_liaison'],

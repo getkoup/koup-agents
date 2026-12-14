@@ -1,0 +1,14 @@
+-- Synchronous delegation from Mira to a specialist (ask_specialist).
+-- Owner: W3 (Mira intelligence build plan, sections 3.1 and 3.2). Created empty by W1.
+--
+-- Functions to add here: ask_specialist_start, ask_specialist_poll.
+-- Each one is a security definer function in app_mcp (callable by koup_ai_runtime
+-- through the existing "grant execute on all functions in schema app_mcp") that
+-- validates the run token with the app_private token checks used by 40_mcp.sql
+-- (app_private.tok() / app_private.require_tool()).
+-- Until the owner fills this file the matching MCP tools stay switched off in
+-- app_private.tool_allowed (15_permissions.sql) and their handlers throw
+-- "not implemented".
+--
+-- Placeholder statement so the migrate runner never sends an empty query.
+select 1;

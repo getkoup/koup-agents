@@ -23,6 +23,18 @@ language sql stable security definer set search_path=pg_catalog as $$
    join app.app_user u on u.id=p_user and u.active
    left join app.specialist_access x on x.user_id=u.id and x.agent_id=a.id
    where a.id=p_agent and t.tool=p_tool and not (p_tool=any(coalesce(x.disabled_tools,'{}'::text[])))
+     -- Mira intelligence tools are seeded in app.agent_tool but stay off until
+     -- each owner ships its handler. Each owner deletes only its own line; the
+     -- comment lines between them keep parallel merges free of conflicts.
+     -- W2 (conversation memory):
+     and p_tool<>'conversation_history'
+     -- W3 (delegation):
+     and p_tool<>'ask_specialist'
+     -- W5 (knowledge and rules):
+     and p_tool not in ('search_knowledge','get_knowledge','list_rules')
+     -- W6 (learning):
+     and p_tool<>'propose_learning'
+     -- End of the intelligence tool gate.
      -- Both tool discovery and each call must respect the person's current
      -- Analyst report grant. The nested check is always for the ordinary report.
      and case

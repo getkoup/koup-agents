@@ -31,6 +31,24 @@ do $$ begin
   end if;
 end $$;
 
+-- Mira intelligence tables (0019). The API gets full DML, which the blanket
+-- grant above already gives; it is repeated here so the intent survives a
+-- later tightening of that grant. koup_ai_runtime gets no direct access: it
+-- reaches these tables only through the security definer app_mcp functions in
+-- 50_knowledge.sql, 51_delegation.sql, 52_learning.sql and 53_context.sql.
+-- Partial fixtures replay these grants without 0019, so check each table.
+do $$
+declare t text;
+begin
+  foreach t in array array['app.prompt_revision','app.prompt_head','app.knowledge_revision','app.knowledge_head',
+      'app.business_rule_revision','app.business_rule_head','app.learning_proposal','app.answer_evidence'] loop
+    if to_regclass(t) is not null then
+      execute format('grant select, insert, update, delete on %s to koup_agents_api', t);
+      execute format('revoke all on %s from koup_ai_runtime', t);
+    end if;
+  end loop;
+end $$;
+
 -- koup_ai_runtime: the MCP server only. EXECUTE on app_mcp.*, acting_client_ids() and SELECT on koup_data.*.
 -- Direct src.*, src_pii.* and app.* access is denied (no schema usage, no table grants).
 grant usage on schema app_mcp, app_private, koup_data to koup_ai_runtime;
