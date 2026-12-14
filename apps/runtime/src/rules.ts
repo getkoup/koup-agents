@@ -11,7 +11,7 @@
 // source and version exactly as before.
 import {
   calculationComparison, calculationName, parseCalculationRule, RULE_KINDS,
-  type BusinessRule, type EffectiveCalculation, type RuleKind,
+  type BusinessRule, type EffectiveCalculation, type RuleKind, type RulePreview,
 } from '@koup-agents/contracts';
 import type { Q } from './db.ts';
 import { StaleError } from './knowledge.ts';
@@ -148,7 +148,7 @@ export async function ruleHistory(q: Q, ruleKey: string, clientId: string | null
  * today. Dates are echoed for the reviewer; the example does not depend on them.
  */
 export async function previewRule(q: Q, input: { clientId: string; params: unknown; from: string; to: string; ruleKey?: string }):
-  Promise<Record<string, unknown>> {
+  Promise<RulePreview> {
   const rule = parseCalculationRule(input.params);
   if (!rule) throw bad('Choose a supported calculation.');
   let before: EffectiveCalculation | null = null;

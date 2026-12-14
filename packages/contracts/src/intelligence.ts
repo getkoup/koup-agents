@@ -7,6 +7,7 @@
 // models use camelCase like the rest of this package.
 
 import type { Iso, Uuid } from './index';
+import type { CalculationComparison } from './calculations';
 
 // ---- Unavailable results (3.2) -----------------------------------------------------------------------------------
 
@@ -190,6 +191,8 @@ export interface PromptLintIssue { rule: string; message: string; excerpt?: stri
 
 /** 409 body for a stale base_version (prompts, knowledge, rules, learning approve and undo). */
 export interface StaleConflict { error: { code: 'conflict'; message: string }; currentVersion: number | null; diff?: string }
+/** 400 body when a prompt save or restore is blocked by lint: every blocking issue, so the editor can list them. */
+export interface PromptLintRejection { error: { code: 'invalid'; message: string }; lint: PromptLintIssue[] }
 
 // Prompts
 /** GET /api/prompts */
@@ -233,9 +236,14 @@ export interface SaveRuleResponse { rule: BusinessRule }
 export interface RetireRuleRequest { client_id?: Uuid | null; base_version?: number }
 /** POST /api/rules/:key/restore */
 export interface RestoreRuleRequest { client_id?: Uuid | null; version: number }
-/** POST /api/rules/preview (calculation only). */
-export interface PreviewRuleRequest { client_id: Uuid; params: Record<string, unknown>; from: string; to: string }
-export interface PreviewRuleResponse { preview: Record<string, unknown> }
+/**
+ * POST /api/rules/preview (calculation only, Owner). Evaluates the fixed synthetic ledger only: no client data is read.
+ * With rule_key, `before` is the definition in force for client_id today; without it, an illustrative unfiltered
+ * baseline. from and to are echoed back for the reviewer.
+ */
+export interface PreviewRuleRequest { client_id: Uuid; params: Record<string, unknown>; from: string; to: string; rule_key?: string }
+export type RulePreview = CalculationComparison & { from: string; to: string };
+export interface PreviewRuleResponse { preview: RulePreview }
 
 // Learning
 /** GET /api/learning?status */

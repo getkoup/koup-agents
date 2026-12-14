@@ -1,15 +1,15 @@
 'use client';
 import { useMemo, useState } from 'react';
 import {
-  calculationName, RULE_KINDS, type BusinessRule, type CalculationResult, type Client, type RuleKind, type RulesListResponse, type SaveRuleRequest, type Uuid,
+  calculationName, RULE_KINDS, type BusinessRule, type Client, type RuleKind, type RulePreview, type RulesListResponse, type SaveRuleRequest, type Uuid,
 } from '@koup-agents/contracts';
 import { api } from '@/lib/api';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
-import { Button, Checkbox, CodeBlock, cx, EmptyState, ErrorState, Field, Input, LoadingBlock, Notice, Segmented, Select, Tag, Textarea, useToast } from '../ui';
+import { Button, Checkbox, cx, EmptyState, ErrorState, Field, Input, LoadingBlock, Notice, Segmented, Select, Tag, Textarea, useToast } from '../ui';
 import { CalculationExample, CalculationFieldsEditor, CalculationPresets } from './CalculationFields';
-import { asCalculationResult, buildRule, describeCalculation, EMPTY_FIELDS, fieldsFrom, SYNTHETIC_NOTE, syntheticExample, type RuleFields } from './calculationMeasures';
+import { buildRule, describeCalculation, EMPTY_FIELDS, fieldsFrom, SYNTHETIC_NOTE, syntheticExample, type RuleFields } from './calculationMeasures';
 import { DiffView } from './DiffView';
 import { canEditRule, intelligenceAccess } from './intelligenceAccess';
 import { FailureNotice, ScopeSelect, VersionMeta, type ScopeValue } from './intelligenceParts';
@@ -290,7 +290,7 @@ export function RuleEditorForm({ client, clients, agents, scope, rule, fixedKey,
           </Field>
           {!fixedKey && <CalculationPresets disabled={busy} onPick={(fields, name) => set({ fields, title: form.title || name })} />}
           <CalculationFieldsEditor fields={form.fields} disabled={busy} onChange={fields => set({ fields })} />
-          <CalculationPreview client={client} clients={clients} scope={scope} fields={form.fields} />
+          <CalculationPreview client={client} clients={clients} scope={scope} fields={form.fields} ruleKey={key} />
         </>
       ) : (
         <Field label="Title">{(id) => <Input id={id} value={form.title} maxLength={RULE_LIMITS.title} placeholder={form.kind === 'workflow' ? 'Weekly wrap-up' : 'Show collections first'}
@@ -336,31 +336,36 @@ export function RuleEditorForm({ client, clients, agents, scope, rule, fixedKey,
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
-/** The synthetic example always; real figures only when the Owner asks for one client and period. */
-function CalculationPreview({ client, clients, scope, fields }: { client: RulesApi; clients: Client[]; scope: ScopeValue; fields: RuleFields }) {
+/**
+ * The synthetic example always. For one client, POST /rules/preview compares the definition in force for that client
+ * today (with this rule's key) with this draft, on the same fixed synthetic ledger. No client data is read.
+ */
+function CalculationPreview({ client, clients, scope, fields, ruleKey }: { client: RulesApi; clients: Client[]; scope: ScopeValue; fields: RuleFields; ruleKey: string | null }) {
   const built = buildRule(fields);
   const [previewClient, setPreviewClient] = useState<string>(scope ?? '');
-  const [from, setFrom] = useState(() => isoDay(new Date(Date.now() - 7 * 86_400_000)));
-  const [to, setTo] = useState(() => isoDay(new Date(Date.now() - 86_400_000)));
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ key: string; value: CalculationResult | null; raw: unknown } | null>(null);
+  const [result, setResult] = useState<{ key: string; preview: RulePreview } | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const key = built.ok ? JSON.stringify([built.rule, previewClient, from, to]) : '';
+  const key = built.ok ? JSON.stringify([built.rule, previewClient, ruleKey]) : '';
   const run = async () => {
     if (!built.ok || !previewClient) return;
     setBusy(true); setFailure(null);
-    const r = await attempt(() => client.previewRule({ client_id: previewClient, params: { ...built.rule }, from, to }));
+    // The route echoes the period for the reviewer; the synthetic example does not depend on it.
+    const to = isoDay(new Date(Date.now() - 86_400_000)), from = isoDay(new Date(Date.now() - 7 * 86_400_000));
+    const r = await attempt(() => client.previewRule({ client_id: previewClient, params: { ...built.rule }, from, to, ...(ruleKey ? { rule_key: ruleKey } : {}) }));
     setBusy(false);
     if (!r.ok) { setFailure(r); return; }
-    setResult({ key, value: asCalculationResult(r.value.preview) ?? asCalculationResult((r.value.preview as { after?: unknown })?.after), raw: r.value.preview });
+    setResult({ key, preview: r.value.preview });
   };
-  const current = result?.key === key ? result : null;
+  const current = result?.key === key ? result.preview : null;
+  const name = clients.find(c => c.id === previewClient)?.name ?? 'this client';
+  const before = current?.before;
   return (
     <section aria-label="Preview" className="flex flex-col gap-3">
       <CalculationExample title="Worked example" note="Synthetic" result={built.ok ? syntheticExample(built.rule) : null} />
       <p className="text-[12px] text-muted">{SYNTHETIC_NOTE}</p>
       <details className="rounded-xl border border-line px-3 py-2">
-        <summary className="cursor-pointer text-[13px] text-muted hover:text-fg">Check with one client’s data</summary>
+        <summary className="cursor-pointer text-[13px] text-muted hover:text-fg">Compare with what one client uses today</summary>
         <div className="mt-3 grid gap-3 @lg:grid-cols-3">
           <Field label="Client">{(id) => (
             <Select id={id} value={previewClient} onChange={e => setPreviewClient(e.target.value)}>
@@ -368,17 +373,17 @@ function CalculationPreview({ client, clients, scope, fields }: { client: RulesA
               {clients.map(c => <option key={c.id} value={c.id}>#{c.ordinal} · {c.name}</option>)}
             </Select>
           )}</Field>
-          <Field label="From">{(id) => <Input id={id} type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} />}</Field>
-          <Field label="To">{(id) => <Input id={id} type="date" value={to} min={from} onChange={e => setTo(e.target.value)} />}</Field>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={!built.ok || !previewClient || !from || !to || from > to} busy={busy} onClick={() => void run()}>Preview</Button>
-          <span className="text-[12px] text-muted">Reads that client’s data with your access. Nothing is saved.</span>
+          <Button size="sm" disabled={!built.ok || !previewClient} busy={busy} onClick={() => void run()}>Compare</Button>
+          <span className="text-[12px] text-muted">Same synthetic example on both sides. No client data is read and nothing is saved.</span>
         </div>
         {failure && <div className="mt-2"><FailureNotice failure={failure} what="This preview" /></div>}
-        {current && <div className="mt-3">{current.value
-          ? <CalculationExample title={`${clients.find(c => c.id === previewClient)?.name ?? 'Client'} · ${from} to ${to}`} result={current.value} />
-          : <CodeBlock value={current.raw} />}</div>}
+        {current && <div className="mt-3 grid gap-3 @lg:grid-cols-2">
+          <CalculationExample title={before?.effective ? `In force for ${name} today · v${before.effective.version} (${before.effective.source})`
+            : before?.reference ? 'No definition yet · unfiltered reference' : `Nothing in force for ${name} today`} note="Synthetic" result={before?.result ?? null} />
+          <CalculationExample title="This draft" note="Synthetic" result={current.after.result} />
+        </div>}
       </details>
     </section>
   );

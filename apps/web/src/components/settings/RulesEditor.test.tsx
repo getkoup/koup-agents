@@ -103,7 +103,7 @@ test('kind-specific forms: answer asks for an instruction, calculation reuses th
   match(workflow, /Workflow rule for the agency\./); match(workflow, /Steps/);
   const calc = renderToStaticMarkup(<RuleEditorForm client={unused} clients={clients} agents={agents} scope={null} rule={CALC} fixedKey={CALC.ruleKey} initial={formFromRule(CALC)} onCancel={() => {}} onSaved={() => {}} />);
   match(calc, /Calculation rule for the agency\./); match(calc, /Measure/); match(calc, /Worked example/); match(calc, /Synthetic/);
-  match(calc, /30\.00 USD per booking/); match(calc, /Check with one client’s data/); match(calc, /The name cannot change/); match(calc, /Save version/);
+  match(calc, /30\.00 USD per booking/); match(calc, /Compare with what one client uses today/); match(calc, /No client data is read/); match(calc, /The name cannot change/); match(calc, /Save version/);
   doesNotMatch(calc, />Instruction</);
   const override = renderToStaticMarkup(<RuleEditorForm client={unused} clients={clients} agents={agents} scope={MANGO} rule={null} fixedKey="answer.collections_first" initial={formFromRule(rule({}))} onCancel={() => {}} onSaved={() => {}} />);
   match(override, /replaces the agency version for this client only/); match(override, /Save override/);

@@ -169,7 +169,7 @@ export function staleConflict(e: unknown): { message: string; currentVersion: nu
   };
 }
 
-/** Blocking prompt lint issues from a rejected save or approve. Assumed shape (not in the W1 contract): `{ error, lint: PromptLintIssue[] }`. */
+/** Blocking prompt lint issues from a rejected save or restore (contract PromptLintRejection: `{ error, lint: PromptLintIssue[] }`). */
 export function lintIssues(e: unknown): { rule: string; message: string; excerpt?: string }[] {
   if (!(e instanceof ApiRequestError)) return [];
   const raw = (e.body as { lint?: unknown } | null)?.lint;

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { KNOWLEDGE_POINTER } from '../src/prompt/assemble';
-import type { BookingStatus, CalculationPreview, CalculationRule, NamedCalculation } from '@koup-agents/contracts';
+import type { BookingStatus, CalculationRule, NamedCalculation, RulePreview } from '@koup-agents/contracts';
 import { HIDDEN_ANSWER_TEXT } from '@koup-agents/contracts';
 import { evidenceIn, mango, mangoHarness, prefillOf, second } from './mango-harness';
 
@@ -304,7 +304,7 @@ test('signed approval changes a fresh Analyst read for one client without changi
   `);
   const key = 'calc.cost_per_booking';
   async function approve(clientId: string | null, rule: CalculationRule, expected: number, baseVersion?: number) {
-    const p = await call<{preview:CalculationPreview}>('/rules/preview',
+    const p = await call<{preview:RulePreview}>('/rules/preview',
       {client_id:clientId ?? mango, params:rule, ...period, rule_key:key}, 200, owner);
     expect(p.preview.synthetic).toBe(true);
     expect(p.preview.after.result?.value).toBe(expected);

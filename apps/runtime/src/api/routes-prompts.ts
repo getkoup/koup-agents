@@ -8,7 +8,7 @@
 // Owner only, never from a View as session (the router already refuses those;
 // this rechecks and audits the denial like Studio does). A save takes effect on
 // the next run: the dispatcher reads app.prompt_head per run.
-import { SHARED_PROMPT_TARGET, type PromptHistoryResponse, type PromptsListResponse, type SavePromptResponse, type StaleConflict } from '@koup-agents/contracts';
+import { SHARED_PROMPT_TARGET, type PromptHistoryResponse, type PromptLintRejection, type PromptsListResponse, type SavePromptResponse, type StaleConflict } from '@koup-agents/contracts';
 import { z } from 'zod';
 import { audit } from '../audit.ts';
 import { db, type Q } from '../db.ts';
@@ -68,7 +68,8 @@ async function save(c: Ctx, id: string, write: (tx: Q) => ReturnType<typeof writ
 function lintOrThrow(body: string): Response | null {
   const lint = lintPrompt(body);
   if (!lint.length) return null;
-  return json({ error: { code: 'invalid', message: `This prompt cannot be saved: ${lint.map(i => i.message).join(' ')}` }, lint }, 400, NO_STORE);
+  const out: PromptLintRejection = { error: { code: 'invalid', message: `This prompt cannot be saved: ${lint.map(i => i.message).join(' ')}` }, lint };
+  return json(out, 400, NO_STORE);
 }
 
 const owner = (method: string, path: string, handler: (c: Ctx) => Promise<unknown>): Route =>

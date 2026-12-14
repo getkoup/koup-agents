@@ -39,7 +39,7 @@ test('every intelligence route uses the documented path, method and snake_case b
   await api.saveRule({ rule_key: 'calc.cost_per_booking', client_id: null, kind: 'calculation', title: 'cost per booking', applies_when: 'asked', params: { metric: 'cost_per_booking' } });
   await api.retireRule('answer.collections_first', { client_id: CLIENT, base_version: 2 });
   await api.restoreRule('answer.collections_first', { client_id: null, version: 1 });
-  await api.previewRule({ client_id: CLIENT, params: { metric: 'collections' }, from: '2026-12-01', to: '2026-12-07' });
+  await api.previewRule({ client_id: CLIENT, params: { metric: 'collections' }, from: '2026-12-01', to: '2026-12-07', rule_key: 'calc.collections' });
   await api.learning({ status: 'pending' });
   await api.approveLearning(PROPOSAL, { edited_payload: { title: 'x' } });
   await api.approveLearning(PROPOSAL);
