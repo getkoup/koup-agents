@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { SECTION_ALIASES, searchSections, visibleSections } from './navigation';
+import { openSection, SECTION_ALIASES, searchSections, visibleSections } from './navigation';
 
 test('member searches stay inside their personal and read-only settings', () => {
   const visible = visibleSections(false, false);
@@ -38,4 +38,15 @@ test('the old reporting rules page is gone and its links land on About', () => {
   strictEqual(all.includes('metrics'), false);
   strictEqual(SECTION_ALIASES.metrics, 'about');
   deepStrictEqual(searchSections(visibleSections(true, true), 'how reports count').map(s => s.id), ['about']);
+});
+
+test('a settings URL that is unknown or not open to this person falls back to Account and says so', () => {
+  const member = visibleSections(false, false);
+  deepStrictEqual(openSection(member, 'prompts'), { id: 'account', refused: true });
+  deepStrictEqual(openSection(member, 'no-such-page'), { id: 'account', refused: true });
+  deepStrictEqual(openSection(member, 'people'), { id: 'people', refused: false });
+  deepStrictEqual(openSection(member, undefined), { id: 'account', refused: false });
+  deepStrictEqual(openSection(visibleSections(true, true), 'metrics'), { id: 'about', refused: false });
+  deepStrictEqual(openSection(visibleSections(true, false), 'learning'), { id: 'learning', refused: false });
+  deepStrictEqual(openSection(visibleSections(true, false), 'audit'), { id: 'account', refused: true });
 });

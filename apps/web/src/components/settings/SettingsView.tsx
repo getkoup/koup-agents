@@ -18,21 +18,21 @@ import { RulesEditor } from './RulesEditor';
 import { LearningInbox } from './LearningInbox';
 import { intelligenceAccess } from './intelligenceAccess';
 import { AgentDirectory } from '../studio/AgentDirectory';
-import { groups, SECTION_ALIASES, searchSections, visibleSections, type SectionId } from './navigation';
+import { groups, openSection, searchSections, visibleSections, type SectionId } from './navigation';
 export type { SectionId } from './navigation';
 
 export function SettingsView({ section: requested, target }: { section?: string; target?: string }) {
-  const section = requested ? SECTION_ALIASES[requested] ?? requested : requested;
   const { session, isAdmin, killSwitch, pendingLearning } = useApp();
   const owner = session.user.canKillSwitch;
   const [search, setSearch] = useState('');
   const visible = visibleSections(isAdmin, owner);
   const results = searchSections(visible, search);
-  const current = visible.find((s) => s.id === section);
-  const active = current?.id ?? 'account';
+  const { id: active, refused } = openSection(visible, requested);
+  // A section is open (on phones, instead of the list) when the URL names one, even one that was refused.
+  const opened = !!requested;
   return (
     <div className="flex h-full min-h-0">
-      <nav aria-label="Settings" className={cx('scroll-y w-full shrink-0 border-line px-3 py-6 lg:block lg:w-[222px] lg:border-r lg:py-8', current ? 'hidden' : 'block')}>
+      <nav aria-label="Settings" className={cx('scroll-y w-full shrink-0 border-line px-3 py-6 lg:block lg:w-[222px] lg:border-r lg:py-8', opened ? 'hidden' : 'block')}>
         <h1 className="mb-4 px-3 font-display text-[26px] leading-tight">Settings</h1>
         <div className="relative mx-1 mb-5">
           <Icon name="search" size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
@@ -73,9 +73,10 @@ export function SettingsView({ section: requested, target }: { section?: string;
           );
         })}
       </nav>
-      <div key={active} className={cx('scroll-y min-w-0 flex-1', !current && 'hidden lg:block')}>
+      <div key={active} className={cx('scroll-y min-w-0 flex-1', !opened && 'hidden lg:block')}>
         <div className="@container mx-auto w-full max-w-[880px] px-4 pb-16 pt-5 sm:px-6 lg:pt-8 xl:px-10">
           <Link href="/settings" className="mb-3 inline-flex items-center gap-1 text-[13px] text-muted hover:text-fg lg:hidden"><Icon name="chevronLeft" size={15} />Settings</Link>
+          {refused && <Notice tone="lock" icon="lock" className="mb-5">You don’t have access to that page. Showing your account instead.</Notice>}
           <SectionBody id={active} target={target} />
         </div>
       </div>

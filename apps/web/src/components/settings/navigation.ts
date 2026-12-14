@@ -39,6 +39,16 @@ export function visibleSections(admin: boolean, owner: boolean): Section[] {
   });
 }
 
+/**
+ * The section a settings URL opens. An unknown section, or one this person may not open, falls back to Account
+ * and says so (refused), rather than silently showing another page.
+ */
+export function openSection(visible: Pick<Section, 'id'>[], requested?: string): { id: SectionId; refused: boolean } {
+  const wanted = requested ? SECTION_ALIASES[requested] ?? requested : undefined;
+  const found = wanted ? visible.find(s => s.id === wanted) : undefined;
+  return { id: found?.id ?? 'account', refused: !!wanted && !found };
+}
+
 export function searchSections(visible: Section[], query: string) {
   const terms = query.trim().toLowerCase().split(/\s+/);
   return visible.filter((section) => {
