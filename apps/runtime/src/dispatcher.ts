@@ -465,7 +465,7 @@ export class Dispatcher {
             values (${conversationId}, 'assistant', ${agent.id}, ${runId}, ${card.id}, ${text || '(no answer)'},
               ${nextMessageTime(tx,conversationId)}) returning *`;
           await commitChatRun?.(tx);
-          // Late specialist answers held while this run was active now follow its reply.
+          // Late specialist answers held while this card was at work now follow its reply (written just above).
           released = await releaseHeld(tx, card.id);
           return rows;
         });

@@ -37,12 +37,13 @@ export async function finishDelegated(tx: Q, card: Row, text: string, ctx: Deleg
       and pr.status in ('starting','running') and parent.status='running'
       and not exists(select from app.message m where m.card_id=c.parent_card_id and m.role='assistant')`;
   if (!waiting) {
-    // A late answer while the coordinator's run is still active is held back (internal) so it can never appear in
-    // the chat before her reply (build plan 8.1, invariant 7). releaseHeld posts it once that run has ended.
-    const [active] = await tx`select 1 as ok from app.card c
-      join app.run pr on pr.id::text=c.input->>'parent_run_id' and pr.card_id=c.parent_card_id
-      where c.id=${card.id} and pr.status in ('starting','running')`;
-    if (!active) return false;
+    // A late answer while the coordinator is still at work is held back (internal) so it can never appear in the
+    // chat before her reply (build plan 8.1, invariant 7): while any run of her card is active, while her card is
+    // queued to retry (a failed run whose retry has not started yet) and while it is running without a reply.
+    // releaseHeld posts it afterwards.
+    const [busy] = await tx`select 1 as ok from app.card c join app.card parent on parent.id=c.parent_card_id
+      where c.id=${card.id} and ${parentBusy(tx)}`;
+    if (!busy) return false;
     await tx`update app.card set output=coalesce(output,'{}'::jsonb) || '{"held_for_parent":true}'::jsonb where id=${card.id}`;
   }
   await tx`insert into app.message (conversation_id, role, agent_id, run_id, card_id, content, visibility, created_at)
@@ -52,17 +53,27 @@ export async function finishDelegated(tx: Q, card: Row, text: string, ctx: Deleg
 }
 
 /**
- * Posts held late answers (see finishDelegated) as chat bubbles once the coordinator run they waited for has ended,
- * after anything she wrote. With parentCardId, only that coordinator's children (her reply transaction); without it,
- * every conversation (the sweep, which covers failed, cancelled and expired coordinator runs). Returns the posted
- * messages so the caller can announce them.
+ * SQL condition, true while the coordinator card (the row aliased `parent`) is still at work: any of its runs is
+ * starting or running, the card is queued (to retry after a failed run), or the card is running without a reply yet
+ * (claimed, run not registered). A running card that already replied is only settling: her reply is in the chat.
+ */
+const parentBusy = (tx: Q) => tx`(exists(select from app.run pr where pr.card_id=parent.id and pr.status in ('starting','running'))
+    or parent.status='queued'
+    or (parent.status='running' and not exists(select from app.message pm where pm.card_id=parent.id and pm.role='assistant')))`;
+
+/**
+ * Posts held late answers (see finishDelegated) as chat bubbles once their coordinator is no longer at work (see
+ * parentBusy), after anything she wrote. With parentCardId only that coordinator's children; without it, every
+ * conversation (the sweep, which covers failed, cancelled and expired coordinator cards). Returns the posted messages
+ * so the caller can announce them.
  */
 export async function releaseHeld(tx: Q, parentCardId?: string): Promise<Row[]> {
   const held = await tx`select m.id, m.conversation_id from app.message m
     join app.card c on c.id=m.card_id and c.conversation_id=m.conversation_id
+    join app.card parent on parent.id=c.parent_card_id
     where m.visibility='internal' and m.role='assistant' and c.output->>'held_for_parent'='true'
       and ${parentCardId ? tx`c.parent_card_id=${parentCardId}` : tx`true`}
-      and not exists(select from app.run r where r.id::text=c.input->>'parent_run_id' and r.status in ('starting','running'))
+      and not ${parentBusy(tx)}
     order by m.created_at, m.id`;
   const posted: Row[] = [];
   for (const h of held) {

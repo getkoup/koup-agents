@@ -1070,10 +1070,17 @@ child card `output.held_for_parent = true`. `releaseHeld` then turns it into a
 - after any other end of her run (failed or cancelled);
 - in the dispatcher sweep, for runs that ended by lease expiry.
 
-A child that finishes after Mira's run has ended posts directly, as before. No
+The hold covers Mira's whole card, not only the run she asked from (eval fix):
+the answer is held while any run of her card is starting or running, and while
+her card is `running` or `queued` (a failed run waiting to retry). Her reply
+transaction releases it after her answer; otherwise the end-of-run release and
+the sweep post it once her card has settled (done, failed or cancelled).
+
+A child that finishes after Mira's card has settled posts directly, as before. No
 schema change; the transcript and the SSE stream look as they did, only later.
-`apps/runtime/tests/intelligence-invariants.test.ts` covers the answered, pending
-and failed-parent cases.
+`apps/runtime/tests/intelligence-invariants.test.ts` covers the answered, pending,
+failed-parent and queued-to-retry cases (the last one also with her retry run
+active and a sweep in between).
 
 ## W6 (learning from corrections)
 

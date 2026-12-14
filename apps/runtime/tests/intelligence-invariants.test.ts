@@ -10,7 +10,8 @@
 //   5. A report for Mira equals the same call for the Analyst under the same grants.
 //   6. 0021 carries no legacy calculation over; the same definitions saved in the
 //      new store give byte-identical results to the legacy resolution.
-//   7. A delegated child never posts a chat message while its parent run is active.
+//   7. A delegated child never posts a chat message while any run of its parent card is active or the parent
+//      card is queued to retry.
 import { afterAll, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -176,6 +177,48 @@ test('7: a late answer held while Mira\'s run was active still posts when that r
   const retry = await q`select status from app.card where id=${id}`;
   if (retry[0]!.status === 'queued' || retry[0]!.status === 'running') { const again = await next(); seen.push({ turn: again, card: await cardOf(again) }); again.succeed('Retried.'); }
   await until('the question settles', async () => ['done', 'failed', 'waiting_child'].includes((await card(id)).status));
+}, 30_000);
+
+test('7: a late answer waits while Mira\'s card is queued to retry and while her next run is active, then follows her reply', async () => {
+  const c = await chatFor(U2);
+  const id = (await c.ask('Why did bookings drop?', mango))!;
+  const mira = await next();
+  await inScope(mira);
+  const { specialist } = await askPending(mira, { agent_id: 'account_analyst', client_id: mango, question: 'Why?' });
+  const child = await inScope(specialist);
+  // Her first run fails while the Analyst is still at work, and her card goes back to the queue to retry.
+  // (Today's automatic and user retries skip a card that already delegated, so the test re-queues it directly:
+  // the hold must not depend on that rule.)
+  mira.fail('hermes crashed');
+  await until('the first run fails', async () => (await card(id)).status === 'failed');
+  await q`update app.card set status='queued', not_before=now() + interval '1 hour', finished_at=null,
+    lease_owner=null, lease_expires_at=null, max_attempts=greatest(max_attempts, attempts + 1) where id=${id}`;
+  const held = async () => (await q`select visibility from app.message where card_id=${child.id}`).map(m => m.visibility);
+
+  // The answer arrives while her card is queued to retry: held, and the sweep leaves it held.
+  specialist.succeed('Late answer while Mira waits to retry.');
+  await done(child.id);
+  expect(await held()).toEqual(['internal']);
+  await h.dispatcher.sweep();
+  expect(await held()).toEqual(['internal']);
+
+  // Her retry runs (a new run, not the one the Analyst was asked from): still held, sweep or not.
+  await q`update app.card set not_before=null where id=${id}`;
+  const again = await next();
+  seen.push({ turn: again, card: await cardOf(again) });
+  expect(again.input.runId).not.toBe(mira.input.runId);
+  expect((await card(id)).status).toBe('running');
+  await h.dispatcher.sweep();
+  expect(await held()).toEqual(['internal']);
+
+  // Her reply posts first; the Analyst's answer follows it.
+  again.succeed('Bookings dropped because one campaign paused.');
+  await done(id);
+  const posted = await until('the held answer posts', async () =>
+    (await q`select created_at from app.message where card_id=${child.id} and visibility='chat'`)[0]);
+  const [reply] = await q`select created_at from app.message where card_id=${id} and role='assistant'`;
+  expect(reply).toBeDefined();
+  expect(new Date(posted.created_at).getTime()).toBeGreaterThan(new Date(reply!.created_at).getTime());
 }, 30_000);
 
 test('5: under the same grants Mira and the Analyst get the same refusal for a switched-off report', async () => {
