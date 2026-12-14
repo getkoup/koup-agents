@@ -72,7 +72,8 @@ export async function writeRuleRevision(tx: Q, input: WriteRuleRevision): Promis
   if (input.clientId !== null && !isUuid(input.clientId)) throw bad('Choose a client.');
   if (input.status === 'inherited' && input.clientId === null) throw bad('Only a client override can fall back to the agency rule.');
   const title = input.title.trim();
-  if (title.length < 3 || title.length > 120) throw bad('Title must be 3 to 120 characters.');
+  // A calculation's title is its canonical name (2 to 40 letters, checked below).
+  if (input.kind !== 'calculation' && (title.length < 3 || title.length > 120)) throw bad('Title must be 3 to 120 characters.');
   const appliesWhen = input.appliesWhen.trim();
   if (appliesWhen.length < 3 || appliesWhen.length > 400) throw bad('"Applies when" must be 3 to 400 characters.');
   const agents = [...new Set(input.agents ?? DEFAULT_AGENTS)];

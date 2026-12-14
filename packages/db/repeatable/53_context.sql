@@ -23,8 +23,11 @@
 -- permittedReports): the author's grant for the tool, the recipient's way to
 -- obtain the same figures, and the report's sources. Client access is checked
 -- by the caller against the card's scope.
+-- p_at is when the evidence was recorded: a pinned calculation only matches a
+-- revision that existed then (calculation_reference_allowed).
+drop function if exists app_private.evidence_allowed(uuid,text,text,text,uuid,jsonb);
 create or replace function app_private.evidence_allowed(p_user uuid, p_recipient text, p_agent text, p_tool text,
-  p_client uuid, p_args jsonb) returns boolean
+  p_client uuid, p_args jsonb, p_at timestamptz) returns boolean
 language sql stable security definer set search_path=pg_catalog as $$
   select app_private.tool_allowed(p_user,p_agent,p_tool)
     and (p_recipient is null or p_recipient=p_agent or case
@@ -45,7 +48,7 @@ language sql stable security definer set search_path=pg_catalog as $$
           and i.platform in ('meta','ghl') and not i.linked)
       when p_args->>'name'='square_payments' then app_private.square_report_allowed(p_client)
       -- Only while the exact pinned revision is still effective for this client.
-      when p_args->>'name'='calculation' then app_private.calculation_reference_allowed(p_client,p_args)
+      when p_args->>'name'='calculation' then app_private.calculation_reference_allowed(p_client,p_args,p_at)
       when p_args->>'name'='record_list' then app_private.tool_allowed(p_user,p_agent,'query_data')
         and app_private.connection_complete(p_client,case when p_args->>'entity'='contact' then 'ghl' else 'meta' end)
       when p_args->>'name' in ('booking_counts','booking_breakdown','lead_sources','speed_to_lead',
@@ -114,9 +117,9 @@ language sql stable security definer set search_path=pg_catalog as $$
         or exists(select from app.answer_evidence e join app.card k on k.id=e.card_id
           where coalesce(k.root_card_id,k.id)=m.turn_root
             and ((e.client_id is not null and not (e.client_id=any((select clients from allowed)::uuid[])))
-              or not app_private.evidence_allowed(p_user,p_agent,e.agent_id,e.tool,e.client_id,e.args)
+              or not app_private.evidence_allowed(p_user,p_agent,e.agent_id,e.tool,e.client_id,e.args,e.created_at)
               or (p_via is not null and p_via<>p_agent
-                and not app_private.evidence_allowed(p_user,p_via,e.agent_id,e.tool,e.client_id,e.args))))
+                and not app_private.evidence_allowed(p_user,p_via,e.agent_id,e.tool,e.client_id,e.args,e.created_at))))
       ) as is_hidden
     from msgs m
   )

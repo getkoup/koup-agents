@@ -619,44 +619,47 @@ smallest change that works. Each item below names what changed.
    retired client head switches the rule off for that client (W1's
    `effective_rules`). To go back to inheriting, the client rows would have to
    be removed. Neither the API nor the UI offers that.
-4. **Calculations.**
-   - The rule title is the calculation name.
+4. **Calculations (new store only).**
+   - The rule title is the calculation name. A calculation title may be 2
+     characters, as `calculation_name_valid` allows; other titles need 3
+     (`business_rule_revision_title_check`).
    - The key is derived from it: `calc.` plus the name with spaces as `_`. Long
      names are cut to 72 characters and given an md5 suffix
      (`app_private.calculation_rule_key`).
-   - Head versions are preserved, so pinned `name`, `source` and `version`
-     references still resolve.
    - New constraints: `business_rule_revision_calculation_name` (a calculation
      needs a valid name as its title, and the key derived from it) and
      `business_rule_revision_calc_prefix` (other kinds may not use `calc.`).
-5. **Workflows.**
-   - The key is `workflow.` plus an ASCII slug of the phrase. An md5 suffix is
-     added when the slug is not exact or is empty.
-   - The title is the phrase, wrapped in “ ” when it is shorter than 3
-     characters.
-   - `applies_when` is `When the user asks: "<phrase>" or something with the
-     same meaning`.
-   - Exact-phrase matching and the isolated workflow session are gone.
-     Matching is now the model's job, from `applies_when` (W4 renders it).
-6. **Pending calculation suggestions.** Undecided `calculation_proposal` rows
-   become pending `learning_proposal` rows:
-   - target `rule`; action `create`, or `update` with `base_version` when a
-     head exists;
-   - credited to `account_analyst`, with `proposed_for_user_id` set to the
-     person who suggested it;
-   - a fixed reason: "Named calculation suggested before the intelligence
-     migration; still awaiting a decision."
-
-   Decided proposals are not copied.
+5. **Clean start for workflows, calculations and calculation suggestions.**
+   The plan (section 6) copies them. The product owner decided this release is
+   a clean start instead: there is no production data to protect. 0021 copies
+   no `chat_workflow_revision`, `calculation_revision` or undecided
+   `calculation_proposal` row; those stores start from the seeded defaults.
+   The review had found that copying broke on legal legacy data (2-letter
+   calculation names, phrases differing only by space versus underscore) and
+   restarted version numbers. A calculation reference pinned before the
+   upgrade (in `run_event` or backfilled `answer_evidence`) never resolves to
+   a rule created later under the same name, source and version:
+   `calculation_reference_allowed(client, input, at)` only accepts a revision
+   created no later than the reference, and `evidence_allowed` passes the
+   evidence's `created_at`.
+   - Workflow rules are written in the new store. Exact-phrase matching and
+     the isolated workflow session are gone; matching is the model's job, from
+     `applies_when` (W4 renders it).
+6. *(Removed: pending calculation suggestions are no longer copied, see 5.)*
 7. **Seeded agency rules.** These are added only when no agency row has the
    key:
    - `answer.breakdown_columns` (plan 7.6 text);
    - `daily.marketing_thresholds`
      (`hermes/souls/account_analyst.md` lines 18 and 22, verbatim);
    - `daily.sales_thresholds` (lines 16 and 19, verbatim).
-8. **Legacy tables are kept.** The legacy tables and their data are not
-   changed, so a rollback is possible. A `do` block at the end of 0021 checks
-   that every copied head appears exactly once.
+8. **Legacy tables are kept, read-only.** The legacy tables and their data are
+   not changed, so the old data can still be looked at. A `do` block at the
+   end of 0021 checks that every copied reporting head appears exactly once.
+   This release is a clean start: legacy workflows, calculations and
+   calculation suggestions are not carried over.
+   Rolling back to v0.3.15 means restoring the pre-upgrade database backup;
+   the plan's section 6.4 in-place rollback is not supported (0025 changes
+   Mira's grants, and v0.3.15 would show internal specialist messages).
 
 ### Migration 0022 (knowledge)
 
@@ -851,7 +854,7 @@ Migrations 0019–0024 are unchanged; everything new is in
   `reporting.defaults` bridge is gone; nothing in `apps/` or `packages/mcp`
   reads `reporting_rule_revision`, `chat_workflow_revision` or
   `calculation_revision` (only `apps/runtime/tests/migrate-rules.test.ts`,
-  which tests the 0021 migration from those tables). A workflow rule applies
+  which checks that 0021 leaves those tables untouched). A workflow rule applies
   by its own "Applies when"; there is no per-question workflow match. L4 is
   `pinnedKnowledgeForPrompt`.
 - `dispatch()` no longer takes `recentReports`, `repeatReports` or

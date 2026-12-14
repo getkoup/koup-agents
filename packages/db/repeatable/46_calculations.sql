@@ -40,16 +40,25 @@ begin
 end $$;
 
 -- API-only follow-up recheck. True only while the exact pinned revision is
--- still effective for this client and its data sources remain switched on.
+-- still effective for this client, was created no later than the reference
+-- (p_at, when the reference was made), and its data sources remain switched
+-- on. The time check means a reference can only ever match the definition it
+-- was made against: a reference pinned before the intelligence upgrade (0021
+-- copied no legacy calculation) or before a rule was re-created under the same
+-- name, source and version never matches the newer rule. A null p_at fails.
 -- The caller must separately authorize the person, client and report grant.
-create or replace function app_private.calculation_reference_allowed(p_client uuid, p_input jsonb)
+drop function if exists app_private.calculation_reference_allowed(uuid,jsonb);
+create or replace function app_private.calculation_reference_allowed(p_client uuid, p_input jsonb, p_at timestamptz)
 returns boolean language plpgsql stable security definer set search_path=pg_catalog as $$
 declare metric text;
 begin
-  if jsonb_typeof(p_input->'calculation_version') is distinct from 'number' then return false; end if;
-  select e.calc_rule->>'metric' into metric from app_private.calculation_effective(p_client) e
-  where e.calc_name = p_input->>'calculation_name' and e.calc_source = p_input->>'calculation_source'
-    and e.calc_version::numeric = (p_input->>'calculation_version')::numeric;
+  if p_at is null or jsonb_typeof(p_input->'calculation_version') is distinct from 'number' then return false; end if;
+  if p_client is null then return false; end if;
+  select r.params->>'metric' into metric from app_private.effective_rules(p_client) r
+  where r.kind = 'calculation' and r.title = p_input->>'calculation_name'
+    and case when r.client_id is null then 'agency' else 'client' end = p_input->>'calculation_source'
+    and r.version::numeric = (p_input->>'calculation_version')::numeric
+    and r.created_at <= p_at;
   if metric is null then return false; end if;
   if metric = 'collections' then return app_private.square_report_allowed(p_client); end if;
   if metric = 'booking_value' then return app_private.connection_complete(p_client,'ghl'); end if;
@@ -62,5 +71,5 @@ end $$;
 -- Each repeatable commits separately. On upgrade the MCP role already has
 -- schema USAGE before 90_grants runs. No caller may bypass the scoped wrapper.
 revoke all on function app_private.calculation_effective(uuid) from public;
-revoke all on function app_private.calculation_reference_allowed(uuid,jsonb) from public;
+revoke all on function app_private.calculation_reference_allowed(uuid,jsonb,timestamptz) from public;
 revoke all on function app_mcp.calculation_rules(jsonb) from public;

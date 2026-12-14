@@ -59,7 +59,10 @@ create table app.business_rule_revision (
   client_id uuid references app.client_roster(client_id) on delete cascade,
   version integer not null check (version >= 1),
   kind text not null check (kind in ('answer','workflow','calculation')),
-  title text not null check (length(btrim(title)) between 3 and 120),
+  -- A calculation's title is its canonical name, which may be 2 letters
+  -- (calculation_name_valid); every other title needs 3.
+  title text not null constraint business_rule_revision_title_check
+    check (length(btrim(title)) between case when kind = 'calculation' then 2 else 3 end and 120),
   applies_when text not null check (length(applies_when) between 3 and 400),
   instruction text check (instruction is null or length(instruction) <= 1200),
   params jsonb,

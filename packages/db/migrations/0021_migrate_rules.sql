@@ -1,39 +1,32 @@
--- W5: copy the three legacy rule stores into app.business_rule_revision and
--- move undecided calculation proposals into app.learning_proposal. Legacy
--- tables are left untouched (read-only history); nothing reads them after
--- this migration.
+-- W5: copy the legacy reporting choices into app.business_rule_revision and
+-- seed the agency defaults. Legacy tables are left untouched (read-only
+-- history); nothing reads them after this migration.
 --
--- Only effective heads are copied, so the new effective_rules() resolution
--- gives the same answer as the legacy resolvers for every client:
---   reporting  a non-null client head replaces all three agency choices, so
---              each of its three keys is written (active if on, retired if
---              off). A null client head inherits, so it is not copied.
---   workflows  heads with instructions are copied; null heads (removed, or a
---              client reset to inherit) are not.
---   calcs      heads with a rule are copied, version preserved so pinned
---              references keep resolving; null heads are not.
+-- This release is a clean start for workflows and named calculations: the
+-- product had no production data to protect, so legacy chat workflows,
+-- calculation revisions and undecided calculation suggestions are NOT copied
+-- (docs/intelligence/contract-changes.md, "Clean start"). The new stores start
+-- from the seeded defaults only, which also means no legacy name, phrase or
+-- version can break this migration. A calculation reference pinned before the
+-- upgrade never resolves to a rule created afterwards, because
+-- calculation_reference_allowed only accepts a revision created before the
+-- reference was made (46_calculations.sql).
+--
+-- Reporting choices are still copied: they are three fixed keys with fixed
+-- text, so legacy data cannot collide or fail a constraint. A non-null client
+-- head replaces all three agency choices, so each of its three keys is written
+-- (active if on, retired if off). A null client head inherits, so it is not
+-- copied.
 
 -- A named calculation's rule_key is derived from its name, so the same name
--- has the same key in every scope. Names are lower-case words joined by
--- single spaces (calculation_name_valid), so the mapping is one to one.
+-- has the same key in every scope (the runtime and the constraint below use
+-- it). Names are lower-case words joined by single spaces (calculation_name_valid), so the mapping is one to one.
 -- Names longer than the key limit end in an md5 suffix.
 create function app_private.calculation_rule_key(p_name text) returns text
 language sql immutable set search_path = pg_catalog as $$
   select case when char_length(k) <= 81 then k
     else left(k, 72) || '-' || left(md5(p_name), 8) end
   from (select 'calc.' || replace(p_name, ' ', '_') as k) s
-$$;
-
--- A workflow's rule_key is derived from its phrase: lower-case ASCII words
--- joined by underscores, at most 60 characters; anything else gets an md5
--- suffix so distinct phrases never share a key.
-create function app_private.workflow_rule_key(p_phrase text) returns text
-language sql immutable set search_path = pg_catalog as $$
-  select 'workflow.' || case
-    when s ~ '^[a-z0-9][a-z0-9_]{0,59}$' and s = replace(lower(p_phrase), ' ', '_') then s
-    when s = '' then left(md5(p_phrase), 12)
-    else left(s, 47) || '-' || left(md5(p_phrase), 12) end
-  from (select btrim(regexp_replace(lower(p_phrase), '[^a-z0-9]+', '_', 'g'), '_') as s) x
 $$;
 
 -- Calculation rows carry their name in title, and their key follows from it.
@@ -89,52 +82,6 @@ select c.key, c.client_id, c.version, 'answer',
   c.author_id, c.created_at
 from choices c join w5_reporting_text t on t.key = c.text_key;
 
--- Workflows.
-with heads as (
-  select distinct on (client_id, phrase) client_id, phrase, version, instructions, author_id, created_at
-  from app.chat_workflow_revision order by client_id, phrase, version desc
-)
-insert into app.business_rule_revision (rule_key, client_id, version, kind, title, applies_when,
-  instruction, migrated_from, author_id, created_at)
-select app_private.workflow_rule_key(h.phrase), h.client_id, h.version, 'workflow',
-  case when char_length(btrim(h.phrase)) >= 3 then h.phrase else '“' || h.phrase || '”' end,
-  'When the user asks: "' || h.phrase || '" or something with the same meaning',
-  h.instructions,
-  jsonb_build_object('table','chat_workflow_revision','client_id',h.client_id,'phrase',h.phrase,'version',h.version),
-  h.author_id, h.created_at
-from heads h where h.instructions is not null;
-
--- Named calculations. Versions are kept so a pinned name, source and version
--- still resolves.
-with heads as (
-  select distinct on (client_id, name) client_id, name, version, rule, author_id, created_at
-  from app.calculation_revision order by client_id, name, version desc, created_at desc
-)
-insert into app.business_rule_revision (rule_key, client_id, version, kind, title, applies_when,
-  params, migrated_from, author_id, created_at)
-select app_private.calculation_rule_key(h.name), h.client_id, h.version, 'calculation', h.name,
-  'Only when the user names "' || h.name || '"', h.rule,
-  jsonb_build_object('table','calculation_revision','client_id',h.client_id,'name',h.name,'version',h.version),
-  h.author_id, h.created_at
-from heads h where h.rule is not null;
-
--- Undecided calculation suggestions become pending rule proposals for the
--- Owner, credited to the Analyst (the only agent that proposes rules) on
--- behalf of the person who suggested them.
-insert into app.learning_proposal (target, action, target_key, client_id, base_version, payload,
-  reason, proposed_by_agent_id, proposed_for_user_id, created_at)
-select 'rule', case when h.version is null then 'create' else 'update' end,
-  app_private.calculation_rule_key(p.name), p.client_id, h.version,
-  jsonb_build_object('kind','calculation','title',p.name,
-    'applies_when','Only when the user names "' || p.name || '"','params',p.rule,
-    'migrated_from',jsonb_build_object('table','calculation_proposal','id',p.id)),
-  'Named calculation suggested before the intelligence migration; still awaiting a decision.',
-  'account_analyst', p.author_id, p.created_at
-from app.calculation_proposal p
-left join lateral (select max(b.version) as version from app.business_rule_revision b
-  where b.rule_key = app_private.calculation_rule_key(p.name) and b.client_id is not distinct from p.client_id) h on true
-where not exists (select from app.calculation_decision d where d.proposal_id = p.id);
-
 -- Agency defaults (plan 7.6), added only when no agency row has the key.
 -- The daily thresholds copy hermes/souls/account_analyst.md lines 16, 18, 19
 -- and 22 at f6c7e12 verbatim. reporting.separate_dm is not seeded: today's
@@ -159,7 +106,7 @@ If bookings beat the goal by more than 3x, say the goal looks unset (a default),
 ) as v(rule_key, title, applies_when, instruction, source)
 where not exists (select from app.business_rule_revision b where b.rule_key = v.rule_key and b.client_id is null);
 
--- Fidelity check: every copied head is present exactly once.
+-- Fidelity check: every copied reporting head is present exactly once.
 do $$
 declare expected integer; actual integer;
 begin
@@ -170,23 +117,6 @@ begin
     where h.rule is not null and (h.client_id is not null or v.on_);
   select count(*) into actual from app.business_rule_revision where migrated_from->>'table' = 'reporting_rule_revision';
   if expected <> actual then raise exception 'reporting rule migration: expected % rows, wrote %', expected, actual; end if;
-
-  select count(*) into expected from (
-    select distinct on (client_id, phrase) instructions from app.chat_workflow_revision
-    order by client_id, phrase, version desc) h where h.instructions is not null;
-  select count(*) into actual from app.business_rule_revision where migrated_from->>'table' = 'chat_workflow_revision';
-  if expected <> actual then raise exception 'workflow migration: expected % rows, wrote %', expected, actual; end if;
-
-  select count(*) into expected from (
-    select distinct on (client_id, name) rule from app.calculation_revision
-    order by client_id, name, version desc, created_at desc) h where h.rule is not null;
-  select count(*) into actual from app.business_rule_revision where migrated_from->>'table' = 'calculation_revision';
-  if expected <> actual then raise exception 'calculation migration: expected % rows, wrote %', expected, actual; end if;
-
-  select count(*) into expected from app.calculation_proposal p
-    where not exists (select from app.calculation_decision d where d.proposal_id = p.id);
-  select count(*) into actual from app.learning_proposal where payload->'migrated_from'->>'table' = 'calculation_proposal';
-  if expected <> actual then raise exception 'calculation proposal migration: expected % rows, wrote %', expected, actual; end if;
 end $$;
 
 drop table w5_reporting_text;

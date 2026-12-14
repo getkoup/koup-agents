@@ -228,7 +228,7 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
         when e.data->'input'->>'name'='square_payments' then app_private.square_report_allowed(u.client_id)
         -- Only while the exact pinned revision is still effective for this client.
         when e.data->'input'->>'name'='calculation' then ${repeatFor ?? null}::uuid is null
-          and app_private.calculation_reference_allowed(u.client_id,e.data->'input')
+          and app_private.calculation_reference_allowed(u.client_id,e.data->'input',e.created_at)
         when e.data->'input'->>'name'='record_list' then app_private.tool_allowed(${user},r.agent_id,'query_data')
           and app_private.connection_complete(u.client_id,
             case when e.data->'input'->>'entity'='contact' then 'ghl' else 'meta' end)
