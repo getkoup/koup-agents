@@ -67,6 +67,7 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
   const [row] = await q<{
     agent_id: string; client_id: string | null; client_scope: string[] | null;
     card_id: string; run_id: string; question: string; question_id: string; report_count: number; queried: boolean;
+    succeeded: number;
   }[]>`
     select c.id as card_id, root.agent_id, coalesce(c.client_id, root.client_id) as client_id,
       coalesce(c.client_scope, root.client_scope) as client_scope, r.id as run_id,
@@ -74,7 +75,10 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
       exists(select from app.run_event e where e.run_id=r.id and e.type='tool.started'
         and e.data->>'name'='query_data') as queried,
       (select count(*)::int from app.run_event e where e.run_id=r.id and e.conversation_id=m.conversation_id
-       and e.type='tool.started' and e.data->>'name' in ('report','booking_counts')) as report_count
+       and e.type='tool.started' and e.data->>'name' in ('report','booking_counts')) as report_count,
+      (select count(*)::int from app.run_event e where e.run_id=r.id and e.conversation_id=m.conversation_id
+       and e.type='tool.completed' and e.data->>'name' in ('report','booking_counts')
+       and e.data->>'isError'='false') as succeeded
     from app.message m join app.run r on r.id=m.run_id and r.card_id=m.card_id and r.agent_id=m.agent_id
     join app.card c on c.id=r.card_id and c.agent_id=r.agent_id and c.conversation_id=m.conversation_id
     join app.card root on root.id=coalesce(c.root_card_id,c.id) and root.conversation_id=c.conversation_id
@@ -94,12 +98,29 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
   if (!row || row.report_count > 20 || !await authorizedRoute(q,user,chat,[row.card_id])) throw unavailable();
   const target = recipient ?? row.agent_id;
   if (row.queried) {
+    // The author's own grant is rechecked by artifact_tools_allowed. Another
+    // coordinator recipient obtains the figures by asking a specialist.
     const [grant] = await q`select app_private.tool_allowed(${user},${target},
-      ${target === 'mother' ? 'ask_specialist' : 'query_data'}) as allowed`;
+      ${target === 'mother' && row.agent_id !== 'mother' ? 'ask_specialist' : 'query_data'}) as allowed`;
     if (!grant?.allowed) throw unavailable();
   }
+  // Every read this answer rests on must still reach the recipient, whichever
+  // agent made it: the same evidence check as the conversation history.
+  const [evidence] = await q<{count:number; denied:boolean; clients:string[]}[]>`
+    select count(*) filter (where a.tool in ('report','booking_counts'))::int as count,
+      coalesce(bool_or(not app_private.evidence_allowed(${user},${target},a.agent_id,a.tool,a.client_id,a.args,a.created_at)
+        or not exists(select from app.user_client_access u where u.user_id=${user} and u.client_id=a.client_id)
+          and a.client_id is not null),false) as denied,
+      coalesce(array_agg(distinct a.client_id::text) filter (where a.client_id is not null),'{}') as clients
+    from app.answer_evidence a where a.run_id=${row.run_id}`;
+  if (evidence?.denied) throw unavailable();
   const history = row.report_count ? await reportHistory(q, user, chat, {runs:[row.run_id]}) : [];
-  if (history.length !== row.report_count) throw unavailable();
+  // A failed call carries no figures. A successful read that cannot become a
+  // reference (a pinned calculation, for example) is allowed only when its
+  // evidence was recorded and passed the check above.
+  if (history.length !== row.succeeded && (history.length > row.succeeded || (evidence?.count ?? 0) < row.succeeded)) {
+    throw unavailable();
+  }
   // A selected answer must be reproducible in full by the current recipient,
   // including after a queued correction is routed to a different specialist.
   const allowed = await permittedReports(q, user, chat, history.map(r => r.seq), target);
@@ -108,7 +129,7 @@ export async function coachingSource(q: Q, user: string, chat: string, id: strin
     if (!reference || allowed.get(r.seq) !== row.run_id) throw unavailable();
     return reference;
   });
-  const clients = [...new Set(reports.map(r => r.client_id))];
+  const clients = [...new Set([...reports.map(r => r.client_id), ...evidence?.clients ?? []])];
   if (clients.some(id => (row.client_id && id !== row.client_id) ||
       (row.client_scope && !row.client_scope.includes(id)))) throw unavailable();
   const clientId = row.client_id ?? (clients.length === 1 ? clients[0]! : null);

@@ -208,17 +208,20 @@ export async function permittedReports(q: Q, user: string, chat: string, seqs: n
     join app.user_client_access u on u.user_id=${user}
       and (u.client_id::text=e.data->'input'->>'client_id' or u.client_id=${repeatFor ?? null}::uuid)
     where e.seq=any(${seqs}::bigint[]) and e.conversation_id=${chat} and e.type='tool.started'
-      and e.data->>'name'=case when r.agent_id='mother' then 'booking_counts' else 'report' end
+      -- Any agent may have read the report itself: Mira calls report too (W3).
+      and e.data->>'name' in ('report','booking_counts')
       and app_private.tool_allowed(${user},r.agent_id,e.data->>'name')
-      and (${recipient ?? null}::text is null or case
+      -- The author's own grant (above) covers a recipient that is the author,
+      -- as in app_private.evidence_allowed.
+      and (${recipient ?? null}::text is null or ${recipient ?? null}::text=r.agent_id or case
         when ${recipient ?? null}::text='mother' then app_private.tool_allowed(${user},'mother',
-          case when r.agent_id='mother' or e.data->'input'->>'name'='booking_counts' then 'booking_counts' else 'ask_specialist' end)
+          case when e.data->>'name'='booking_counts' or e.data->'input'->>'name'='booking_counts' then 'booking_counts' else 'ask_specialist' end)
           and (e.data->'input'->'compare' is null or app_private.tool_allowed(${user},'mother','ask_specialist'))
         else app_private.tool_allowed(${user},${recipient ?? null},'report') and
           (e.data->'input'->>'name' is distinct from 'record_list' or app_private.tool_allowed(${user},${recipient ?? null},'query_data')) end)
       and (e.data->'input'->>'name' is distinct from 'lead_quality' or app_private.connection_complete(u.client_id,'meta'))
       and case
-        when r.agent_id='mother' then app_private.connection_complete(u.client_id,'ghl')
+        when e.data->>'name'='booking_counts' then app_private.connection_complete(u.client_id,'ghl')
         -- These calculations allow partial coverage. A missing sync is not a
         -- revocation, but an explicit source or account switch is.
         when e.data->'input'->>'name' in ('ad_breakdown','creative_performance','client_summary','performance_review') then
@@ -257,7 +260,7 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
       from app.run r join app.card k on k.id=r.card_id and k.agent_id=r.agent_id
       where k.conversation_id=${conversation} and k.acting_user_id=${user}
         and app_private.conversation_visible(${user},k.conversation_id)
-        and app_private.tool_allowed(${user},r.agent_id,case when r.agent_id='mother' then 'booking_counts' else 'report' end)
+        and (app_private.tool_allowed(${user},r.agent_id,'report') or app_private.tool_allowed(${user},r.agent_id,'booking_counts'))
         and r.status='succeeded' and ((${seq}::bigint is not null and r.id=(
             select run_id from app.run_event where seq=${seq} and conversation_id=${conversation}))
           or r.id=any(${runs}::uuid[]))
@@ -268,7 +271,8 @@ export async function reportHistory(q: Q, user: string, conversation: string, se
        and (k.client_scope is null or e.data->'input'->>'client_id'=any(k.client_scope::text[]))) as allowed
     from candidates k join app.run_event e on e.run_id=k.id
     where e.conversation_id=${conversation} and e.type in ('tool.started','tool.completed')
-      and e.data->>'name'=case when k.agent_id='mother' then 'booking_counts' else 'report' end
+      and e.data->>'name' in ('report','booking_counts')
+      and app_private.tool_allowed(${user},k.agent_id,e.data->>'name')
       and (e.card_id is null or e.card_id=k.card_id)
     order by e.seq limit ${eventLimit}`;
   const chat = 'runs' in selection;

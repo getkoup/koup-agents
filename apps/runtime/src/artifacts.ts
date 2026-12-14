@@ -208,7 +208,8 @@ export async function artifactRequest(q: Q, user: string, chat: string, body: {
   const selected = reports.filter(r => r.input.client_id && scope.includes(r.input.client_id));
   if (recipient) {
     // Recheck the selected inputs for the actual recipient as well as the
-    // original reader. Mother can only route or use her narrow booking tool.
+    // original reader. Mira may rerun a report she read herself, or ask a
+    // specialist for one it read.
     const allowed = await permittedReports(q,user,chat,selected.map(r => r.seq),recipient);
     if (selected.some(r => !allowed.has(r.seq))) throw missing();
   }
