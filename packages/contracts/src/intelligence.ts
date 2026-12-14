@@ -216,6 +216,18 @@ export interface SavePromptResponse { revision: PromptRevision; lint: PromptLint
 /** POST /api/prompts/:target/restore */
 export interface RestorePromptRequest { version: number }
 export type RestorePromptResponse = SavePromptResponse;
+/**
+ * POST /api/prompts/:target/test: try a draft for one run before saving it. The draft is linted like a save (a
+ * blocked draft is a 400 PromptLintRejection and nothing runs). One ordinary run uses it in place of the saved layer,
+ * under the Owner's own grants. Nothing is saved as a version, and the run belongs to no conversation. `agent_id` picks
+ * the agent for a shared-prompt test (Mira by default); an agent prompt is always tested on that agent.
+ */
+export interface TestPromptRequest { body: string; question: string; client_id?: Uuid | null; agent_id?: string }
+export interface TestPromptStarted { testId: Uuid; agentId: string }
+/** GET /api/prompts/tests/:id. Poll until the status is no longer `running`. */
+export interface PromptTestResult {
+  testId: Uuid; agentId: string; status: 'running' | 'done' | 'failed'; answer: string | null; error: string | null;
+}
 
 // Knowledge
 /** GET /api/knowledge?client_id&q */

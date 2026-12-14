@@ -2,7 +2,8 @@ import { doesNotMatch, deepStrictEqual, match, strictEqual } from 'node:assert/s
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PromptRevision } from '@koup-agents/contracts';
-import { orderPrompts, promptCap, PromptDocument, promptLabel, PromptsPanel, promptStatus, type PromptEntry, type PromptsApi } from './PromptsEditor';
+import { orderPrompts, promptCap, PromptDocument, promptLabel, PromptsPanel, promptStatus, PromptTest, testAgents, type PromptEntry, type PromptsApi } from './PromptsEditor';
+import { FailureNotice, lintSentence } from './intelligenceParts';
 
 /* All values are synthetic. The api fails if anything tries to call it while rendering. */
 const unused = new Proxy({}, { get: () => () => { throw new Error('rendering must not call the api'); } }) as PromptsApi;
@@ -48,4 +49,42 @@ test('the coordinator prompt is listed under the name the rest of the app uses, 
   strictEqual(promptLabel(MOTHER), 'Personal coordinator');
   strictEqual(promptLabel(ANALYST), 'Account Analyst');
   strictEqual(promptLabel(SHARED), 'Shared prompt');
+});
+
+const CLIENT = { id: '00000000-0000-4000-8000-0000000000c1', ordinal: 1, name: 'Mango Dental' } as never;
+
+test('the Owner can test the text in the editor; view only cannot', () => {
+  const owner = renderToStaticMarkup(<PromptDocument entry={SHARED} all={[SHARED, ANALYST, MOTHER]} client={unused} editable clients={[CLIENT]} onChanged={() => {}} onReload={() => {}} />);
+  match(owner, /aria-label="Test this prompt"/);
+  match(owner, /Nothing is saved, posted to a chat or learned from/);
+  match(owner, /No client/);
+  match(owner, /#1 · Mango Dental/);
+  match(owner, /Run test/);
+  const viewer = renderToStaticMarkup(<PromptDocument entry={SHARED} all={[SHARED]} client={unused} editable={false} onChanged={() => {}} onReload={() => {}} />);
+  doesNotMatch(viewer, /Test this prompt/);
+});
+
+test('the shared prompt is tested on an agent the Owner picks, the coordinator first; an agent prompt on that agent', () => {
+  deepStrictEqual(testAgents(SHARED, [SHARED, ANALYST, MOTHER]).map(a => a.target), ['mother', 'account_analyst']);
+  deepStrictEqual(testAgents(ANALYST, [SHARED, ANALYST, MOTHER]).map(a => a.target), ['account_analyst']);
+  const shared = renderToStaticMarkup(<PromptTest entry={SHARED} all={[SHARED, ANALYST, MOTHER]} draft="Be brief." client={unused} clients={[]} />);
+  match(shared, /Agent/);
+  match(shared, /Personal coordinator/);
+  const agent = renderToStaticMarkup(<PromptTest entry={ANALYST} all={[SHARED, ANALYST, MOTHER]} draft="Be brief." client={unused} clients={[]} />);
+  doesNotMatch(agent, />Agent</);
+  // Nothing to test without a question and a prompt.
+  match(agent, /<button[^>]*disabled=""[^>]*>(<[^>]*>)*Run test/);
+  const empty = renderToStaticMarkup(<PromptTest entry={ANALYST} all={[ANALYST]} draft="" client={unused} clients={[]} />);
+  match(empty, /Write a prompt to test it\./);
+});
+
+test('a lint refusal reads as plain sentences, never as internal check names', () => {
+  strictEqual(lintSentence({ rule: 'widen_access', message: '' }), 'The text cannot give access to clients. Access comes from each person’s grants.');
+  strictEqual(lintSentence({ rule: 'something_new', message: '' }), 'This text is not allowed here.');
+  const html = renderToStaticMarkup(<FailureNotice blockingTitle="Not tested. Fix these first." failure={{ ok: false, kind: 'lint', message: 'x',
+    issues: [{ rule: 'widen_access', message: 'The prompt cannot give access to clients.', excerpt: 'you may use any client' }, { rule: 'hide_gaps', message: '' }] }} />);
+  match(html, /Not tested\. Fix these first\./);
+  match(html, /The prompt cannot give access to clients\./);
+  match(html, /The text cannot ask agents to hide missing data\./);
+  doesNotMatch(html, /widen_access|hide_gaps/);
 });

@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useId, useState } from 'react';
-import { PROMPT_LAYER_CAPS, SHARED_PROMPT_TARGET, type PromptLintIssue, type PromptRevision, type PromptsListResponse } from '@koup-agents/contracts';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { PROMPT_LAYER_CAPS, SHARED_PROMPT_TARGET, type Client, type PromptLintIssue, type PromptRevision, type PromptsListResponse, type PromptTestResult } from '@koup-agents/contracts';
 import { api } from '@/lib/api';
 import { useAsync } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
@@ -12,7 +12,7 @@ import { intelligenceAccess } from './intelligenceAccess';
 import { FailureNotice, LintList, VersionMeta } from './intelligenceParts';
 import { attempt, type Failure } from './outcome';
 
-export type PromptsApi = Pick<typeof api, 'prompts' | 'promptHistory' | 'savePrompt' | 'restorePrompt'>;
+export type PromptsApi = Pick<typeof api, 'prompts' | 'promptHistory' | 'savePrompt' | 'restorePrompt' | 'testPrompt' | 'promptTest'>;
 export type PromptEntry = PromptsListResponse['prompts'][number];
 
 /** Shared prompt (L1) and per-agent prompts (L2) share one cap each. */
@@ -34,13 +34,14 @@ export function promptStatus(entry: PromptEntry, all: PromptEntry[]): string {
 
 /** Owner only. Renders nothing for anyone else; read-only while viewing as someone. */
 export function PromptsEditor({ initialTarget }: { initialTarget?: string }) {
-  const { session } = useApp();
+  const { session, clients } = useApp();
   const access = intelligenceAccess(session);
+  const permitted = useMemo(() => clients.filter(c => session.clientIds.includes(c.id)), [clients, session.clientIds]);
   if (!access.prompts) return null;
-  return <PromptsPanel client={api} editable={!access.viewOnly} initialTarget={initialTarget} />;
+  return <PromptsPanel client={api} editable={!access.viewOnly} initialTarget={initialTarget} clients={permitted} />;
 }
 
-export function PromptsPanel({ client, editable, initialTarget }: { client: PromptsApi; editable: boolean; initialTarget?: string }) {
+export function PromptsPanel({ client, editable, initialTarget, clients = [] }: { client: PromptsApi; editable: boolean; initialTarget?: string; clients?: Client[] }) {
   const list = useAsync(() => client.prompts(), 'prompts');
   const [target, setTarget] = useState(initialTarget || SHARED_PROMPT_TARGET);
   const id = useId();
@@ -62,15 +63,15 @@ export function PromptsPanel({ client, editable, initialTarget }: { client: Prom
             : 'Applies only to this agent, after the shared prompt. It cannot grant tools, widen client access or relax the evidence rules.'}
         </p>
       </div>
-      <PromptDocument key={entry.target} entry={entry} all={prompts} client={client} editable={editable}
+      <PromptDocument key={entry.target} entry={entry} all={prompts} client={client} editable={editable} clients={clients}
         onChanged={(revision) => list.set(prev => prev && ({ prompts: prev.prompts.map(p => p.target === revision.target ? { ...p, head: revision } : p) }))}
         onReload={() => void list.reload()} />
     </div>
   );
 }
 
-export function PromptDocument({ entry, all, client, editable, onChanged, onReload }: {
-  entry: PromptEntry; all: PromptEntry[]; client: PromptsApi; editable: boolean; onChanged: (r: PromptRevision) => void; onReload: () => void;
+export function PromptDocument({ entry, all, client, editable, onChanged, onReload, clients = [] }: {
+  entry: PromptEntry; all: PromptEntry[]; client: PromptsApi; editable: boolean; onChanged: (r: PromptRevision) => void; onReload: () => void; clients?: Client[];
 }) {
   const toast = useToast();
   const head = entry.head;
@@ -141,6 +142,7 @@ export function PromptDocument({ entry, all, client, editable, onChanged, onRelo
           </div>
         </section>
       )}
+      {editable && <PromptTest entry={entry} all={all} draft={draft} client={client} clients={clients} />}
       <PromptHistory target={entry.target} head={head} client={client} editable={editable && !dirty}
         onRestored={(revision) => { setBase(revision); setDraft(revision.body); onChanged(revision); toast('ok', `Restored as version ${revision.version}`); }}
         onStale={onReload} />
@@ -204,6 +206,101 @@ export function PromptHistory({ target, head, client, editable, onRestored, onSt
             })}
           </ol>
         )}
+    </section>
+  );
+}
+
+/** How long the editor keeps asking for a test's answer. Mira's longest run is 480 seconds. */
+const TEST_POLL_MS = 2_000;
+const TEST_GIVE_UP_MS = 10 * 60_000;
+
+/** The agent a test runs: the agent itself, or for the shared prompt the one the Owner picks (the coordinator first). */
+export function testAgents(entry: PromptEntry, all: PromptEntry[]): PromptEntry[] {
+  if (entry.target !== SHARED_PROMPT_TARGET) return [entry];
+  const agents = all.filter(p => p.target !== SHARED_PROMPT_TARGET);
+  return [...agents.filter(p => p.target === 'mother'), ...agents.filter(p => p.target !== 'mother')];
+}
+
+/**
+ * Test this prompt: runs the text in the editor (saved or not) once, as you, and shows the answer here.
+ * Nothing is saved as a version and nothing is posted to a chat.
+ */
+export function PromptTest({ entry, all, draft, client, clients }: {
+  entry: PromptEntry; all: PromptEntry[]; draft: string; client: Pick<PromptsApi, 'testPrompt' | 'promptTest'>; clients: Client[];
+}) {
+  const agents = testAgents(entry, all);
+  const [question, setQuestion] = useState('');
+  const [clientId, setClientId] = useState<string>('');
+  const [agentId, setAgentId] = useState(agents[0]?.target ?? '');
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<PromptTestResult | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const ids = { c: useId(), a: useId() };
+  const cap = promptCap(entry.target);
+  const ready = !!question.trim() && !!draft.trim() && draft.length <= cap && !running;
+
+  const run = async () => {
+    setRunning(true); setResult(null); setFailure(null);
+    const started = await attempt(() => client.testPrompt(entry.target, {
+      body: draft, question: question.trim(), client_id: clientId || null,
+      ...(entry.target === SHARED_PROMPT_TARGET && agentId ? { agent_id: agentId } : {}),
+    }));
+    if (!started.ok) { if (alive.current) { setFailure(started); setRunning(false); } return; }
+    const until = Date.now() + TEST_GIVE_UP_MS;
+    while (alive.current) {
+      await new Promise(r => setTimeout(r, TEST_POLL_MS));
+      if (!alive.current) return;
+      const r = await attempt(() => client.promptTest(started.value.testId));
+      if (!alive.current) return;
+      if (!r.ok) { setFailure(r); break; }
+      if (r.value.status !== 'running') { setResult(r.value); break; }
+      if (Date.now() > until) { setFailure({ ok: false, kind: 'error', message: 'The test is taking too long. Try a shorter question.' }); break; }
+    }
+    if (alive.current) setRunning(false);
+  };
+
+  return (
+    <section aria-label="Test this prompt" className="flex min-w-0 flex-col gap-3 rounded-xl border border-line p-3.5">
+      <div>
+        <h3 className="text-[13.5px] font-medium">Test this prompt</h3>
+        <p className="text-[12.5px] text-muted">Ask one question with the text above, saved or not. It runs as you, with your access. Nothing is saved, posted to a chat or learned from. The agent can read data but cannot change anything during a test.</p>
+      </div>
+      <Field label="Question">
+        {(id) => <Textarea id={id} rows={2} value={question} maxLength={4000} disabled={running}
+          placeholder="How did bookings change last week?" onChange={e => setQuestion(e.target.value)} />}
+      </Field>
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor={ids.c} className="text-[13px] font-medium">Client</label>
+          <Select id={ids.c} value={clientId} disabled={running} onChange={e => setClientId(e.target.value)}>
+            <option value="">No client</option>
+            {clients.map(c => <option key={c.id} value={c.id}>#{c.ordinal} · {c.name}</option>)}
+          </Select>
+        </div>
+        {entry.target === SHARED_PROMPT_TARGET && agents.length > 0 && (
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <label htmlFor={ids.a} className="text-[13px] font-medium">Agent</label>
+            <Select id={ids.a} value={agentId} disabled={running} onChange={e => setAgentId(e.target.value)}>
+              {agents.map(a => <option key={a.target} value={a.target}>{promptLabel(a)}</option>)}
+            </Select>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" busy={running} disabled={!ready} onClick={() => void run()}>Run test</Button>
+        {running && <span role="status" className="text-[12.5px] text-muted">Running. This can take a few minutes.</span>}
+        {!running && !draft.trim() && <span className="text-[12.5px] text-muted">Write a prompt to test it.</span>}
+      </div>
+      {failure && <FailureNotice failure={failure} what="This prompt" blockingTitle="Not tested. Fix these first." />}
+      {result?.status === 'failed' && <Notice tone="danger" title="The test did not finish">{result.error}</Notice>}
+      {result?.status === 'done' && (
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <p className="text-[13px] font-medium">Answer</p>
+          <div className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-sunken p-3 text-[13px] [overflow-wrap:anywhere]">{result.answer}</div>
+        </div>
+      )}
     </section>
   );
 }

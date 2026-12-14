@@ -28,7 +28,14 @@ export interface AssembleInput extends PromptInput {
   input?: Record<string, unknown>;
   /** Card facts for L5 (id, origin, correction, retry, artifact). */
   turn?: TurnFacts;
+  /**
+   * An Owner's unsaved draft ("Test this prompt"). It replaces the saved shared prompt (target '_shared') or this
+   * agent's prompt for this one run. The layer is recorded without a version, because no version exists.
+   */
+  draft?: PromptDraft;
 }
+
+export interface PromptDraft { target: string; body: string }
 
 export interface AssembledPrompt extends SystemPrompt {
   /** What the runner writes to Hermes's stdin. */
@@ -224,8 +231,17 @@ async function clientRulesForPrompt(q: Q, input: AssembleInput, agentIds: string
   return scope.filter(c => byClient.has(c.id)).map(c => ({ clientId: c.id, name: c.name, rules: byClient.get(c.id)! }));
 }
 
+/** The saved heads, with an Owner's draft in place of the layer it targets. A drafted layer has no version. */
+async function promptLayers(q: Q, input: AssembleInput) {
+  const saved = await agentPrompt(q, input);
+  const draft = input.draft;
+  if (!draft) return saved;
+  const drafted = { target: draft.target, version: 0, body: draft.body };
+  return draft.target === SHARED_PROMPT_TARGET ? { ...saved, shared: drafted } : { ...saved, agent: drafted };
+}
+
 export async function buildSystemPrompt(q: Q, input: AssembleInput): Promise<AssembledPrompt> {
-  const { shared, agent } = await agentPrompt(q, input);
+  const { shared, agent } = await promptLayers(q, input);
   const { rules, clients } = await applicableRules(q, input);
   const pinned = await pinnedKnowledgeForPrompt(q, input.scope.activeClientId ?? null, PINNED_MAX);
 
@@ -249,8 +265,8 @@ export async function buildSystemPrompt(q: Q, input: AssembleInput): Promise<Ass
 
   const layers: PromptLayer[] = [
     { id: 'L0', chars: L0.length },
-    ...(L1 ? [{ id: 'L1', version: Number(shared!.version), chars: L1.length }] : []),
-    ...(L2 ? [{ id: 'L2', version: Number(agent!.version), chars: L2.length }] : []),
+    ...(L1 ? [{ id: 'L1', ...(shared!.version ? { version: Number(shared!.version) } : {}), chars: L1.length }] : []),
+    ...(L2 ? [{ id: 'L2', ...(agent!.version ? { version: Number(agent!.version) } : {}), chars: L2.length }] : []),
     ...(L3 ? [{ id: 'L3', chars: L3.length }] : []),
     ...(L4 ? [{ id: 'L4', chars: L4.length }] : []),
     { id: 'L5', chars: L5.length },

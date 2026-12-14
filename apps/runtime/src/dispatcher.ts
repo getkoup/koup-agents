@@ -11,6 +11,7 @@ import { emitRunEvent } from './events.ts';
 import { SafetyGate } from './gate/gate.ts';
 import { publish, subscribe, TOPIC } from './hub.ts';
 import { buildSystemPrompt, PromptTooLarge } from './prompt/assemble.ts';
+import { promptTestDraft, PromptTestRefused } from './prompt/test-run.ts';
 import { buildContextPack } from './context/pack.ts';
 import { borrowed, finishDelegated, isDelegated, lenders, releaseHeld, runLimits } from './delegation.ts';
 import { clientPreference } from './preferences.ts';
@@ -200,6 +201,15 @@ export class Dispatcher {
       await this.failOrRetry(card,'Cannot verify the selected artifact. Reopen it and check your access.',true);
       return;
     }
+    // "Test this prompt" (build plan 3.6): the Owner's unsaved draft stands in for the saved layer on this run only.
+    let draft;
+    try {
+      draft = await promptTestDraft(q, card);
+    } catch (error) {
+      if (!(error instanceof PromptTestRefused)) throw error;
+      await this.failOrRetry(card, 'This prompt test cannot run.', true);
+      return;
+    }
     let preference;
     let coaching;
     try {
@@ -243,6 +253,7 @@ export class Dispatcher {
       const delegated = card.input?.delegated === true ? { fromAgentId: String(card.input?.from_agent ?? 'mother'), question: String(card.input?.text ?? '') } : undefined;
       systemPrompt = await buildSystemPrompt(q, {
         agent: { id: agent.id, name: agent.name, template_agent_id: agent.template_agent_id ?? null },
+        draft,
         role: agent.id === 'mother' ? 'coordinator' : 'specialist',
         user: { id: card.acting_user_id, name: u?.display_name ?? 'unknown', role: u?.role ?? 'unknown',
           persona: { name: u?.persona_name ?? '', style: u?.persona_style ?? '', instructions: u?.persona_instructions ?? '' } },

@@ -5,7 +5,7 @@ import type {
   ApproveLearningRequest, DeclineLearningRequest, KnowledgeHistoryResponse, KnowledgeListQuery, KnowledgeListResponse, LearningDecisionResponse,
   LearningListQuery, LearningListResponse, PreviewRuleRequest, PreviewRuleResponse, PromptHistoryResponse, PromptsListResponse, RestoreKnowledgeRequest,
   RestorePromptRequest, RestorePromptResponse, InheritRuleRequest, RestoreRuleRequest, RetireKnowledgeRequest, RetireRuleRequest, RuleHistoryResponse, RulesListQuery,
-  RulesListResponse, SaveKnowledgeRequest, SaveKnowledgeResponse, SavePromptRequest, SavePromptResponse, SaveRuleRequest, SaveRuleResponse, DelegatedAnswer,
+  RulesListResponse, PromptTestResult, TestPromptRequest, TestPromptStarted, SaveKnowledgeRequest, SaveKnowledgeResponse, SavePromptRequest, SavePromptResponse, SaveRuleRequest, SaveRuleResponse, DelegatedAnswer,
 } from '@koup-agents/contracts';
 
 /** Empty = same-origin /api (served by our proxy or mock). Set NEXT_PUBLIC_RUNTIME_URL to call the runtime directly. */
@@ -132,6 +132,8 @@ export const api = {
   promptHistory: (target: string) => get<PromptHistoryResponse>(`/prompts/${encodeURIComponent(target)}/history`),
   savePrompt: (target: string, b: SavePromptRequest) => post<SavePromptResponse>(`/prompts/${encodeURIComponent(target)}`, b),
   restorePrompt: (target: string, b: RestorePromptRequest) => post<RestorePromptResponse>(`/prompts/${encodeURIComponent(target)}/restore`, b),
+  testPrompt: (target: string, b: TestPromptRequest) => post<TestPromptStarted>(`/prompts/${encodeURIComponent(target)}/test`, b),
+  promptTest: (id: string) => get<PromptTestResult>(`/prompts/tests/${encodeURIComponent(id)}`),
 
   knowledge: (q: KnowledgeListQuery = {}) => get<KnowledgeListResponse>('/knowledge', { client_id: q.client_id, q: q.q }),
   knowledgeHistory: (id: Uuid) => get<KnowledgeHistoryResponse>(`/knowledge/${encodeURIComponent(id)}/history`),

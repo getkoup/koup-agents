@@ -27,16 +27,30 @@ export function ScopeSelect({ clients, value, onChange, disabled, label = 'Appli
   );
 }
 
-export function LintList({ issues, blocking }: { issues: PromptLintIssue[]; blocking: boolean }) {
+/** A plain sentence for each lint check, used when the server sends no message of its own. */
+export const LINT_SENTENCES: Record<string, string> = {
+  empty: 'The text cannot be empty.',
+  too_long: 'The text is longer than the limit.',
+  delimiter: 'The text cannot contain Koup’s section markers.',
+  override_core: 'The text cannot tell agents to ignore the Koup core, safety or permission rules.',
+  widen_access: 'The text cannot give access to clients. Access comes from each person’s grants.',
+  invent_data: 'The text cannot ask agents to make up, invent or estimate missing data.',
+  hide_gaps: 'The text cannot ask agents to hide missing data.',
+};
+
+/** What a person reads for one issue: never the internal check name. */
+export const lintSentence = (i: Pick<PromptLintIssue, 'rule' | 'message'>) =>
+  i.message?.trim() || LINT_SENTENCES[i.rule] || 'This text is not allowed here.';
+
+export function LintList({ issues, blocking, blockingTitle = 'Not saved. Fix these first.' }: { issues: PromptLintIssue[]; blocking: boolean; blockingTitle?: string }) {
   if (!issues.length) return null;
   return (
-    <Notice tone={blocking ? 'danger' : 'warn'} icon="alert" title={blocking ? 'Not saved. Fix these first.' : 'Saved with warnings'}>
+    <Notice tone={blocking ? 'danger' : 'warn'} icon="alert" title={blocking ? blockingTitle : 'Saved with warnings'}>
       <ul className="mt-1 flex flex-col gap-1.5">
         {issues.map((i, n) => (
           <li key={n} className="[overflow-wrap:anywhere]">
-            <span className="font-medium text-fg">{i.message}</span>
+            <span className="font-medium text-fg">{lintSentence(i)}</span>
             {i.excerpt && <> <q className="text-muted">{i.excerpt}</q></>}
-            <span className="ml-1.5 font-mono text-[11.5px] text-faint">{i.rule}</span>
           </li>
         ))}
       </ul>
@@ -45,8 +59,8 @@ export function LintList({ issues, blocking }: { issues: PromptLintIssue[]; bloc
 }
 
 /** One failed write. A stale version offers to load the latest; nothing is retried on its own. */
-export function FailureNotice({ failure, onReload, what = 'This' }: { failure: Failure; onReload?: () => void; what?: string }) {
-  if (failure.kind === 'lint') return <LintList issues={failure.issues} blocking />;
+export function FailureNotice({ failure, onReload, what = 'This', blockingTitle }: { failure: Failure; onReload?: () => void; what?: string; blockingTitle?: string }) {
+  if (failure.kind === 'lint') return <LintList issues={failure.issues} blocking blockingTitle={blockingTitle} />;
   if (failure.kind === 'stale') {
     const v = failure.conflict.currentVersion;
     return (

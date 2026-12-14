@@ -366,7 +366,7 @@ async function work(q: Q, p: { viewerId: string; state: 'active' | 'recent'; age
     from app.card c join app.agent a on a.id = c.agent_id join app.app_user u on u.id = c.acting_user_id
     left join app.client_roster cl on cl.client_id = c.client_id
     left join lateral (select status, duration_ms, model, tokens from app.run x where x.card_id = c.id order by x.started_at desc limit 1) r on true
-    where (${p.agentId}::text is null or c.agent_id = ${p.agentId})
+    where (${p.agentId}::text is null or c.agent_id = ${p.agentId}) and not app_private.prompt_test_card(c)
       and ${p.state === 'active' ? q`c.status in ('running', 'queued', 'waiting_child', 'waiting_human')` : q`c.finished_at is not null and c.status in ('done', 'failed', 'cancelled')`}
       and ${m ? q`(c.finished_at, c.id) < (${m[1]!}::text::timestamptz, ${m[2]!}::uuid)` : q`true`}
     order by ${p.state === 'active' ? q`(c.status = 'running') desc, (c.status = 'queued') desc, c.created_at desc` : q`c.finished_at desc, c.id desc`}

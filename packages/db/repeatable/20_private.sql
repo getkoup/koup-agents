@@ -86,6 +86,13 @@ begin
   if not app_private.tool_allowed(t.user_id,t.agent_id,p_tool) then
     raise exception using errcode = 'P0001', message = 'ACCESS_DENIED: tool ' || p_tool || ' is not available to ' || t.agent_id;
   end if;
+  -- A prompt test only reads: nothing it does may write, post, hand off, propose or ask another agent.
+  if p_tool <> all (array['koup_context','list_clients','resolve_client','booking_counts','describe_data','query_data',
+      'report','read_board','get_card','update_my_card','check_access','conversation_history','search_knowledge',
+      'get_knowledge','list_rules','read_client_group'])
+    and exists(select from app.card c where c.id=t.card_id and app_private.prompt_test_card(c)) then
+    raise exception using errcode = 'P0001', message = 'ACCESS_DENIED: tool ' || p_tool || ' is not available while testing a prompt';
+  end if;
   return t;
 end $$;
 

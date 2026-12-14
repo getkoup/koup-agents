@@ -72,7 +72,7 @@ test('diff, stale, lint and scope controls render their state', () => {
   const stale = renderToStaticMarkup(<FailureNotice what="This prompt" onReload={() => {}} failure={{ ok: false, kind: 'stale', message: 'm', conflict: { message: 'm', currentVersion: 7, diff: '- a\n+ b' } }} />);
   match(stale, /This prompt changed since you opened it/); match(stale, /Version 7 is now current/); match(stale, /Load latest/); match(stale, /\+ b/);
   const lint = renderToStaticMarkup(<FailureNotice failure={{ ok: false, kind: 'lint', message: 'x', issues: [{ rule: 'tool_grant', message: 'Prompts cannot grant tools.', excerpt: 'use update_budget' }] }} />);
-  match(lint, /Not saved\. Fix these first\./); match(lint, /Prompts cannot grant tools\./); match(lint, /use update_budget/); match(lint, /tool_grant/);
+  match(lint, /Not saved\. Fix these first\./); match(lint, /Prompts cannot grant tools\./); match(lint, /use update_budget/); doesNotMatch(lint, /tool_grant/);
   const refused = renderToStaticMarkup(<FailureNotice failure={{ ok: false, kind: 'forbidden', message: 'Only the Owner can change prompts.' }} />);
   match(refused, /Only the Owner can change prompts\./); doesNotMatch(refused, /Load latest/);
 

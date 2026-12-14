@@ -1155,3 +1155,23 @@ The product is being reset rather than carried over. Migration 0021 no longer co
 ### Evals
 
 `evals/run.ts` now implements the actions `approve_latest_learning` and `undo_latest_learning`, both `{as}`. They take the newest proposal in `/learning?status=pending` or `?status=approved` respectively. E17–E20 detect the tool from `/agents` and so become applicable. `baseline.json` still records them as not applicable, because it is the v0.3.15 baseline. The same scenarios run as scripted harness tests in `apps/runtime/tests/learning.test.ts`.
+
+## Final fix pass
+
+### Answers in which Mira read reports herself are correctable
+
+Coaching (`apps/runtime/src/coaching.ts`), Save as artifact and the report readers (`apps/runtime/src/report-events.ts`) used to assume that only the Analyst calls `report` and only Mira calls `booking_counts`. Mira now calls `report`, `query_data` and `describe_data` herself (under the Analyst's grant), so her own data answers were refused with 404. The readers now go by the tool each event names, not by the agent that ran it, and each event keeps its own `tool_allowed` check. Coaching compares the referenceable reads with the successful calls and with `app.answer_evidence`, so a failed call or a read that has nothing to reference (search, rules, history) no longer blocks a correction. A read with no evidence at all, or one the person can no longer open, still refuses. Tests: `apps/runtime/tests/mira-own-answers.test.ts`.
+
+### Test this prompt
+
+- **Routes** (Owner only; refused and audited in View as, like the other prompt routes):
+  - `POST /api/prompts/:target/test` with `TestPromptRequest { body, question, client_id?, agent_id? }` returns 202 `TestPromptStarted { testId, agentId }`. The body is linted like a save; blocking issues return 400 `PromptLintRejection` ("This prompt cannot be tested: …") and nothing runs. A shared-prompt test runs Mira unless `agent_id` names another AI agent the Owner can use; an agent prompt runs that agent. `client_id` must be a client the Owner can open; without one the run has the Owner's usual client scope. Audit action `prompt_test`, with sizes only.
+  - `GET /api/prompts/tests/:id` returns `PromptTestResult { testId, agentId, status: 'running' | 'done' | 'failed', answer, error }`, for the Owner who started it only.
+- **How it runs.** The test is an ordinary card (`kind 'question'`, no conversation, no parent) that the dispatcher runs with the usual runner, run token, tools and limits. Its `input.prompt_test { target, body }` makes `buildSystemPrompt` (`draft`) put the body in place of the saved shared (L1) or agent (L2) layer for that run only. The `prompt.layers` event carries no version for the drafted layer, and never its text. The dispatcher honours the draft only on a card an active Owner created through the route (checked against the `created` card event), and refuses any other card that carries the key without running it. The draft text is removed from the card once the result has been read after the run ends.
+- **Isolation.**
+  - No prompt revision is written.
+  - With no conversation, nothing reaches a chat, the context pack, `conversation_history`, coaching or another turn. `propose_learning` and `ask_specialist` are chat only.
+  - `app_private.prompt_test_card` (repeatable `15_permissions.sql`) hides the card from `card_visible`, so it is on no board or card read, the Owner's included. Studio's work list skips it.
+  - `require_tool` (repeatable `20_private.sql`) lets a test's run use read tools only.
+  - Run counts and usage still include the run, because it is a real model run.
+- Tests: `apps/runtime/tests/prompt-test.test.ts`.

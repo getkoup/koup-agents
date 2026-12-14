@@ -48,10 +48,18 @@ language sql stable security definer set search_path=pg_catalog as $$
  )
 $$;
 
+-- "Test this prompt" (apps/runtime/src/prompt/test-run.ts): one run of an Owner's unsaved prompt draft. Its card
+-- belongs to no conversation and has no parent. It never shows on a board or in card reads (card_visible), and its
+-- run may only read (require_tool in 20_private.sql).
+create or replace function app_private.prompt_test_card(c app.card) returns boolean
+language sql immutable set search_path=pg_catalog as $$
+  select coalesce(c.input ? 'prompt_test' and c.conversation_id is null and c.parent_card_id is null, false)
+$$;
+
 -- Private chat turns are visible to the requester, including when scoped to a shared client.
 create or replace function app_private.card_visible(p_user uuid,c app.card) returns boolean
 language sql stable security definer set search_path=pg_catalog as $$
- select exists(select 1 from app.app_user u where u.id=p_user and u.active
+ select not app_private.prompt_test_card(c) and exists(select 1 from app.app_user u where u.id=p_user and u.active
    and (c.client_id is null or exists(select 1 from app.user_client_access m where m.user_id=p_user and m.client_id=c.client_id))
    and (c.conversation_id is null or
        (app_private.agent_level(p_user,c.agent_id)>0 and
