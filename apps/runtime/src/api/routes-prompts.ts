@@ -115,7 +115,7 @@ export const promptRoutes: Route[] = [
     const head = await promptHead(db(), t.id);
     return save(c, t.id, tx => writePromptRevision(tx, {
       target: t.id, body: old.body, baseVersion: head?.version ?? null, authorId: c.user.id,
-      note: `Restored version ${version}.`, restoredVersion: version,
+      note: null, restoredVersion: version, // The history shows "Restored vN" from restoredVersion.
     }), 'prompt_restore', { restoredVersion: version });
   }),
   owner('POST', '/prompts/:target', async c => {

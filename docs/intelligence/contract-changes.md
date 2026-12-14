@@ -1175,3 +1175,9 @@ Coaching (`apps/runtime/src/coaching.ts`), Save as artifact and the report reade
   - `require_tool` (repeatable `20_private.sql`) lets a test's run use read tools only.
   - Run counts and usage still include the run, because it is a real model run.
 - Tests: `apps/runtime/tests/prompt-test.test.ts`.
+
+### Smaller changes
+
+- A prompt restore no longer writes the note "Restored version N."; the history shows the "Restored vN" tag from `restoredVersion`. Older notes with that exact text are hidden next to the tag.
+- Seeded prompt notes (migration 0020, edited in place) read "Starting version."
+- A declined learning proposal keeps the decider's note in `app.learning_proposal.decline_note` (migration 0019, edited in place). `LearningProposal.declineNote` returns it to those who may see the proposal.

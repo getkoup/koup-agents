@@ -36,6 +36,8 @@ describe('seeded prompts (0020)', () => {
     const targets = rows.map(r => r.target);
     for (const t of ['_shared', 'mother', 'account_analyst', 'meta_manager', 'sales_manager', 'account_success', 'client_liaison',
       'creative_head', 'image_ads', 'qc_agent', 'safety_reviewer']) expect(targets).toContain(t);
+    // People read this note in the version history, so it says what it is in plain words.
+    expect((await q`select distinct note from app.prompt_revision where version = 1`).map(r => r.note)).toEqual(['Starting version.']);
     for (const r of rows) {
       expect(r.body.length, r.target).toBeLessThanOrEqual(PROMPT_LAYER_CAPS.L2);
       expect(lintPrompt(r.body), r.target).toEqual([]);
@@ -404,7 +406,7 @@ describe('prompts API', () => {
     const { revisions } = await call<PromptHistoryResponse>(owner, '/prompts/account_analyst/history');
     const v1 = revisions.find(r => r.version === 1)!;
     const restored = await call<SavePromptResponse>(owner, '/prompts/account_analyst/restore', 'POST', { version: 1 });
-    expect(restored.revision).toMatchObject({ version: revisions[0]!.version + 1, restoredVersion: 1, body: v1.body });
+    expect(restored.revision).toMatchObject({ version: revisions[0]!.version + 1, restoredVersion: 1, body: v1.body, note: null });
     expect((await text({ agent: analyst })).text).not.toContain('Always name the report you used.');
     await call(owner, '/prompts/account_analyst/restore', 'POST', { version: 999 }, 404);
   });

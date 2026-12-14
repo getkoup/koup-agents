@@ -5,7 +5,7 @@ import type { SessionInfo } from '@koup-agents/contracts';
 import { applyPatch, diffCounts, lineDiff, withContext } from './diff';
 import { DiffView } from './DiffView';
 import { canEditRule, canEditScope, intelligenceAccess } from './intelligenceAccess';
-import { FailureNotice, parseTags, ScopeSelect } from './intelligenceParts';
+import { FailureNotice, parseTags, ScopeSelect, VersionMeta } from './intelligenceParts';
 
 /* All values are synthetic. */
 const MANGO = '00000000-0000-4000-8000-0000000000c1';
@@ -80,4 +80,13 @@ test('diff, stale, lint and scope controls render their state', () => {
   match(scope, /Agency/); match(scope, /Mango/);
   deepStrictEqual(parseTags(' Leads, DM ,leads,, show rate '), ['leads', 'dm', 'show rate']);
   strictEqual(parseTags(Array.from({ length: 20 }, (_, i) => `t${i}`).join(',')).length, 12);
+});
+
+test('a restored version says so once', () => {
+  const legacy = renderToStaticMarkup(<VersionMeta version={4} createdAt="2026-12-01T10:00:00Z" restoredVersion={1} note="Restored version 1." />);
+  match(legacy, /Restored v1/); doesNotMatch(legacy, /Restored version 1\./);
+  const current = renderToStaticMarkup(<VersionMeta version={4} createdAt="2026-12-01T10:00:00Z" restoredVersion={1} note={null} />);
+  strictEqual(current.match(/Restored/g)?.length, 1);
+  const own = renderToStaticMarkup(<VersionMeta version={4} createdAt="2026-12-01T10:00:00Z" restoredVersion={1} note="Back to the short version" />);
+  match(own, /Restored v1/); match(own, /Back to the short version/);
 });

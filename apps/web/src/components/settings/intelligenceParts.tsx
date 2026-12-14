@@ -81,12 +81,14 @@ export function ViewOnlyTag({ reason }: { reason?: string }) {
 export function VersionMeta({ version, createdAt, restoredVersion, note, source }: {
   version: number; createdAt: string; restoredVersion?: number | null; note?: string | null; source?: string | null;
 }) {
+  // Older restores also wrote "Restored version N." as the note; the tag already says it.
+  const shown = restoredVersion != null && note?.trim() === `Restored version ${restoredVersion}.` ? null : note;
   return (
     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
       <span className="tabular w-8 shrink-0 font-medium">v{version}</span>
       {restoredVersion != null && <Tag>Restored v{restoredVersion}</Tag>}
       {source && <Tag tone="accent">{source}</Tag>}
-      {note && <span className="min-w-0 text-muted [overflow-wrap:anywhere]">{note}</span>}
+      {shown && <span className="min-w-0 text-muted [overflow-wrap:anywhere]">{shown}</span>}
       <span className="text-[12px] text-faint">{dateTime(createdAt)}</span>
     </span>
   );
