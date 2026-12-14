@@ -21,7 +21,7 @@ export function CreativeExplorer({ conversation, run, visible, updates=[] }: { u
     <section aria-label="Explore creatives" className="mb-3">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-xl">Creative performance</h2>
-        <Link href="/settings/metrics" className="text-xs text-muted underline underline-offset-4 hover:text-fg">Reporting rules</Link>
+        <Link href="/settings/about#report-definitions" className="text-xs text-muted underline underline-offset-4 hover:text-fg">How reports count</Link>
       </div>
       {entries.length > 1 && <Select aria-label="Client and report period" value={selected.seq} onChange={e => setSeq(Number(e.target.value))}>
         {entries.map((e,i) => <option key={e.seq} value={e.seq}>

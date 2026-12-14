@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { searchSections, visibleSections } from './navigation';
+import { SECTION_ALIASES, searchSections, visibleSections } from './navigation';
 
 test('member searches stay inside their personal and read-only settings', () => {
   const visible = visibleSections(false, false);
@@ -21,7 +21,21 @@ test('admins find connections and schedules while audit stays owner-only', () =>
 
 test('search distinguishes shared rules from personal instructions and data status', () => {
   const visible = visibleSections(true, true);
-  for (const [query, expected] of [['shared instructions', 'agents'], ['personal instructions', 'personal'], ['team suggestion history', 'personal'], ['data freshness', 'about'], ['client permissions', 'people']]) {
+  for (const [query, expected] of [['shared instructions', 'prompts'], ['models tools handoffs', 'agents'], ['client overrides', 'rules'], ['business definitions', 'knowledge'], ['approve decline undo', 'learning'], ['personal instructions', 'personal'], ['team suggestion history', 'personal'], ['data freshness', 'about'], ['client permissions', 'people']]) {
     deepStrictEqual(searchSections(visible, query).map((s) => s.id), [expected]);
   }
+});
+
+test('members see none of the intelligence settings, admins see knowledge and rules, the Owner sees all', () => {
+  const ids = (admin: boolean, owner: boolean) => visibleSections(admin, owner).map(s => s.id);
+  for (const id of ['prompts', 'knowledge', 'rules', 'learning'] as const) strictEqual(ids(false, false).includes(id), false, id);
+  deepStrictEqual(['prompts', 'knowledge', 'rules', 'learning'].filter(id => ids(true, false).includes(id as never)), ['knowledge', 'rules']);
+  deepStrictEqual(['prompts', 'knowledge', 'rules', 'learning'].filter(id => ids(true, true).includes(id as never)), ['prompts', 'knowledge', 'rules', 'learning']);
+});
+
+test('the old reporting rules page is gone and its links land on About', () => {
+  const all = visibleSections(true, true).map(s => s.id as string);
+  strictEqual(all.includes('metrics'), false);
+  strictEqual(SECTION_ALIASES.metrics, 'about');
+  deepStrictEqual(searchSections(visibleSections(true, true), 'how reports count').map(s => s.id), ['about']);
 });

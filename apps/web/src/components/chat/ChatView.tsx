@@ -16,6 +16,8 @@ import { useConversationActions } from '../Shell';
 import { Composer, MOTHER, usableAgent, type ComposerHandle } from './Composer';
 import { agentChoice } from './agentChoice';
 import { ActivityLine, WorkingMark } from './Activity';
+import { ASK_SPECIALIST, DelegationSteps } from './DelegationStep';
+import { useOpenCard } from '../cards/CardDrawer';
 import { applyEvent, emptyChat, settleReplay, type ChatState, type RunView } from './runs';
 import { ChatTools, ChatPanel } from './ChatPanel';
 import { accessLost, artifactLibrary, canPromote, pinChange, pinConfirmation, promotionTarget } from './artifactLibrary';
@@ -33,11 +35,6 @@ import { AnswerCoaching } from './AnswerCoaching';
 import { useAgentLabels } from './useAgentLabels';
 import { useMyWork } from './LiveWork';
 import { chatScope, rememberConvAgent } from './convMeta';
-import { ReportingRulesDialog } from '../settings/ReportingRulesEditor';
-import { canManageReportingRules } from '../settings/reportingRules';
-import { ChatWorkflowDialog } from '../settings/ChatWorkflowsEditor';
-import { CalculationDialog } from '../settings/CalculationRulesEditor';
-import { calculationRole } from '../settings/calculationRules';
 
 type Action = { t: 'reset'; state: ChatState } | { t: 'event'; ev: Parameters<typeof applyEvent>[1]; seq: number } | { t: 'addMessages'; msgs: Message[] } | { t: 'removeMessage'; id: string } | { t: 'settle'; active: ReadonlySet<Uuid>; lastSeq: number };
 function reducer(s: ChatState, a: Action): ChatState {
@@ -139,14 +136,6 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
     if (!scope.remember(id, chatId)) toast('neutral', 'Couldn’t save this choice in the tab. Check the client after reloading.');
   }, [scope, toast]);
   const [sendError, setSendError] = useState<string | null>(null);
-  // The editor gets a copy. The composer retains its local draft, including any newer edits.
-  const [ruleNote, setRuleNote] = useState<string | null>(null);
-  const manageRules = canManageReportingRules(session);
-  // Same rule for workflows: a copy for the editor, the composer keeps its draft.
-  const [workflowNote, setWorkflowNote] = useState<string | null>(null);
-  // Named calculations: the Owner manages, other active members propose. Never during View as.
-  const calcRole = calculationRole(session);
-  const [calcNote, setCalcNote] = useState<string | null>(null);
   const [chosen, setChosen] = useState(false);
   const chooseAgent = (id: AgentId) => {
     if (readOnly || loading || sending) return;
@@ -534,9 +523,7 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   const composerEl = (
     <Composer ref={composer} draftKey={session.user.id + ':' + (conversationId ?? 'new:' + (direct?.id ?? MOTHER))} agents={agents} clients={clients} agentId={agentId} onAgent={chooseAgent} clientId={clientId} onClient={selectClient}
       pinned={!!pinned} onSend={send} onStop={() => void stop()} busy={sending} running={running} disabledReason={disabledReason} autoFocus
-      placeholder={empty ? 'Ask ' + label(agentId) + ' anything, or type / for commands' : 'Reply or type / for commands'}
-      onReportingRules={manageRules ? setRuleNote : undefined} onChatWorkflow={manageRules ? setWorkflowNote : undefined}
-      onCalculation={calcRole ? setCalcNote : undefined} />
+      placeholder={empty ? 'Ask ' + label(agentId) + ' anything, or type / for commands' : 'Reply or type / for commands'} />
   );
 
   const lastAssistantId = [...chat.messages].reverse().find((m) => m.role === 'assistant')?.id;
@@ -548,9 +535,6 @@ function Chat({ conversationId, target }: { conversationId?: Uuid; target: strin
   };
   return (
     <div className="relative flex h-full min-h-0">
-      {manageRules && <ReportingRulesDialog teaching={ruleNote} onClose={() => setRuleNote(null)} />}
-      {manageRules && <ChatWorkflowDialog note={workflowNote} onClose={() => setWorkflowNote(null)} />}
-      {calcRole && <CalculationDialog request={calcNote} role={calcRole} onClose={() => setCalcNote(null)} />}
       <div className="flex min-w-0 flex-1 flex-col" inert={visible && !split}>
         <ChatHeader conversation={conversation} streamState={conversationId ? streamState : 'open'} agent={label(agentId)}>
           <ChatTools work={work} panel={toolPanel} toggle={toggle} running={live}>
@@ -774,8 +758,16 @@ function AnswerHeader({ agentId, routed, title }: { agentId: string | null; rout
   );
 }
 
+/** Delegation through ask_specialist keeps the answer with Mira, so it is never shown as a handoff. */
+const delegated = (run?: RunView) => !!run?.tools.some(t => t.name === ASK_SPECIALIST);
 function isHandoff(message: Message, run?: RunView) {
-  return (message.agentId ?? run?.agentId) === MOTHER && !!run?.routes.length;
+  return (message.agentId ?? run?.agentId) === MOTHER && !!run?.routes.length && !delegated(run);
+}
+
+function RunDelegations({ run, className }: { run?: RunView; className?: string }) {
+  const openCard = useOpenCard();
+  if (!run || !delegated(run)) return null;
+  return <DelegationSteps tools={run.tools} routes={run.routes} onOpenCard={openCard} className={className} />;
 }
 
 function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, artifact, historicalUpload, minimized, current, selectedClient, question, revised }: {
@@ -812,6 +804,7 @@ function MessageBlock({ message, run, routed, showActions, onOpen, onPromote, ar
   return (
     <div className="group min-w-0" data-role="assistant">
       <AnswerHeader agentId={aid} routed={routed} title={dateTime(message.createdAt)} />
+      <RunDelegations run={run} className="mb-2.5" />
       <Markdown text={text} artifact={!artifact ? undefined : minimized ? 'minimized' : 'inline'} />
       <div className="-ml-1.5 mt-1.5 flex flex-wrap items-center gap-0.5">
         {onOpen && artifact && <button type="button" onClick={e => onOpen(e.currentTarget)}
@@ -850,12 +843,13 @@ function TaskStatus({ task, onChange, busy }: { task: ChatTask; onChange?: () =>
 function RunBlock({ run, routed }: { run: RunView; routed: boolean }) {
   const { label, personal } = useAgentLabels();
   const live = run.status === 'running';
-  if (run.agentId === MOTHER && run.routes.length > 0 && !run.text.trim()) {
+  if (run.agentId === MOTHER && run.routes.length > 0 && !run.text.trim() && !delegated(run)) {
     return <div data-role="route"><ActivityLine run={run} doneLabel={`${personal} asked ${label(run.routes[run.routes.length - 1].toAgentId)}`} /></div>;
   }
   return (
     <div data-role="assistant-live">
       <AnswerHeader agentId={run.agentId} routed={routed}  />
+      <RunDelegations run={run} className="mb-2" />
       <div className={cx(run.text && 'mb-2.5')}><ActivityLine run={run} /></div>
       {run.text && <div className={cx(live && 'caret')}><Markdown text={run.text} live={live} /></div>}
     </div>

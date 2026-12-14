@@ -1,11 +1,12 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { errorMessage } from '@/lib/api';
 import { Button, Checkbox, cx, Field, InlineError, Input, Modal, Notice } from '../ui';
 import { Icon } from '../icons';
 import { studioApi, type AgentOption, type Template, type ToolInfo } from './api';
 import { AgentMark } from './parts';
-import { SharedInstructions } from './SharedInstructions';
+import { promptEditorHref } from './SharedInstructions';
 
 export const toggled = (list: string[], id: string, on: boolean) => (on ? [...list.filter((x) => x !== id), id] : list.filter((x) => x !== id));
 
@@ -23,7 +24,6 @@ export function CreateAgent({ templates, onClose, onCreated }: { templates: Temp
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? '');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [instructions, setInstructions] = useState('');
   const [tools, setTools] = useState<string[]>([]);
   const [handoffs, setHandoffs] = useState<string[]>([]);
   const [approved, setApproved] = useState(false);
@@ -40,7 +40,7 @@ export function CreateAgent({ templates, onClose, onCreated }: { templates: Temp
   const create = async () => {
     setBusy(true); setError(null);
     try {
-      const { id } = await studioApi.create({ templateId, name: name.trim(), description: description.trim(), instructions, tools, handoffs, toolsApproved: true });
+      const { id } = await studioApi.create({ templateId, name: name.trim(), description: description.trim(), instructions: '', tools, handoffs, toolsApproved: true });
       onCreated(id, name.trim());
     } catch (e) { setError(errorMessage(e)); setBusy(false); }
   };
@@ -68,7 +68,7 @@ export function CreateAgent({ templates, onClose, onCreated }: { templates: Temp
           </fieldset>
           <Field label="Name" error={tried ? nameError : null}>{(id) => <Input id={id} data-autofocus value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Retention Analyst" />}</Field>
           <Field label="What it does" error={tried ? descriptionError : null} hint="People see this when they choose an agent.">{(id) => <Input id={id} value={description} maxLength={240} onChange={(e) => setDescription(e.target.value)} placeholder="Finds past customers worth contacting again." />}</Field>
-          <SharedInstructions creating value={instructions} onChange={setInstructions} />
+          <p className="text-[12.5px] leading-relaxed text-muted">After you create it, write its instructions in <Link href={promptEditorHref()} className="text-fg underline decoration-line-strong underline-offset-4">Prompts</Link>. Until then it follows the shared prompt.</p>
         </div>
       ) : template && (
         <div className="flex flex-col gap-5">

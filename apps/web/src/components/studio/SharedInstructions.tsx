@@ -1,47 +1,21 @@
 'use client';
-import { useRef } from 'react';
+import Link from 'next/link';
 import { Icon } from '../icons';
-import { Button, Disclosure, Field, Textarea } from '../ui';
-import { appendRule, MAX_INSTRUCTIONS } from './instructions';
 
-const RULES = [
-  'State the date range and comparison period for every report.',
-  'Flag missing data and explain how it affects the conclusion.',
-  'Ask which client to use if the request is ambiguous.',
-];
+export const promptEditorHref = (agentId?: string) => agentId ? `/settings/prompts?target=${encodeURIComponent(agentId)}` : '/settings/prompts';
 
-export function SharedInstructions({ value, onChange, creating = false }: {
-  value: string; onChange: (text: string) => void; creating?: boolean;
-}) {
-  const input = useRef<HTMLTextAreaElement>(null);
-  function insert(next: string) {
-    onChange(next);
-    requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.setSelectionRange(next.length, next.length);
-    });
-  }
+/** Agent instructions are edited in Settings › Prompts, with versions, differences and restore. Here they are read-only. */
+export function SharedInstructions({ value, agentId, canEdit }: { value: string; agentId?: string; canEdit: boolean }) {
   return (
-    <div>
-      <Field label={creating ? 'Shared instructions (optional)' : 'Shared instructions'}
-        hint={<span className="tabular">{value.length.toLocaleString()} of {MAX_INSTRUCTIONS.toLocaleString()} characters</span>}>
-        {(id) => <Textarea id={id} ref={input} rows={creating ? 5 : 10} maxLength={MAX_INSTRUCTIONS} value={value}
-          onChange={(e) => onChange(e.target.value)} placeholder="Describe how to work, what to check and when to ask for help." />}
-      </Field>
-      <Disclosure className="mt-3" label="Add a sample rule" defaultOpen={!creating && !value}>
-        <ul className="divide-y divide-line rounded-xl border border-line bg-surface px-3">
-          {RULES.map((rule) => {
-            const next = appendRule(value, rule);
-            return (
-              <li key={rule} className="flex items-center justify-between gap-3 py-2.5 text-[13px]">
-                <span>{rule}</span>
-                {next === null ? <span className="shrink-0 text-xs text-muted">{value.includes(rule) ? 'Added' : 'Too long'}</span>
-                  : <Button size="sm" aria-label={`Add rule: ${rule}`} onClick={() => insert(next)}><Icon name="plus" size={13} />Add</Button>}
-              </li>
-            );
-          })}
-        </ul>
-      </Disclosure>
+    <div className="flex flex-col gap-3">
+      {value.trim()
+        ? <div className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-sunken/60 px-3.5 py-3 text-[13.5px] leading-relaxed [overflow-wrap:anywhere]">{value}</div>
+        : <p className="rounded-xl border border-dashed border-line px-3.5 py-5 text-center text-[13px] text-faint">No instructions of its own. It follows the shared prompt.</p>}
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+        <Icon name="lock" size={13} className="shrink-0" />
+        <span>{canEdit ? 'Edit this agent’s prompt and the shared prompt in Prompts.' : 'Only the Owner can change instructions.'}</span>
+        {canEdit && <Link href={promptEditorHref(agentId)} className="inline-flex items-center gap-1 text-fg underline decoration-line-strong underline-offset-4">Open prompt editor<Icon name="arrowRight" size={12} /></Link>}
+      </p>
     </div>
   );
 }

@@ -139,45 +139,6 @@ function ClientOption({ selected, onPick, label, hint, ordinal }: { selected: bo
   );
 }
 
-/** The Owner editor gets a copy without sending the note or changing the local draft. */
-export function ReportingRulesAction({ text, disabled, onOpen }: { text: string; disabled: boolean; onOpen: (text: string) => void }) {
-  const note = text.trim();
-  return (
-    <button type="button" disabled={disabled || !note || note.startsWith('/')}
-      title="Review reporting defaults. Your note stays in the local chat draft." aria-label="Turn this note into reporting defaults"
-      onClick={() => onOpen(note)}
-      className="flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40">
-      <Icon name="bars" size={15} /><span className="hidden xl:inline">Report defaults</span>
-    </button>
-  );
-}
-
-/** The Owner workflow editor gets a copy without sending the note or changing the local draft. */
-export function ChatWorkflowAction({ text, disabled, onOpen }: { text: string; disabled: boolean; onOpen: (text: string) => void }) {
-  const note = text.trim();
-  return (
-    <button type="button" disabled={disabled || !note || note.startsWith('/')}
-      title="Make a chat workflow. Your note stays in the local chat draft." aria-label="Turn this note into a chat workflow"
-      onClick={() => onOpen(note)}
-      className="flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40">
-      <Icon name="layers" size={15} /><span className="hidden xl:inline">Workflow</span>
-    </button>
-  );
-}
-
-/** Named calculations. The Owner manages, other team members propose. Gets a copy; never sends the note. */
-export function CalculationAction({ text, disabled, onOpen }: { text: string; disabled: boolean; onOpen: (text: string) => void }) {
-  const note = text.trim();
-  return (
-    <button type="button" disabled={disabled || note.startsWith('/')}
-      title="Define or propose a named calculation. Your note stays in the local chat draft." aria-label="Make a named calculation from this note"
-      onClick={() => onOpen(note)}
-      className="flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-40">
-      <Icon name="chart" size={15} /><span className="hidden xl:inline">Calculation</span>
-    </button>
-  );
-}
-
 export interface ComposerHandle { focus: () => void; setText: (t: string) => void }
 
 export const Composer = forwardRef<ComposerHandle, {
@@ -185,13 +146,7 @@ export const Composer = forwardRef<ComposerHandle, {
   agents: Agent[]; clients: Client[]; agentId: AgentId; onAgent: (id: AgentId) => void; clientId: Uuid | null; onClient: (id: Uuid | '') => void;
   onSend: (text: string, terminal: boolean, onPost: () => void) => Promise<boolean>; onStop: () => void; busy: boolean; running: boolean;
   disabledReason?: string | null; autoFocus?: boolean; placeholder?: string;
-  /** Owner only. Opens the reporting defaults editor with the unsent text; never sends it. */
-  onReportingRules?: (text: string) => void;
-  /** Owner only. Opens the chat workflow editor with the unsent text; never sends it. */
-  onChatWorkflow?: (text: string) => void;
-  /** Owner or active team member. Opens the calculation editor with a copy of the unsent text; never sends it. */
-  onCalculation?: (text: string) => void;
-}>(function Composer({ draftKey, pinned, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder, onReportingRules, onChatWorkflow, onCalculation }, ref) {
+}>(function Composer({ draftKey, pinned, agents, clients, agentId, onAgent, clientId, onClient, onSend, onStop, busy, running, disabledReason, autoFocus, placeholder }, ref) {
   const [text, setText] = useState('');
   const posting = useRef<{ original: string; next: string } | null>(null);
   const [terminal, setTerminal] = useState(false);
@@ -303,9 +258,6 @@ export const Composer = forwardRef<ComposerHandle, {
         <ClientPicker clients={clients} value={clientId} onChange={onClient} disabled={busy || !!disabledReason} />
         <div className="ml-auto flex shrink-0 items-center gap-1 pl-1">
           {text.length > 7000 && <span className="tabular absolute bottom-full right-3 bg-surface px-1 text-xs text-warn">{8000 - text.length} left</span>}
-          {onReportingRules && !terminal && <ReportingRulesAction text={text} disabled={!!disabledReason || busy} onOpen={onReportingRules} />}
-          {onChatWorkflow && !terminal && <ChatWorkflowAction text={text} disabled={!!disabledReason || busy} onOpen={onChatWorkflow} />}
-          {onCalculation && !terminal && <CalculationAction text={text} disabled={!!disabledReason || busy} onOpen={onCalculation} />}
           <button type="button" title="Slash commands" aria-label="Slash commands" aria-expanded={!!showMenu} disabled={!!disabledReason || busy || !!text.trim() && text !== '/'}
             onClick={() => { if (showMenu) setMenu(false); else update('/', true); ta.current?.focus(); }}
             className="grid size-7 place-items-center rounded-lg font-mono text-sm text-muted hover:bg-hover disabled:opacity-40">/</button>
