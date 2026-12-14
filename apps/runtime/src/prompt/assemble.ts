@@ -17,7 +17,7 @@ import {
 import type { Q } from '../db.ts';
 import { DAILY_REVIEW_STEPS } from '../daily.ts';
 import { pinnedKnowledgeForPrompt } from '../knowledge.ts';
-import { rulesForPrompt } from '../rules.ts';
+import { clientOverridesForPrompt, rulesForPrompt } from '../rules.ts';
 import { escapeDelimited, renderTurnContext, type TurnFacts } from './turn-context.ts';
 
 export type { PromptInput, SystemPrompt, TurnFacts };
@@ -66,13 +66,23 @@ export function fillPlaceholders(body: string, input: PromptInput): string {
 
 const block = (tag: string, text: string) => `<${tag}>\n${escapeDelimited(text)}\n</${tag}>`;
 
-function rulesLayer(rules: BusinessRule[], full: boolean): string {
-  if (!rules.length) return '';
-  const scope = (r: BusinessRule) => (r.clientId ? 'this client' : 'agency');
-  const header = full
-    ? 'Business rules (apply each one when its "applies when" matches the request, even if worded differently):'
-    : 'Business rules (titles only; call list_rules for the full instructions):';
-  const lines = rules.map(r => {
+/**
+ * Client rules for a run without one active client (build plan 3.3, eval E17). An answer may be about any client
+ * the run can see, and the user need not pick it first, so L3 also carries each in-scope client's own rules: the
+ * client heads that replace an agency rule (active) or switch it off for that client (retired). They are grouped and
+ * labelled per client, in full while they fit CLIENT_RULES_FULL_MAX and the L3 cap; otherwise as a compact index
+ * (client, rule keys and titles) with a firm instruction to call list_rules for a client before answering about it.
+ */
+export const CLIENT_RULES_FULL_MAX = Math.floor(PROMPT_LAYER_CAPS.L3 / 2);
+export const CLIENT_RULES_INDEX_MAX = Math.floor(PROMPT_LAYER_CAPS.L3 / 4);
+
+export interface ClientRules { clientId: string; name: string; rules: BusinessRule[] }
+
+const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
+const scopeLabel = (r: BusinessRule) => (r.clientId ? 'this client' : 'agency');
+
+function ruleLines(rules: BusinessRule[], full: boolean, scope: (r: BusinessRule) => string): string[] {
+  return rules.map(r => {
     const head = `- ${r.title} [${r.ruleKey}, ${r.kind}, ${scope(r)}]. Applies when: ${r.appliesWhen}`;
     if (!full) return head;
     const what = r.kind === 'calculation'
@@ -80,14 +90,73 @@ function rulesLayer(rules: BusinessRule[], full: boolean): string {
       : r.instruction ?? '';
     return what ? `${head}\n  ${what.replace(/\n/g, '\n  ')}` : head;
   });
+}
+
+/** One client's own rules, labelled with the client's name and id. Retired heads switch the agency rule off. */
+function clientSection(c: ClientRules): string[] {
+  const name = flat(c.name);
+  const label = `${name} only`;
+  const active = c.rules.filter(r => r.status === 'active');
+  const off = c.rules.filter(r => r.status === 'retired');
+  return [`Client ${name} (client_id ${c.clientId}):`,
+    ...ruleLines(active, true, () => label),
+    ...off.map(r => `- [${r.ruleKey}] does not apply to ${name}: ignore the agency rule with this key when the answer is about ${name}.`)];
+}
+
+const CLIENT_FULL_HEADER = 'Client rules. Each one replaces the agency rule with the same key for that client only. Whenever an answer, '
+  + 'or part of one, is about a client below, apply that client\'s rules to it, even when the user did not pick the client. '
+  + 'For any other client in scope the agency rules above apply.';
+const CLIENT_INDEX_HEADER = 'Client rules (index only; their instructions are not shown). These clients have their own rules that replace '
+  + 'or switch off agency rules. Before you answer anything about one of them, even when the user did not pick the client, '
+  + 'call list_rules with that client_id and follow the rules it returns.';
+
+function clientFullLines(clients: ClientRules[]): string[] {
+  return clients.length ? [CLIENT_FULL_HEADER, ...clients.flatMap(clientSection)] : [];
+}
+
+/** The compact index, kept within CLIENT_RULES_INDEX_MAX by dropping whole clients from the end and saying so. */
+function clientIndexLines(clients: ClientRules[]): string[] {
+  if (!clients.length) return [];
+  const entry = (c: ClientRules) => `- ${flat(c.name)} (client_id ${c.clientId}): ${c.rules.map(r =>
+    `${r.ruleKey} "${flat(r.title)}"${r.status === 'retired' ? ' (switched off)' : ''}`).join('; ')}`;
+  const render = (n: number) => [CLIENT_INDEX_HEADER, ...clients.slice(0, n).map(entry),
+    n < clients.length
+      ? `- ${clients.length - n} more clients have their own rules. Call list_rules with the client_id before answering about any client.`
+      : 'For any other client in scope the agency rules above apply.'];
+  let kept = clients.length;
+  while (kept > 0 && escapeDelimited(render(kept).join('\n')).length > CLIENT_RULES_INDEX_MAX) kept--;
+  return render(kept);
+}
+
+type ClientMode = 'full' | 'index';
+
+function rulesLayer(rules: BusinessRule[], full: boolean, clients: ClientRules[] = [], clientMode: ClientMode = 'index'): string {
+  if (!rules.length && !clients.length) return '';
+  const header = full
+    ? 'Business rules (apply each one when its "applies when" matches the request, even if worded differently):'
+    : 'Business rules (titles only; call list_rules for the full instructions):';
+  const lines = ruleLines(rules, full, scopeLabel);
+  const tail = clientMode === 'full' ? clientFullLines(clients) : clientIndexLines(clients);
   // Full text is all or nothing: the caller falls back to titles when it is over the cap.
-  // Titles mode keeps within the cap by dropping the tail and saying so.
+  // Titles mode keeps within the cap by dropping the tail and saying so; the client part is never cut here.
   let kept = lines.length;
   const render = (n: number) => block('business_rules', [header, ...lines.slice(0, n),
-    ...(n < lines.length ? [`- … ${lines.length - n} more rules; call list_rules to see them.`] : [])].join('\n'));
+    ...(n < lines.length ? [`- … ${lines.length - n} more rules; call list_rules to see them.`] : []), ...tail].join('\n'));
   if (full) return render(kept);
   while (kept > 0 && render(kept).length > PROMPT_LAYER_CAPS.L3) kept--;
   return render(kept);
+}
+
+/**
+ * L3, largest first: agency and client rules in full; agency in full with the client index; agency titles with the
+ * client index. Client rules are shown in full only while they fit CLIENT_RULES_FULL_MAX.
+ */
+function rulesLayers(rules: BusinessRule[], clients: ClientRules[]): { full: string; titles: string } {
+  const titles = rulesLayer(rules, false, clients, 'index');
+  const clientFits = escapeDelimited(clientFullLines(clients).join('\n')).length <= CLIENT_RULES_FULL_MAX;
+  const candidates = [...(clientFits ? [rulesLayer(rules, true, clients, 'full')] : []), rulesLayer(rules, true, clients, 'index')];
+  const full = candidates.find(c => c && c.length <= PROMPT_LAYER_CAPS.L3) ?? titles;
+  return { full, titles };
 }
 
 /**
@@ -127,7 +196,7 @@ async function agentPrompt(q: Q, input: PromptInput) {
   return { shared: by(SHARED_PROMPT_TARGET), agent: by(input.agent.id) ?? (input.agent.template_agent_id ? by(input.agent.template_agent_id) : undefined) };
 }
 
-async function applicableRules(q: Q, input: AssembleInput): Promise<BusinessRule[]> {
+async function applicableRules(q: Q, input: AssembleInput): Promise<{ rules: BusinessRule[]; clients: ClientRules[] }> {
   const clientId = input.scope.activeClientId ?? null;
   const ids = [input.agent.id, ...(input.agent.template_agent_id ? [input.agent.template_agent_id] : [])];
   const seen = new Set<string>();
@@ -138,12 +207,26 @@ async function applicableRules(q: Q, input: AssembleInput): Promise<BusinessRule
       if (!seen.has(key)) { seen.add(key); out.push(r); }
     }
   }
-  return out;
+  return { rules: out, clients: clientId ? [] : await clientRulesForPrompt(q, input, ids) };
+}
+
+/**
+ * Without an active client: the client heads (active overrides and retired switch-offs) of every client in the
+ * run's scope that the acting user can still see, for this agent or its template, grouped per client in scope order.
+ */
+async function clientRulesForPrompt(q: Q, input: AssembleInput, agentIds: string[]): Promise<ClientRules[]> {
+  const scope = input.scope.clients;
+  if (!scope.length) return [];
+  const byClient = new Map<string, BusinessRule[]>();
+  for (const r of await clientOverridesForPrompt(q, input.user.id, scope.map(c => c.id), agentIds)) {
+    byClient.set(r.clientId!, [...(byClient.get(r.clientId!) ?? []), r]);
+  }
+  return scope.filter(c => byClient.has(c.id)).map(c => ({ clientId: c.id, name: c.name, rules: byClient.get(c.id)! }));
 }
 
 export async function buildSystemPrompt(q: Q, input: AssembleInput): Promise<AssembledPrompt> {
   const { shared, agent } = await agentPrompt(q, input);
-  const rules = await applicableRules(q, input);
+  const { rules, clients } = await applicableRules(q, input);
   const pinned = await pinnedKnowledgeForPrompt(q, input.scope.activeClientId ?? null, PINNED_MAX);
 
   const L0 = KOUP_CORE;
@@ -152,14 +235,14 @@ export async function buildSystemPrompt(q: Q, input: AssembleInput): Promise<Ass
   const L5 = renderTurnContext(input, input.turn);
   const L6 = KOUP_CORE_REMINDER;
 
-  const fullRules = rulesLayer(rules, true);
-  let L3 = fullRules && fullRules.length <= PROMPT_LAYER_CAPS.L3 ? fullRules : rulesLayer(rules, false);
+  const { full: fullRules, titles: titleRules } = rulesLayers(rules, clients);
+  let L3 = fullRules;
   let L4 = knowledgeLayer(pinned, true);
 
   const assemble = () => [L0, L1, L2, L3, L4, L5, L6].filter(Boolean).join('\n\n');
   let text = assemble();
   // Over the total cap: L3 to titles first, then L4 without titles, then no L4. L0, L5 and L6 are never trimmed.
-  if (tooLarge(text) && L3 === fullRules) { L3 = rulesLayer(rules, false); text = assemble(); }
+  if (tooLarge(text) && L3 !== titleRules) { L3 = titleRules; text = assemble(); }
   if (tooLarge(text)) { L4 = knowledgeLayer(pinned, false); text = assemble(); }
   if (tooLarge(text)) { L4 = ''; text = assemble(); }
   if (tooLarge(text)) throw new PromptTooLarge(text);

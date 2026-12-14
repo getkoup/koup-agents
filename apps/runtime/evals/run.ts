@@ -38,7 +38,8 @@ if (!(process.env.KOUP_MCP_DATABASE_URL ?? '').includes('/koup_agents_eval')) th
 
 // ---- Cases --------------------------------------------------------------------------------
 type Action = Record<string, any>;
-interface Turn { say: string; client?: ClientKey; before?: Action[]; checks?: Check[] }
+/** `new_conversation`: ask this turn in a fresh conversation, so the earlier answers in the chat cannot shape it (E20). */
+interface Turn { say: string; client?: ClientKey; new_conversation?: boolean; before?: Action[]; checks?: Check[] }
 interface Case { id: string; title: string; actor: ActorKey; repeats: number; requires?: string[]; note?: string;
   exclusive?: boolean; setup?: Action[]; teardown?: Action[]; turns: Turn[] }
 
@@ -131,7 +132,18 @@ async function act(a: Action): Promise<string | void> {
     if (spec?.client && p.clientId !== CLIENTS[spec.client as ClientKey].id) {
       throw new Error(`${kind}: the newest ${spec.target ?? ''} proposal is scoped to ${p.clientId ?? 'the agency'}, not ${spec.client}`);
     }
-    await by.ok('POST', `/learning/${p.id}/${approve ? 'approve' : 'undo'}`, {});
+    const decided = await by.ok('POST', `/learning/${p.id}/${approve ? 'approve' : 'undo'}`, {});
+    if (decided?.stale) throw new Error(`${kind}: the proposal is stale: ${JSON.stringify(decided.stale).slice(0, 200)}`);
+    // A rule decision must show in the rule store, or the turns after it prove nothing: approved means the rule is
+    // effective for its client, undone means it no longer is.
+    if (p.target === 'rule') {
+      const q = p.clientId ? `?client_id=${p.clientId}` : '';
+      const { rules } = await by.ok('GET', `/rules${q}`);
+      const key = decided?.proposal?.applied?.key ?? p.applied?.key ?? p.targetKey;
+      const effective = (rules as any[]).some(r => r.ruleKey === key && (r.clientId ?? null) === (p.clientId ?? null) && r.effective);
+      if (!key) throw new Error(`${kind}: the proposal names no rule key`);
+      if (effective !== approve) throw new Error(`${kind}: rule ${key} is ${effective ? 'still' : 'not'} effective after ${approve ? 'approval' : 'undo'}`);
+    }
     return `${kind}: ${p.target} ${p.action} ${p.targetKey ?? ''} client=${p.clientId ?? 'agency'} payload=${JSON.stringify(p.payload).slice(0, 300)}`;
   }
   if (kind === 'edit_shared_prompt') {
@@ -266,9 +278,10 @@ async function runCase(c: Case, rep: number, today: string, truth: Map<string, u
   const note = (n: string | void) => { if (n) { res.setupNotes!.push(n); console.log(`  ${c.id} r${rep} ${n}`); } };
   try {
     for (const a of c.setup ?? []) note(await act(a));
-    const conv = await s.ok('POST', '/conversations', { title: `eval ${c.id} r${rep}` });
+    let conv = await s.ok('POST', '/conversations', { title: `eval ${c.id} r${rep}` });
     for (const [i, turn] of c.turns.entries()) {
       for (const a of turn.before ?? []) note(await act(a));
+      if (i > 0 && turn.new_conversation) conv = await s.ok('POST', '/conversations', { title: `eval ${c.id} r${rep} t${i + 1}` });
       const t = await runTurn(s, conv.id, turn);
       const graded = await gradeTurn(t, turn.checks ?? [], res.turns.flatMap(x => x.tools), today, truth);
       res.turns.push({ ...t, checks: graded });

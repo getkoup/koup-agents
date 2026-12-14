@@ -903,6 +903,31 @@ Migrations 0019–0024 are unchanged; everything new is in
 - `dispatch()` no longer takes `recentReports`, `repeatReports` or
   `clarification`.
 
+### Client rules on "All my clients" (eval E17)
+
+- With one active client, L3 is unchanged: `rulesForPrompt(clientId)`.
+- Without one (the chat's "All my clients", or a delegated child that carries
+  the parent's multi-client scope), L3 also carries the client heads that
+  differ from the agency rules (`clientOverridesForPrompt` in `rules.ts`):
+  active client rules, and retired client heads that switch an active agency
+  rule off. Only clients in the run's scope (`card.client_scope`) that the
+  acting user can still see (`user_client_access`), and only rules whose
+  agents include the agent or its template.
+- They sit in the same escaped `<business_rules>` block, after the agency
+  rules, grouped per client (`Client <name> (client_id <id>):`) and labelled
+  `<name> only`. Full text is used while the client part fits
+  `CLIENT_RULES_FULL_MAX` (half of the L3 cap, 3,000 characters) and the whole
+  layer fits the L3 cap (6,000). Otherwise a compact index (client, rule keys
+  and titles) of at most `CLIENT_RULES_INDEX_MAX` (1,500 characters) tells the
+  model to call `list_rules` with that client's id before answering about it;
+  clients that do not fit are dropped whole, and the index then says to call
+  `list_rules` for any client. Agency rules fall back to titles before the
+  index is ever cut.
+- `evals/run.ts`: a turn may set `new_conversation: true`, and
+  approve/undo of a rule proposal is checked against `/rules` (effective
+  after approval, not effective after undo). E20 now proves the rule applied
+  before the undo and stopped applying after it.
+
 ### Mira delegates with `ask_specialist` only
 
 - Mira's chat tools: `report`, `describe_data`, `query_data`,

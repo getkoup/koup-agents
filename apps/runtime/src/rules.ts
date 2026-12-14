@@ -126,6 +126,23 @@ export async function rulesForPrompt(q: Q, clientId: string | null, agentId: str
 }
 
 /**
+ * Prompt layer L3 for a run without one active client: the client heads that differ from the agency rules, for the
+ * given clients only, and only those the user can still see (user_client_access, as card_visible requires). An
+ * active head replaces the agency rule with its key for that client; a retired head switches an active agency rule
+ * off for that client. Inherited heads change nothing and are left out. Ordered by client, then rule key.
+ */
+export async function clientOverridesForPrompt(q: Q, userId: string, clientIds: string[], agentIds: string[]): Promise<BusinessRule[]> {
+  if (!clientIds.length || !agentIds.length) return [];
+  const rows = await q`select h.* from app.business_rule_head h
+    where h.client_id = any(${clientIds}::uuid[]) and h.agents && ${agentIds}::text[]
+      and exists (select from app.user_client_access a where a.user_id = ${userId}::uuid and a.client_id = h.client_id)
+      and (h.status = 'active' or (h.status = 'retired' and exists (select from app.business_rule_head g
+        where g.client_id is null and g.rule_key = h.rule_key and g.status = 'active' and g.agents && ${agentIds}::text[])))
+    order by h.client_id, h.rule_key`;
+  return rows.map(businessRule);
+}
+
+/**
  * Every head for the agency and (when given) one client, each marked effective
  * or not. An agency row overridden by the client's row carries overriddenBy
  * (the client id). Retired heads are listed but never effective. An
