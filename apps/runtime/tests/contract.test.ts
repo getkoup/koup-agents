@@ -12,7 +12,6 @@ import { ToolError, toToolError } from '../../../packages/mcp/src/errors';
 import { SQL_TOOLS, TOOL_SPECS } from '../../../packages/mcp/src/schemas';
 import { runTool, serialize } from '../../../packages/mcp/src/tools';
 import { conversationHistory } from '../../../packages/mcp/src/tools/conversation';
-import { askSpecialist } from '../../../packages/mcp/src/tools/delegation';
 import { getKnowledge, listRules, searchKnowledge } from '../../../packages/mcp/src/tools/knowledge';
 import { proposeLearning } from '../../../packages/mcp/src/tools/learning';
 import { errorPayload, unavailable } from '../../../packages/mcp/src/unavailable';
@@ -111,11 +110,13 @@ describe('migration 0019 on PGlite', () => {
     const err = toToolError(await runTool(f.tx, 'search_knowledge', { query: 'leads', limit: 5 }).then(() => null, e => e));
     expect(err.code).toBe('ACCESS_DENIED');
     expect(errorPayload(err)).toMatchObject({ status: 'unavailable', because: { code: 'NOT_PERMITTED' }, error: { code: 'ACCESS_DENIED' } });
+    // W3: ask_specialist is live, but a stray row still cannot give it to anyone except the coordinator.
+    const ask = toToolError(await runTool(f.tx, 'ask_specialist', { agent_id: 'account_analyst', question: 'Why?' }).then(() => null, e => e));
+    expect(ask.code).toBe('ACCESS_DENIED');
   });
 
   test('stub handlers throw "not implemented"', async () => {
     const calls = [
-      () => askSpecialist(f.tx, { agent_id: 'account_analyst', question: 'q' }),
       () => searchKnowledge(f.tx, { query: 'leads' }), () => getKnowledge(f.tx, { id: client }), () => listRules(f.tx, {}),
       () => proposeLearning(f.tx, { target: 'rule', action: 'create', payload: {}, reason: 'because' }),
     ];
@@ -151,10 +152,12 @@ describe('MCP tool specs', () => {
   });
 
   test('new tools are listed as pending seed data until their workstream grants them', () => {
-    expect(PENDING_AGENT_TOOLS.mother).toContain('ask_specialist');
-    expect(PENDING_AGENT_TOOLS.account_analyst).not.toContain('ask_specialist');
+    // W3: ask_specialist is Mira's only.
+    expect(AGENT_TOOLS.mother).toContain('ask_specialist');
+    for (const [agent, tools] of Object.entries(AGENT_TOOLS)) if (agent !== 'mother') expect(tools).not.toContain('ask_specialist');
+    for (const tools of Object.values(PENDING_AGENT_TOOLS)) expect(tools).not.toContain('ask_specialist');
     // W2 granted conversation_history to the two chat agents.
-    const granted = new Set(['conversation_history']);
+    const granted = new Set(['conversation_history', 'ask_specialist']);
     expect(AGENT_TOOLS.mother).toContain('conversation_history');
     expect(AGENT_TOOLS.account_analyst).toContain('conversation_history');
     for (const tools of Object.values(PENDING_AGENT_TOOLS)) expect(tools).not.toContain('conversation_history');
@@ -268,7 +271,11 @@ describe('W1 stubs keep today’s behaviour', () => {
     expect(await finishDelegated(q, card, 'text', { agentId: 'mother', runId: 'r', conversationId: null })).toBe(false);
     expect(await rulesForPrompt(q, null, 'mother')).toEqual([]);
     expect(await pinnedKnowledgeForPrompt(q, null)).toEqual([]);
-    expect(runLimits({ runTimeoutMs: 300_000 }, { id: 'mother' })).toEqual({ timeoutMs: 300_000, runBudgetSeconds: null });
-    expect(runLimits({ runTimeoutMs: 300_000, agentRunTimeoutMs: {} }, { id: 'mother', timeout_ms: 1000 })).toEqual({ timeoutMs: 1000, runBudgetSeconds: null });
+    // W3 filled runLimits in (build plan 3.5 timeout table): mother 480 s / 450 s budget, specialists 300 s / 280 s.
+    expect(runLimits({ runTimeoutMs: 300_000, agentRunTimeoutMs: { mother: 480_000 } }, { id: 'mother', timeout_ms: 300_000 }))
+      .toEqual({ timeoutMs: 480_000, runBudgetSeconds: 450 });
+    expect(runLimits({ runTimeoutMs: 300_000, agentRunTimeoutMs: { mother: 480_000 } }, { id: 'account_analyst', timeout_ms: 300_000 }))
+      .toEqual({ timeoutMs: 300_000, runBudgetSeconds: 280 });
+    expect(runLimits({ runTimeoutMs: 300_000, agentRunTimeoutMs: {} }, { id: 'mother', timeout_ms: 100_000 })).toEqual({ timeoutMs: 100_000, runBudgetSeconds: 80 });
   });
 });

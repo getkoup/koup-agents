@@ -27,19 +27,21 @@ language sql stable security definer set search_path=pg_catalog as $$
      -- each owner ships its handler. Each owner deletes only its own line; the
      -- comment lines between them keep parallel merges free of conflicts.
      -- W2 (conversation memory):
-     -- W3 (delegation):
-     and p_tool<>'ask_specialist'
+     -- W3 (delegation): only the coordinator may ask a specialist (depth limit 1).
+     and (p_tool<>'ask_specialist' or a.id='mother')
      -- W5 (knowledge and rules):
      and p_tool not in ('search_knowledge','get_knowledge','list_rules')
      -- W6 (learning):
      and p_tool<>'propose_learning'
      -- End of the intelligence tool gate.
      -- Both tool discovery and each call must respect the person's current
-     -- Analyst report grant. The nested check is always for the ordinary report.
+     -- Analyst grant for the same tool (booking_counts: the ordinary report).
+     -- Mira's data reads are therefore never wider than the Analyst's.
      and case
        when p_tool='booking_counts' then a.id='mother' and u.role<>'system'
          and app_private.tool_allowed(p_user,'account_analyst','report')
-       when a.id='mother' and p_tool in ('report','query_data','describe_data') then false
+       when a.id='mother' and p_tool in ('report','query_data','describe_data') then
+         app_private.tool_allowed(p_user,'account_analyst',p_tool)
        else true end
      and (a.id='safety_reviewer' or app_private.agent_level(p_user,p_agent)>=
        case when p_tool in ('propose_change','post_to_client_group','confirm_change','complete_follow_up','submit_creative','submit_qc') then 2 else 1 end)

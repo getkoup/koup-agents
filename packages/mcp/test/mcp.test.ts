@@ -52,7 +52,8 @@ describe('startup and tool listing', () => {
 
   test('a tool the agent does not hold is refused', async () => {
     const { c } = await session({ agent: 'mother' });
-    const r = await call(c, 'query_data', { view: 'clients' });
+    // W3: Mira may hold query_data under the Analyst's grant; record_finding is never hers.
+    const r = await call(c, 'record_finding', {});
     expect(r.isError).toBe(true);
     expect(r.data.error.code).toBe('ACCESS_DENIED');
   });

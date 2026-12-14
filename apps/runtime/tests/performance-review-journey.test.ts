@@ -122,8 +122,11 @@ async function investigate(probeDeniedCalls = false) {
   expect(evidenceIn(mira)).toEqual([]);
   // Run deliberate denials only in the access test. The happy path is one route and one report.
   if (probeDeniedCalls) {
-    expect((await mira.tool('report', { name: 'performance_review', client_id: mango })).json)
-      .toEqual({ error: { code: 'ACCESS_DENIED' } });
+    // W3: Mira reads data under the person's Analyst grants, never wider. query_data is disabled on the Analyst here,
+    // so it is disabled for Mira too, and a client without a grant stays hidden.
+    expect((await mira.tool('query_data', { view: 'appointments' })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
+    expect((await mira.tool('report', { name: 'performance_review', client_id: second })).json)
+      .toEqual({ error: { code: 'NOT_FOUND' } });
   }
   // The brief carries no dates. The Analyst's report resolves “yesterday” itself.
   const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask', question: QUESTION });
@@ -300,6 +303,7 @@ test('revoking the Analyst report grant hides the performance review answer and 
     expect(mira.input.resumeSessionId).toBeNull();
     expect(mira.seen).not.toContain(STEP);
     expect((await mira.tool('booking_counts', { client_id: mango })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
+    expect((await mira.tool('report', { name: 'performance_review', client_id: mango })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });
     mira.succeed('Report access is no longer available.');
     await done(id);
   } finally {

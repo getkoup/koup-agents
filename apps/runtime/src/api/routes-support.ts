@@ -40,7 +40,7 @@ async function eligibleChats(q: Q, user: string, chat: string | null, snapshot =
   return q`select c.id, c.updated_at, case when ${snapshot} and c.id=${chat} then (
       select json_agg(m order by m.created_at, m.id) from (
         select id, role, content, created_at from app.message
-        where conversation_id=c.id and role in ('user','assistant')
+        where conversation_id=c.id and role in ('user','assistant') and visibility='chat'
         order by created_at desc, id desc limit 200
       ) m
     ) end as messages

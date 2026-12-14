@@ -34,6 +34,8 @@ beforeAll(async () => {
     'repeatable/20_private', 'repeatable/90_grants']) {
     await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
   }
+  // The message column from 0019 (the preview lists chat messages only), without 0019's other dependencies.
+  await pg.exec(`alter table app.message add column visibility text not null default 'chat' check (visibility in ('chat','internal'))`);
   await pg.exec('set role koup_agents_api');
   await sql`insert into app.app_user(id,handle,display_name,role,can_kill_switch,can_admin,persona_instructions) values
     (${owner},'owner','Owner','owner',true,true,''), (${admin},'admin','Admin','ops_manager',false,true,''),

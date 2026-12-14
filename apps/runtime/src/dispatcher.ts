@@ -13,7 +13,7 @@ import { publish, subscribe, TOPIC } from './hub.ts';
 import { buildSystemPrompt, PromptTooLarge } from './prompt/assemble.ts';
 import { turnRules } from './prompt/bridge.ts';
 import { buildContextPack } from './context/pack.ts';
-import { finishDelegated, runLimits } from './delegation.ts';
+import { borrowed, finishDelegated, isDelegated, lenders, runLimits } from './delegation.ts';
 import { clientPreference } from './preferences.ts';
 import { chatCoaching } from './coaching.ts';
 import { reportingSession } from './chat-reporting-rules.ts';
@@ -22,7 +22,11 @@ import type { HermesEvent, Runner, RunnerHandle, RunnerResult } from './runner/t
 import { getDataAsOf, isKillSwitchOn } from './settings.ts';
 import { HttpError, log, scrub, type Row } from './util.ts';
 
-interface Active { cardId: string; interactive: boolean; code: boolean; handle: RunnerHandle | null; cancelReason: 'user' | 'kill_switch' | 'lease_lost' | null }
+interface Active {
+  cardId: string; interactive: boolean; code: boolean; handle: RunnerHandle | null; cancelReason: 'user' | 'kill_switch' | 'lease_lost' | null;
+  /** Delegated child running on this parent's interactive slot (slot lending, build plan 3.5). */
+  lentBy?: string | null;
+}
 
 const OWNER = `${hostname()}:${process.pid}`;
 const MAX_MESSAGE = 20_000;
@@ -41,7 +45,9 @@ export class Dispatcher {
   get running(): number { return this.active.size; }
   runningCounts(): { interactive: number; background: number } {
     let interactive = 0, background = 0;
-    for (const a of this.active.values()) { if (a.code) continue; if (a.interactive) interactive++; else background++; }
+    // A parent whose slot a delegated child is using is not counted twice.
+    const lending = borrowed(this.active.values());
+    for (const a of this.active.values()) { if (a.code || lending.has(a.cardId)) continue; if (a.interactive) interactive++; else background++; }
     return { interactive, background };
   }
 
@@ -103,6 +109,15 @@ export class Dispatcher {
       if (!c) break;
       this.launch(c, true);
     }
+    // Slot lending: a delegated child of a coordinator running here starts on its parent's slot, even when the
+    // interactive pool is full. Otherwise two chats waiting in ask_specialist would hold both slots forever.
+    for (let i = 0; i < 20; i++) {
+      const parents = lenders(this.active.values());
+      if (!parents.length) break;
+      const c = await this.claim(true, ['ai'], parents);
+      if (!c) break;
+      this.launch(c, false);
+    }
     for (let i = 0; i < 20; i++) {
       if (this.runningCounts().interactive >= this.cfg.maxInteractive) break;
       const c = await this.claim(true, ['ai']);
@@ -117,7 +132,8 @@ export class Dispatcher {
     }
   }
 
-  private async claim(interactive: boolean, kinds: string[]): Promise<Row | null> {
+  /** `lendTo`: claim only a delegated child of one of these running cards (slot lending). */
+  private async claim(interactive: boolean, kinds: string[], lendTo?: string[]): Promise<Row | null> {
     const q = db();
     const [r] = await q`
       update app.card c set status = 'running', lease_owner = ${OWNER}, lease_expires_at = now() + make_interval(secs => ${this.cfg.leaseSeconds}),
@@ -126,6 +142,7 @@ export class Dispatcher {
         select k.id from app.card k join app.agent a on a.id = k.agent_id
         where k.status = 'queued' and k.interactive = ${interactive} and a.kind = any (${kinds}::app.agent_kind[]) and a.enabled and k.kind <> 'human_task' and app_private.card_access_ok(k)
           and (k.not_before is null or k.not_before <= now())
+          ${lendTo ? q`and k.input->>'delegated'='true' and k.parent_card_id = any(${lendTo}::uuid[])` : q``}
           -- A routed specialist belongs to the same turn as its parent, even when
           -- a later question arrived before the specialist was created.
           and (k.conversation_id is null or (not k.interactive and k.kind<>'handoff') or not exists (
@@ -145,7 +162,10 @@ export class Dispatcher {
   }
 
   private launch(card: Row, code: boolean): void {
-    const a: Active = { cardId: card.id, interactive: card.interactive, code, handle: null, cancelReason: null };
+    // A delegated child borrows its running parent's slot unless that parent already lends it to another child.
+    const parent = !code && isDelegated(card) ? String(card.parent_card_id) : null;
+    const lentBy = parent && lenders(this.active.values()).includes(parent) ? parent : null;
+    const a: Active = { cardId: card.id, interactive: card.interactive, code, handle: null, cancelReason: null, lentBy };
     this.active.set(card.id, a);
     publish(TOPIC.card);
     const p = code ? this.executeCode(card) : this.executeAi(card, a);
@@ -354,6 +374,13 @@ export class Dispatcher {
             const to = routed?.status === 'routed' ? String(name === 'handoff' ? args?.to_agent ?? '' : args?.agent_id ?? '') : '';
             if (routed && to) emit({ type: 'route', runId, fromAgentId: agent.id, toAgentId: to as never, cardId: routed.card_id });
           }
+          // ask_specialist (build plan 3.5): an answered call is part of Mira's own reply, so it is not a route. A
+          // pending call is: the specialist posts its answer to the chat later, exactly like a routed question.
+          if (name === 'ask_specialist' && !e.is_error && pending && !pending.ambiguous) {
+            const asked = parseRoute(out);
+            const to = String((pending.input as Row | undefined)?.agent_id ?? '');
+            if (asked?.status === 'pending' && to) emit({ type: 'route', runId, fromAgentId: agent.id, toAgentId: to as never, cardId: asked.card_id });
+          }
           break;
         }
         default: break;
@@ -542,7 +569,12 @@ export class Dispatcher {
   /** SIGTERM the run of a card (if it runs here). The card ends up `cancelled`. */
   async cancelCard(cardId: string): Promise<void> {
     const a = this.active.get(cardId);
-    if (a && !a.code) { a.cancelReason = 'user'; a.handle?.cancel('user'); return; }
+    if (a && !a.code) {
+      a.cancelReason = 'user'; a.handle?.cancel('user');
+      // Signal first: Stop must never wait for the database while a reply transaction is open.
+      void this.cancelDelegated(cardId).catch((e) => log('dispatcher', `cancel delegated children failed: ${(e as Error).message}`));
+      return;
+    }
     const q = db();
     await q`update app.card set status = 'cancelled', lease_owner = null, lease_expires_at = null, finished_at = now(), updated_at = now()
             where id = ${cardId} and status in ('queued','waiting_child','waiting_human','running')`;
@@ -554,7 +586,15 @@ export class Dispatcher {
       publish(TOPIC.approval);
     }
     await cardEvent(q, cardId, 'status', 'user', null, { to: 'cancelled' });
+    await this.cancelDelegated(cardId);
     publish(TOPIC.card);
+  }
+
+  /** Cancelling a coordinator cancels the specialists it asked with ask_specialist and may still wait for. */
+  private async cancelDelegated(cardId: string): Promise<void> {
+    const children = await db()`select id from app.card where parent_card_id=${cardId} and input->>'delegated'='true'
+      and status in ('queued','running','waiting_child','waiting_human')`;
+    for (const child of children) await this.cancelCard(child.id);
   }
 
   // ---- sweep ----------------------------------------------------------------------------------------------------------
