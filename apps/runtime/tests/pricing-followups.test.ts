@@ -1,21 +1,18 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { BOOKING_STATUSES } from '@koup-agents/contracts';
-import { followupContext } from '../src/clarification';
 import { turnRules } from '../src/prompt/bridge';
-import { REPORT_REFERENCES_PREFIX } from '../src/prompt/turn-context';
-import { turnSeen } from './prompt-input';
 import type { Row } from '../src/util';
+import { evidence, HIDDEN_ANSWER_TEXT, packText } from './pack-helpers';
 import { reportFixture } from './report-fixture';
 
-// Synthetic in-memory data only. The real follow-up matcher, report history,
-// permission checks and prompt builder run end to end.
+// Synthetic in-memory data only. The real context pack, permission checks and
+// prompt builder run end to end.
 const { q, user, client } = reportFixture();
 const period = {from:'2026-12-09',to:'2026-12-11'};
 const statuses = BOOKING_STATUSES.filter(status => status !== 'cancelled');
 // W4: the pricing and provenance guidance of prompt.ts:114-135 is agency
-// knowledge now (plan 7.5 K2, K3, K7, K8). The turn carries the access-checked
-// report references only, so these tests assert which references reach it.
-const REFS = REPORT_REFERENCES_PREFIX;
+// knowledge now (plan 7.5 K2, K3, K7, K8). W2: earlier answers reach the next
+// run through the access-checked context pack, so these tests assert the pack.
 
 beforeAll(async () => {
   await q`insert into app.agent_tool values ('mother','booking_counts'),('mother','resolve_client'),('mother','route_to_agent'),
@@ -73,98 +70,63 @@ async function tool(run:string, input:object, completion:object={reportPeriod:pe
   return Number(start!.seq);
 }
 
-// Count only the business evidence and permission reads, not the local chat lookup.
-function spy() {
-  const counter = {reads:0};
-  const wrapped = new Proxy(q, {apply(target, receiver, args) {
-    const query = Array.isArray(args[0]) ? args[0].join(' ') : '';
-    if (/connection_complete|connection_inventory|koup_data|source_connection|app\.run_event e join app\.run r/.test(query)) counter.reads++;
-    return Reflect.apply(target, receiver, args);
-  }}) as typeof q;
-  return {counter, q:wrapped};
-}
-
-const positives = ['How many had a price?', 'How many bookings had a price?', 'How many had prices?', 'How many were priced?',
-  'How many were unpriced?', 'How many of them had no price?', "How many didn't have a price?", 'How many were missing a price?',
-  'Is that money collected?', 'Is that collected?', 'Was that actually collected?', 'Is that real cash?', 'Has that been collected?',
-  'Did we actually collect that?', 'How much is missing?', 'How much value is missing?', 'How much is unpriced?',
-  'Price coverage?', "What's the pricing coverage?", 'Is that ROAS partial?', 'Is the ROAS full?', 'Is that the full ROAS?',
-  'Is it complete?', 'Is that $0 real?', 'Is it really zero?', 'Is that a real $0?', 'Why is it $0?', 'Why is the value zero?',
-  'Agent, how many had a price?', 'And how much is missing?', 'So is that money collected?',
-  'How many had a price? Is that money collected?'];
-// Ordinary questions without report words never consult business evidence.
-const unrelated = ['How many planets are there?', 'How many had a price increase last year?', 'How much is a Tesla?',
-  'Price?', 'Prices?', 'Pricing?', 'Collected?', 'Missing?', 'Unpriced?', 'Is Bitcoin real money?',
-  'How much is missing from my paycheck?', 'What is price coverage in insurance?', 'Agent, how much is a Tesla?',
-  'How many people had a cold?', 'What color is the sky?', 'Was the rent collected?', 'Is zero a number?',
-  'How many had a price? Who created Python?', 'Agent?'];
-
-test('pricing follow-ups carry only reauthorized priced report references and scoped guidance', async () => {
+// Chat no longer matches follow-up wording or re-resolves report references (W2).
+// Every later run gets the earlier answers with their evidence footers, and a turn
+// whose evidence no longer passes its grants and sources is hidden.
+test('earlier priced answers reach the next run only while their grants and sources pass', async () => {
   const chat = await conversation();
-  const first = await ask(chat,'Mango campaigns, creatives and DM bookings Dec 9–11?');
+  const first = await ask(chat,'Mango campaigns and creatives Dec 9–11?');
   const source = await routed(first);
   await answer(first,'Checking with Analyst');
   const run = await answer(source,'Mango had 42 bookings worth $9,310 from Spring Promo, ROAS 3.1.');
   const campaigns = {name:'ad_breakdown',client_id:client,level:'campaign' as const,...period,statuses};
   const creative = {name:'creative_performance',client_id:client,...period,statuses};
+  await tool(run,campaigns); await tool(run,creative);
+  await evidence(q,run,'report',campaigns,period,'campaigns: 3 rows, bookings: 42, value: 9310, roas: 3.1');
+  await evidence(q,run,'report',creative,period,'creatives: 5 rows');
+  const second = await ask(chat,'And DM bookings?');
+  const dmSource = await routed(second);
+  await answer(second,'Checking with Analyst');
+  const dmRun = await answer(dmSource,'7 DM bookings, 2 unpriced.');
   const dm = {name:'booking_breakdown',client_id:client,dimension:'source' as const,...period};
-  const speed = {name:'speed_to_lead',client_id:client,...period};
-  const seqs = [await tool(run,campaigns), await tool(run,creative), await tool(run,dm), await tool(run,speed)];
-  const all = [{...speed,reportNumber:seqs[3]},{...dm,reportNumber:seqs[2]},{...creative,level:'ad' as const,reportNumber:seqs[1]},
-    {...campaigns,reportNumber:seqs[0]}];
-  const priced = all.slice(1);
+  await tool(dmRun,dm);
+  await evidence(q,dmRun,'report',dm,period,'rows: 4, unpriced: 2');
   const latest = await ask(chat,'How many had a price?');
-  const as = (text:string) => ({...latest,input:{...latest.input,text}});
-  const {counter, q:watched} = spy();
-
-  for (const text of unrelated) {
-    const context = await followupContext(watched,as(text));
-    expect(context, text).toEqual({});
-    expect(turnSeen(context)).not.toContain(REFS);
+  const analyst = await routed(latest);
+  const META = 'Mango had 42 bookings worth $9,310';
+  const GHL = '7 DM bookings, 2 unpriced.';
+  const seen = async (card:Row) => {
+    const text = await packText(q,card);
+    return {meta:text.includes(META), ghl:text.includes(GHL), text};
+  };
+  for (const card of [latest,analyst]) {
+    const {meta, ghl, text} = await seen(card);
+    expect([meta,ghl]).toEqual([true,true]);
+    expect(text).toContain('[evidence] report ad_breakdown {client:"Test", from:"2026-12-09", to:"2026-12-11", level:"campaign", statuses:');
+    expect(text).toContain('→ campaigns: 3 rows, bookings: 42, value: 9310, roas: 3.1');
+    expect(text).toContain('[evidence] report booking_breakdown {client:"Test", from:"2026-12-09", to:"2026-12-11", dimension:"source"} → rows: 4, unpriced: 2');
   }
-  expect(counter.reads).toBe(0);
-
-  for (const text of positives) {
-    const context = await followupContext(watched,as(text));
-    // speed_to_lead is not a money report, so it is not carried.
-    expect(context, text).toEqual({recentReports:priced,pricingFollowup:true});
-    const prompt = turnSeen(context);
-    expect(prompt, text).toContain(REFS + JSON.stringify(context.recentReports));
-    expect(prompt).not.toContain('"speed_to_lead"');
-    // Parameters only: never the previous answer's prose or figures.
-    expect(prompt).not.toMatch(/Mango had|42 bookings|\$9,310|Spring Promo|ROAS 3\.1|Checking with Analyst/);
-  }
-  expect(counter.reads).toBeGreaterThan(0);
-
-  // Report words outside the pricing matcher keep their existing behavior,
-  // but never select pricing guidance or a narrower pricing reference set.
-  for (const text of ['Is that money laundering?', 'Is that right?', 'Show it again', 'Why is it lower?']) {
-    const context = await followupContext(q,as(text));
-    expect(context, text).toEqual({recentReports:all});
-    expect(context).not.toHaveProperty('pricingFollowup');
-  }
-
-  // The routed Analyst card answers the same user message with its own wording.
-  const analyst = await routed(as('Is that money collected?'));
-  const analystContext = await followupContext(q,analyst);
-  expect(analystContext).toEqual({recentReports:priced,pricingFollowup:true});
-  expect(turnSeen(analystContext)).toContain(REFS + JSON.stringify(analystContext.recentReports));
-
   try {
     // A Meta switch revokes campaign and creative evidence, but not GHL bookings.
     await q`update app.source_connection set enabled=false where platform='meta'`;
-    expect(await followupContext(q,as('How much is missing?'))).toEqual({recentReports:[priced[0]],pricingFollowup:true});
+    for (const card of [latest,analyst]) {
+      const {meta, ghl, text} = await seen(card);
+      expect([meta,ghl]).toEqual([false,true]);
+      expect(text).not.toContain('ad_breakdown');
+      expect(text).not.toContain('campaigns: 3 rows');
+      expect(text).toContain(HIDDEN_ANSWER_TEXT);
+    }
     await q`update app.source_connection set enabled=true where platform='meta'`;
     for (const revoke of [
       () => q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`,
       () => q`delete from app.user_client_access where user_id=${user} and client_id=${client}`,
     ]) {
       await revoke();
-      for (const card of [as('How many had a price?'), as('Is that ROAS partial?'), analyst]) {
-        const context = await followupContext(q,card);
-        expect(context.recentReports ?? []).toEqual([]);
-        expect(context).not.toHaveProperty('pricingFollowup');
-        expect(turnSeen(context)).not.toContain(REFS);
+      for (const card of [latest,analyst]) {
+        const {meta, ghl, text} = await seen(card);
+        expect([meta,ghl]).toEqual([false,false]);
+        expect(text).not.toContain('[evidence]');
+        expect(text).not.toMatch(/\$9,310|unpriced: 2/);
       }
       await q`delete from app.specialist_access where user_id=${user}`;
       await q`insert into app.user_client_access values (${user},${client}) on conflict do nothing`;
@@ -174,74 +136,40 @@ test('pricing follow-ups carry only reauthorized priced report references and sc
     await q`insert into app.user_client_access values (${user},${client}) on conflict do nothing`;
     await q`delete from app.specialist_access where user_id=${user}`;
   }
-  expect(await followupContext(q,as('How many had a price?'))).toEqual({recentReports:priced,pricingFollowup:true});
+  const {meta, ghl} = await seen(latest);
+  expect([meta,ghl]).toEqual([true,true]);
 });
 
-test('a direct booking count carries its clock, while a lead-speed report gets no pricing context', async () => {
+test('a direct booking count carries its clock in the evidence footer', async () => {
   const chat = await conversation();
   const first = await ask(chat,'Mango bookings yesterday?');
   const date = {from:'2026-12-11',to:'2026-12-11',timezone:'America/Denver'};
   const run = await answer(first,'Mango had 12 bookings.');
-  const reportNumber = await tool(run,{client_id:client},{reportPeriod:date},'booking_counts');
+  await tool(run,{client_id:client},{reportPeriod:date},'booking_counts');
+  await evidence(q,run,'booking_counts',{client_id:client,from:date.from,to:date.to},date,'total: 12');
   const latest = await ask(chat,'How many had a price?');
-  const context = await followupContext(q,latest);
-  expect(context).toEqual({recentReports:[{reportNumber,name:'booking_counts',client_id:client,...date}],pricingFollowup:true});
-  const prompt = turnSeen(context);
-  expect(prompt).toContain(REFS + JSON.stringify(context.recentReports));
-  expect(prompt).toContain('"timezone":"America/Denver"');
-
-  const other = await conversation();
-  const speedQuestion = await ask(other,'Mango lead speed Dec 9–11?');
-  const speedSource = await routed(speedQuestion);
-  await answer(speedQuestion,'Checking with Analyst');
-  const speedRun = await answer(speedSource,'Median 4 minutes.');
-  const speed = {name:'speed_to_lead',client_id:client,...period};
-  const speedNumber = await tool(speedRun,speed);
-  const followup = await ask(other,'How many had a price?');
-  const as = (text:string) => ({...followup,input:{...followup.input,text}});
-  expect(await followupContext(q,followup)).toEqual({});
-  // An explicit reference keeps the existing context without pricing guidance.
-  const that = await followupContext(q,as('Is that money collected?'));
-  expect(that).toEqual({recentReports:[{...speed,reportNumber:speedNumber}]});
-  expect(that).not.toHaveProperty('pricingFollowup');
+  const text = await packText(q,latest);
+  expect(text).toContain('Mango had 12 bookings.');
+  expect(text).toContain('[evidence] booking_counts {client:"Test", from:"2026-12-11", to:"2026-12-11", timezone:"America/Denver"} → total: 12');
 });
 
-test('evidence follow-ups accept an optional address and other figure words, with negative controls', async () => {
+test('a booking count answer is hidden once Mira loses booking_counts', async () => {
   const chat = await conversation();
   const first = await ask(chat,'Mango bookings Dec 9–11?');
   const run = await answer(first,'Mango had 1739 bookings.');
-  const reportNumber = await tool(run,{client_id:client},{reportPeriod:{...period,timezone:'UTC'}},'booking_counts');
-  const expected = [{reportNumber,name:'booking_counts',client_id:client,...period,timezone:'UTC'}];
+  await tool(run,{client_id:client},{reportPeriod:{...period,timezone:'UTC'}},'booking_counts');
+  await evidence(q,run,'booking_counts',{client_id:client,...period},{...period,timezone:'UTC'},'total: 1739');
   const latest = await ask(chat,'Source?');
-  const as = (text:string) => ({...latest,input:{...latest.input,text}});
-  const {counter, q:watched} = spy();
-  for (const text of ['Agent, what is a primary source?', 'How sure are you about where babies come from?',
-    'Agent, how sure are you about where the moon came from?', 'How sure are you about where the numbers in the Bible came from?',
-    'How sure are you about where the weather data came from?', 'Agent, tell me a joke', 'Agent?',
-    'Agent, how sure are you about the weather?']) {
-    const context = await followupContext(watched,as(text));
-    expect(context, text).toEqual({});
-    expect(turnSeen(context)).not.toContain(REFS);
-  }
-  expect(counter.reads).toBe(0);
-  for (const text of ['How sure are you about where the numbers came from?', 'How sure are you about where the data came from?',
-    'Agent, how sure are you about where those figures came from?', 'How confident are you about where the total came from?',
-    'How certain are you of where your numbers come from?', 'Agent, how sure are you?', 'Agent, where did you get the figure?',
-    'Agent, source?', 'Agent, how sure are you? Where did those numbers come from?']) {
-    const context = await followupContext(watched,as(text));
-    expect(context, text).toEqual({recentReports:expected});
-    expect(context).not.toHaveProperty('pricingFollowup');
-    expect(turnSeen(context)).toContain(REFS + JSON.stringify(context.recentReports));
-  }
-  expect(counter.reads).toBeGreaterThan(0);
+  expect(await packText(q,latest)).toContain('total: 1739');
   try {
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{booking_counts}')`;
-    const context = await followupContext(q,as('How sure are you about where the numbers came from?'));
-    expect(context.recentReports ?? []).toEqual([]);
-    expect(turnSeen(context)).not.toContain(REFS);
+    const text = await packText(q,latest);
+    expect(text).not.toMatch(/1739|\[evidence\]/);
+    expect(text).toContain(HIDDEN_ANSWER_TEXT);
   } finally {
     await q`delete from app.specialist_access where user_id=${user}`;
   }
+  expect(await packText(q,latest)).toContain('total: 1739');
 });
 
 test('approved collections defaults reach the coordinator and the Analyst as an L3 rule', () => {

@@ -4,7 +4,6 @@ import type { Transaction } from '@electric-sql/pglite';
 import { createApp } from '../src/app';
 import { COOKIE, signSession } from '../src/api/http';
 import { workflowSession } from '../src/chat-workflow';
-import { sessionForRun } from '../src/chat-session';
 import type { Config } from '../src/config';
 import * as database from '../src/db';
 import { buildSystemPrompt } from '../src/prompt/assemble';
@@ -149,8 +148,9 @@ const runFor = (card: string) => {
 const block = (prompt: string) => /Owner workflow for this exact question \((\w+) v(\d+)\)/.exec(prompt)?.slice(1).join(' v') ?? null;
 // The workflow is a rule in L3 (<business_rules>); its steps are the JSON line under the rule title.
 const steps = (prompt: string) => /\[workflow\.this_question, workflow, [a-z ]+\]\. Applies when: [^\n]*\n  ([^\n]*)/.exec(prompt)?.[1];
-const session = async (chat: string, agent: string) => (await q`select hermes_session_id as id, access_fingerprint as key
-  from app.agent_session where conversation_id=${chat} and agent_id=${agent}`)[0] as { id: string; key: string } | undefined;
+/** Chat never stores or resumes a model session (W2): the conversation arrives as prefill. */
+const sessions = async (chat: string) => (await q`select from app.agent_session where conversation_id=${chat}`).length;
+const prefill = (run: { prefillMessages?: { content: string }[] }) => (run.prefillMessages ?? []).map(m => m.content).join('\n');
 async function routed(chat: string, content: string, spec: Spawn, clientId?: string) {
   nextSpawn = spec;
   const parent = await ask(chat, content, clientId ? { clientId } : {});
@@ -163,24 +163,23 @@ async function routed(chat: string, content: string, spec: Spawn, clientId?: str
 const AGENCY = '1. Compare yesterday’s bookings with the previous day\n2. Check cancellations\n3. Suggest one action';
 const CLIENT = 'For this client lead with booking value by campaign, then speed to lead.';
 
-test('no workflow: ordinary sessions and prompts are unchanged', async () => {
+test('no workflow: prompts are unchanged and the next run sees the conversation', async () => {
   const chat = await newChat();
   const first = await ask(chat, 'Do daily analysis', { agentId: 'account_analyst', clientId: client });
   await done(first);
   expect(block(runFor(first).seen)).toBeNull();
-  const saved = await session(chat, 'account_analyst');
-  expect(saved?.key).toMatch(/^[0-9a-f]{32}$/);
   const next = await ask(chat, 'And yesterday?', { agentId: 'account_analyst', clientId: client });
   await done(next);
-  expect(runFor(next).resumeSessionId).toBe(saved!.id);
+  expect(runFor(next).resumeSessionId).toBeNull();
+  expect(prefill(runFor(next))).toContain('Do daily analysis');
+  expect(await sessions(chat)).toBe(0);
 });
 
-test('an agency workflow applies to the whole question for Mira and the Analyst in an isolated session', async () => {
+test('an agency workflow applies to the whole question for Mira and the Analyst', async () => {
   await revise(null, DAILY, AGENCY);
   const chat = await newChat();
   const warm = await ask(chat, 'Remember the title Orchard.', { agentId: 'account_analyst', clientId: client });
   await done(warm);
-  expect(await session(chat, 'account_analyst')).toBeDefined();
 
   for (const text of ['Do daily analysis', '  do   DAILY analysis!  ', 'Do daily analysis.']) {
     const card = await ask(chat, text, { agentId: 'account_analyst', clientId: client });
@@ -190,15 +189,17 @@ test('an agency workflow applies to the whole question for Mira and the Analyst 
     expect(steps(run.seen)).toBe(JSON.stringify(AGENCY));
     expect(run.seen).toContain('follow the steps where they fit the question and your permissions');
     expect(run.resumeSessionId).toBeNull();
-    expect(await session(chat, 'account_analyst')).toBeUndefined();
+    // Workflow runs are no longer isolated: they see the conversation like any chat run.
+    expect(prefill(run)).toContain('Remember the title Orchard.');
   }
   const next = await ask(chat, 'Which campaigns?', { agentId: 'account_analyst', clientId: client });
   await done(next);
   expect(runFor(next).resumeSessionId).toBeNull();
   expect(block(runFor(next).seen)).toBeNull();
   expect(runFor(next).seen).not.toContain('Orchard');
+  expect(prefill(runFor(next))).toContain('Remember the title Orchard.');
+  expect(await sessions(chat)).toBe(0);
   expect(runFor(next).seen).not.toContain('Recent authorized report references');
-  // Reuse-or-ask behaviour now comes from the seeded Analyst prompt (0020, plan 7.4).
   expect(runFor(next).seen).toContain('reuse the client, periods and filters already in play unless asked otherwise');
 
   // Mira, roster scope (no selection).
@@ -209,7 +210,7 @@ test('an agency workflow applies to the whole question for Mira and the Analyst 
   expect(runFor(mira).seen).toContain('use ask_specialist with one clear question');
 });
 
-test('a direct workflow resets both possible follow-up agents only in its own conversation', async () => {
+test('a direct workflow and its follow-ups see only their own conversation and resume nothing', async () => {
   const agents = ['mother', 'account_analyst'];
   const askHere = async (chat: string, agentId: string, content: string) => {
     const card = await ask(chat, content, { agentId, clientId: client });
@@ -218,30 +219,32 @@ test('a direct workflow resets both possible follow-up agents only in its own co
   };
   const elsewhere = await newChat();
   const here = await newChat();
-  for (const chat of [here, elsewhere]) {
-    for (const agent of agents) await askHere(chat, agent, 'Remember the earlier brief.');
+  for (const agent of agents) {
+    await askHere(here, agent, 'Remember the brief here.');
+    await askHere(elsewhere, agent, 'Remember the brief elsewhere.');
   }
   await askHere(here, 'meta_manager', 'Remember the ad brief.');
-  const meta = await session(here, 'meta_manager');
-  expect(meta).toBeDefined();
-  const other = await Promise.all(agents.map(a => session(elsewhere, a)));
   for (const actor of agents) {
-    for (const agent of agents) expect(await session(here, agent)).toBeDefined();
     const workflow = await askHere(here, actor, DAILY);
     expect(block(workflow.seen)).toBe('agency v1');
     expect(workflow.resumeSessionId).toBeNull();
+    expect(prefill(workflow)).toContain('Remember the brief here.');
     for (const agent of agents) {
       const follow = await askHere(here, agent, 'Which campaigns?');
       expect(follow.resumeSessionId).toBeNull();
       expect(block(follow.seen)).toBeNull();
-      const fresh = await session(here, agent);
-      expect((await askHere(here, agent, 'Thanks!')).resumeSessionId).toBe(fresh!.id);
+      expect(prefill(follow)).toContain(DAILY);
+      expect(prefill(follow)).not.toContain('Remember the brief elsewhere.');
     }
   }
-  expect(await session(here, 'meta_manager')).toEqual(meta);
-  for (const [i, agent] of agents.entries()) {
-    expect((await askHere(elsewhere, agent, 'Thanks!')).resumeSessionId).toBe(other[i]!.id);
+  for (const agent of agents) {
+    const thanks = await askHere(elsewhere, agent, 'Thanks!');
+    expect(thanks.resumeSessionId).toBeNull();
+    expect(prefill(thanks)).toContain('Remember the brief elsewhere.');
+    expect(prefill(thanks)).not.toContain('Remember the brief here.');
+    expect(prefill(thanks)).not.toContain(DAILY);
   }
+  expect([await sessions(here), await sessions(elsewhere)]).toEqual([0, 0]);
 });
 
 test('only the whole original question matches, never briefs, answers, corrections, artifacts or other agents', async () => {
@@ -403,19 +406,14 @@ test('retries rebind to the current revision and never resume a checkpoint or lo
   const chat = await newChat();
   const card = await ask(chat, 'Do daily analysis', { agentId: 'account_analyst', clientId: second });
   await done(card);
-  const [row] = await q`select c.*, a.config_version from app.card c join app.agent a on a.id=c.agent_id where c.id=${card}`;
-  const retry = async () => sessionForRun(q, { ...row!, attempts: 2 }, row!.config_version,
-    { workflow: await workflowSession(q, row!, false) });
-  const original = await retry();
-  expect(original.isolated).toBe(true);
-  expect(original.pendingKey).toMatch(/:workflow:agency:\d+:0:[0-9a-f]{24}$/);
-  for (const key of [original.fingerprint, original.pendingKey]) expect(key.toLowerCase()).not.toContain('daily');
-  // Even a planted checkpoint under the exact retry key is not resumed.
+  const [row] = await q`select * from app.card where id=${card}`;
+  const original = await workflowSession(q, { ...row!, attempts: 2 }, false);
+  expect(original).toBeDefined();
+  // Even a planted session row is never resumed.
   await q`insert into app.agent_session(conversation_id,agent_id,hermes_session_id,access_fingerprint)
-    values (${chat},'account_analyst','planted',${original.pendingKey})`;
-  expect((await retry()).resume).toBeNull();
+    values (${chat},'account_analyst','planted','planted-key')`;
   await revise(null, DAILY, 'Third agency version.');
-  expect((await retry()).pendingKey).not.toBe(original.pendingKey);
+  expect(await workflowSession(q, { ...row!, attempts: 2 }, false)).not.toEqual(original);
 
   // A lookup failure requeues without running; the retry then uses the new revision.
   await asSuperuser(() => pg.exec('alter table app.chat_workflow_revision rename to chat_workflow_revision_hidden'));
@@ -441,8 +439,9 @@ test('retries rebind to the current revision and never resume a checkpoint or lo
   expect(logs.some(l => l[1] === 'Could not verify chat workflows')).toBe(true);
   expect(JSON.stringify(logs).toLowerCase()).not.toContain('daily analysis');
   expect(JSON.stringify(logs)).not.toContain('agency version');
-  // Registration retired the planted checkpoint, without saving the retry.
-  expect(await session(chat, 'account_analyst')).toBeUndefined();
+  expect(run.prefillMessages?.map(m => m.content).join('\n')).not.toContain('planted');
+  // Nothing was saved for the retry; only the planted row remains.
+  expect(await sessions(chat)).toBe(1);
 });
 
 test('the workflow rule is bounded, escaped and kept out of stdin', async () => {

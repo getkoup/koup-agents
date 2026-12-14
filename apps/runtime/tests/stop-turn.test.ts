@@ -2,8 +2,8 @@ import { beforeAll, expect, spyOn, test } from 'bun:test';
 import { createApp } from '../src/app.ts';
 import { COOKIE, signSession } from '../src/api/http.ts';
 import { chatTasks } from '../src/chat-tasks.ts';
-import { followupContext } from '../src/clarification.ts';
 import type { Config } from '../src/config.ts';
+import { buildContextPack } from '../src/context/pack.ts';
 import { setDbForTests, type Q } from '../src/db.ts';
 import { FakeRunner } from '../src/runner/fake.ts';
 import type { Row } from '../src/util.ts';
@@ -163,9 +163,15 @@ test('Stop cancels the whole current turn across routing and multi-hop handoffs,
   const tasks = await chatTasks(q, chat, user);
   expect(tasks.find(t => t.cardId === next.id)).toMatchObject({ status: 'queued', canRemove: true });
   expect(tasks.filter(t => [root.id, analyst.id, meta.id].includes(t.cardId)).map(t => t.status)).toEqual(['cancelled', 'cancelled', 'cancelled']);
-  // The stopped turn is the previous one: its partial evidence is not offered, and
-  // follow-up context does not fall back past it to the older report.
-  expect(await followupContext(q, next)).toEqual({});
+  // The stopped turn is the previous one: its partial evidence is not offered to the
+  // next run. Chat no longer resumes sessions; the next run's context is the pack.
+  await q`insert into app.answer_evidence(run_id,card_id,conversation_id,agent_id,client_id,tool,args,digest)
+    values (${killedRun},${analyst.id},${chat},'account_analyst',${client},'booking_counts',
+      ${JSON.stringify({ client_id: client })}::jsonb,'stopped read: 9 bookings')`;
+  const pack = (await buildContextPack(q, next, 'mother')).messages.map(m => m.content).join('\n');
+  expect(pack).not.toContain('stopped read');
+  expect(pack).toContain('Bookings were 4.');
+  expect(pack).not.toContain('Why did bookings fall?');
   expect(history.seq).toBeGreaterThan(0);
   // Unrelated history remains readable.
   const read = await call('GET', `/conversations/${chat}`);

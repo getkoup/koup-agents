@@ -1,10 +1,9 @@
 import { beforeAll, expect, test } from 'bun:test';
-import { followupContext } from '../src/clarification';
 import { buildSystemPrompt } from '../src/prompt/assemble';
-import { REPORT_REFERENCES_PREFIX } from '../src/prompt/turn-context';
 import { promptInput, turnSeen } from './prompt-input';
 import { permittedReports, reportHistory } from '../src/report-events';
 import type { Row } from '../src/util';
+import { evidence, HIDDEN_ANSWER_TEXT, packText } from './pack-helpers';
 import { reportFixture } from './report-fixture';
 
 const { pg, q, user, client, second } = reportFixture();
@@ -60,39 +59,42 @@ async function conversation() {
   return id;
 }
 
-const refs = async (card:Row) => (await followupContext(q,card)).recentReports ?? [];
+// Chat no longer re-resolves report references for a follow-up (W2). The next run
+// gets each earlier answer with its evidence footer, and a turn whose evidence no
+// longer passes the same checks (grants, sources, the exact pinned revision) is hidden.
+const CALC = 'Web cpl was $12 per lead for Dec 9–11.';
+const SUMMARY = 'Test had 40 leads for Dec 9–11.';
+const shown = async (card:Row) => {
+  const text = await packText(q,card);
+  return [[SUMMARY,'client_summary'],[CALC,'calculation']].filter(([answer]) => text.includes(answer!)).map(([,name]) => name);
+};
 
-test('a follow-up carries only the exact pinned calculation while it stays effective and authorized', async () => {
+test('a follow-up gets the pinned calculation answer only while it stays effective and authorized', async () => {
   const chat = await conversation();
   const source = await ask(chat,'What is web cpl for Dec 9–11?');
-  const run = await answer(source,'Web cpl was $12 per lead for Dec 9–11.');
+  const run = await answer(source,CALC);
   const seq = await tool(run,pin);
-  const summary = await tool(run,{name:'client_summary',client_id:client,...period});
-  // Damaged, freeform or mismatched pins never become references.
-  await tool(run,{...pin,calculation_name:'Web CPL'});
-  await tool(run,{...pin,calculation_version:'1'});
-  await tool(run,{...pin,calculation_source:'platform'});
-  await tool(run,{...pin,from:'2026-12-08'});
-  await tool(run,{...pin,calculation_version:2},{reportPeriod:period,isError:true});
+  await evidence(q,run,'report',pin,period,'value: 12, leads: 40, spend: 480');
+  const other = await ask(chat,'And the summary?');
+  const summaryRun = await answer(other,SUMMARY);
+  await tool(summaryRun,{name:'client_summary',client_id:client,...period});
+  await evidence(q,summaryRun,'report',{name:'client_summary',client_id:client,...period},period,'leads: 40');
   const latest = await ask(chat,'Explain that');
-  const expected = [{reportNumber:summary,name:'client_summary',client_id:client,...period},{reportNumber:seq,...pin}];
-  expect(await refs(latest)).toEqual(expected);
-  const context = await followupContext(q,latest);
-  // W4: the follow-up procedure is agency knowledge now; the turn carries the
-  // exact access-checked pin as data.
-  const prompt = turnSeen(context);
-  expect(prompt).toContain(REPORT_REFERENCES_PREFIX + JSON.stringify(context.recentReports));
-  // Parameters only: never the earlier figure or a rule.
-  expect(prompt).not.toMatch(/\$12 per lead|cost_per_lead|"website"/);
+  const text = await packText(q,latest);
+  expect(text).toContain('[evidence] report calculation {client:"Test", from:"2026-12-09", to:"2026-12-11", calculation_name:"web cpl", calculation_source:"agency", calculation_version:1} → value: 12');
+  expect(text).toContain('[evidence] report client_summary {client:"Test", from:"2026-12-09", to:"2026-12-11"} → leads: 40');
+  // Never a rule's definition.
+  expect(text).not.toMatch(/cost_per_lead|"website"/);
 
   // Saved artifacts, workspace reads and coaching history never pick up a calculation.
-  expect((await reportHistory(q,user,chat,{seq,forArtifact:true})).map(r=>r.input.name)).toEqual(['client_summary']);
-  expect((await reportHistory(q,user,chat,{runs:[run]})).map(r=>r.input.name)).toEqual(['client_summary']);
-  expect((await reportHistory(q,user,chat,{seq})).map(r=>r.input.name)).toEqual(['client_summary']);
+  expect((await reportHistory(q,user,chat,{seq,forArtifact:true})).map(r=>r.input.name)).toEqual([]);
+  expect((await reportHistory(q,user,chat,{runs:[run]})).map(r=>r.input.name)).toEqual([]);
+  expect((await reportHistory(q,user,chat,{runs:[summaryRun]})).map(r=>r.input.name)).toEqual(['client_summary']);
   // A pin never follows a switch to another client.
   expect((await permittedReports(q,user,chat,[seq],'account_analyst',second)).size).toBe(0);
 
-  const names = async () => (await refs(latest)).map(r=>r.name);
+  const names = () => shown(latest);
+  expect(await names()).toEqual(['client_summary','calculation']);
   try {
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{report}')`;
     expect(await names()).toEqual([]);
@@ -118,8 +120,10 @@ test('a follow-up carries only the exact pinned calculation while it stays effec
   await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
     (${client},'web cpl',1,${JSON.stringify({metric:'cost_per_lead',sources:['website','form']})}::jsonb,${user})`;
   expect(await names()).toEqual(['client_summary']);
-  const stale = turnSeen(await followupContext(q,latest));
-  expect(stale).not.toContain('"calculation_name"');
+  const stale = await packText(q,latest);
+  expect(stale).not.toContain('$12 per lead');
+  expect(stale).not.toContain('calculation_name');
+  expect(stale).toContain(HIDDEN_ANSWER_TEXT);
   await q`insert into app.calculation_revision(client_id,name,version,rule,author_id) values
     (${client},'web cpl',2,null,${user})`;
   expect(await names()).toEqual(['client_summary','calculation']);
@@ -129,25 +133,28 @@ test('a follow-up carries only the exact pinned calculation while it stays effec
   expect(await names()).toEqual(['client_summary']);
 });
 
-test('collection pins follow Square access and a confirmed repeat never carries a calculation', async () => {
+test('a collection calculation answer follows Square access', async () => {
   const chat = await conversation();
   const source = await ask(chat,'Cash for Dec 9–11?');
   const run = await answer(source,'Cash was $120 for Dec 9–11.');
   const cash = {...pin,calculation_name:'cash'};
   await tool(run,cash);
+  await evidence(q,run,'report',cash,period,'value: 120');
   const latest = await ask(chat,'Explain that');
-  expect((await refs(latest)).map(r=>r.name)).toEqual(['calculation']);
+  const cashShown = async () => (await packText(q,latest)).includes('Cash was $120');
+  expect(await cashShown()).toBe(true);
   await pg.exec('reset role');
   await q`update src.agency_square_location set client_id=${second} where id='sample'`;
   await pg.exec('set role koup_agents_api');
   try {
-    expect(await refs(latest)).toEqual([]);
+    expect(await cashShown()).toBe(false);
+    expect(await packText(q,latest)).not.toContain('value: 120');
   } finally {
     await pg.exec('reset role');
     await q`update src.agency_square_location set client_id=${client} where id='sample'`;
     await pg.exec('set role koup_agents_api');
   }
-  expect((await refs(latest)).map(r=>r.name)).toEqual(['calculation']);
+  expect(await cashShown()).toBe(true);
 });
 
 test('named calculations reach the Analyst and Mira through their prompts, never an inactive agent', async () => {

@@ -27,7 +27,6 @@ language sql stable security definer set search_path=pg_catalog as $$
      -- each owner ships its handler. Each owner deletes only its own line; the
      -- comment lines between them keep parallel merges free of conflicts.
      -- W2 (conversation memory):
-     and p_tool<>'conversation_history'
      -- W3 (delegation):
      and p_tool<>'ask_specialist'
      -- W5 (knowledge and rules):

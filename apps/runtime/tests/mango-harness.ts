@@ -55,11 +55,11 @@ export interface Turn {
   succeed(text: string): void;
 }
 
-export const referencesIn = (prompt: string) => {
-  // L5 renders the references as one "- " bullet under "This turn".
-  const line = prompt.split('\n').map(l => l.replace(/^- /, '')).find(l => l.startsWith('Recent authorized report references (context only): '));
-  return line ? JSON.parse(line.slice(line.indexOf(': ') + 2)) : [];
-};
+/** The earlier conversation a run received as prefill, as one string (W2: chat never resumes a session). */
+export const prefillOf = (turn: Pick<Turn, 'prefillMessages'>) => turn.prefillMessages.map(m => m.content).join('\n');
+/** The evidence footer lines in a run's prefill, oldest first. */
+export const evidenceIn = (turn: Pick<Turn, 'prefillMessages'>) =>
+  prefillOf(turn).split('\n').filter(line => line.startsWith('[evidence] '));
 
 /**
  * Registers beforeAll/afterAll for one test file. `plant` returns SQL run as

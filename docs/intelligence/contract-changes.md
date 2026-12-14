@@ -288,3 +288,141 @@ smallest change that works. Each item below names what changed.
     - `_config_version` stays 49.
     - Installed profiles change only when someone runs `bun hermes:install`,
       which W4 did not run.
+
+## W2 (shared conversation memory)
+
+### Database (`packages/db/repeatable/53_context.sql`, migration 0023)
+
+1. **One reader for the pack and the tool.**
+   `app_private.conversation_turns(p_user, p_conversation, p_agent, p_via,
+   p_scope, p_anchor, p_include_anchor, p_before, p_limit)` returns
+   `(pos, message_id, role, agent_id, at, content, hidden, evidence)`, with
+   `pos = 1` for the newest row. The runtime pack and `conversation_history`
+   both read through it, so they apply the same access rules.
+   - `p_via` is the agent of the turn's root card, Mira for a routed question.
+     Evidence must be allowed for both `p_agent` and `p_via`. This keeps the
+     old rule that a routed Analyst loses a reference when Mira loses
+     `route_to_agent`.
+   - `p_anchor` is the message the card answers
+     (`app_private.card_anchor_message`): the card's own `input.messageId`, or
+     its root's. Rows from the anchor's turn onwards are excluded. A child
+     card (`p_include_anchor`) also sees the anchor question itself.
+   - The limit is 1 to 500 and defaults to 200.
+2. **Turn order, not message time.** Rows sort by
+   `(turn_at, rank, created_at, id)`. `turn_at` is the time of the turn's
+   question, and `rank` puts the question before its answers. A queued
+   question's previous answer is timestamped after it (`nextMessageTime`), so a
+   plain time cutoff would drop that answer.
+3. **Hiding is per turn, including the user's own text.** A whole turn becomes
+   `HIDDEN_ANSWER_TEXT` with no evidence when any of these is true:
+   - any card in the turn names a client outside the user's current access
+     intersected with the card's scope;
+   - any evidence in the turn has such a client;
+   - any evidence fails `app_private.evidence_allowed`.
+
+   A question can name the client, so the question is hidden too. One revoked
+   read hides the whole turn, because its prose may quote that read.
+   If client access is removed entirely, `conversation_visible` fails and the
+   pack is empty, as the old follow-up code did.
+4. **`app_private.evidence_allowed`** mirrors the old `permittedReports`
+   recheck:
+   - the author agent may still call the tool (`tool_allowed`);
+   - the recipient's grant: Mira needs `booking_counts` or `route_to_agent`,
+     and `route_to_agent` for a comparison; other agents need `report`, plus
+     `query_data` for `record_list`;
+   - the sources the report reads: GHL/Meta completeness, disabled source
+     connections, unlinked inventory, Square, calculation references and
+     upload access.
+
+   A calculation version that no longer applies therefore hides its whole
+   turn, not only the calculation reference.
+5. **Evidence per answer.** An assistant message carries:
+   - evidence recorded by its own run (`run_id` match, so an earlier failed
+     attempt's reads never attach to a later answer);
+   - evidence from child cards whose run succeeded and that posted no visible
+     answer of their own (one level).
+6. **`app_mcp.record_evidence(args jsonb)`** follows the existing
+   `app_mcp.*(args jsonb)` pattern. The run token comes from the session
+   setting.
+   - It accepts only `report`, `booking_counts` and `query_data`, rechecks the
+     tool and the client, and caps args at 4000 characters and the digest at
+     1500.
+7. **`app_mcp.conversation_history`** validates `limit` (1–20, default 10),
+   `include_evidence` and `before_message_id`.
+   - It returns `{ turns: [], more: false }` for a card with no conversation.
+   - Turns come oldest first, with text cut to 4000 characters.
+   - Evidence omits `client_name`; the name is used only in the runtime
+     footer.
+8. **Grants.** Only the single `conversation_history` line was removed from the
+   gate in `15_permissions.sql`. The `-- W2 (conversation memory):` comment
+   line stays. Seed data grants the tool to `mother` and `account_analyst`
+   only.
+9. **Migration 0023.**
+   - Backfills `answer_evidence` from paired `tool.started` and successful,
+     unambiguous `tool.completed` events for the three evidence tools. The
+     digest is `'(backfilled: parameters only)'`. A `client_id` is kept only if
+     it is a roster client. It is idempotent.
+   - Cancels queued cards whose input has `repeatOf`, `followup` or `workflow`
+     (plan line 888).
+     - Each cancelled card gets the `card_event` actor `migration_0023`.
+     - When the card has a conversation, it also gets the chat message "This
+       question was waiting when Koup was updated and could not continue.
+       Please ask again."
+     - Only `repeatOf` is written by today's code; the other two keys match
+       nothing.
+
+### MCP (`packages/mcp`)
+
+10. **Evidence tools and digest.**
+    - `EVIDENCE_TOOLS` is `report`, `booking_counts` and `query_data`.
+    - `evidenceDigest` is generic, not per report. It keeps numbers, booleans
+      and allowlisted labels (top-level scalars, totals, the first three rows
+      of each list) and never contact details or free text.
+    - Error and unavailable results are not recorded.
+11. **A failed evidence write fails the tool call.** It runs in the same
+    transaction, so the model never sees a figure that a later turn could not
+    trace.
+
+### Runtime (`apps/runtime`)
+
+12. **Pack size.** The pack reads up to 200 messages. Each message is cut to
+    6000 characters, with a pointer to `conversation_history`. Then the
+    `ContextBudget` applies:
+    - the first turn is kept if it fits;
+    - the newest turns are kept while they fit;
+    - one user/assistant note ("N earlier turns omitted; call
+      conversation_history for them." / "Noted.") goes where turns were
+      dropped. That is after the kept first turn, not at the end.
+13. **Shape.** Consecutive messages of one role are merged. The pack always
+    starts with a user message and ends with an assistant message. It adds the
+    placeholders `(earlier conversation)` or `(no answer was recorded for this
+    message)` where needed.
+14. **Footer format.**
+    - A fenced block:
+      ```` ```evidence ```` …`[evidence] tool[ name] {client:"Name",
+      from, to, timezone, compare, other args} → digest` … ```` ``` ````.
+    - Each line is at most 300 characters.
+    - At most five lines; the fifth becomes "N more tool results; call
+      conversation_history for them."
+    - Client ids are never shown.
+15. **Only chat runs get a pack.** A chat run is `conversation_id` and
+    (`interactive` or `kind='handoff'`), the dispatcher's existing
+    `chatSession` test. Other cards get an empty pack, as before.
+16. **Retries.** `recovery` is `{ resumed: false, tools: [] }` for every
+    chat retry and kill-switch requeue. The prompt still says it is a retry.
+17. **No sessions.** `app.agent_session` is no longer read or written. Rows
+    from before the cutover stay, but nothing reads them. Workflow runs are no
+    longer isolated; they get the pack like any chat run (plan table row 8).
+18. **`routes-chat.ts`.** `repeatReportSource` and `input.repeatOf` are
+    removed. The `repeatFromClientId` body field and its client check stay,
+    because `apps/web` still sends it (W7).
+19. **`clarification.ts`** keeps only the `Clarification` and `Report` types,
+    `reportReference` and `recentReports`. Those are still used by
+    `coaching.ts`, `prompt.ts` and `tests/workspace.test.ts`. The follow-up regexes, `followupContext`
+    and `repeatReportSource` are deleted. `prompt.ts` needed no change; its
+    `recentReports`, `repeatReports` and `clarification` inputs are now never
+    set by the dispatcher, and are left for W4 to remove.
+20. **Test fixture.** `apps/runtime/tests/report-fixture.ts` now also applies
+    migrations 0019 and 0023 and repeatable `53_context.sql`.
+    `tests/mango-harness.ts` replaces `referencesIn(prompt)` with `prefillOf`
+    and `evidenceIn`.

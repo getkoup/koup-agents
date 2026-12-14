@@ -151,20 +151,16 @@ async function outcome(cardId: string) {
     answers: answers.map(a => a.content), runs: runs.map(r => r.status), events: events.map(e => e.type),
     liveTokens: tokens[0]!.live };
 }
-const session = async (conversationId: string, agentId: string) =>
-  (await q`select hermes_session_id, access_fingerprint from app.agent_session
-    where conversation_id=${conversationId} and agent_id=${agentId}`)[0];
-/** A session saved under the access fingerprint is resumed by the next question; a retry checkpoint is not. */
-const promoted = async (conversationId: string, agentId: string) => {
-  const saved = await session(conversationId, agentId);
-  return !!saved && !String(saved.access_fingerprint).startsWith('retry:');
-};
+/** Chat never stores or resumes a model session (W2): the next run gets the delivered answers as prefill. */
+const sessions = async (conversationId: string) =>
+  (await q`select from app.agent_session where conversation_id=${conversationId}`).length;
+const prefill = (input: { prefillMessages?: { content: string }[] }) => (input.prefillMessages ?? []).map(m => m.content).join('\n');
 const killSwitch = (enabled: boolean) => q`insert into app.setting(key,value) values ('kill_switch',${JSON.stringify({ enabled })}::jsonb)
   on conflict (key) do update set value=excluded.value`;
 
 const STOPPED = { status: 'cancelled', output: null, lease: null, answers: [], runs: ['cancelled'], liveTokens: 0 };
 
-test('control: an unstopped report delivers, records completion and its session serves the next question', async () => {
+test('control: an unstopped report delivers, records completion and reaches the next question as prefill', async () => {
   const c = await chat();
   const first = await c.ask('How did bookings do yesterday?', 'account_analyst');
   const run = await started(runner.calls.length + 1);
@@ -173,12 +169,13 @@ test('control: an unstopped report delivers, records completion and its session 
   expect(await outcome(first)).toMatchObject({ status: 'done', output: 'Bookings rose.', answers: ['Bookings rose.'],
     runs: ['succeeded'], liveTokens: 0 });
   expect((await outcome(first)).events).toEqual(expect.arrayContaining(['message.created', 'run.completed']));
-  expect(await promoted(c.id, 'account_analyst')).toBe(true);
-  const saved = await session(c.id, 'account_analyst');
+  expect(await sessions(c.id)).toBe(0);
 
   const next = await c.ask('Unrelated: which campaign spent most?', 'account_analyst');
   const second = await started(runner.calls.length + 1);
-  expect(second.input.resumeSessionId).toBe(saved!.hermes_session_id);
+  expect(second.input.resumeSessionId).toBeNull();
+  expect(prefill(second.input)).toContain('How did bookings do yesterday?');
+  expect(prefill(second.input)).toContain('Bookings rose.');
   second.succeed('Campaign A.');
   await settled(next, 'done');
   expect((await outcome(next)).answers).toEqual(['Campaign A.']);
@@ -199,11 +196,12 @@ test('Stop during a report: a late successful exit posts nothing, reuses no sess
   expect(stopped).toMatchObject(STOPPED);
   expect(stopped.events).not.toContain('message.created');
   expect(stopped.events).not.toContain('run.completed');
-  expect(await promoted(c.id, 'account_analyst')).toBe(false);
+  expect(await sessions(c.id)).toBe(0);
 
   // The unrelated question keeps its place and starts fresh.
   const next = await until('next question', async () => runner.calls.find(r => r.input.prompt.includes('how many leads today')));
   expect(next.input.resumeSessionId).toBeNull();
+  expect(prefill(next.input)).not.toContain('LATE answer after Stop');
   next.succeed('Twelve leads.');
   await settled(keep, 'done');
   expect((await outcome(keep)).answers).toEqual(['Twelve leads.']);
@@ -220,7 +218,7 @@ test('Stop that lands as the process exits successfully still wins before delive
   await app.dispatcher.cancelCard(slow);
   await settled(slow, 'cancelled');
   expect(await outcome(slow)).toMatchObject(STOPPED);
-  expect(await promoted(c.id, 'account_analyst')).toBe(false);
+  expect(await sessions(c.id)).toBe(0);
 });
 
 test('Stop while the runner is still being started: the pending run is cancelled and cannot deliver', async () => {
@@ -257,7 +255,7 @@ test('Stop before the reply commits also prevents successful session promotion a
   expect(stopped).toMatchObject(STOPPED);
   expect(stopped.events).not.toContain('message.created');
   expect(stopped.events).not.toContain('run.completed');
-  expect(await promoted(c.id, 'account_analyst')).toBe(false);
+  expect(await sessions(c.id)).toBe(0);
   expect(await q`select message_id from app.artifact_view where conversation_id=${c.id}`).toHaveLength(0);
 });
 
@@ -286,7 +284,7 @@ test('a late local result respects Stop already recorded by the no-handle path',
   run.succeed('LATE answer for an already cancelled card');
   await until('late exit', async () => !active().has(card));
   expect(await outcome(card)).toMatchObject(STOPPED);
-  expect(await promoted(c.id, 'account_analyst')).toBe(false);
+  expect(await sessions(c.id)).toBe(0);
   expect(await q`select id from app.card_event where card_id=${card} and type='status' and data->>'to'='cancelled'`).toHaveLength(1);
 });
 
@@ -334,7 +332,7 @@ test('routed specialist: Stop suppresses its late answer, keeps the delivered ha
   specialist.succeed('LATE specialist answer after Stop');
   await settled(childId, 'cancelled');
   expect(await outcome(childId)).toMatchObject(STOPPED);
-  expect(await promoted(c.id, 'account_analyst')).toBe(false);
+  expect(await sessions(c.id)).toBe(0);
   // The coordinator's delivered reply stays.
   expect((await outcome(parent)).answers).toEqual(['Asking the analyst.']);
   expect(await status(parent)).toBe('cancelled');
@@ -361,9 +359,10 @@ test('control: an unstopped routed specialist still answers in the chat and comp
   await settled(child!.id as string, 'done');
   await until('parent done', async () => (await status(parent)) === 'done');
   expect((await outcome(child!.id as string)).answers).toEqual(['Bookings fell on Tuesday.']);
-  expect(await promoted(c.id, 'account_analyst')).toBe(true);
   const next = await c.ask('Unrelated: and leads?', 'account_analyst');
   const follow = await started(runner.calls.length + 1);
+  expect(follow.input.resumeSessionId).toBeNull();
+  expect(prefill(follow.input)).toContain('Bookings fell on Tuesday.');
   follow.succeed('Leads were steady.');
   await settled(next, 'done');
   expect((await outcome(next)).answers).toEqual(['Leads were steady.']);
@@ -385,6 +384,9 @@ test('control: the kill switch still requeues an interrupted chat run, which the
   expect(again.input.prompt).toContain('Kill switch report');
   again.succeed('Delivered after resume.');
   await settled(card, 'done');
+  expect(again.input.resumeSessionId).toBeNull();
+  // The requeued question is not part of its own prefill.
+  expect(prefill(again.input)).not.toContain('Kill switch report');
   expect(await outcome(card)).toMatchObject({ answers: ['Delivered after resume.'], runs: ['cancelled', 'succeeded'] });
-  expect(await promoted(c.id, 'account_analyst')).toBe(true);
+  expect(await sessions(c.id)).toBe(0);
 });

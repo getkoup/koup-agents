@@ -19,7 +19,7 @@ export function reportFixture() {
     for (const path of ['migrations/0001_init','migrations/0002_personal','migrations/0003_studio',
       'migrations/0004_briefs','migrations/0005_connections','migrations/0008_artifacts','migrations/0010_optional_sources',
       'migrations/0014_private_preferences','migrations/0015_artifact_pins','migrations/0016_reporting_rules','migrations/0017_chat_workflows',
-      'migrations/0018_calculation_rules','migrations/0019_intelligence_schema','migrations/0020_seed_prompts','repeatable/15_permissions','repeatable/20_private']) {
+      'migrations/0018_calculation_rules','migrations/0019_intelligence_schema','migrations/0020_seed_prompts','migrations/0023_backfill_evidence','repeatable/15_permissions','repeatable/20_private']) {
       await pg.exec(await Bun.file(new URL('../../../packages/db/' + path + '.sql', import.meta.url)).text());
     }
     await pg.exec(`create role koup_agents_api; create role koup_ai_runtime;
@@ -53,6 +53,8 @@ export function reportFixture() {
       has_function_privilege('koup_ai_runtime','app_private.calculation_effective(uuid)','EXECUTE') as unrestricted,
       has_function_privilege('koup_ai_runtime','app_private.calculation_reference_allowed(uuid,jsonb)','EXECUTE') as probe`;
     if (access?.unrestricted || access?.probe) throw Error('Private calculation helpers must be protected before grants replay');
+    // Conversation context and evidence (W2): the access-checked reader used by the context pack.
+    await pg.exec(await Bun.file(new URL('../../../packages/db/repeatable/53_context.sql', import.meta.url)).text());
     await pg.exec(grantsSql);
     await q`insert into app.app_user(id,handle,display_name,role) values
       (${user},'member','Member','account_manager'),(${other},'other','Other','account_manager')`;
