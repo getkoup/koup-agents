@@ -207,7 +207,7 @@ async function finish(tx: Q, id: string, c: Change): Promise<LearningProposal> {
     : c.status === 'declined' ? await tx`update app.learning_proposal set status='declined', decided_by=${c.by}, decided_at=now()
         where id=${id} returning *`
     : c.status === 'approved' ? await tx`update app.learning_proposal set status='approved', decided_by=${c.by}, decided_at=now(),
-        applied=${JSON.stringify(c.applied)}::jsonb, payload=${JSON.stringify(c.payload)}::jsonb where id=${id} returning *`
+        applied=${JSON.stringify(c.applied)}::text::jsonb, payload=${JSON.stringify(c.payload)}::text::jsonb where id=${id} returning *`
     : await tx`update app.learning_proposal set status='undone', undone_by=${c.by}, undone_at=now() where id=${id} returning *`;
   return learningProposal(row!);
 }

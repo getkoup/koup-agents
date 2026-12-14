@@ -112,7 +112,7 @@ export async function writeRuleRevision(tx: Q, input: WriteRuleRevision): Promis
   const [row] = await tx`insert into app.business_rule_revision(rule_key,client_id,version,kind,title,applies_when,instruction,
       params,agents,status,restored_version,source_proposal_id,author_id)
     values (${input.ruleKey},${input.clientId},${(current ?? 0) + 1},${input.kind},${title},${appliesWhen},${instruction},
-      ${params === null ? null : JSON.stringify(params)}::jsonb,${agents}::text[],${input.status ?? 'active'},
+      ${params === null ? null : JSON.stringify(params)}::text::jsonb,${agents}::text[],${input.status ?? 'active'},
       ${input.restoredVersion ?? null},${input.sourceProposalId ?? null},${input.authorId})
     returning *`;
   return businessRule(row!);
