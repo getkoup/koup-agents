@@ -26,7 +26,7 @@ test('seeded agency defaults are present and reach Mira and the Analyst', async 
   // 0026: bookings are counted as everything created in the period, cancelled ones included.
   const [created] = (await rulesForPrompt(sql as never, null, 'mother')).filter(r => r.ruleKey === 'answer.bookings_count_all_created');
   expect(created).toMatchObject({ kind: 'answer', clientId: null, version: 1, agents: ['mother', 'account_analyst'],
-    appliesWhen: 'a count or breakdown of bookings, including by campaign, ad set or ad' });
+    appliesWhen: 'any count, total, value or breakdown of bookings, from any tool' });
   expect(created!.instruction).toContain('omit statuses so all are counted');
   expect(created!.instruction).toContain('Counts every booking created in the period, including ones cancelled later.');
   // reporting.separate_dm is off by default today, so nothing is seeded for it.

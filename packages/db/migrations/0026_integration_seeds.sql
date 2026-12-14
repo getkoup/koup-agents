@@ -50,8 +50,8 @@ insert into app.business_rule_revision (rule_key, version, kind, title, applies_
 select v.rule_key, 1, 'answer', v.title, v.applies_when, v.instruction, v.source
 from (values
   ('answer.bookings_count_all_created', 'Count every booking created in the period',
-   'a count or breakdown of bookings, including by campaign, ad set or ad',
-   'Count every booking created in the period, whatever its status now, as Koup Platform advanced analytics does. For report ad_breakdown or creative_performance, omit statuses so all are counted, and do not leave cancelled bookings out. Under the table add the note "Counts every booking created in the period, including ones cancelled later." Leave cancelled bookings out only when the user asks, and say so.',
+   'any count, total, value or breakdown of bookings, from any tool',
+   'Count every booking created in the period, whatever its status now, as Koup Platform advanced analytics does. This covers booking counts, booking value and revenue totals, whether they come from a report or from query_data rows you add up yourself: never filter out or skip cancelled rows. For report ad_breakdown or creative_performance, omit statuses so all are counted, and do not leave cancelled bookings out. Under the table add the note "Counts every booking created in the period, including ones cancelled later." Leave cancelled bookings out only when the user asks, and say so.',
    '{"seed":"integration gap 9"}'::jsonb)
 ) as v(rule_key, title, applies_when, instruction, source)
 where not exists (select from app.business_rule_revision b where b.rule_key = v.rule_key and b.client_id is null);
