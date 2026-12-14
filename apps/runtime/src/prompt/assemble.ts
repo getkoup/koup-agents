@@ -11,7 +11,7 @@
 // system prompt: it travels as prefill (context pack, W2). Stdin carries only
 // the user's text, or the brief and data block of ticket and daily cards.
 import {
-  KOUP_CORE, KOUP_CORE_REMINDER, PROMPT_LAYER_CAPS, PROMPT_TOTAL_CAP, SHARED_PROMPT_TARGET,
+  KOUP_CORE, KOUP_CORE_REMINDER, PROMPT_LAYER_CAPS, PROMPT_TOTAL_BYTES, PROMPT_TOTAL_CAP, SHARED_PROMPT_TARGET,
   type BusinessRule, type PromptInput, type PromptLayer, type SystemPrompt,
 } from '@koup-agents/contracts';
 import type { Q } from '../db.ts';
@@ -41,8 +41,16 @@ export interface PromptLayersEvent { type: 'prompt.layers'; runId: string; layer
 /** The assembled prompt cannot fit the env var cap even after trimming L3 and L4. Fails the run. */
 export class PromptTooLarge extends Error {
   readonly code = 'PROMPT_TOO_LARGE';
-  constructor(chars: number) { super(`PROMPT_TOO_LARGE: the system prompt is ${chars} characters; the limit is ${PROMPT_TOTAL_CAP}.`); }
+  constructor(text: string) {
+    super(`PROMPT_TOO_LARGE: the system prompt is ${text.length} characters and ${utf8Bytes(text)} bytes; `
+      + `the limits are ${PROMPT_TOTAL_CAP} characters and ${PROMPT_TOTAL_BYTES} bytes.`);
+  }
 }
+
+const encoder = new TextEncoder();
+const utf8Bytes = (text: string) => encoder.encode(text).length;
+/** Over the character budget, or over the UTF-8 byte budget of the one environment variable that carries it. */
+const tooLarge = (text: string) => text.length > PROMPT_TOTAL_CAP || utf8Bytes(text) > PROMPT_TOTAL_BYTES;
 
 export const KNOWLEDGE_POINTER = 'Agency definitions, facts and procedures are in the knowledge store. Call search_knowledge (or get_knowledge for one entry) when a term, metric or process matters and you are not certain of the agency’s meaning.';
 const PINNED_MAX = 10;
@@ -147,10 +155,10 @@ export async function buildSystemPrompt(q: Q, input: AssembleInput): Promise<Ass
   const assemble = () => [L0, L1, L2, L3, L4, L5, L6].filter(Boolean).join('\n\n');
   let text = assemble();
   // Over the total cap: L3 to titles first, then L4 without titles, then no L4. L0, L5 and L6 are never trimmed.
-  if (text.length > PROMPT_TOTAL_CAP && L3 === fullRules) { L3 = rulesLayer(rules, false); text = assemble(); }
-  if (text.length > PROMPT_TOTAL_CAP) { L4 = knowledgeLayer(pinned, false); text = assemble(); }
-  if (text.length > PROMPT_TOTAL_CAP) { L4 = ''; text = assemble(); }
-  if (text.length > PROMPT_TOTAL_CAP) throw new PromptTooLarge(text.length);
+  if (tooLarge(text) && L3 === fullRules) { L3 = rulesLayer(rules, false); text = assemble(); }
+  if (tooLarge(text)) { L4 = knowledgeLayer(pinned, false); text = assemble(); }
+  if (tooLarge(text)) { L4 = ''; text = assemble(); }
+  if (tooLarge(text)) throw new PromptTooLarge(text);
 
   const layers: PromptLayer[] = [
     { id: 'L0', chars: L0.length },

@@ -240,6 +240,12 @@ smallest change that works. Each item below names what changed.
       retry), with code `PROMPT_TOO_LARGE`.
     - The plan says the total cap cannot be exceeded. It can: escaping turns
       each `<` into 6 characters. The test seeds such a body past lint.
+    - The total is also capped at `PROMPT_TOTAL_BYTES` (120,000 UTF-8
+      bytes). The prompt goes in one environment variable,
+      `HERMES_EPHEMERAL_SYSTEM_PROMPT`, and Linux allows 131,072 bytes per
+      variable including its name; 48,000 characters can be up to 144,000
+      bytes. Trimming (L3 titles, L4 without titles, no L4) applies to either
+      limit.
 14. **L3 in full text is all or nothing.** If full text is over the 6,000
     cap, L3 falls back to titles. Titles mode drops the tail and adds "…
     N more rules; call list_rules".

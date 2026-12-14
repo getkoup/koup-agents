@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { Transaction } from '@electric-sql/pglite';
 import {
-  KOUP_CORE, KOUP_CORE_REMINDER, PROMPT_LAYER_CAPS, type PromptHistoryResponse,
+  KOUP_CORE, KOUP_CORE_REMINDER, PROMPT_LAYER_CAPS, PROMPT_TOTAL_BYTES, PROMPT_TOTAL_CAP, type PromptHistoryResponse,
   type PromptsListResponse, type SavePromptResponse,
 } from '@koup-agents/contracts';
 import { createApp } from '../src/app';
@@ -123,6 +123,39 @@ describe('layer assembly', () => {
     expect(err.code).toBe('PROMPT_TOO_LARGE');
     await asSuperuser(() => q`delete from app.prompt_revision where target='qc_agent' and version > 1`);
   });
+});
+
+test('the total cap is enforced in UTF-8 bytes: a prompt under the character cap but over the env var limit fails', async () => {
+  // HERMES_EPHEMERAL_SYSTEM_PROMPT is one environment variable, and Linux allows 131,072 bytes per variable.
+  // 42,000 three-byte characters are 42,000 characters (with the other layers, under the 48,000 cap) but 126,000 bytes. Today's per-layer
+  // caps keep a real prompt near 110 KB at most, so the stored body bypasses the 12,000-character table check here,
+  // which is restored afterwards: the byte cap must hold whatever the layers add up to.
+  const body = '漢'.repeat(42_000);
+  expect(body.length).toBeLessThan(PROMPT_TOTAL_CAP);
+  expect(Buffer.byteLength(body, 'utf8')).toBeGreaterThan(PROMPT_TOTAL_BYTES);
+  await asSuperuser(() => q`alter table app.prompt_revision drop constraint prompt_revision_body_check`);
+  try {
+    await asSuperuser(() => q`insert into app.prompt_revision(target,version,body)
+      select 'qc_agent', max(version)+1, ${body} from app.prompt_revision where target='qc_agent'`);
+    const err = await text({ agent: { id: 'qc_agent', name: 'QC' } }).catch(e => e);
+    expect(err).toBeInstanceOf(PromptTooLarge);
+    expect(err.message).toContain('bytes');
+  } finally {
+    await asSuperuser(async () => {
+      await q`delete from app.prompt_revision where target='qc_agent' and version > 1`;
+      await q`alter table app.prompt_revision add constraint prompt_revision_body_check check (length(body) between 1 and 12000)`;
+    });
+  }
+  // A prompt under the byte cap in the same script still builds, and stays well under the kernel limit.
+  await asSuperuser(() => q`insert into app.prompt_revision(target,version,body)
+    select 'qc_agent', max(version)+1, ${'漢'.repeat(12_000)} from app.prompt_revision where target='qc_agent'`);
+  try {
+    const ok = await text({ agent: { id: 'qc_agent', name: 'QC' } });
+    expect(Buffer.byteLength(ok.text, 'utf8')).toBeLessThanOrEqual(PROMPT_TOTAL_BYTES);
+    expect(PROMPT_TOTAL_BYTES + 'HERMES_EPHEMERAL_SYSTEM_PROMPT='.length + 1).toBeLessThan(131_072);
+  } finally {
+    await asSuperuser(() => q`delete from app.prompt_revision where target='qc_agent' and version > 1`);
+  }
 });
 
 describe('prompt lint', () => {
