@@ -7,7 +7,7 @@ import { z } from 'zod/v4';
 import { callFn, closeDb, configure, withToken } from './db';
 import { ToolError, toToolError } from './errors';
 import { TOOL_SPECS, isToolName, type ToolName } from './schemas';
-import { runTool, serialize } from './tools';
+import { callTool, serialize } from './tools';
 import { errorPayload } from './unavailable';
 
 const url = process.env.KOUP_MCP_DATABASE_URL;
@@ -53,7 +53,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     if (!isToolName(name) || !allowed.includes(name)) throw new ToolError('ACCESS_DENIED', `Tool ${name} is not available to this agent.`);
     const parsed = TOOL_SPECS[name].schema.safeParse(req.params.arguments ?? {});
     if (!parsed.success) throw new ToolError('INVALID', parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`).join('; '));
-    const result = await withToken((tx) => runTool(tx, name, parsed.data as Record<string, unknown>));
+    const result = await callTool(name, parsed.data as Record<string, unknown>);
     return { content: [{ type: 'text' as const, text: serialize(result) }] };
   } catch (err) {
     const e = toToolError(err);

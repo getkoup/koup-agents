@@ -281,6 +281,6 @@ test('a reference made before its revision existed never resolves to it', async 
           where rule_key='calc.web_cpl' and client_id is null and version=1)) as before_upgrade,
       app_private.calculation_reference_allowed('${client}','${pinned}',null) as unknown_time;
     reset session authorization; grant select on pre_upgrade to koup_ai_runtime`);
-  expect([...await f.tx.unsafe('select * from pre_upgrade', [])])
+  expect([...await f.tx.unsafe('select * from pre_upgrade', [])] as Record<string, unknown>[])
     .toEqual([{ current:true, before_upgrade:false, unknown_time:false }]);
 });

@@ -1,6 +1,6 @@
 import { describeData } from './discovery';
 import { recordEvidence } from './evidence';
-import { callFn, type Tx } from './db';
+import { callFn, withToken, type Tx } from './db';
 import { ToolError } from './errors';
 import { queryData, type QueryArgs } from './query';
 import { runReport, type ReportArgs } from './reports';
@@ -12,6 +12,16 @@ import { proposeLearning } from './tools/learning';
 import { withLegacyError } from './unavailable';
 
 const MAX_CHARS = 20_000;
+
+/**
+ * One MCP tool call as the server runs it: one transaction (withToken), except ask_specialist, which waits for
+ * another agent and so must not hold a connection while it waits (see serverIo in tools/delegation.ts). It records
+ * no evidence or client read of its own; the specialist's run records those.
+ */
+export async function callTool(name: ToolName, args: Record<string, unknown>): Promise<unknown> {
+  if (name === 'ask_specialist') return askSpecialist(args as unknown as Parameters<typeof askSpecialist>[0]);
+  return withToken((tx) => runTool(tx, name, args));
+}
 
 export async function runTool(tx: Tx, name: ToolName, args: Record<string, unknown>): Promise<unknown> {
   const result = SQL_TOOLS.has(name) ? await callFn(tx, name, args) : await runReadTool(tx, name, args);
@@ -64,7 +74,7 @@ async function runReadTool(tx: Tx, name: ToolName, args: Record<string, unknown>
     case 'report': return runReport(tx, args as unknown as ReportArgs);
     // Mira intelligence tools: handlers live in src/tools/*.ts, one file per owner.
     case 'conversation_history': return conversationHistory(tx, args);
-    case 'ask_specialist': return askSpecialist(tx, args as unknown as Parameters<typeof askSpecialist>[1]);
+    case 'ask_specialist': throw new ToolError('INVALID', 'ask_specialist runs outside a tool transaction (callTool).');
     case 'search_knowledge': return searchKnowledge(tx, args as unknown as Parameters<typeof searchKnowledge>[1]);
     case 'get_knowledge': return getKnowledge(tx, args as unknown as Parameters<typeof getKnowledge>[1]);
     case 'list_rules': return listRules(tx, args);

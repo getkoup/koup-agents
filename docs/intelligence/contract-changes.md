@@ -482,14 +482,19 @@ smallest change that works. Each item below names what changed.
 
 ### Delegation mechanics
 
-26. **Transactions.** The MCP server runs each tool call in one transaction.
-    `askSpecialist` (`packages/mcp/src/tools/delegation.ts`) therefore:
+26. **Transactions.** The MCP server runs each tool call in one transaction,
+    except `ask_specialist` (`tools.callTool`), which holds no connection
+    while it waits. `askSpecialist` (`packages/mcp/src/tools/delegation.ts`):
     - starts the child in its own committed transaction (`withToken`), so the
       dispatcher can claim it;
-    - polls on the call's own transaction, one statement per second, so that
-      transaction never sits idle past `koup_ai_runtime`'s 60 s
-      `idle_in_transaction_session_timeout`;
+    - polls once per second, each poll its own short transaction;
     - detaches in a committed transaction.
+
+    Holding the call's transaction for the wait would let two parallel asks
+    take both connections of the server's pool (`db.ts`, max 2) while each
+    waits for a third to commit its start: a deadlock until the run times
+    out. `test/ask-specialist-pool.test.ts` sends two asks at once through
+    `callTool` on a two-slot pool.
 
     The I/O is injectable (`DelegationIo`) so that the PGlite harness can drive
     it.

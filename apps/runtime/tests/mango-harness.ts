@@ -106,7 +106,7 @@ export function mangoHarness(plant: (ids: { user: string; mango: string; second:
           commit: fn => asRuntime(token, fn), read: fn => asRuntime(token, fn),
           sleep: () => Bun.sleep(5), now: () => Date.now() + askClock.skewMs,
         };
-        const text = serialize(await askSpecialist(null as never, parsed as never, io));
+        const text = serialize(await askSpecialist(parsed as never, io));
         return { isError: false, text, json: JSON.parse(text) };
       }
       // Grants check session_user. A rollback restores the API role; a commit needs the explicit switch back.
