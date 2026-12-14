@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { followupContext } from '../src/clarification';
 import { buildPrompt, type PromptCtx } from '../src/prompt';
 import type { Row } from '../src/util';
+import { evidence, HIDDEN_ANSWER_TEXT, packText } from './pack-helpers';
 import { reportFixture } from './report-fixture';
 
 // Offline only: in-memory PGlite with the real schema and grants, synthetic report events.
@@ -65,17 +65,12 @@ async function tool(run:string, input:object, reportPeriod:object, name='report'
   return Number(start!.seq);
 }
 
-const refs = async (card:Row) => (await followupContext(q,card)).recentReports ?? [];
-
-// Ask a message, check its context, then remove it so the next one still follows the report.
-async function probe(chat:string, text:string) {
-  const card = await ask(chat,text);
-  try { return await refs(card); }
-  finally {
-    await q`delete from app.card where id=${card.id}`;
-    await q`delete from app.message where id=${card.input.messageId}`;
-  }
-}
+// Chat runs no longer resume a session or re-resolve report references from the
+// question's wording (W2). The next run gets the access-checked conversation with an
+// evidence footer under each answer, rechecked on every run.
+const pack = (card:Row, agent?:string) => packText(q,card,agent);
+const ANSWER = '8 of 10 contacts';
+const FOOTER = '[evidence] report speed_to_lead {client:"Mango Hand Car Wash", from:"2026-12-12", to:"2026-12-12"';
 
 async function speedAnswer() {
   const chat = await conversation();
@@ -83,79 +78,70 @@ async function speedAnswer() {
   const analyst = await route(first);
   await answer(first,'Checking with Analyst');
   const run = await answer(analyst,'Synced outbound activity appeared for 8 of 10 contacts, with a median of 4 minutes.');
-  const reportNumber = await tool(run,speed,yesterday);
-  return {chat, expected:[{...speed,reportNumber}]};
+  await tool(run,speed,yesterday);
+  await evidence(q,run,'report',speed,yesterday,'contacts: 10, contacted: 8, median_minutes: 4');
+  return {chat};
 }
 
-test('“How many were actual staff?” carries the validated speed_to_lead client and UTC day to Mira and the Analyst', async () => {
-  const {chat, expected} = await speedAnswer();
-  for (const text of ['Actual staff only','How many were by automation?','How many were never contacted?','Real humans?'])
-    expect(await probe(chat,text)).toEqual(expected);
+test('“How many were actual staff?” gets the speed answer and its evidence for Mira and the routed Analyst', async () => {
+  const {chat} = await speedAnswer();
   const followup = await ask(chat,'How many were actual staff?');
   const analyst = await route(followup);
   for (const card of [followup,analyst]) {
-    const context = await followupContext(q,card);
-    expect(context.recentReports).toEqual(expected);
-    const prompt = buildPrompt(card,{...context,replyMode:'chat',actingName:'Member',actingRole:'account_manager',
-      clientName:'Mango',clientOrdinal:1,dataAsOf:yesterday.to});
-    expect(prompt).toContain('use human.contacted, the number of contacts with at least one staff-linked outbound activity');
-    expect(prompt).toContain('Never count employees or messages');
-    expect(prompt).toContain('State the exclusions and UTC search cutoff');
-    expect(prompt).toContain('Coverage and sync are unknown');
-    expect(prompt).toContain('no eligible contacts and no measurable performance');
-    expect(prompt).not.toContain('8 of 10 contacts');
+    const text = await pack(card);
+    expect(text).toContain(ANSWER);
+    expect(text).toContain(FOOTER);
+    expect(text).toContain('→ contacts: 10, contacted: 8, median_minutes: 4');
   }
+  // Mira's pack ends before the current question, which goes on stdin. The routed Analyst sees it.
+  expect(await pack(followup)).not.toContain('How many were actual staff?');
+  expect(await pack(analyst)).toContain('How many were actual staff?');
   // Other people, clients and conversations never inherit it.
-  expect(await refs({...followup,acting_user_id:other})).toEqual([]);
-  expect(await refs(await route(followup,second))).toEqual([]);
-  expect(await refs({...followup,conversation_id:await conversation()})).toEqual([]);
+  expect(await pack({...followup,acting_user_id:other})).toBe('');
+  const elsewhere = await pack(await route(followup,second));
+  expect(elsewhere).not.toContain(ANSWER);
+  expect(elsewhere).not.toContain('[evidence]');
+  expect(elsewhere).toContain(HIDDEN_ANSWER_TEXT);
+  expect(await pack({...followup,conversation_id:await conversation()})).toBe('');
 });
 
-test('everyday and nearby unrelated questions after a speed answer consult no business evidence', async () => {
+test('the earlier answer is rechecked for report, route, source and client access each time', async () => {
   const {chat} = await speedAnswer();
-  for (const text of ['Thanks!','What is 2 + 2?','How many staff should we hire for a second location?',
-    'What does automation mean?','Are humans better than bots at sales?','Write a staff rota for Saturday'])
-    expect(await probe(chat,text)).toEqual([]);
-});
-
-test('the staff modifier carries nothing after a different report', async () => {
-  const chat = await conversation();
-  const first = await ask(chat,'Mango bookings yesterday?');
-  const run = await answer(first,'Mango created 6 bookings yesterday.');
-  await tool(run,{client_id:client},{...yesterday,timezone:'America/Denver'},'booking_counts');
-  expect(await probe(chat,'How many were actual staff?')).toEqual([]);
-  // An explicit reference still follows the existing rule.
-  expect((await probe(chat,'How many of those were cancelled?')).map(r => r.name)).toEqual(['booking_counts']);
-});
-
-test('the follow-up rechecks report, route, source and client access each time', async () => {
-  const {chat, expected} = await speedAnswer();
   const followup = await ask(chat,'How many were actual staff?');
   const analyst = await route(followup);
+  const visible = async (card:Row) => {
+    const text = await pack(card);
+    if (text.includes(ANSWER) !== text.includes(FOOTER)) throw new Error('answer and evidence must be shown or hidden together');
+    return text.includes(ANSWER);
+  };
   try {
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{query_data,describe_data}')`;
-    for (const card of [followup,analyst]) expect(await refs(card)).toEqual(expected);
+    for (const card of [followup,analyst]) expect(await visible(card)).toBe(true);
     await q`update app.specialist_access set disabled_tools='{report}' where user_id=${user}`;
-    for (const card of [followup,analyst]) expect(await refs(card)).toEqual([]);
+    for (const card of [followup,analyst]) expect(await visible(card)).toBe(false);
     await q`delete from app.specialist_access where user_id=${user}`;
     await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
-    expect(await refs(followup)).toEqual([]);
+    expect(await visible(followup)).toBe(false);
     await q`delete from app.specialist_access where user_id=${user}`;
     await q`update app.source_connection set enabled=false where platform='ghl'`;
-    for (const card of [followup,analyst]) expect(await refs(card)).toEqual([]);
+    for (const card of [followup,analyst]) expect(await visible(card)).toBe(false);
     await q`update app.source_connection set enabled=true where platform='ghl'`;
     // Meta is not a source of this report.
     await q`update app.source_connection set enabled=false where platform='meta'`;
-    for (const card of [followup,analyst]) expect(await refs(card)).toEqual(expected);
+    for (const card of [followup,analyst]) expect(await visible(card)).toBe(true);
     await q`update app.source_connection set enabled=true where platform='meta'`;
     await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
-    for (const card of [followup,analyst]) expect(await refs(card)).toEqual([]);
+    for (const card of [followup,analyst]) {
+      expect(await visible(card)).toBe(false);
+      // The whole chat is no longer visible, so nothing of it, not even the client name, is passed on.
+      expect(await pack(card)).not.toContain('Mango Hand Car Wash');
+    }
   } finally {
     await q`update app.source_connection set enabled=true where platform in ('ghl','meta')`;
     await q`delete from app.specialist_access where user_id=${user}`;
     await q`insert into app.user_client_access values (${user},${client}) on conflict do nothing`;
   }
-  expect(await refs(followup)).toEqual(expected);
+  expect(await visible(followup)).toBe(true);
 });
 
 describe('speed-to-lead prompt guidance', () => {

@@ -102,7 +102,11 @@ describe('migration 0019 on PGlite', () => {
     await asPostgres(`insert into app.agent_tool select 'analyst', unnest('{${INTELLIGENCE_TOOLS.join(',')}}'::text[])`);
     await f.db.exec('set session authorization koup_ai_runtime');
     const mine = (await callFn(f.tx, 'my_tools', {})).tools as string[];
-    for (const tool of INTELLIGENCE_TOOLS) expect(mine).not.toContain(tool);
+    // W2 removed the gate on conversation_history; the other stubs stay gated.
+    for (const tool of INTELLIGENCE_TOOLS) {
+      if (tool === 'conversation_history') expect(mine).toContain(tool);
+      else expect(mine).not.toContain(tool);
+    }
     expect(mine).toContain('report');
     // The MCP call path then reports a missing grant as NOT_PERMITTED.
     const err = toToolError(await runTool(f.tx, 'search_knowledge', { query: 'leads', limit: 5 }).then(() => null, e => e));
@@ -112,7 +116,7 @@ describe('migration 0019 on PGlite', () => {
 
   test('stub handlers throw "not implemented"', async () => {
     const calls = [
-      () => conversationHistory(f.tx, {}), () => askSpecialist(f.tx, { agent_id: 'account_analyst', question: 'q' }),
+      () => askSpecialist(f.tx, { agent_id: 'account_analyst', question: 'q' }),
       () => searchKnowledge(f.tx, { query: 'leads' }), () => getKnowledge(f.tx, { id: client }), () => listRules(f.tx, {}),
       () => proposeLearning(f.tx, { target: 'rule', action: 'create', payload: {}, reason: 'because' }),
     ];
@@ -121,6 +125,8 @@ describe('migration 0019 on PGlite', () => {
       expect(e).toBeInstanceOf(ToolError);
       expect(e).toMatchObject({ code: 'INVALID', message: 'not implemented' });
     }
+    // conversation_history is implemented by W2 (53_context.sql). This card has no conversation.
+    expect(await conversationHistory(f.tx, {})).toEqual({ turns: [], more: false });
   });
 });
 
@@ -145,10 +151,17 @@ describe('MCP tool specs', () => {
     expect(TOOL_SPECS.propose_learning.schema.safeParse({ target: 'rule', action: 'create', payload: {}, reason: 'Owner said so' }).success).toBe(true);
   });
 
-  test('new tools are listed as pending seed data, not yet in AGENT_TOOLS', () => {
+  test('new tools are listed as pending seed data until their workstream grants them', () => {
     expect(PENDING_AGENT_TOOLS.mother).toContain('ask_specialist');
     expect(PENDING_AGENT_TOOLS.account_analyst).not.toContain('ask_specialist');
-    for (const tools of Object.values(AGENT_TOOLS)) for (const tool of INTELLIGENCE_TOOLS) expect(tools).not.toContain(tool);
+    // W2 granted conversation_history to the two chat agents.
+    const granted = new Set(['conversation_history']);
+    expect(AGENT_TOOLS.mother).toContain('conversation_history');
+    expect(AGENT_TOOLS.account_analyst).toContain('conversation_history');
+    for (const tools of Object.values(PENDING_AGENT_TOOLS)) expect(tools).not.toContain('conversation_history');
+    for (const [agent, tools] of Object.entries(AGENT_TOOLS)) for (const tool of INTELLIGENCE_TOOLS) {
+      if (!granted.has(tool) || !['mother', 'account_analyst'].includes(agent)) expect(tools).not.toContain(tool);
+    }
   });
 });
 

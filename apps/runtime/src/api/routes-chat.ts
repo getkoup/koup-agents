@@ -6,7 +6,6 @@ import { z } from 'zod';
 import { checkFrontDoor, userClientIds } from '../access.ts';
 import { audit } from '../audit.ts';
 import { createCard } from '../cards.ts';
-import { repeatReportSource } from '../clarification.ts';
 import { answerCoaching, resolveCorrection } from '../coaching.ts';
 import { chatTasks, lockConversation, nextMessageTime, removeQueuedQuestion, retryQuestion } from '../chat-tasks.ts';
 import { emitRunEvent } from '../events.ts';
@@ -144,7 +143,6 @@ export const chatRoutes: Route[] = [
 
       const request = correction ? undefined : await artifactRequest(q,c.user.id,conv.id,body);
       const clientId = body.clientId ?? correction?.clientId ?? (request?.scope?.length === 1 ? request.scope[0] : undefined);
-      const repeatOf = await repeatReportSource(q,c.user.id,conv.id,body);
       const [um] = await q`insert into app.message (conversation_id, role, author_user_id, content, created_at)
         values (${conv.id}, 'user', ${c.user.id}, ${body.content}, ${nextMessageTime(q,conv.id)})
         returning *, created_at::text as turn_at`;
@@ -164,7 +162,7 @@ export const chatRoutes: Route[] = [
       const clientScope = correction?.scope ?? (request?.scope?.length ? request.scope : clientId ? [clientId] : await userClientIds(q,c.user.id));
       const cardId = await createCard(q, {
         kind: 'question', agentId: target.id, clientId: clientId ?? null, title: body.content.replace(/\s+/g, ' ').trim().slice(0, 100),
-        input: { text: request?.artifact.action === 'create' ? request.text : body.content, messageId: um!.id, artifact: request?.artifact, repeatOf,
+        input: { text: request?.artifact.action === 'create' ? request.text : body.content, messageId: um!.id, artifact: request?.artifact,
           ...(correction && {correctionOf:correction.id, correctedQuestionId:correction.questionId}) },
         origin: 'user', actingUserId: c.user.id, clientScope: clientScope.length ? clientScope : null,
         conversationId: conv.id, turnCreatedAt: um!.turn_at, interactive: true, createdByUserId: c.user.id, actor: { kind: 'user', id: c.user.id },

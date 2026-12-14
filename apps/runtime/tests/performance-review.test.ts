@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { followupContext } from '../src/clarification';
 import { buildPrompt, type PromptCtx } from '../src/prompt';
 import { completedReports, reportHistory, resolvedPeriod } from '../src/report-events';
 import type { Row } from '../src/util';
+import { evidence, HIDDEN_ANSWER_TEXT, packText } from './pack-helpers';
 import { reportFixture } from './report-fixture';
 
 // Offline only: in-memory PGlite with the real schema and grants. The report
@@ -161,8 +161,12 @@ async function tool(run:string, input:object, done:object) {
   return Number(start!.seq);
 }
 
-const refs = async (card:Row) => (await followupContext(q,card)).recentReports ?? [];
+// Chat no longer re-resolves report references for a follow-up (W2). Each later run
+// gets the earlier answers with evidence footers built from what the tools recorded,
+// rechecked on every run.
 const REPLY = 'Mango created 6 bookings yesterday, 2 fewer than the day before.';
+// Client name omitted: another test in this file renames the fixture client.
+const FOOTER = 'from:"2026-12-12", to:"2026-12-12", timezone:"America/Denver", compare:{"to":"2026-12-11","from":"2026-12-11"}} → bookings.created: 6';
 
 async function reviewed(done: object = {reportPeriod:windows, outputPreview:output(windows).slice(0,500)}, status='succeeded') {
   const chat = await conversation();
@@ -171,100 +175,104 @@ async function reviewed(done: object = {reportPeriod:windows, outputPreview:outp
   await answer(first,'Asking the Analyst');
   const run = await answer(analyst,REPLY,status);
   const reportNumber = await tool(run,review(),done);
-  return {chat, run, reportNumber, expected:[{reportNumber,name:'performance_review',client_id:client,...windows}]};
+  await evidence(q,run,'report',review(),windows,'bookings.created: 6');
+  return {chat, run, reportNumber};
 }
 
 describe('“Which campaigns?” after a review', () => {
-  test('a changed named calculation drops out without losing the independent review or its comparison', async () => {
+  test('a changed named calculation hides its own answer without losing the independent review', async () => {
     await q`insert into app.calculation_revision(name,version,rule,author_id)
       values ('site leads',1,'{"metric":"leads","sources":["website"]}',${user})`;
-    const {chat,run,expected} = await reviewed();
+    const {chat,run} = await reviewed();
     const dates = {from:windows.from,to:windows.to};
     const calculation = {name:'calculation',client_id:client,...dates,
       calculation_name:'site leads',calculation_source:'agency' as const,calculation_version:1};
     const reportNumber = await tool(run,calculation,{reportPeriod:dates});
-    // A comparison cannot be attached to a pin, nor a pin to an official report.
-    await tool(run,{...calculation,compare:'previous_period'},{reportPeriod:dates});
-    await tool(run,calculation,{reportPeriod:windows});
-    await tool(run,calculation,{reportPeriod:dates,outputPreview:JSON.stringify(windows.compare)});
-    await tool(run,{...calculation,name:'client_summary'},{reportPeriod:dates});
+    // The pinned calculation is a separate answer in the same chat.
+    const asked = await ask(chat,'And site leads?');
+    const calcRun = await answer(await route(asked),'Site leads were 3 yesterday.');
+    await evidence(q,calcRun,'report',calculation,dates,'value: 3');
     const question = await ask(chat,'Which campaigns?');
     const analyst = await route(question);
     for (const card of [question,analyst]) {
-      expect(await refs(card)).toEqual([{reportNumber,...calculation},...expected]);
+      const text = await packText(q,card);
+      expect(text).toContain(FOOTER);
+      expect(text).toContain('Site leads were 3 yesterday.');
+      expect(text).toContain('calculation_name:"site leads"');
     }
     // Coaching sees only the review. Neither report is a saved view.
     expect((await reportHistory(q,user,chat,{runs:[run]})).map(r=>r.input.name)).toEqual(['performance_review']);
     expect(await reportHistory(q,user,chat,{seq:reportNumber,forArtifact:true})).toEqual([]);
     await q`insert into app.calculation_revision(client_id,name,version,rule,author_id)
       values (${client},'site leads',1,'{"metric":"leads","sources":["form"]}',${user})`;
-    for (const card of [question,analyst]) expect(await refs(card)).toEqual(expected);
+    for (const card of [question,analyst]) {
+      const text = await packText(q,card);
+      expect(text).toContain(REPLY);
+      expect(text).toContain(FOOTER);
+      expect(text).not.toContain('Site leads were 3');
+      expect(text).not.toContain('site leads');
+      expect(text).toContain(HIDDEN_ANSWER_TEXT);
+    }
   });
 
-  test('Mira and the routed Analyst receive only the client, clock and both windows', async () => {
-    const {chat, expected} = await reviewed();
+  test('Mira and the routed Analyst get the review answer with its client, clock and both windows', async () => {
+    const {chat} = await reviewed();
     const followup = await ask(chat,'Which campaigns?');
     const analyst = await route(followup);
     for (const card of [followup,analyst]) {
-      const context = await followupContext(q,card);
-      expect(context.recentReports).toEqual(expected);
-      const prompt = buildPrompt(card,{...context,replyMode:'chat',actingName:'Member',actingRole:'account_manager',
-        clientName:'Mango',clientOrdinal:1,dataAsOf:'2026-12-12'});
-      expect(prompt).toContain(JSON.stringify(context.recentReports));
-      expect(prompt).toContain('"compare":{"from":"2026-12-11","to":"2026-12-11"}');
-      expect(prompt).not.toContain(REPLY);
-      expect(prompt).not.toContain('timezoneSource":"client');
+      const text = await packText(q,card);
+      expect(text).toContain(REPLY);
+      expect(text).toContain(FOOTER);
+      // The digest, never the raw result.
+      expect(text).not.toContain('timezoneSource');
     }
     // Other people, clients and conversations never inherit it.
-    expect(await refs({...followup,acting_user_id:other})).toEqual([]);
-    expect(await refs(await route(followup,second))).toEqual([]);
-    expect(await refs({...followup,conversation_id:await conversation()})).toEqual([]);
-    // Everyday replies consult no business evidence.
-    expect(await refs(await ask(chat,'Thanks!'))).toEqual([]);
+    expect(await packText(q,{...followup,acting_user_id:other})).toBe('');
+    const elsewhere = await packText(q,await route(followup,second));
+    expect(elsewhere).not.toContain(REPLY);
+    expect(elsewhere).not.toContain('[evidence]');
+    expect(await packText(q,{...followup,conversation_id:await conversation()})).toBe('');
   });
 
-  test('undelivered, truncated-before-compare or forged evidence carries nothing', async () => {
-    const text = output(windows);
-    for (const [done,status] of [
-      [{reportPeriod:windows}, 'failed'],
-      [{outputPreview:text.slice(0,text.indexOf('"compare"')+20)}, 'succeeded'],
-      [{reportPeriod:{...windows,compare:{from:'2026-12-04',to:'2026-12-04'}}}, 'succeeded'],
-      [{}, 'succeeded'],
-    ] as const) {
-      const {chat} = await reviewed(done,status);
-      expect(await refs(await ask(chat,'Which campaigns?'))).toEqual([]);
-    }
-    // A truncated preview with both windows intact still counts.
-    const {chat, expected} = await reviewed({outputPreview:text.slice(0,150)});
-    expect(await refs(await ask(chat,'Which campaigns?'))).toEqual(expected);
+  test('an undelivered review carries no answer and no evidence', async () => {
+    const {chat} = await reviewed({reportPeriod:windows}, 'failed');
+    const text = await packText(q,await ask(chat,'Which campaigns?'));
+    expect(text).not.toContain(REPLY);
+    expect(text).not.toContain('[evidence]');
+    expect(text).toContain('Asking the Analyst');
   });
 
-  test('the follow-up rechecks report, route, source and client access each time', async () => {
-    const {chat, expected} = await reviewed();
+  test('the earlier answer is rechecked for report, route, source and client access each time', async () => {
+    const {chat} = await reviewed();
     const followup = await ask(chat,'Which campaigns?');
     const analyst = await route(followup);
+    const visible = async (card:Row) => {
+      const text = await packText(q,card);
+      if (text.includes(REPLY) !== text.includes(FOOTER)) throw new Error('answer and evidence must be shown or hidden together');
+      return text.includes(REPLY);
+    };
     try {
       await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'account_analyst','{query_data,describe_data}')`;
-      for (const card of [followup,analyst]) expect(await refs(card)).toEqual(expected);
+      for (const card of [followup,analyst]) expect(await visible(card)).toBe(true);
       await q`update app.specialist_access set disabled_tools='{report}' where user_id=${user}`;
-      for (const card of [followup,analyst]) expect(await refs(card)).toEqual([]);
+      for (const card of [followup,analyst]) expect(await visible(card)).toBe(false);
       await q`delete from app.specialist_access where user_id=${user}`;
       await q`insert into app.specialist_access(user_id,agent_id,disabled_tools) values (${user},'mother','{route_to_agent}')`;
-      expect(await refs(followup)).toEqual([]);
+      expect(await visible(followup)).toBe(false);
       await q`delete from app.specialist_access where user_id=${user}`;
       for (const platform of ['ghl','meta']) {
         await q`update app.source_connection set enabled=false where platform=${platform}`;
-        for (const card of [followup,analyst]) expect(await refs(card)).toEqual([]);
+        for (const card of [followup,analyst]) expect(await visible(card)).toBe(false);
         await q`update app.source_connection set enabled=true where platform=${platform}`;
       }
       await q`delete from app.user_client_access where user_id=${user} and client_id=${client}`;
-      for (const card of [followup,analyst]) expect(await refs(card)).toEqual([]);
+      for (const card of [followup,analyst]) expect(await visible(card)).toBe(false);
     } finally {
       await q`update app.source_connection set enabled=true where platform in ('ghl','meta')`;
       await q`delete from app.specialist_access where user_id=${user}`;
       await q`insert into app.user_client_access values (${user},${client}) on conflict do nothing`;
     }
-    expect(await refs(followup)).toEqual(expected);
+    expect(await visible(followup)).toBe(true);
   });
 
   test('an artifact or record lookup never resolves a review', async () => {

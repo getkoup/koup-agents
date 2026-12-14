@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { mango, mangoHarness, referencesIn, second } from './mango-harness';
+import { HIDDEN_ANSWER_TEXT } from '@koup-agents/contracts';
+import { evidenceIn, mango, mangoHarness, prefillOf, second } from './mango-harness';
 
 // #8 first acceptance scenario (docs/product-board/program.md), offline, end to end.
 // A signed-in member asks Mira “How did Mango do yesterday, why did bookings change,
@@ -118,7 +119,7 @@ async function investigate(probeDeniedCalls = false) {
   const mira = await next();
   expect(mira.input.profile).toBe('fixture-mother');
   expect(mira.input.prompt).toContain(`client: Mango Hand Car Wash (#1, ${mango})`);
-  expect(referencesIn(mira.input.prompt)).toEqual([]);
+  expect(evidenceIn(mira)).toEqual([]);
   // Run deliberate denials only in the access test. The happy path is one route and one report.
   if (probeDeniedCalls) {
     expect((await mira.tool('report', { name: 'performance_review', client_id: mango })).json)
@@ -174,8 +175,12 @@ async function investigate(probeDeniedCalls = false) {
   return { ...c, parentId, childId, mira, analyst, review: review.json, reportNumber: Number(started!.seq) };
 }
 
-const expectedReference = (reportNumber: number) =>
-  [{ reportNumber, client_id: mango, name: 'performance_review', ...PERIOD }];
+/** The next run sees the review answer with the evidence line the MCP hook recorded for it. */
+function expectReview(turn: Parameters<typeof prefillOf>[0]) {
+  expect(prefillOf(turn)).toContain(STEP);
+  const lines = evidenceIn(turn);
+  expect(lines.some(l => l.startsWith(`[evidence] report performance_review {client:"Mango Hand Car Wash", from:"${Y}", to:"${Y}", timezone:"${ZONE}"`))).toBe(true);
+}
 
 test('the synthetic client clock and the database agree on local yesterday', async () => {
   const [{ day }] = await q`select to_char((statement_timestamp() at time zone ${ZONE})::date - 1,'YYYY-MM-DD') as day` as [{ day: string }];
@@ -204,11 +209,11 @@ test('yesterday’s performance review: resolved dates and zone, conflicting sig
     .then(rows => rows.filter(r => r.data.isError === false));
   expect(completed!.data.reportPeriod).toEqual(PERIOD);
 
-  // 4. “Which campaigns?” carries the verified reference, not the answer text or raw facts.
+  // 4. “Which campaigns?” sees the earlier answer with its checked evidence as prefill, never in the prompt.
   const id = await c.ask('Which campaigns?');
   const mira = await next();
   expect(await card(id)).toMatchObject({ agent_id: 'mother', client_id: mango, client_scope: [mango] });
-  expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  expectReview(mira);
   const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask',
     question: `Which campaigns? reportNumber ${c.reportNumber}, same client and dates.` });
   expect(routed.json).toMatchObject({ status: 'routed' });
@@ -217,8 +222,7 @@ test('yesterday’s performance review: resolved dates and zone, conflicting sig
   const analyst = await next();
   const childId = routed.json.card_id as string;
   expect(await card(childId)).toMatchObject({ root_card_id: id, client_id: mango, client_scope: [mango] });
-  expect(referencesIn(analyst.input.prompt)).toEqual(expectedReference(c.reportNumber));
-  expect(analyst.input.prompt).toContain('ad_breakdown accepts no timezone');
+  expectReview(analyst);
   for (const turn of [mira, analyst]) {
     expect(turn.input.prompt).not.toContain(STEP);
     expect(turn.input.prompt).not.toContain(SPEND_Y);
@@ -259,7 +263,7 @@ test('negative controls: ordinary chat and a simple count stay with Mira, withou
   const hello = await c.ask('Thanks, that is all for now.');
   const plain = await next();
   expect(plain.input.profile).toBe('fixture-mother');
-  expect(referencesIn(plain.input.prompt)).toEqual([]);
+  expect(evidenceIn(plain)).toEqual([]);
   plain.succeed('You are welcome.');
   await done(hello);
 
@@ -281,14 +285,16 @@ test('negative controls: ordinary chat and a simple count stay with Mira, withou
   expect(cards).toEqual([{ agent_id: 'mother', parent_card_id: null }, { agent_id: 'mother', parent_card_id: null }]);
 }, 30_000);
 
-test('revoking the Analyst report grant removes the performance review reference and blocks a reread', async () => {
+test('revoking the Analyst report grant hides the performance review answer and blocks a reread', async () => {
   const c = await investigate(true);
   await asPostgres(`update app.specialist_access set disabled_tools='{query_data,report}' where user_id='${h.user}'`);
   try {
     const id = await c.ask('Which campaigns?');
     const mira = await next();
     expect(await card(id)).toMatchObject({ client_id: mango });
-    expect(referencesIn(mira.input.prompt)).toEqual([]);
+    expect(evidenceIn(mira)).toEqual([]);
+    expect(prefillOf(mira)).not.toContain(STEP);
+    expect(prefillOf(mira)).toContain(HIDDEN_ANSWER_TEXT);
     expect(mira.input.resumeSessionId).toBeNull();
     expect(mira.input.prompt).not.toContain(STEP);
     expect((await mira.tool('booking_counts', { client_id: mango })).json).toEqual({ error: { code: 'ACCESS_DENIED' } });

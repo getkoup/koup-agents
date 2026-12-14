@@ -1,7 +1,6 @@
 import { artifactAtDispatch, saveArtifact } from './artifacts.ts';
 import { resolvedPeriod } from './report-events.ts';
 import { nextMessageTime, repeatable } from './chat-tasks.ts';
-import { sessionForRun } from './chat-session.ts';
 // Card dispatcher (SPEC 8.3): claim with leases, two concurrency pools, heartbeat, sweep, kill switch.
 import { hostname } from 'node:os';
 import { matchingToolCalls, type StreamEvent } from '@koup-agents/contracts';
@@ -216,47 +215,31 @@ export class Dispatcher {
       await this.failOrRetry(card, 'Cannot verify the chat workflows. Try again.');
       return;
     }
-    const { user:u, fingerprint, pendingKey, chatSession, followup, recovery, resume, isolated } = await sessionForRun(
-      q, card, agent.config_version, {
-        preferenceVersion: preference?.version, correctionId: coaching?.correctionId, revise: !!coaching?.revise, reporting, workflow,
-      });
+    // Chat never resumes a model session (build plan 3.4, W2). The conversation arrives as an access-checked prefill.
+    const [u] = await q`select display_name, role, persona_name, persona_style, persona_instructions from app.app_user where id=${card.acting_user_id}`;
+    if (!u) throw new Error('Run identity unavailable');
+    // AI handoffs run in the background pool but still answer in this chat.
+    const chatSession = !!card.conversation_id && (card.interactive || card.kind === 'handoff');
+    const recovery = chatSession && (card.attempts > 1 || card.last_error === 'kill_switch') ? { resumed: false, tools: [] as string[] } : undefined;
     const team = card.agent_id === 'mother' ? await q`select id,name,app_private.agent_level(${card.acting_user_id},id) as level
         from app.agent where kind='ai' and id<>'mother' and app_private.agent_level(${card.acting_user_id},id)>0 order by sort` : [];
     // Conversation context (build plan 3.4, W2). Read before the run is registered so a failure retries cleanly.
     let pack;
     try {
-      pack = await buildContextPack(q, card, agent.id);
+      // Non-chat cards (daily runs, reviews) keep running without conversation context.
+      pack = chatSession ? await buildContextPack(q, card, agent.id) : { messages: [], omittedTurns: 0, chars: 0 };
     } catch (error) {
       log('dispatcher','Could not build the conversation context', {cardId:card.id, error:error instanceof Error ? error.name : 'unknown'});
       await this.failOrRetry(card, 'Cannot verify the conversation history. Try again.');
       return;
     }
-    const saveSession = async (id: string, key: string, sql: Q = q) => {
-      // Never save an isolated workflow as a checkpoint or a reusable session.
-      if (isolated) return;
-      await sql`insert into app.agent_session (conversation_id,agent_id,hermes_session_id,access_fingerprint)
-        select ${card.conversation_id},${card.agent_id},${id},${key} from app.card
-        where id=${card.id} and lease_owner=${OWNER} and attempts=${card.attempts}
-        on conflict (conversation_id,agent_id) do update set hermes_session_id=excluded.hermes_session_id,
-          access_fingerprint=excluded.access_fingerprint,updated_at=now()`;
-    };
     // Per-agent timeout and Hermes --run-budget (build plan 3.5, W3). Today: unchanged timeout, no budget.
     const { timeoutMs, runBudgetSeconds } = runLimits(this.cfg, agent);
     // Stop can cancel the claimed card before launch registers a local handle.
-    // Either Mira or the Analyst can take the next question, even after a
-    // direct ask. Neither prior session saw this isolated turn. Retire just
-    // their pointers in this chat atomically with a successful registration,
-    // before a Stop or failed attempt can leave a stale session resumable.
-    const [run] = await q`with registered as (
-      insert into app.run (card_id, agent_id, hermes_profile, model, reasoning_effort, resumed, status, started_at)
-        select ${card.id}, ${agent.id}, ${agent.hermes_profile}, ${agent.model}, ${agent.reasoning_effort}, ${resume !== null}, 'starting',clock_timestamp()
+    const [run] = await q`insert into app.run (card_id, agent_id, hermes_profile, model, reasoning_effort, resumed, status, started_at)
+        select ${card.id}, ${agent.id}, ${agent.hermes_profile}, ${agent.model}, ${agent.reasoning_effort}, false, 'starting',clock_timestamp()
         where not ${chatSession} or exists (select from app.card where id=${card.id} and status='running'
-          and lease_owner=${OWNER} and attempts=${card.attempts}) returning id
-    ), retired as (
-      delete from app.agent_session using registered
-      where ${isolated} and conversation_id=${card.conversation_id}
-        and agent_id in ('mother','account_analyst')
-    ) select id from registered`;
+          and lease_owner=${OWNER} and attempts=${card.attempts}) returning id`;
     if (!run) return;
     const runId: string = run!.id;
     const ctxIds = { runId, cardId: card.id as string, conversationId: (card.conversation_id ?? null) as string | null };
@@ -264,7 +247,7 @@ export class Dispatcher {
     // The provider can fail before its first system frame. Register the run
     // before starting it so the terminal event always has an Activity entry.
     await emitRunEvent(q,{ type:'run.started',runId,cardId:card.id,userMessageId:card.input?.messageId ?? root?.input?.messageId,
-      resuming:recovery?.resumed ?? false,agentId:agent.id,agentName:agent.name,model:agent.model },ctxIds);
+      resuming:false,agentId:agent.id,agentName:agent.name,model:agent.model },ctxIds);
 
     // Prompt (build plan 3.3, W4). `systemPrompt.text` goes to HERMES_EPHEMERAL_SYSTEM_PROMPT, `stdin` to Hermes's stdin.
     const [cl] = card.client_id ? await q`select name, ordinal from app.client_roster where client_id = ${card.client_id}` : [null];
@@ -284,7 +267,7 @@ export class Dispatcher {
       legacy: { card, ctx: { clientName: cl?.name ?? null, clientOrdinal: cl ? Number(cl.ordinal) : null, actingName: u?.display_name ?? 'unknown', actingRole: u?.role ?? 'unknown', dataAsOf: await getDataAsOf(q),
         replyMode: chatSession ? (artifact ? 'artifact' : 'chat') : undefined,
         recovery, reporting: reporting?.guidance, workflow: workflow?.guidance,
-        instructions: agent.instructions, specialist: agent.name, coaching, ...followup,
+        instructions: agent.instructions, specialist: agent.name, coaching,
         persona: { name: u.persona_name, style: u.persona_style, instructions: u.persona_instructions, clientInstructions: preference?.instructions },
         team: team.map(a => `${a.id} (${a.name}, ${a.level === 2 ? 'ask and assign' : 'ask'})`),
       } },
@@ -302,11 +285,7 @@ export class Dispatcher {
       if (textBuf) { const t = textBuf; textBuf = ''; emit({ type: 'text.delta', runId, text: t }); }
     };
     let started = false;
-    let sessionId: string | null = resume;
-    // Approval can change between turns. A mixed answer's official report may
-    // still be authorized when its named calculation is stale. Keep only the
-    // rechecked references for later turns, never the session with that result.
-    let namedCalculation = followup?.recentReports?.some(r => r.name === 'calculation') ?? false;
+    let sessionId: string | null = null;
     const pendingTools: { toolCallId: string; name: string; input: unknown; ambiguous: boolean }[] = [];
     let toolNumber = 0;
 
@@ -317,10 +296,6 @@ export class Dispatcher {
           if (!started) {
             started = true;
             enqueue(() => db()`update app.run set status = 'running', hermes_session_id = ${sessionId} where id = ${runId}`);
-            if (chatSession && sessionId) {
-              const checkpoint = sessionId;
-              enqueue(() => saveSession(checkpoint, pendingKey));
-            }
           }
           break;
         case 'text':
@@ -330,8 +305,6 @@ export class Dispatcher {
         case 'tool_use': {
           flushText();
           const name = e.name.replace(/^mcp(?:__koup__|_koup_)/, '');
-          if (name === 'report' && e.input && typeof e.input === 'object' &&
-              'name' in e.input && e.input.name === 'calculation') namedCalculation = true;
           const toolCallId = e.tool_call_id || `local-${++toolNumber}`;
           pendingTools.push({ toolCallId, name, input: e.input, ambiguous: false });
           emit({ type: 'tool.started', runId, toolCallId, name, input: e.input ?? null });
@@ -389,7 +362,7 @@ export class Dispatcher {
     try {
       const handle = this.runner.start({
         runId, profile: agent.hermes_profile, model: agent.model, reasoning: agent.reasoning_effort ?? null, maxTurns: Number(agent.max_turns),
-        prompt, systemPrompt: systemPrompt.text, prefillMessages: pack.messages, resumeSessionId: resume, token, timeoutMs, runBudgetSeconds,
+        prompt, systemPrompt: systemPrompt.text, prefillMessages: pack.messages, resumeSessionId: null, token, timeoutMs, runBudgetSeconds,
       }, onEvent);
       act.handle = handle;
       if (act.cancelReason) handle.cancel(act.cancelReason);
@@ -409,16 +382,9 @@ export class Dispatcher {
     const closeRun = async (sql: Q) => {
       await sql`update app.run set status = ${result.status}, exit_code = ${result.exitCode}, tokens = ${result.tokens ? sql.json(result.tokens as never) : null},
         duration_ms = ${Math.round(result.durationMs)}, error = ${result.error ? scrub(result.error).slice(0, 1000) : null}, hermes_session_id = ${sessionId}, finished_at = now() where id = ${runId}`;
-      if (!chatSession || !sessionId) return;
-      if (result.status === 'failed' && resume && /session.{0,60}(?:not found|does not exist|unknown|invalid)|(?:unknown|invalid|no such) session/i.test(result.error ?? '')) {
-        await sql`delete from app.agent_session where conversation_id=${card.conversation_id} and agent_id=${card.agent_id}
-          and hermes_session_id=${resume} and access_fingerprint in (${fingerprint},${pendingKey})`;
-      } else if (result.status === 'succeeded' || !started && result.sessionId) {
-        await saveSession(sessionId, result.status === 'succeeded' && !namedCalculation ? fingerprint : pendingKey, sql);
-      }
     };
 
-    // Commit a successful chat run, reusable session and reply together. A
+    // Commit a successful chat run and reply together. A
     // user Stop during any of those writes rolls all three back before events.
     if (chatSession && result.status === 'succeeded' && !['review', 'change_proposal'].includes(card.kind)) {
       if (act.cancelReason !== 'user') {

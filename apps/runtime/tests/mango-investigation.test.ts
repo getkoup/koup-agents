@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { CalculationDraft, CalculationHistory, CalculationPreview, NamedCalculation, WorkflowHistory, WorkflowPreview } from '@koup-agents/contracts';
-import { mango, mangoHarness, referencesIn, second } from './mango-harness';
+import { HIDDEN_ANSWER_TEXT } from '@koup-agents/contracts';
+import { evidenceIn, mango, mangoHarness, prefillOf, second } from './mango-harness';
 
 // First acceptance scenario (docs/product-board/program.md), offline. Real chat
 // API, dispatcher, prompts, follow-up context, grants and MCP tool functions on
@@ -78,8 +79,17 @@ async function investigate(question = QUESTION, existing?: Awaited<ReturnType<ty
   return { ...c, mira, analyst, reportNumber: Number(started!.seq) };
 }
 
-const expectedReference = (reportNumber: number) =>
-  [{ reportNumber, client_id: mango, name: 'booking_counts', ...PERIOD, compare: BASELINE }];
+/** The footer line the MCP evidence hook's record of the Analyst's comparison becomes in the next prefill. */
+const COMPARISON = '[evidence] report booking_counts {client:"Mango Hand Car Wash", from:"2026-12-09", to:"2026-12-11", '
+  + 'timezone:"America/Denver", compare:{"to":"2026-12-08","from":"2026-12-06"}} → ';
+/** A later run sees the earlier investigation: the question, both answers and the comparison's evidence. */
+function expectInvestigation(turn: Parameters<typeof prefillOf>[0]) {
+  const text = prefillOf(turn);
+  for (const part of [QUESTION, 'Asking the Analyst.', PRIOR_ANSWER]) expect(text).toContain(part);
+  const lines = evidenceIn(turn);
+  expect(lines.length).toBeGreaterThan(0);
+  expect(lines.every(l => l.startsWith(COMPARISON))).toBe(true);
+}
 
 async function publishWorkflow(phrase: string) {
   const owner = crypto.randomUUID();
@@ -95,12 +105,12 @@ async function publishWorkflow(phrase: string) {
   return instructions;
 }
 
-test('a published workflow reaches the routed Analyst and leaves only permitted report references on the next question', async () => {
+test('a published workflow reaches the routed Analyst and the next question sees the conversation, not the workflow', async () => {
   const instructions = await publishWorkflow('do daily analysis');
-  // Both agents already have compatible sessions and a different report in this chat.
+  // The chat already has a different report.
   const prior = await investigate();
-  const saved = await q`select hermes_session_id as id from app.agent_session where conversation_id=${prior.id}`;
-  expect(saved.map(s => s.id).sort()).toEqual([prior.mira.sessionId, prior.analyst.sessionId].sort());
+  // Chat never stores a model session.
+  expect(await q`select from app.agent_session where conversation_id=${prior.id}`).toHaveLength(0);
   // Real route_to_agent call. The brief in investigate() does not contain the trigger.
   const c = await investigate('Do daily analysis!', prior);
   expect(c.reportNumber).not.toBe(prior.reportNumber);
@@ -115,6 +125,7 @@ test('a published workflow reaches the routed Analyst and leaves only permitted 
     expect(turn.input.prompt).not.toContain(JSON.stringify(instructions));
     expect(turn.input.prompt).not.toContain(PRIOR_ANSWER);
   }
+  expect(prefillOf(follow[0]!)).toContain('Do daily analysis!');
 }, 30_000);
 
 test('Stop during a workflow cannot revive the older report session or promote the late answer', async () => {
@@ -132,19 +143,21 @@ test('Stop during a workflow cannot revive the older report session or promote t
   await done(queued);
   expect((await card(stopped)).status).toBe('cancelled');
   expect(follow.input.resumeSessionId).toBeNull();
-  expect(referencesIn(follow.input.prompt)).toEqual([]);
+  // The stopped workflow's late answer never reaches the next run, in the prompt or the prefill.
   expect(follow.input.prompt).not.toContain('Late workflow answer');
+  expect(prefillOf(follow)).not.toContain('Late workflow answer');
+  expectInvestigation(follow);
   expect(follow.input.prompt).not.toContain('<owner_workflow_steps>');
   expect(follow.input.prompt).toContain('ask for clarification');
 }, 30_000);
 
-test('evidence follow-up: Mira receives the routed Analyst report parameters, not the prior answer, and rereads with the same clock', async () => {
+test('evidence follow-up: Mira sees the routed Analyst answer with its evidence and rereads with the same clock', async () => {
   const c = await investigate();
   const id = await c.ask('Agent, how sure are you about where the data came from?');
   const mira = await next();
   expect(await card(id)).toMatchObject({ agent_id: 'mother', client_id: mango, client_scope: [mango] });
-  expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
-  expect(mira.input.prompt).toContain('If the user asks how sure you are or where a figure came from');
+  expectInvestigation(mira);
+  // The earlier answer arrives as prefill, never pasted into the prompt.
   expect(mira.input.prompt).not.toMatch(PRIOR_FIGURE);
   expect(mira.input.prompt).not.toContain('Campaign Zeta');
   expect(mira.input.prompt).not.toContain('Asking the Analyst.');
@@ -156,15 +169,13 @@ test('evidence follow-up: Mira receives the routed Analyst report parameters, no
     .toEqual({ error: { code: 'INVALID' } });
   mira.succeed('GHL booking_counts for Mango, 9–11 Dec on America/Denver.');
   await done(id);
-  // Limit: the coordinator resumes its own Hermes session, which in production
-  // holds its earlier turn. This runner does not model provider memory.
-  expect(mira.input.resumeSessionId).toBe(c.mira.sessionId);
+  expect(mira.input.resumeSessionId).toBeNull();
 }, 30_000);
 
 async function campaignFollowup(c: Awaited<ReturnType<typeof investigate>>) {
   const id = await c.ask('Which campaigns?');
   const mira = await next();
-  expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  expectInvestigation(mira);
   const routed = await mira.tool('route_to_agent', { agent_id: 'account_analyst', client_id: mango, intent: 'ask',
     question: `Which campaigns? reportNumber ${c.reportNumber}, same client, dates and America/Denver clock.` });
   expect(routed.json).toMatchObject({ status: 'routed' });
@@ -173,10 +184,10 @@ async function campaignFollowup(c: Awaited<ReturnType<typeof investigate>>) {
   const analyst = await next();
   const childId = routed.json.card_id as string;
   expect(await card(childId)).toMatchObject({ root_card_id: id, client_id: mango, client_scope: [mango] });
-  // The routed specialist gets the same verified parameters from the database, not from Mira's text.
-  expect(referencesIn(analyst.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  // The routed specialist gets the same checked evidence from the database, not from Mira's text.
+  expectInvestigation(analyst);
+  expect(prefillOf(analyst)).toContain('Which campaigns?');
   expect(analyst.input.prompt).not.toMatch(PRIOR_FIGURE);
-  expect(analyst.input.prompt).toContain('ad_breakdown accepts no timezone');
   const campaigns = await analyst.tool('report', { name: 'ad_breakdown', level: 'campaign', client_id: mango,
     from: PERIOD.from, to: PERIOD.to });
   expect(campaigns.isError).toBe(false);
@@ -190,17 +201,19 @@ async function campaignFollowup(c: Awaited<ReturnType<typeof investigate>>) {
 test('“Which campaigns?” carries the report through a second routing to the Analyst, who reads campaigns fresh', async () => {
   const c = await investigate();
   const follow = await campaignFollowup(c);
-  expect(follow.map(t => t.input.resumeSessionId)).toEqual([c.mira.sessionId, c.analyst.sessionId]);
+  expect(follow.map(t => t.input.resumeSessionId)).toEqual([null, null]);
 }, 30_000);
 
-test('revoking the Analyst report grant removes the reference, the provenance guidance and the session', async () => {
+test('revoking the Analyst report grant hides the earlier answer and its evidence', async () => {
   const c = await investigate();
   await asPostgres(`update app.specialist_access set disabled_tools='{query_data,report}' where user_id='${h.user}'`);
   try {
     const id = await c.ask('Which campaigns?');
     const mira = await next();
     expect(await card(id)).toMatchObject({ client_id: mango });
-    expect(referencesIn(mira.input.prompt)).toEqual([]);
+    expect(evidenceIn(mira)).toEqual([]);
+    expect(prefillOf(mira)).not.toContain(PRIOR_ANSWER);
+    expect(prefillOf(mira)).toContain(HIDDEN_ANSWER_TEXT);
     expect(mira.input.prompt).not.toContain('If the user asks how sure you are');
     expect(mira.input.resumeSessionId).toBeNull();
     // The coordinator's direct read depends on the same grant.
@@ -234,10 +247,10 @@ test('losing access to Mango hides the investigation chat, so no follow-up can b
   } finally {
     await asPostgres(`insert into app.user_client_access values ('${h.user}','${mango}')`);
   }
-  // Control: the same chat with access restored resolves the reference again.
+  // Control: the same chat with access restored shows the investigation again.
   const id = await c.ask('Which campaigns?');
   const mira = await next();
-  expect(referencesIn(mira.input.prompt)).toEqual(expectedReference(c.reportNumber));
+  expectInvestigation(mira);
   mira.succeed('Asking the Analyst about campaigns.');
   await done(id);
 }, 30_000);
@@ -336,7 +349,10 @@ test('signed approval changes a fresh Analyst read for one client without changi
   await call('/conversations/'+originalChat.id,undefined,404,owner);
   const same = await originalChat.ask('Explain that.',{clientId:mango,agentId:'account_analyst'});
   const changed = await next();
-  expect(referencesIn(changed.input.prompt)).toEqual([expect.objectContaining({name:'ad_breakdown'})]);
+  // The answer used a calculation version that no longer applies: the whole turn is hidden.
+  expect(evidenceIn(changed)).toEqual([]);
+  expect(prefillOf(changed)).not.toContain('$60');
+  expect(prefillOf(changed)).toContain(HIDDEN_ANSWER_TEXT);
   expect(changed.input.resumeSessionId).toBeNull();
   expect(changed.input.prompt).not.toContain('$60');
   expect(changed.input.prompt).not.toContain('For a follow-up about a recent calculation reference');

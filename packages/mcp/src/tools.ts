@@ -1,4 +1,5 @@
 import { describeData } from './discovery';
+import { recordEvidence } from './evidence';
 import { callFn, type Tx } from './db';
 import { ToolError } from './errors';
 import { queryData, type QueryArgs } from './query';
@@ -15,7 +16,7 @@ const MAX_CHARS = 20_000;
 export async function runTool(tx: Tx, name: ToolName, args: Record<string, unknown>): Promise<unknown> {
   if (SQL_TOOLS.has(name)) return callFn(tx, name, args);
   const result = await runReadTool(tx, name, args);
-  // W2: evidence hook
+  await recordEvidence(tx, name, args, result); // W2: evidence hook
   return result;
 }
 

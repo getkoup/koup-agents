@@ -6,12 +6,12 @@ import { COOKIE, signSession } from '../src/api/http';
 import type { Config } from '../src/config';
 import * as database from '../src/db';
 import { artifactAtDispatch, saveArtifact } from '../src/artifacts';
-import { sessionForRun } from '../src/chat-session';
-import { followupContext } from '../src/clarification';
+import { buildContextPack } from '../src/context/pack';
 import { clientPreference } from '../src/preferences';
 import { chatCoaching } from '../src/coaching';
 import { buildPrompt } from '../src/prompt';
 import { FakeRunner } from '../src/runner/fake';
+import { evidence, HIDDEN_ANSWER_TEXT, packText } from './pack-helpers';
 import { reportFixture } from './report-fixture';
 
 const { pg, q, user, other, client, second, chat, different } = reportFixture();
@@ -74,6 +74,7 @@ async function delivered(cardId: string, report = false, conversation: string = 
     await q`insert into app.run_event(run_id,conversation_id,type,data) values
       (${run},${conversation},'tool.started',${JSON.stringify({name:'report',input})}::jsonb),
       (${run},${conversation},'tool.completed','{"name":"report","isError":false,"outputPreview":"DO NOT COPY"}')`;
+    await evidence(q,run,'report',input,{from:input.from,to:input.to});
   }
   await q`insert into app.message(id,conversation_id,role,agent_id,card_id,run_id,content,created_at)
     select ${answer},${conversation},'assistant',agent_id,id,${run},'Original response',clock_timestamp()
@@ -112,9 +113,14 @@ test('queued chat follows the preceding report across a tied clock, reverse UUID
     const [report] = await q`select seq from app.run_event where run_id=${run} and type='tool.started'`;
     const next = await claim();
     expect(next?.id).toBe(queued.cardId);
-    expect((await followupContext(q,next!)).recentReports).toEqual([
-      {name:'lead_sources',client_id:client,from:'2026-11-12',to:'2026-11-14',reportNumber:Number(report!.seq)},
-    ]);
+    expect(report).toBeDefined();
+    // The queued question sees the answer that arrived after it was asked, with its evidence.
+    const seen = await packText(q,next!);
+    expect(seen).toContain('Show leads');
+    expect(seen).toContain('report lead_sources {client:');
+    expect(seen).toContain('from:"2026-11-12", to:"2026-11-14"');
+    expect(seen).not.toContain('DO NOT COPY');
+    expect(seen).not.toContain('Add revenue');
     await delivered(queued.cardId!,false,conversation);
     expect((await claim())?.id).toBe(later.cardId);
     await delivered(later.cardId!,true,conversation);
@@ -126,7 +132,10 @@ test('queued chat follows the preceding report across a tied clock, reverse UUID
       denied.userMessage.id, denied.assistantMessage!.id, afterDenial.userMessage.id,
     ]);
     const [last] = await q`select * from app.card where id=${afterDenial.cardId}`;
-    expect(await followupContext(q,last!)).toEqual({});
+    // The denial is the turn right before the next question; nothing is skipped over it.
+    const pack = (await buildContextPack(q,last!,last!.agent_id)).messages;
+    expect(pack.at(-2)?.content).toBe('Show hidden client');
+    expect(pack.at(-1)?.content).toContain((await q`select content from app.message where id=${denied.assistantMessage!.id}`)[0]!.content);
     const [turns] = await q`select count(distinct created_at)::int as times from app.message
       where conversation_id=${conversation} and role='user'`;
     expect(turns!.times).toBe(6);
@@ -471,7 +480,7 @@ test('a level 2 Mother assignment reaches Meta and Creative without carrying or 
     expect(creative).toMatchObject({status:'queued',parent_card_id:meta.id,root_card_id:turn.cardId});
     expect(await chatCoaching(q,meta)).toBeUndefined();
     expect(await chatCoaching(q,creative)).toBeUndefined();
-    expect(await followupContext(q,creative)).toEqual({});
+    expect(await packText(q,creative)).not.toContain('```evidence');
     await q`update app.specialist_access set level=1 where user_id=${user} and agent_id='meta_manager'`;
     await expect(chatCoaching(q,creative)).rejects.toThrow('unavailable');
     await q`update app.specialist_access set level=2 where user_id=${user} and agent_id='meta_manager'`;
@@ -627,9 +636,10 @@ test('a confirmed switch can create an artifact or repeat, never edit a saved vi
   const [card] = await q`select * from app.card where id=${repeat.cardId}`;
   expect(card).toMatchObject({client_id:second,client_scope:[second],input:{artifact:{action:'create'},text:'Same report for Second'}});
   expect(JSON.stringify(card!.input)).not.toContain(client);
-  expect(await followupContext(q,card!)).toEqual({repeatReports:[
-    {name:'lead_sources',client_id:second,from:'2026-11-12',to:'2026-11-14'},
-  ]});
+  // Nothing carries across clients: the earlier client's turn is hidden from this one.
+  const seen = await packText(q,card!);
+  expect(seen).toContain(HIDDEN_ANSWER_TEXT);
+  for (const part of ['lead_sources','2026-11-12','Lead sources for Test','Original response']) expect(seen).not.toContain(part);
   await send('Use rows', {clientId:client,repeatFromClientId:second,correctionOf:answer}, 400);
   await send(correction, {clientId:client,repeatFromClientId:second}, 400);
   for (const content of ['Refresh this artifact','Add totals to this artifact']) {
@@ -716,38 +726,27 @@ test('a query answer loses both its private pin and correction context on source
   }
 });
 
-test('only the same correction, private preference version and access can resume a chat session', async () => {
+test('a follow-up after a correction sees the corrected turn only while its sources are available', async () => {
   const original = await ask('Weekly leads');
   const {answer} = await delivered(original.cardId,true);
   const path = '/conversations/' + chat + '/messages';
   const turn = await call<{cardId:string}>(user,path,'POST',{content:'Add totals',correctionOf:answer},202);
   const [card] = await q`select * from app.card where id=${turn.cardId}`;
   const coaching = await chatCoaching(q,card!);
-  const context = {preferenceVersion:2,correctionId:coaching!.correctionId};
-  const session = await sessionForRun(q,card!,1,{...context,revise:!!coaching?.revise});
-  expect(session.followup).toEqual({});
-  await q`insert into app.agent_session(conversation_id,agent_id,hermes_session_id,access_fingerprint)
-    values (${chat},'account_analyst','corrected',${session.fingerprint})`;
   await delivered(turn.cardId,true);
   const next = await ask('Now yesterday');
   const [followup] = await q`select * from app.card where id=${next.cardId}`;
-  expect((await chatCoaching(q,followup!))?.correctionId).toBe(context.correctionId);
-  const resume = async (overrides = {}) => (await sessionForRun(q,followup!,1,{...context,...overrides})).resume;
-  expect(await resume()).toBe('corrected');
-  expect(await resume({preferenceVersion:3})).toBeNull();
-  expect(await resume({correctionId:crypto.randomUUID()})).toBeNull();
+  expect((await chatCoaching(q,followup!))?.correctionId).toBe(coaching!.correctionId);
+  const seen = async () => packText(q,followup!);
+  for (const part of ['Weekly leads','Add totals','Original response','report lead_sources']) expect(await seen()).toContain(part);
   await q`update app.source_connection set enabled=false where platform='ghl'`;
   try {
-    expect(await resume()).toBeNull();
+    expect(await seen()).not.toContain('report lead_sources');
+    expect(await seen()).toContain(HIDDEN_ANSWER_TEXT);
   } finally {
     await q`update app.source_connection set enabled=true where platform='ghl'`;
   }
-  await q`update app.app_user set approval_power='own_clients' where id=${user}`;
-  try {
-    expect(await resume()).toBeNull();
-  } finally {
-    await q`update app.app_user set approval_power='none' where id=${user}`;
-  }
+  expect(await seen()).toContain('report lead_sources');
   await delivered(next.cardId);
 });
 
