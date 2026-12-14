@@ -36,8 +36,9 @@ test('the revised hint labels only the delivered answer whose card and run both 
 });
 
 test('only a verified lesson opens the review; anything else stays ordinary coaching', () => {
-  deepStrictEqual(verifiedLesson({clientId:null, lesson:{correction:' ' + CORRECTION + ' ', proposal:PROPOSAL}}), {correction:CORRECTION, proposal:PROPOSAL});
-  deepStrictEqual(verifiedLesson({clientId:'m', lesson:{correction:CORRECTION, proposal:' ' + CORRECTION}}), {correction:CORRECTION});
+  deepStrictEqual(verifiedLesson({clientId:null, lesson:{correction:' ' + CORRECTION + ' '}}), {correction:CORRECTION});
+  // Model-written wording is never offered: an old or forged proposal field is dropped.
+  deepStrictEqual(verifiedLesson({clientId:'m', lesson:{correction:CORRECTION, proposal:PROPOSAL}}), {correction:CORRECTION});
   deepStrictEqual(verifiedLesson({clientId:'m', lesson:{correction:CORRECTION, proposal:7}}), {correction:CORRECTION});
   for (const context of [{clientId:null}, null, {clientId:null, lesson:{correction:'   '}}, {clientId:null, lesson:{proposal:PROPOSAL}},
     {clientId:null, lesson:'text'}, {clientId:null, lesson:{correction:4}}]) strictEqual(verifiedLesson(context), null);
@@ -47,25 +48,19 @@ test('only a verified lesson opens the review; anything else stays ordinary coac
   doesNotMatch(ordinary, /Review for next time|Your correction/);
 });
 
-test('a suggestion is shown separately as inert text and needs a deliberate choice', () => {
-  const lesson = {correction:CORRECTION, proposal:'<img src=x onerror=alert(1)> **Bold** [link](javascript:x)'};
-  const draft = reviewDraft(lesson);
-  deepStrictEqual([draft.source, draft.text], [null, '']);
-  const html = review(lesson, draft);
+test('the review offers only the user\'s own correction, as inert text', () => {
+  const forged = verifiedLesson({clientId:null, lesson:{correction:'<img src=x onerror=alert(1)> **Bold** [link](javascript:x)', proposal:PROPOSAL}})!;
+  const draft = reviewDraft(forged);
+  deepStrictEqual([draft.source, draft.text], ['correction', forged.correction]);
+  const html = review(forged, draft);
   match(html, />Your correction</);
-  match(html, />Suggested wording</);
-  match(html, /Generated, not checked/);
+  doesNotMatch(html, /Suggested wording|Generated, not checked/);
+  doesNotMatch(html, new RegExp(PROPOSAL));
   match(html, /&lt;img src=x onerror=alert\(1\)&gt; \*\*Bold\*\* \[link\]\(javascript:x\)/);
-  doesNotMatch(html, /<img|<strong|<a |checked=""|<textarea/);
-  const buttons = html.match(/<button[^>]*>[^<]*<\/button>/g) ?? [];
-  strictEqual(buttons.length, 2);
-  for (const button of buttons) match(button, /disabled=""/);
-  const picked = chooseReviewSource(lesson, draft, 'proposal');
-  strictEqual(picked.text, lesson.proposal);
-  match(review(lesson, picked), /<textarea[^>]*>&lt;img/);
+  doesNotMatch(html, /<img|<strong|<a /);
 });
 
-test('without a suggestion the review falls back to the actual correction, editable before use', () => {
+test('the review starts from the actual correction, editable before use', () => {
   const lesson = {correction:CORRECTION};
   const draft = reviewDraft(lesson);
   deepStrictEqual([draft.source, draft.text], ['correction', CORRECTION]);
@@ -80,18 +75,18 @@ test('without a suggestion the review falls back to the actual correction, edita
 });
 
 test('a changed scope blocks the review without showing editors or actions', () => {
-  const lesson = {correction:CORRECTION, proposal:PROPOSAL};
-  const draft = chooseReviewSource(lesson, reviewDraft(lesson), 'proposal');
-  strictEqual(review(lesson, draft, {blocked:true}), '');
+  const lesson = {correction:CORRECTION};
+  strictEqual(review(lesson, reviewDraft(lesson), {blocked:true}), '');
 });
 
 test('review wording, manual correction and editor drafts stay separate', () => {
-  const lesson = {correction:CORRECTION, proposal:PROPOSAL};
+  const lesson = {correction:CORRECTION};
   const edited = {...chooseReviewSource(lesson, reviewDraft(lesson), 'correction'), text:'My own wording'};
-  strictEqual(chooseReviewSource(lesson, edited, 'proposal').text, 'My own wording');
+  strictEqual(chooseReviewSource(lesson, edited, 'correction').text, 'My own wording');
+  strictEqual(chooseReviewSource(lesson, {...edited, text:''}, 'correction').text, CORRECTION);
   strictEqual(reviewDraft(lesson, edited), edited);
   deepStrictEqual(reviewDraft({correction:'Different correction'}, edited).text, 'Different correction');
-  // The manual correction for this answer is not the lesson, and a tab visit never pulls the suggestion.
+  // The manual correction for this answer is not the lesson, and a tab visit never replaces what is there.
   const manual = {...answerDraft('Daily analysis'), correction:'Use last week as the baseline'};
   strictEqual(manual.correction.includes(CORRECTION), false);
   const team = visitCoachingTab(manual, 'team');

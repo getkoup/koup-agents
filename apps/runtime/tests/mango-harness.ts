@@ -39,6 +39,13 @@ function sqlOn(conn: PGlite | Transaction): any {
     json: JSON.stringify,
     unsafe: async (text: string, params: unknown[] = []) => (await conn.query(text, params)).rows,
     begin: (fn: (tx: unknown) => Promise<unknown>) => (conn as PGlite).transaction(tx => fn(sqlOn(tx))),
+    // postgres.js savepoints: a failed body rolls back to the savepoint and the transaction goes on.
+    savepoint: async (fn: (tx: unknown) => Promise<unknown>) => {
+      const name = 'sp_' + Math.random().toString(36).slice(2, 10);
+      await conn.query('savepoint ' + name);
+      try { const out = await fn(sqlOn(conn)); await conn.query('release savepoint ' + name); return out; }
+      catch (e) { await conn.query('rollback to savepoint ' + name); throw e; }
+    },
   });
 }
 

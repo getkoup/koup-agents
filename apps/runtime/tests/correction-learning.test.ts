@@ -4,7 +4,6 @@ import type { AnswerCoachingContext, PreferenceHistory } from '@koup-agents/cont
 import { createApp } from '../src/app';
 import { COOKIE, signSession } from '../src/api/http';
 import type { Config } from '../src/config';
-import { correctionProposal } from '../src/correction-proposal';
 import * as database from '../src/db';
 import { clientPreference } from '../src/preferences';
 import { FakeRunner } from '../src/runner/fake';
@@ -15,10 +14,17 @@ import { reportFixture } from './report-fixture';
 // A synthetic signed-in journey: real chat and correction routes, dispatcher,
 // permission functions and in-memory PGlite. Only Hermes is an in-process
 // fake that answers from the prompt it receives, as a model would.
+//
+// W6: a correction is learned only through propose_learning and an Owner's
+// approval (learning.test.ts). The old "For next time:" line is no longer
+// asked for or parsed: this fake model still writes one after a correction,
+// and the tests prove that text stays inert (no coaching suggestion, no
+// proposal, no saved change).
 const { pg, q, user, other, client, second } = reportFixture();
 const owner = crypto.randomUUID();
 
 const LESSON = 'Start with the largest change and finish with one action.';
+// What an old-style model reply still appends; nothing may pick it up.
 const PROPOSAL = 'Lead with the largest change. End with one action.';
 const ONE_OFF = 'Use the previous day for this answer only.';
 // L5 tells the agent it is being corrected (build plan W6 wording, rendered by W4).
@@ -124,25 +130,29 @@ const reply = async (card: string) => (await q<{ id: string; content: string }[]
   select id, content from app.message where card_id=${card} and role='assistant'`)[0]!;
 const children = (root: string) => q<{ id: string }[]>`select id from app.card where root_card_id=${root} order by created_at`;
 
-// Everything a proposal must never change on its own.
+// Everything model text must never change on its own.
 const durable = async () => ({
   persona: await call(user, '/persona/history'),
   client: await call(user, '/persona/history?clientId=' + client),
   suggestions: await call<unknown>(user, '/agent-suggestions'),
   agents: await q`select id, instructions, config_version from app.agent order by id`,
+  learning: await q`select id, status from app.learning_proposal order by id`,
+  prompts: await q`select target, version from app.prompt_head order by target`,
+  knowledge: await q`select entry_id, version from app.knowledge_head order by entry_id`,
+  rules: await q`select rule_key, client_key, version from app.business_rule_head order by rule_key, client_key`,
 });
 
 const reviewAnswer = (chat: string, answer: string, status = 200) =>
   call<AnswerCoachingContext>(user, '/conversations/' + chat + '/coaching/' + answer, 'GET', undefined, status);
 
-test('Analyst: Correct answer → Apply in this chat proposes an inert line, ordinary chat is unchanged', async () => {
+test('Analyst: Correct answer → Apply in this chat asks for propose_learning; a model-written line stays inert', async () => {
   const before = await durable();
   const chat = await newChat();
   const first = await ask(chat, 'How did bookings change?', { agentId: 'account_analyst', clientId: client });
   await done(first);
   expect(promptFor(first)).not.toContain('For next time');
   const original = await reply(first);
-  expect(correctionProposal(original.content)).toBeUndefined();
+  expect(original.content).not.toContain('For next time');
   expect(await reviewAnswer(chat, original.id)).toEqual({clientId:client});
 
   const fix = await ask(chat, LESSON, { agentId: 'account_analyst', clientId: client, correctionOf: original.id });
@@ -151,9 +161,11 @@ test('Analyst: Correct answer → Apply in this chat proposes an inert line, ord
   expect(prompt).toContain(ASKED + original.id);
   expect(prompt).toContain("If the correction states a reusable preference, fact or rule, call propose_learning; for a one-off fix, don't.");
   expect(prompt).toContain('Requested correction: ' + LESSON);
+  expect(prompt).not.toContain('For next time');
   const corrected = await reply(fix);
-  expect(correctionProposal(corrected.content)).toBe(PROPOSAL);
-  expect(await reviewAnswer(chat, corrected.id)).toEqual({ clientId: client, lesson: { correction: LESSON, proposal: PROPOSAL } });
+  // The model still wrote the old line; the review offers only the user's own words.
+  expect(corrected.content).toContain('For next time: ' + PROPOSAL);
+  expect(await reviewAnswer(chat, corrected.id)).toEqual({ clientId: client, lesson: { correction: LESSON } });
 
   // A historical follow-up keeps the user's own correction, never the proposal.
   const next = await ask(chat, 'And last week?', { agentId: 'account_analyst', clientId: client });
@@ -164,9 +176,9 @@ test('Analyst: Correct answer → Apply in this chat proposes an inert line, ord
   expect(followup).not.toContain('For next time');
   expect(followup).not.toContain(PROPOSAL);
   const followupReply = await reply(next);
-  expect(correctionProposal(followupReply.content)).toBeUndefined();
+  expect(followupReply.content).not.toContain('For next time');
   expect(await reviewAnswer(chat, followupReply.id)).toEqual({clientId:client});
-  expect(await reviewAnswer(chat, corrected.id)).toEqual({clientId:client, lesson:{correction:LESSON, proposal:PROPOSAL}});
+  expect(await reviewAnswer(chat, corrected.id)).toEqual({clientId:client, lesson:{correction:LESSON}});
 
   // An artifact request and an unrelated chat get no marker either.
   const artifact = await ask(chat, '/artifact How did bookings change?', { clientId: client });
@@ -177,12 +189,12 @@ test('Analyst: Correct answer → Apply in this chat proposes an inert line, ord
   expect(promptFor(elsewhere)).not.toContain('For next time');
   expect(promptFor(elsewhere)).not.toContain(LESSON);
 
-  // Inert: nothing was saved, suggested, granted or queued from the line.
+  // Inert: nothing was saved, suggested, proposed, granted or queued from the line.
   expect(await durable()).toEqual(before);
   expect([...await q`select id from app.card where conversation_id=${chat} and kind<>'question'`]).toEqual([]);
 });
 
-test('Mira: a routed correction reaches the authorized Analyst, which alone proposes', async () => {
+test('Mira: a routed correction reaches the authorized Analyst with the correction line; its text proposes nothing', async () => {
   const before = await durable();
   const chat = await newChat();
   route = true;
@@ -196,14 +208,15 @@ test('Mira: a routed correction reaches the authorized Analyst, which alone prop
   const fix = await ask(chat, LESSON, { agentId: 'mother', correctionOf: answer.id });
   await done(fix);
   expect(promptFor(fix)).toContain(ASKED + answer.id);
-  expect(correctionProposal((await reply(fix)).content)).toBeUndefined();
+  expect((await reply(fix)).content).not.toContain('For next time');
   const [child] = await children(fix);
   await done(child!.id);
   expect(promptFor(child!.id)).toContain(ASKED + answer.id);
   expect(promptFor(child!.id)).toContain('Requested correction: ' + LESSON);
   const delivered = await reply(child!.id);
   await reviewAnswer(chat, (await reply(fix)).id, 404);
-  expect(await reviewAnswer(chat, delivered.id)).toEqual({clientId:client, lesson:{correction:LESSON, proposal:PROPOSAL}});
+  expect(delivered.content).toContain('For next time: ' + PROPOSAL);
+  expect(await reviewAnswer(chat, delivered.id)).toEqual({clientId:client, lesson:{correction:LESSON}});
   expect(await durable()).toEqual(before);
 });
 

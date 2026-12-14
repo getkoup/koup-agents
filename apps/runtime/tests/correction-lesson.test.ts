@@ -88,7 +88,7 @@ async function delivered(cardId: string, conversation: string, opts: { report?: 
 
 const revised = (tasks: ChatTask[]) => tasks.filter(t => t.revised).map(t => t.cardId);
 
-test('a delivered direct correction offers only the exact correction, on demand and after reload', async () => {
+test('a delivered direct correction offers only the exact correction (never model text), on demand and after reload', async () => {
   const { id, path } = await chat('Direct correction');
   const send = (body: object, status = 202) =>
     call<{cardId:string;userMessage:{id:string}}>(user, path + '/messages', 'POST', {agentId:'account_analyst',clientId:client,...body}, status);
@@ -166,6 +166,12 @@ test('a delivered direct correction offers only the exact correction, on demand 
   await q`update app.message set content='Original answer.\nFor next time: End with one action.' where id=${source.answer}`;
   expect(await call(user, path + '/coaching/' + source.answer)).toEqual(plain);
   expect(await call(user, endpoint)).toEqual(expected);
+  // W6: model text is never offered as wording, even on the revised reply (the parser is gone;
+  // a reusable change is a propose_learning proposal for an Owner instead).
+  await q`update app.message set content='Revised answer.\nFor next time: Always skip the period.' where id=${result.answer}`;
+  expect(await call(user, endpoint)).toEqual(expected);
+  expect(JSON.stringify(await call(user, endpoint))).not.toContain('skip the period');
+  expect((await q`select count(*)::int as n from app.learning_proposal`)[0]!.n).toBe(0);
 
   // The correction message must be the signed-in person's own plain message.
   for (const change of [() => q`update app.message set author_user_id=${other} where id=${turn.userMessage.id}`,

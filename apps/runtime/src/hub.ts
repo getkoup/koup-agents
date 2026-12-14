@@ -13,4 +13,4 @@ export function publish(topic: string, payload: unknown = null): void {
     try { fn(payload); } catch { /* a bad subscriber must not break others */ }
   }
 }
-export const TOPIC = { runEvent: 'run_event', card: 'card', kill: 'kill', approval: 'approval', group: 'group' } as const;
+export const TOPIC = { runEvent: 'run_event', card: 'card', kill: 'kill', approval: 'approval', group: 'group', learning: 'learning' } as const;

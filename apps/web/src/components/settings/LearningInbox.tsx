@@ -4,9 +4,9 @@ import {
   KNOWLEDGE_KINDS, SHARED_PROMPT_TARGET, type BusinessRule, type Client, type KnowledgeEntry, type KnowledgeKind, type LearningProposal,
   type LearningStatus, type PromptsListResponse,
 } from '@koup-agents/contracts';
-import { api } from '@/lib/api';
+import { api, isForbidden } from '@/lib/api';
 import { agentName, dateTime, timeAgo } from '@/lib/format';
-import { useAsync } from '@/lib/hooks';
+import { useAsync, useBoardEvents } from '@/lib/hooks';
 import { useApp } from '../AppProvider';
 import { Icon } from '../icons';
 import { Button, EmptyState, ErrorState, Field, Input, LoadingBlock, Notice, Segmented, Select, Tag, Textarea, useToast } from '../ui';
@@ -114,7 +114,10 @@ export function LearningInbox() {
 export function LearningPanel({ client, clients, readOnly, initialStatus = 'pending' }: { client: LearningApi; clients: Client[]; readOnly: boolean; initialStatus?: LearningStatus }) {
   const [status, setStatus] = useState<LearningStatus>(initialStatus);
   const list = useAsync(() => client.learning({ status }), status);
-  const prompts = useAsync(() => client.prompts(), 'prompts');
+  // Prompts are the Owner's; an Admin never gets prompt proposals, so a 403 here just means "no prompts".
+  const prompts = useAsync(() => client.prompts().catch(e => { if (isForbidden(e)) return { prompts: [] }; throw e; }), 'prompts');
+  // A new proposal or someone else's decision changes the pending count: refresh the list shown.
+  useBoardEvents(ev => { if (ev.type === 'learning.pending' || ev.type === 'board.resumed') void list.reload(); });
   const tab = LEARNING_TABS.find(t => t.id === status)!;
   return (
     <div className="flex flex-col gap-5">

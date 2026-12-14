@@ -117,6 +117,15 @@ async function act(a: Action): Promise<void> {
       applies_when: `Only when the user names "${spec.name}"`, params: spec.rule, ...(head ? { base_version: head.version } : {}) });
     return;
   }
+  if (kind === 'approve_latest_learning' || kind === 'undo_latest_learning') {
+    // W6: decide the newest proposal through the same API the Learning inbox uses (newest first).
+    const by = await session((spec?.as ?? 'owner') as ActorKey);
+    const approve = kind === 'approve_latest_learning';
+    const { proposals } = await by.ok('GET', `/learning?status=${approve ? 'pending' : 'approved'}`);
+    if (!proposals?.length) throw new Error(`${kind}: no ${approve ? 'pending' : 'approved'} proposal`);
+    await by.ok('POST', `/learning/${proposals[0].id}/${approve ? 'approve' : 'undo'}`, {});
+    return;
+  }
   throw new Error(`setup action ${kind} is not implemented in run.ts`);
 }
 

@@ -18,11 +18,13 @@ const OWNER = user({ role: 'owner', canAdmin: true, canKillSwitch: true });
 const ADMIN = user({ role: 'ops_manager', canAdmin: true });
 const MEMBER = user({});
 
-test('the Owner manages everything, an Admin only their clients, a Member nothing, and View as is read-only', () => {
+test('the Owner manages everything, an Admin only their clients (and the learning proposals for them), a Member nothing, and View as is read-only', () => {
   deepStrictEqual(intelligenceAccess(OWNER), { owner: true, admin: false, viewOnly: false, prompts: true, learning: true, knowledge: true, rules: true });
-  deepStrictEqual(intelligenceAccess(ADMIN), { owner: false, admin: true, viewOnly: false, prompts: false, learning: false, knowledge: true, rules: true });
+  deepStrictEqual(intelligenceAccess(ADMIN), { owner: false, admin: true, viewOnly: false, prompts: false, learning: true, knowledge: true, rules: true });
   deepStrictEqual(intelligenceAccess(MEMBER), { owner: false, admin: false, viewOnly: false, prompts: false, learning: false, knowledge: false, rules: false });
   strictEqual(intelligenceAccess(user({ role: 'owner', canAdmin: true, canKillSwitch: true, active: false })).prompts, false, 'an inactive Owner gets nothing');
+  strictEqual(intelligenceAccess(user({ role: 'ops_manager', canAdmin: true, active: false })).learning, false, 'an inactive Admin gets no inbox');
+  strictEqual(intelligenceAccess(user({ role: 'system', canAdmin: true })).learning, false, 'the system user gets no inbox');
 
   strictEqual(canEditScope(OWNER, [], null), true);
   strictEqual(canEditScope(ADMIN, [MANGO], null), false, 'agency scope is Owner only');

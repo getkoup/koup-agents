@@ -143,7 +143,19 @@ export const cardRoutes: Route[] = [
       // Seed approval state silently so only changes are streamed.
       try { for (const a of await db()`select id, status from app.approval where requested_at > now() - interval '3 days' or decided_at > now() - interval '3 days'`) apSeen.set(a.id, a.status); killSeen = (await getKillSwitch(db())).enabled; } catch { /* ignore */ }
       sink.send(null, 'kill_switch', { type: 'kill_switch', killSwitch: await getKillSwitch(db()) });
-      const offs = [subscribe(TOPIC.card, () => void poll()), subscribe(TOPIC.kill, () => void poll()), subscribe(TOPIC.approval, () => void pollApprovals())];
+      const offs = [subscribe(TOPIC.card, () => void poll()), subscribe(TOPIC.kill, () => void poll()), subscribe(TOPIC.approval, () => void pollApprovals()),
+        subscribe(TOPIC.learning, () => void pollLearning())];
+      // Learning proposals are inserted by the MCP server (another process), so the count is also polled.
+      let learningSeen: number | null = null, learningTick = 0;
+      async function pollLearning(): Promise<void> {
+        try {
+          const { pendingLearningCount } = await import('../learning.ts');
+          const pending = await pendingLearningCount(db(), user.id);
+          if (pending === learningSeen) return;
+          learningSeen = pending;
+          sink.send(null, 'learning.pending', { type: 'learning.pending', pending });
+        } catch { /* retry */ }
+      }
       async function pollApprovals(): Promise<void> {
         try {
           const aps = await db()`select a.*, cr.client_id, u.display_name as decided_by_name from app.approval a join app.change_request cr on cr.id = a.change_request_id left join app.app_user u on u.id = a.decided_by_user_id
@@ -159,8 +171,9 @@ export const cardRoutes: Route[] = [
           }
         } catch { /* retry */ }
       }
-      const t = setInterval(() => { void poll(); void pollApprovals(); }, 1000);
+      const t = setInterval(() => { void poll(); void pollApprovals(); if (++learningTick % 5 === 0) void pollLearning(); }, 1000);
       void poll();
+      void pollLearning();
       return () => { dead = true; clearInterval(t); offs.forEach((f) => f()); };
     });
   } },

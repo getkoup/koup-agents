@@ -6,7 +6,7 @@
 //      the harness's two clients and three people).
 //   2. L0 (Koup core) is first and L6 (core reminder) last in every prompt.
 //   3. No chat card is started with resumeSessionId.
-//   4. propose_learning never changes a *_head view (todo: W6 is not built).
+//   4. propose_learning never changes a *_head view or writes a revision.
 //   5. A report for Mira equals the same call for the Analyst under the same grants.
 //   6. Named calculation results are byte-identical before and after 0021.
 //   7. A delegated child never posts a chat message while its parent run is active.
@@ -193,6 +193,40 @@ test('5: under the same grants Mira and the Analyst get the same refusal for a s
   }
 }, 30_000);
 
+test('4: propose_learning never changes any *_head view or writes a revision, whatever it proposes', async () => {
+  const heads = async () => (await q`select
+    (select coalesce(json_agg(p order by p.target),'[]') from app.prompt_head p)::text as prompts,
+    (select coalesce(json_agg(k order by k.entry_id),'[]') from app.knowledge_head k)::text as knowledge,
+    (select coalesce(json_agg(r order by r.rule_key, r.client_id),'[]') from app.business_rule_head r)::text as rules,
+    (select count(*) from app.prompt_revision)::int + (select count(*) from app.knowledge_revision)::int
+      + (select count(*) from app.business_rule_revision)::int as revisions`)[0];
+  const before = await heads();
+  const reason = 'The user corrected this.';
+  const c = await chatFor(U2);
+  const id = (await c.ask('That sign-off is wrong; remember the right one.', mango))!;
+  const mira = await next();
+  await inScope(mira);
+  const proposals = [
+    { target: 'rule', action: 'update', key: 'answer.client_marker', client_id: mango,
+      payload: { kind: 'answer', title: 'Mango house style', applies_when: 'any answer for this client', instruction: 'Sign off with MANGO-RULE-6000.' } },
+    { target: 'knowledge', action: 'update', key: (await q`select md5('mk')::uuid::text as id`)[0]!.id, client_id: mango,
+      payload: { title: 'Mango pinned note', body: 'Mango washes vans too.', kind: 'fact', tags: ['pinned'] } },
+    { target: 'prompt', action: 'update', key: '_shared', payload: { target: '_shared', body_patch: { append: 'Be brief.' } } },
+  ];
+  for (const p of proposals) {
+    const out = await mira.tool('propose_learning', { reason, ...p });
+    expect(out.isError, out.text).toBe(false);
+    expect(out.json.status).toBe('proposed');
+    expect(await heads()).toEqual(before);
+  }
+  // Outside the card's scope: refused, and still nothing written.
+  expect((await mira.tool('propose_learning', { reason, ...proposals[0], client_id: second })).isError).toBe(true);
+  mira.succeed('I proposed the change; nothing changes until an Owner approves it.');
+  await done(id);
+  expect(await heads()).toEqual(before);
+  expect((await q`select count(*)::int as n from app.learning_proposal where status='pending'`)[0]!.n).toBe(3);
+}, 30_000);
+
 test('2 and 3: every prompt starts with the Koup core and ends with its reminder, and no chat card resumes a session', async () => {
   expect(seen.length).toBeGreaterThanOrEqual(12);
   expect(seen).toHaveLength(runner.turns.length);
@@ -205,8 +239,6 @@ test('2 and 3: every prompt starts with the Koup core and ends with its reminder
   // Delegated children are chat cards too.
   expect(seen.some(s => s.card.interactive && s.card.parent_card_id)).toBe(true);
 });
-
-test.todo('4: propose_learning never changes any *_head view (W6, learning from corrections, is not in this build)');
 
 // 6. Migration fidelity for results: each fixture calculation is resolved on the
 // schema before 0021 (legacy calculation_revision, legacy resolution), then

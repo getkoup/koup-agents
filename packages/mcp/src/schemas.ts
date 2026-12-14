@@ -150,7 +150,11 @@ export const TOOL_SPECS = {
     schema: z.object({ agent_id: agentId, client_id: uuid.optional(), question: z.string().min(1).max(4000), wait_seconds: z.number().int().min(30).max(280).default(240) }).strict(),
   },
   propose_learning: {
-    description: 'Propose a reusable change to a prompt, a knowledge entry or a business rule after a correction. Nothing is saved until an Owner approves it.',
+    description: 'Propose a reusable change to a prompt, a knowledge entry or a business rule after a user correction (once per lasting preference, definition or rule; never for a one-off fix). Nothing is saved until an Owner approves it, so tell the user it is waiting for approval. payload by target: '
+      + 'prompt (action update only, no client_id): { target: "_shared" or your own agent id, body_patch: { find, replace } (find occurs once) or { append } }. '
+      + 'knowledge: create or update { title, body, kind: definition|fact|procedure|glossary, tags? }, retire {}; key is the entry id for update and retire. '
+      + 'rule: create or update { kind: answer|workflow|calculation, title, applies_when, instruction (answer, workflow), params (calculation), agents? }, retire {}; key is the rule key (from list_rules). '
+      + 'client_id limits knowledge or a rule to one client; leave it out for agency-wide.',
     schema: z.object({
       target: z.enum(['prompt', 'knowledge', 'rule']), action: z.enum(['create', 'update', 'retire']), key: z.string().min(1).max(120).optional(),
       client_id: uuid.optional(), payload: obj, reason: z.string().min(3).max(600),
