@@ -13,7 +13,7 @@ bun run typecheck
 KOUP_DATA_DIR=$(mktemp -d) bun test tests/unit.test.ts
 bun test tests/bots.test.ts
 KOUP_PORT=4600 bun tests/fake-hermes.ts
-bun tests/live.ts <logins file> [together data search meta tools models helpers files stop people apps schedule artifacts restart skills]
+bun tests/live.ts <logins file> [together data search meta tools models helpers files stop people apps schedule artifacts restart skills behave share]
 ```
 
 `tests/live.ts` talks to the running app and real Hermes. It uses the ChatGPT login and adds chats, and `people` adds a person called Temp.
@@ -42,16 +42,30 @@ docker build -t koup-browser:1 browser
 - The model chooser shows what the ChatGPT login really has. `src/models.ts` asks Hermes every hour and keeps the last good list in `koup/models.json`. If Hermes only has its short built-in list, the last good one stays.
 - "/" in the message box shows the skills in the person's Hermes profile, read fresh each time it opens. The app adds a hidden note that tells the agent which skill to open. Hermes itself is not changed.
 
-## Bots
-- A bot is a Hermes profile without a login (`src/bots.ts`). Its name, job and rules are written to the profile's `SOUL.md`. Hermes itself is not changed.
-- Only the owner makes and changes bots, in the Bots tab or by asking their own agent (tool `bots`), which needs a yes on a card. A person sees only the bots shared with them.
-- A chat with a bot is private to the person. The owner can read it but not write in it, and that is logged.
-- Each task (a Hermes schedule) has one chat that everyone with the bot sees and can write in. Results arrive there.
-- A bot has one memory and one set of files for all its people.
-- Artifacts from a task chat are shared with everyone who has the bot. Those from a private chat stay private.
-- Each company app has a level per bot: Off, Only read, Changes ask first, Changes by itself. "Ask first" needs a person in the chat, so a task that runs alone cannot make such a change.
-- The screens let only the owner change tasks. In a chat this is an instruction to the bot, not a lock.
-- Turning a bot off pauses its tasks and keeps everything. There is no delete.
+## Agents
+- The screens say "Agents". In the code, the tables and the tool they are still called bots.
+- An agent is a Hermes profile without a login (`src/bots.ts`). Its name, job and rules are written to the profile's `SOUL.md`. Hermes itself is not changed.
+- Only the owner makes and changes agents, on the Agents page or by asking their own agent (tool `bots`), which needs a yes on a card. A person sees only the agents shared with them.
+- A chat with an agent is private to the person. The owner can read it but not write in it, and that is logged.
+- Each task (a Hermes schedule) has one chat that everyone with the agent sees and can write in. Results arrive there.
+- An agent has one memory and one set of files for all its people.
+- Artifacts from a task chat are shared with everyone who has the agent. Those from a private chat stay private.
+- Each company app has a level per agent: Off, Only read, Changes ask first, Changes by itself. "Ask first" needs a person in the chat, so a task that runs alone cannot make such a change.
+- The screens let only the owner change tasks. In a chat this is an instruction to the agent, not a lock.
+- Turning an agent off pauses its tasks and keeps everything. There is no delete.
+- Each agent has a face (`web/face.tsx`): drawn in code, so there are no picture files.
+
+## How it behaves and memory
+- Settings has a style, own rules and what the agent remembers (`src/behave.ts`). The style and rules go into the profile's `SOUL.md`, the memories are Hermes's own memory files.
+- A change also counts in chats that are already open: Koup asks Hermes to renew their instructions.
+
+## Skills page
+- `src/skills.ts` reads the skill folders in the person's Hermes profile. A new skill goes into `skills/my-skills/`.
+- Every change is kept as a version in `koup.db` (table `skill_versions`), also after the skill is deleted.
+- Only the owner can share a skill, with everyone or with chosen people and agents. They get a read-only copy in the folder `koup-shared` of their profile, which Hermes reads through its setting `skills.external_dirs`.
+- A change stays with the owner until they push it. A push reaches everyone who has the skill, without asking them.
+- A receiver can use the skill, turn it off for themselves or make an own copy. An own skill with the same name hides the shared one. The share window says so.
+- Off is Hermes's setting `skills.disabled`, per person.
 
 ## Artifacts
 - Charts, reports, pages and pictures an agent makes with the koup tool `artifact` (`src/artifacts.ts`). Every edit is a new version. All versions are kept in `koup.db`.
