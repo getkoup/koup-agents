@@ -4,6 +4,8 @@ A simple chat app for the agency, built on Hermes. Each person has their own age
 
 The whole app is in [`koup-hermes-app/`](koup-hermes-app/). Its [README](koup-hermes-app/README.md) explains how it works, its rules and the Docker images it needs.
 
+Before you build something new, read [AGENTS.md](AGENTS.md). It has the current context, decisions and rules.
+
 ## Run
 
 You need Bun, Docker and Hermes 1.0.4. The app and its Hermes run as two services on this computer:

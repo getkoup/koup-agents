@@ -1,0 +1,78 @@
+# Koup: context for new work
+
+Read this first. `koup-hermes-app/README.md` has the run commands and the details of each part.
+Last updated: 2026-12-16.
+
+## What it is
+A simple chat app for one agency, built on Hermes 1.0.4. It should feel like ChatGPT, with the agency's own data and tools behind it.
+
+- Each person has their own Hermes profile: chats, memory, skills, schedules and files, plus a Docker container for the terminal.
+- Hermes itself is not changed. Everything Koup adds goes through its settings, its API, or Koup's own MCP server.
+- There are two roles. The one **Owner** adds people and can see everything. A **User** sees only their own things.
+- It runs on one computer and its Wi-Fi network. It is being tested and is not ready for production.
+
+## What works today
+- Chat with live answers that survive a lost connection or a Koup restart. Photos, videos and files can be attached (25 MB each).
+- A model chooser with the real models of the ChatGPT login, and a thinking choice (low, medium, high).
+- `/` in the message box starts a skill from the person's Hermes.
+- Artifacts: pages, charts and pictures beside the chat, with versions, saved entries, and buttons that talk to the agent.
+- Schedules, made by asking in a chat. Results arrive in that same chat.
+- Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
+- Settings: memory, skills, apps, look, password. For the owner also people, company apps and uploads.
+
+## How a message travels
+1. `web/chat.tsx` sends it to `src/server.ts`.
+2. `src/runs.ts` starts a run in the person's Hermes profile and follows its events.
+3. The browser gets the steps and text over one event stream (`src/live.ts`).
+4. When the agent needs an app or an artifact, Hermes calls Koup's MCP server, `/mcp` in `src/proxy.ts`.
+5. The finished messages stay in Hermes. `src/transcript.ts` turns them into what the person sees.
+
+## Where things are
+| Part | Files in `koup-hermes-app/` |
+|---|---|
+| Routes, login, checks on input | `src/server.ts` |
+| Settings and fixed values | `src/config.ts` |
+| Database tables | `src/db.ts` |
+| Hermes profiles, their settings and API calls | `src/hermes.ts`, `src/people.ts` |
+| Runs, events and what is shown | `src/runs.ts`, `src/live.ts`, `src/transcript.ts` |
+| Models and `/` skills | `src/models.ts` |
+| Apps, access and confirm cards | `src/proxy.ts`, `src/outbound.ts` |
+| Koup's numbers, and a made-up Meta account | `src/koup-data.ts`, `data-guide/`, `src/practice-meta.ts` |
+| Artifacts | `src/artifacts.ts`, `src/page-helper.ts`, `src/photo.ts`, `web/artifacts.tsx` |
+| Schedules, files | `src/schedules.ts`, `src/files.ts` |
+| Screens | `web/main.tsx`, `web/chat.tsx`, `web/settings.tsx`, `web/ui.tsx`, `web/styles.css` |
+| Docker images | `sandbox/` (terminal), `browser/` (artifact pictures) |
+
+Messages are in each Hermes profile. People, the chat list, access, cards and artifacts are in `koup.db`. Both are under `~/.local/share/koup-hermes`, outside Git. There is no automatic backup.
+
+## Working with the founder
+- Say what you plan in a few simple sentences and get a yes before building, changing or restricting anything.
+- Do not add limits nobody asked for. Offer them as an option for later.
+- Keep answers short, in plain words, and say honestly what was not tested.
+- Keep the app simple. Use what Hermes already has before building something new, and check the installed Hermes 1.0.4 source before saying it lacks something.
+- The founder tests first. A pull request and a merge into `main` come only after they say so.
+
+## Safety rules
+- Never print, log or commit secrets: tokens, keys, passwords, connection strings.
+- Production data is read-only.
+- Never use or renew a GHL refresh token. Each works once, so using it breaks Koup Platform's sync. Read only the current access token.
+- Real Meta is not connected. Connecting it, or making any change there, needs the owner's clear yes.
+- Never stop, change or remove the container `koup-platform-production-copy`, its volume, or any other Koup Platform service.
+- Do not touch the separate personal Hermes in `~/.hermes`.
+- Do not make up data or claim a cause without evidence.
+
+## Building and testing
+- Never start a second copy on the real data: start-up rewrites the real profiles. For a test copy set `KOUP_HERMES_ROOT` to an empty temp folder, and also `KOUP_PORT`, `KOUP_HOST=127.0.0.1`, `KOUP_HERMES_URL` (a fake) and `KOUP_LIVE_ENV=/nonexistent`.
+- Before every commit run `bun run typecheck` and the unit tests. For a screen change, also look at it in a browser at computer and phone size.
+- Before restarting `koup-app`, check that nobody is waiting for an answer: no row in `runs` has the status `running`.
+- Changes in `web/` or `src/` need a restart of `koup-app`. If a Koup tool's description or input changes, restart `koup-app-hermes` afterwards too.
+- `tests/live.ts` uses the real app and the real ChatGPT login. Run only the parts you need.
+- The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
+
+## Known limits and open points
+- The ChatGPT login is a copied token that cannot renew itself. It ends around 25 December 2026. Before then this Hermes needs its own sign-in.
+- Hermes's own browser and its MCP installer are off, because they run outside Docker.
+- The agent cannot watch videos.
+- Not tested on a real phone: dragging the artifact panel (it is hidden there), the model chooser and the `/` menu.
+- In a page with a "done" button, a question can be marked done although the agent was still busy and refused it.
+- Not decided: connecting real Meta, a daily backup, keeping the Koup Data app, turning on Hermes's browser.
