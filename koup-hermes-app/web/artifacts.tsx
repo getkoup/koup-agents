@@ -103,7 +103,7 @@ export function Library({ path, person }: { path: string; person?: string }) {
     {data && !found.length && <p className="small" style={{ padding: "22px 0" }}>{query || kind ? "No artifacts found." : person ? "No artifacts yet." : "Nothing here yet. Ask in a chat, for example “show my ad spend as a chart”."}</p>}</>;
 }
 
-type Detail = { id: string; title: string; kind: string; mime: string; chatId: string | null; mine: boolean; shared: boolean; changed: boolean; versions: { version: number; at: number; by: string | null }[]; level: "view" | "edit" | null; canShare: boolean; maker: string; sharedWith: number; items: object[]; history: { at: number; item: string | null; status: string; person: string; what: string }[] };
+type Detail = { id: string; title: string; kind: string; mime: string; chatId: string | null; mine: boolean; shared: boolean; changed: boolean; versions: { version: number; at: number; by: string | null }[]; chats: { id: string; bot: string | null }[]; level: "view" | "edit" | null; canShare: boolean; maker: string; sharedWith: number; items: object[]; history: { at: number; item: string | null; status: string; person: string; what: string }[] };
 const ENDED: Record<string, string> = { done: "Done", declined: "Said no", failed: "Did not work", blocked: "Blocked", unsure: "Please check", edit: "" };
 export function Viewer({ shown, look, close, path }: { shown: Shown; look: string; close: () => void; path: string }) {
   const [full, setFull] = useState(false), [broken, setBroken] = useState(""), [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null), { open, pins } = useContext(Viewing), [naming, setNaming] = useState(false), [sharing, setSharing] = useState(false), [past, setPast] = useState(false), pastBox = useRef<HTMLDivElement>(null);
@@ -165,6 +165,15 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
   }, [ref?.id, kept?.id, kept?.level, path]);
   /** Goes to another page and keeps the artifact open beside it. On a phone the artifact would cover the chat. */
   const beyond = (to: string) => { go(to); if (innerWidth > 900 && ref) setTimeout(() => open({ artifact: ref }), 60); };
+  // The chat this artifact already belongs to. The one that is open stays, when it is one of them.
+  const toChat = async () => {
+    const { chats } = await api<Detail>(`/artifacts/${ref!.id}`).catch(() => kept!), here = path.split("/").at(-1);
+    const best = chats.find((chat) => chat.id === here) ?? chats[0];
+    if (!best) return chatAbout();
+    if (best.id !== here) beyond(best.bot ? `/agents/${best.bot}/c/${best.id}` : `/chat/${best.id}`);
+    if (innerWidth <= 900) close();
+    setTimeout(() => document.querySelector<HTMLElement>(".comp textarea")?.focus(), 400);
+  };
   const chatAbout = () => { draft.about = { id: ref!.id, title: kept!.title }; beyond("/"); window.dispatchEvent(new Event("koup-about")); };
   // Someone did something with a suggestion. The open page shows it without loading again.
   useEffect(() => {
@@ -198,10 +207,9 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
     {item.history.length > 1 && <div ref={pastBox}><button className="ver" aria-haspopup="true" aria-expanded={past} onClick={() => setPast(!past)}>Changes<Icon name="down" /></button>
       {past && <div className="menu past" style={{ right: 60, top: 46 }}>{item.history.map((one, i) => <div key={i}><b>{one.what}</b><small>{one.person}{ENDED[one.status] !== "" && ` · ${ENDED[one.status] ?? one.status}`} · {new Date(one.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></div>)}</div>}</div>}
     {item.level === "edit" && changed && <button className="ver" title="Put back the original numbers" onClick={reset}>Reset</button>}
-    {item.chatId && path !== `/chat/${item.chatId}` && <button className="ic" aria-label="Go to chat" title="Go to the chat that made it" onClick={() => go(`/chat/${item.chatId}`)}><Icon name="back" /></button>}
-    {item.level && <button className="ver" title="Start a new chat about this with your own agent" onClick={chatAbout}><Icon name="chat" /><span className="hide-p">Chat about this</span></button>}
+    {item.level && <button className="ver" title={item.chats.length ? "Go to the chat with this artifact" : "Start a chat about this"} onClick={() => void toChat()}><Icon name="chat" /><span className="hide-p">Chat</span></button>}
     {item.canShare && <button className="ic" aria-label="Share" title={item.sharedWith ? `Shared with ${item.sharedWith}` : "Share"} onClick={() => setSharing(true)}><Icon name="share" /></button>}
     {seen && <PinButton name={item.title} on={pinned} onClick={keepIt} />}
-    <More name={item.title} pinned={pinned} onPin={seen ? keepIt : undefined} onRename={item.mine ? () => setNaming(true) : undefined} onDelete={item.mine ? remove : undefined}><a className="row" href={`${url(ref)}?download=1`} download><Icon name="get" /><span>Download</span></a></More></>)}{sharing && item && <Share id={item.id} title={item.title} close={() => { setSharing(false); void reload(); }} />}
+    <More name={item.title} pinned={pinned} onPin={seen ? keepIt : undefined} onRename={item.mine ? () => setNaming(true) : undefined} onDelete={item.mine ? remove : undefined}>{item.level && <button className="row" onClick={chatAbout}><Icon name="plus" /><span>New chat about this</span></button>}<a className="row" href={`${url(ref)}?download=1`} download><Icon name="get" /><span>Download</span></a></More></>)}{sharing && item && <Share id={item.id} title={item.title} close={() => { setSharing(false); void reload(); }} />}
     <div className="vb">{item && (item.mime === "text/html" ? <iframe ref={frame} key={`${page.id} ${page.from} ${page.skin}`} title={item.title} src={`${url({ id: page.id, version: page.from })}?${look}`} onLoad={() => { if (spot.current.y || spot.current.x) frame.current?.contentWindow?.postMessage({ koup: "place", ...spot.current }, "*"); }} sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads" /> : <img src={url(ref)} alt={item.title} />)}</div></>);
 }

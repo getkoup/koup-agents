@@ -244,7 +244,7 @@ function working(live: Live | null, bot?: string) {
 export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null; rows: ChatRow[]; inside?: boolean; top: (title: React.ReactNode, extra?: React.ReactNode) => React.ReactNode }) {
   const before = () => id ? recall<ChatData>(`chat ${id}`) : null;
   const [chat, setChat] = useState<ChatData | null>(before), [live, setLive] = useState<Live | null>(() => before()?.live ?? null), [at, setAt] = useState(id), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
-  const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { pins, open } = useContext(Viewing), gone = useGone();
+  const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { pins, open, shown } = useContext(Viewing), gone = useGone();
   const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
   // Another chat: what it showed last time is there at once, and the newest comes a moment later.
   if (at !== id) { const old = before(); setAt(id); setChat(old); setLive(old?.live ?? null); setError(""); setNaming(false); setLow(true); if (id !== sentTo.current) setPending(null); }
@@ -293,7 +293,7 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
     setPending({ text, files }); stick.current = true;
     const worked = await attempt(async () => {
       const result = await api<{ id: string }>(id ? `/chats/${id}/messages` : "/chats", "POST", { text, files, model, effort, ...(about ? { about } : {}) });
-      if (!id) { if (location.pathname !== "/") return; sentTo.current = result.id; go(`/chat/${result.id}`); } else await load();
+      if (!id) { if (location.pathname !== "/") return; sentTo.current = result.id; go(`/chat/${result.id}`); if (about && shown && innerWidth > 900) setTimeout(() => open(shown), 60); } else await load();
     });
     if (!worked) setPending(null);
     return worked;

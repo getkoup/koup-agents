@@ -146,15 +146,19 @@ async function send(req: Req, user: User) {
 const aboutNote = (agent: User, found: Artifact, item = "") => `This is about the artifact "${found.title}" (id ${found.id}), which the person has open. Read it with the tool artifact, action read, before you answer. ${artifactLevel(agent, found) === "edit" ? "You can change it with action edit." : "You can read it but not change it."}`
   + (item ? ` The person clicked the suggestion "${item}". Prepare exactly that change now with use_app, and give "${item}" as suggestion. Koup shows the person a card with the details, and nothing happens before their yes. If something is missing or no longer right, say so instead.` : "");
 
+/** The chats this person has with an artifact: where it was made, changed or talked about. Their own chats come first, then private ones with an agent, then shared task chats, each with the newest on top. */
+const chatsWith = (user: User, found: Artifact) => all<Chat>("SELECT * FROM chats WHERE id = ?1 OR id IN (SELECT chat_id FROM artifact_versions WHERE artifact_id = ?2) OR id IN (SELECT chat_id FROM chat_artifacts WHERE artifact_id = ?2) ORDER BY updated_at DESC", found.chat_id ?? "", found.id)
+  .filter((chat) => canOpenChat(user, chat) && artifactLevel(agentOf(chat), found)).sort((a, b) => rank(user, a) - rank(user, b));
+const rank = (user: User, chat: Chat) => chat.user_id === user.id ? 0 : chat.person_id ? 1 : 2;
 /**
  * Where a button inside an artifact sends its message: the chat that is open beside it, else the chat the artifact was changed in last.
- * Someone it was only shared with gets a chat of their own, with their own agent.
+ * Someone it was only shared with has a chat of their own for it, with their own agent.
  */
 function chatFor(user: User, found: Artifact, openId: string | undefined) {
   const usable = (chat: Chat | null) => chat && canOpenChat(user, chat) && artifactLevel(agentOf(chat), found) ? chat : null;
   const beside = openId ? usable(getChat(openId)) : null;
   if (beside) return beside;
-  if (!canEditArtifact(user, found)) return newChat(user, found.title, DEFAULT_MODEL, "medium");
+  if (!canEditArtifact(user, found)) return chatsWith(user, found).find((chat) => chat.user_id === user.id) ?? newChat(user, found.title, DEFAULT_MODEL, "medium");
   for (const id of [one<{ chat_id: string | null }>("SELECT chat_id FROM artifact_versions WHERE artifact_id = ? AND by_id = ? ORDER BY version DESC LIMIT 1", found.id, found.user_id)?.chat_id, found.chat_id]) { const chat = id ? usable(getChat(id)) : null; if (chat) return chat; }
   const chat = newChat(getUser(found.user_id)!, found.title, DEFAULT_MODEL, "medium", artifactPerson(found));
   run("UPDATE artifacts SET chat_id = ? WHERE id = ?", chat.id, found.id);
@@ -365,7 +369,7 @@ const server = Bun.serve({
         const found = openArtifact(user, req.params.id), mine = canEditArtifact(user, found), shared = artifactLevel(user, found) !== null, chat = found.chat_id ? getChat(found.chat_id) : null;
         if (!mine && !shared) audit(user.id, "artifact_viewed", { person: found.user_id, artifact: found.id });
         return { id: found.id, title: found.title, kind: found.kind, mime: found.mime, chatId: chat && canOpenChat(user, chat) ? chat.id : null, mine, shared: Boolean(shared), changed: Object.keys(getSaved(found.id).saved).length > 0, versions: listVersions(found.id),
-          level: artifactLevel(user, found), canShare: canShareArtifact(user, found), maker: getUser(found.user_id)!.name, sharedWith: canShareArtifact(user, found) ? sharedPeople(found.id).length : 0, items: itemsOf(found.id), history: historyOf(found.id) };
+          chats: chatsWith(user, found).map((chat) => ({ id: chat.id, bot: getBot(chat.user_id)?.id ?? null })), level: artifactLevel(user, found), canShare: canShareArtifact(user, found), maker: getUser(found.user_id)!.name, sharedWith: canShareArtifact(user, found) ? sharedPeople(found.id).length : 0, items: itemsOf(found.id), history: historyOf(found.id) };
       }),
       PATCH: guard(async (req, user) => {
         const found = myArtifact(user, req.params.id), { title } = await read(req, z.object({ title: z.string().trim().min(1).max(100) }));

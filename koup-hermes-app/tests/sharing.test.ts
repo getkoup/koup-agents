@@ -51,6 +51,10 @@ test("an artifact shared to read can be opened and talked about, but not changed
   expect(last(await say("ben", doing("artifact", { action: "read", id })))).toContain("read only");
   expect(last(await say("ben", doing("artifact", { action: "edit", id, data: { n: 2 } })))).toContain("read only");
   for (const [path, method, body] of [["", "PATCH", { title: "x" }], ["", "DELETE"], ["/saved", "PUT", { saved: {}, was: {} }], ["/share", "PUT", { person: ids.ben, level: "edit" }]] as const) expect((await call("ben", `/artifacts/${id}${path}`, method, body)).status).toBe(403);
+  // The artifact knows his chat, so he comes back to it. The chat of Maya is not his.
+  expect((await ok("ben", `/artifacts/${id}`)).chats).toContainEqual({ id: chat.id, bot: null });
+  expect((await ok("maya", `/artifacts/${id}`)).chats.some((one: any) => one.id === chat.id)).toBe(false);
+  expect((await press("ben", id, {})).id).toBe(chat.id);
   // The chat Ben has about it is his own.
   expect((await call("maya", `/chats/${chat.id}`)).status).toBe(404);
   await share(id, "ben", "off", "maya");
