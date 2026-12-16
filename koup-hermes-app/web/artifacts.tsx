@@ -37,7 +37,7 @@ export function Shot({ item, version, tall, fit, className = "" }: { item: Artif
 export function ArtifactCard({ item, version, small }: { item: ArtifactRow; version: number; small?: boolean }) {
   const { shown, open } = useContext(Viewing), now = shown && "artifact" in shown && shown.artifact.id === item.id && shown.artifact.version === version;
   return <button className={`art ${now ? "now" : ""}`} aria-label={`Open ${item.title}`} onClick={() => open({ artifact: { id: item.id, version } })}><Shot item={item} version={version} tall={small ? 520 : 470} fit={!small} />
-    <span className="foot"><Icon name="art" /><span><strong>{item.title}</strong><em>{kindName(item.kind)}{small ? ` · ${when(item.at)}` : item.versions > 1 ? ` · Version ${version}` : ""}</em></span>{!small && <span className="btn hide-p">Open</span>}</span></button>;
+    <span className="foot"><Icon name="art" /><span><strong>{item.title}</strong><em>{kindName(item.kind)}{small ? `${item.bot ? ` · ${item.bot}` : ""} · ${when(item.at)}` : item.versions > 1 ? ` · Version ${version}` : ""}</em></span>{!small && <span className="btn hide-p">Open</span>}</span></button>;
 }
 const when = (at: number) => new Date(at).toLocaleString([], day(at) === "Today" ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short" });
 
@@ -62,10 +62,10 @@ export function Library({ path, person }: { path: string; person?: string }) {
     const hear = (event: Event) => { if (["artifact", "artifact-gone"].includes((event as CustomEvent).detail.type)) void reload(); };
     addEventListener("koup-event", hear); return () => removeEventListener("koup-event", hear);
   }, [reload]);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (data ?? []).filter((item) => words.every((word) => `${item.title} ${item.kind} ${item.chatTitle ?? ""}`.toLowerCase().includes(word)));
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (data ?? []).filter((item) => words.every((word) => `${item.title} ${item.kind} ${item.chatTitle ?? ""} ${item.bot ?? ""}`.toLowerCase().includes(word)));
   const key = (item: ArtifactRow) => group === "date" ? day(item.at) : item.chatId ?? "", name = (item: ArtifactRow) => group === "date" ? day(item.at) : item.chatTitle ?? "Chat was deleted";
   const groups = [...new Map(found.map((item) => [key(item), name(item)]))];
-  return <>{!person && <Head title="Artifacts">Charts, reports and pages your Hermes made, from all your chats.</Head>}
+  return <>{!person && <Head title="Artifacts">Charts, reports and pages your Hermes made, from all your chats and from the bots you use.</Head>}
     <div className="tools"><label className="find"><Icon name="search" /><input aria-label="Search artifacts" placeholder="Search artifacts" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <div className="seg">{(["date", "chat"] as const).map((item) => <button key={item} className={group === item ? "on" : ""} aria-pressed={group === item} onClick={() => setGroup(item)}>By {item}</button>)}</div></div>
     {error && <p className="err">{error}</p>}
@@ -141,7 +141,7 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
       {menu && <div className="menu" style={{ right: 60, top: 46, width: 220, maxHeight: 360, overflow: "auto" }}>{item.versions.map(({ version, at }, i) => <button key={version} className="row" onClick={() => { setMenu(false); open({ artifact: { id: ref.id, version } }); }}><span>Version {version}<small>{i ? "" : "Newest · "}{new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></span>{version === ref.version && <Icon name="check" />}</button>)}</div>}</div>}
     {item.mine && changed && <button className="ver" title="Put back the original numbers" onClick={reset}>Reset</button>}
     <a className="ic" href={`${url(ref)}?download=1`} download aria-label="Download" title="Download"><Icon name="get" /></a>
-    {item.mine && item.chatId && path !== `/chat/${item.chatId}` && <button className="ic" aria-label="Go to chat" title="Go to chat" onClick={() => go(`/chat/${item.chatId}`)}><Icon name="chat" /></button>}
+    {item.chatId && path !== `/chat/${item.chatId}` && <button className="ic" aria-label="Go to chat" title="Go to chat" onClick={() => go(`/chat/${item.chatId}`)}><Icon name="chat" /></button>}
     {item.mine && <button className="ic" aria-label="Delete" title="Delete" onClick={remove}><Icon name="trash" /></button>}</>)}
     <div className="vb">{item && (item.mime === "text/html" ? <iframe ref={frame} key={`${ref.id}${ref.version}${look}${fresh}`} title={item.title} src={`${url(ref)}?${look}`} sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads" /> : <img src={url(ref)} alt={item.title} />)}</div></>);
 }

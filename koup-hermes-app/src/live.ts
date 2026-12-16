@@ -1,7 +1,9 @@
+import { canOpenChat, canUseBot, getBot } from "./bots.ts";
+import { one, type Chat, type User } from "./db.ts";
 import type { Step } from "./transcript.ts";
 
 /** What is happening right now: one entry per chat that is answering. */
-export type LiveRun = { chatId: string; userId: string; runId: string; input: { text: string; files: string[] } | null; text: string; steps: Step[]; startedAt: number };
+export type LiveRun = { chatId: string; userId: string; runId: string; input: { text: string; files: string[]; from?: string } | null; text: string; steps: Step[]; startedAt: number };
 export const liveRuns = new Map<string, LiveRun>();
 
 /** People whose Hermes profile has connected to Koup's app tools since Koup started. */
@@ -14,10 +16,31 @@ export function listen(userId: string, listener: Listener) {
   listeners.set(userId, set.add(listener));
   return () => { set.delete(listener); };
 }
-export const publish = (userId: string, event: Record<string, unknown>) => listeners.get(userId)?.forEach((listener) => listener(event));
+/** What happens to a bot goes to the people who can use it, and what happens in a chat only to those who can open that chat. */
+export function publish(userId: string, event: Record<string, unknown>) {
+  if (!getBot(userId)) return void listeners.get(userId)?.forEach((listener) => listener(event));
+  const chat = typeof event.chatId === "string" ? one<Chat>("SELECT * FROM chats WHERE id = ?", event.chatId) : null;
+  for (const [id, set] of listeners) {
+    const user = set.size ? one<User>("SELECT * FROM users WHERE id = ? AND active = 1", id) : null;
+    if (user && (chat ? canOpenChat(user, chat) : canUseBot(user, userId))) set.forEach((listener) => listener(event));
+  }
+}
 
 /** The chat an app call came from: the person's run that is inside a Koup tool now, else their newest run. */
 export function callingChat(userId: string) {
   const runs = [...liveRuns.values()].filter((item) => item.userId === userId).sort((a, b) => b.startedAt - a.startedAt);
   return (runs.find((item) => item.steps.some((step) => !step.done && step.tool.includes("koup"))) ?? runs[0])?.chatId ?? null;
+}
+
+/** Several people can talk to a bot at once, so a card may only be shown when it is certain which chat asked for it. */
+export async function botCallingChat(botId: string) {
+  for (let i = 0; i < 10; i++) {
+    const runs = [...liveRuns.values()].filter((item) => item.userId === botId);
+    const inside = runs.filter((item) => item.steps.some((step) => !step.done && /koup|tool_call|delegat|execute_code/.test(step.tool)));
+    if (inside.length === 1) return { chatId: inside[0]!.chatId, unsure: false };
+    if (!runs.length || i === 9) return { chatId: null, unsure: inside.length > 1 };
+    // The news that a tool has started can arrive just after the call itself.
+    await Bun.sleep(100);
+  }
+  return { chatId: null, unsure: false };
 }

@@ -11,10 +11,14 @@ systemctl --user restart koup-app koup-app-hermes
 journalctl --user -u koup-app -f
 bun run typecheck
 KOUP_DATA_DIR=$(mktemp -d) bun test tests/unit.test.ts
+bun test tests/bots.test.ts
+KOUP_PORT=4600 bun tests/fake-hermes.ts
 bun tests/live.ts <logins file> [together data search meta tools models helpers files stop people apps schedule artifacts restart skills]
 ```
 
 `tests/live.ts` talks to the running app and real Hermes. It uses the ChatGPT login and adds chats, and `people` adds a person called Temp.
+
+`tests/bots.test.ts` starts its own Koup with empty data and a fake Hermes without AI (`tests/fake-hermes.ts`). Run directly, the fake gives a demo copy to click through, with the people olga, maya and ben (`@koup.test`, password `test-password`). Neither touches the real data.
 
 ## Docker images
 Koup needs two images. Build them once on a new computer, from this folder:
@@ -37,6 +41,17 @@ docker build -t koup-browser:1 browser
 ## Models and skills
 - The model chooser shows what the ChatGPT login really has. `src/models.ts` asks Hermes every hour and keeps the last good list in `koup/models.json`. If Hermes only has its short built-in list, the last good one stays.
 - "/" in the message box shows the skills in the person's Hermes profile, read fresh each time it opens. The app adds a hidden note that tells the agent which skill to open. Hermes itself is not changed.
+
+## Bots
+- A bot is a Hermes profile without a login (`src/bots.ts`). Its name, job and rules are written to the profile's `SOUL.md`. Hermes itself is not changed.
+- Only the owner makes and changes bots, in the Bots tab or by asking their own agent (tool `bots`), which needs a yes on a card. A person sees only the bots shared with them.
+- A chat with a bot is private to the person. The owner can read it but not write in it, and that is logged.
+- Each task (a Hermes schedule) has one chat that everyone with the bot sees and can write in. Results arrive there.
+- A bot has one memory and one set of files for all its people.
+- Artifacts from a task chat are shared with everyone who has the bot. Those from a private chat stay private.
+- Each company app has a level per bot: Off, Only read, Changes ask first, Changes by itself. "Ask first" needs a person in the chat, so a task that runs alone cannot make such a change.
+- The screens let only the owner change tasks. In a chat this is an instruction to the bot, not a lock.
+- Turning a bot off pauses its tasks and keeps everything. There is no delete.
 
 ## Artifacts
 - Charts, reports, pages and pictures an agent makes with the koup tool `artifact` (`src/artifacts.ts`). Every edit is a new version. All versions are kept in `koup.db`.

@@ -7,18 +7,18 @@ import { attempt, Empty, go, Head, Icon, Switch, Tile, toast, useLoad } from "./
 type Memory = { kind: string; text: string }[];
 type Person = { id: string; name: string; email: string; role: string; active: boolean; apps: Record<string, { can_use: number; can_change: number }> };
 type PersonFull = Omit<Person, "apps"> & { profile: string; chats: ChatRow[]; memory: Memory; tools: { id: string; label: string; on: boolean }[]; apps: AppRow[]; ownApps: AppRow[] };
-const Back = ({ to, children }: { to: string; children: ReactNode }) => <button className="back" onClick={() => go(to)}>← {children}</button>;
-const Oops = ({ error }: { error: string }) => error ? <p className="err" role="alert">{error}</p> : null;
+export const Back = ({ to, children }: { to: string; children: ReactNode }) => <button className="back" onClick={() => go(to)}>← {children}</button>;
+export const Oops = ({ error }: { error: string }) => error ? <p className="err" role="alert">{error}</p> : null;
 
-const Card = ({ children }: { children: ReactNode }) => <div className="panel" style={{ marginBottom: 14 }}>{children}</div>;
+export const Card = ({ children }: { children: ReactNode }) => <div className="panel" style={{ marginBottom: 14 }}>{children}</div>;
 /** One line of a card: a picture, a name with a note under it, and what can be done with it. */
-const Line = ({ tile, name, note, children }: { tile?: ReactNode; name: ReactNode; note?: ReactNode; children?: ReactNode }) => <div className="li">{tile && <Tile>{tile}</Tile>}<div className="g"><b>{name}</b>{note && <div className="small">{note}</div>}</div>{children}</div>;
-const Remove = ({ onClick, children = "Remove", label }: { onClick: () => void; children?: string; label?: string }) => <button className="lk" aria-label={label} onClick={onClick}>{children}</button>;
-const AddButton = ({ show, onClick, children }: { show: boolean; onClick: () => void; children: string }) => show ? <button className="btn p" onClick={onClick}><Icon name="plus" />{children}</button> : null;
-const Field = ({ label, ...input }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) => <label>{label}<input required {...input} /></label>;
+export const Line = ({ tile, name, note, children }: { tile?: ReactNode; name: ReactNode; note?: ReactNode; children?: ReactNode }) => <div className="li">{tile && <Tile>{tile}</Tile>}<div className="g"><b>{name}</b>{note && <div className="small">{note}</div>}</div>{children}</div>;
+export const Remove = ({ onClick, children = "Remove", label }: { onClick: () => void; children?: string; label?: string }) => <button className="lk" aria-label={label} onClick={onClick}>{children}</button>;
+export const AddButton = ({ show, onClick, children }: { show: boolean; onClick: () => void; children: string }) => show ? <button className="btn p" onClick={onClick}><Icon name="plus" />{children}</button> : null;
+export const Field = ({ label, ...input }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) => <label>{label}<input required {...input} /></label>;
 
 /** A one-time schedule that already ran. */
-const finished = (job: Job) => !job.on && !job.next && Boolean(job.last);
+export const finished = (job: Job) => !job.on && !job.next && Boolean(job.last);
 export function Schedules({ jobs, base, reload, openChat }: { jobs: Job[]; base: string; reload: () => void; openChat?: boolean }) {
   const change = (work: () => Promise<unknown>) => void attempt(work).then(reload);
   if (!jobs.length) return <Empty>No schedules yet. Ask in a chat, for example "Check my ads every morning at 9".</Empty>;
@@ -30,7 +30,7 @@ const MemoryList = ({ memory, path, reload }: { memory: Memory; path: string; re
   ? <Card>{memory.map((entry) => <div className="li" key={entry.kind + entry.text}><div className="g">{entry.text}</div><Remove onClick={() => void attempt(() => api(path, "DELETE", entry)).then(reload)}>Delete</Remove></div>)}</Card>
   : <Empty>Nothing saved yet.</Empty>;
 
-function AddApp({ path, reload, close }: { path: string; reload: () => void; close: () => void }) {
+export function AddApp({ path, reload, close }: { path: string; reload: () => void; close: () => void }) {
   const [busy, setBusy] = useState(false);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setBusy(true);
@@ -53,7 +53,7 @@ function AppsPage() {
       <Remove onClick={() => { if (confirm(`Remove ${app.name}?`)) void attempt(() => api(`/apps/${app.id}`, "DELETE")).then(reload); }} /></Line>)}</Card>}
     {data && data.company.length > 0 && <><h2 className="lab">From the company</h2><Card>{data.company.map((app) => <Line key={app.id} tile={<Icon name="plug" />} name={app.name} note={app.can_change ? "You can read and make changes" : "You can read"} />)}</Card></>}</>;
 }
-const signIn = (app: AppRow, reload: () => void) => void attempt(async () => { const result = await api(`/apps/${app.id}`, "POST", {}); if (result.status === "sign_in") location.assign(result.url); else reload(); });
+export const signIn = (app: AppRow, reload: () => void) => void attempt(async () => { const result = await api(`/apps/${app.id}`, "POST", {}); if (result.status === "sign_in") location.assign(result.url); else reload(); });
 
 const SHADES = [["light", "Light", "#fff", "#f7f7f7", "#e6e6e6", "#cfcfcf"], ["grey", "Grey", "#2a2a2a", "#222", "#3d3d3d", "#6a6a6a"], ["charcoal", "Charcoal", "#191919", "#131313", "#2c2c2c", "#555"], ["black", "Black", "#000", "#000", "#2a2a2a", "#4a4a4a"]] as const;
 const COLORS = [["green", "Green", "#1c6b49"], ["blue", "Blue", "#2557c7"], ["plum", "Plum", "#7a3b7c"], ["orange", "Orange", "#a9481c"], ["mono", "Black & white", "linear-gradient(135deg,#111 50%,#fff 50%)"]] as const;

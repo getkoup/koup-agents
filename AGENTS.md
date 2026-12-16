@@ -18,6 +18,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Artifacts: pages, charts and pictures beside the chat, with versions, saved entries, and buttons that talk to the agent.
 - Schedules, made by asking in a chat. Results arrive in that same chat.
 - Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
+- Bots: agents made by the owner and shared with chosen people. Each has its own job, apps and tasks, and each task has a shared chat.
 - Settings: memory, skills, apps, look, password. For the owner also people, company apps and uploads.
 
 ## How a message travels
@@ -39,6 +40,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Apps, access and confirm cards | `src/proxy.ts`, `src/outbound.ts` |
 | Koup's numbers, and a made-up Meta account | `src/koup-data.ts`, `data-guide/`, `src/practice-meta.ts` |
 | Artifacts | `src/artifacts.ts`, `src/page-helper.ts`, `src/photo.ts`, `web/artifacts.tsx` |
+| Bots, who may open what | `src/bots.ts`, `web/bots.tsx` |
 | Schedules, files | `src/schedules.ts`, `src/files.ts` |
 | Screens | `web/main.tsx`, `web/chat.tsx`, `web/settings.tsx`, `web/ui.tsx`, `web/styles.css` |
 | Docker images | `sandbox/` (terminal), `browser/` (artifact pictures) |
@@ -66,12 +68,14 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Before every commit run `bun run typecheck` and the unit tests. For a screen change, also look at it in a browser at computer and phone size.
 - Before restarting `koup-app`, check that nobody is waiting for an answer: no row in `runs` has the status `running`.
 - Changes in `web/` or `src/` need a restart of `koup-app`. If a Koup tool's description or input changes, restart `koup-app-hermes` afterwards too.
+- `tests/bots.test.ts` checks bots and access against a fake Hermes. `tests/fake-hermes.ts` also gives a demo copy (see the README).
 - `tests/live.ts` uses the real app and the real ChatGPT login. Run only the parts you need.
 - The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
 
 ## Known limits and open points
 - The ChatGPT login is a copied token that cannot renew itself. It ends around 25 December 2026. Before then this Hermes needs its own sign-in.
 - Hermes's own browser and its MCP installer are off, because they run outside Docker.
+- Bots were tested only against a fake Hermes: not yet with the real AI, a real scheduled run or real WhatsApp.
 - The agent cannot watch videos.
 - Not tested on a real phone: dragging the artifact panel (it is hidden there), the model chooser and the `/` menu.
 - In a page with a "done" button, a question can be marked done although the agent was still busy and refused it.

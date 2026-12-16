@@ -2,13 +2,15 @@ export type Me = { id: string; name: string; email: string; role: "owner" | "use
 export type ChatRow = { id: string; title: string; model: string; effort: string; unread: boolean; at: number; busy: boolean };
 export type Step = { id: string; label: string; done: boolean; failed: boolean };
 export type ArtifactRef = { id: string; version: number };
-export type ArtifactRow = { id: string; title: string; kind: string; mime: string; versions: number; at: number; chatId: string | null; chatTitle: string | null };
+export type ArtifactRow = { id: string; title: string; kind: string; mime: string; versions: number; at: number; chatId: string | null; chatTitle: string | null; bot?: string };
 export type Item =
-  | { id: string; type: "user"; text: string; files: string[]; at: number }
+  | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
 export type Live = { text: string; steps: Step[] };
-export type ChatData = { id: string; title: string; model: string; effort: string; items: Item[]; artifacts: ArtifactRow[]; liveArtifacts: ArtifactRef[]; live: Live | null; last: { status: string; error: string | null } | null };
+export type ChatData = { id: string; title: string; model: string; effort: string; items: Item[]; artifacts: ArtifactRow[]; liveArtifacts: ArtifactRef[]; live: Live | null; last: { status: string; error: string | null } | null; bot: { id: string; name: string; on: boolean; task: boolean } | null };
+/** What a bot may do with an app. */
+export type Level = "off" | "read" | "ask" | "auto";
 export type AppRow = { id: string; name: string; url: string; status: string; practice: boolean; can_use?: number; can_change?: number };
 export type Job = { id: string; name: string; prompt: string; when: string; on: boolean; next: string | null; last: string | null; lastStatus: string | null; chatId: string | null };
 

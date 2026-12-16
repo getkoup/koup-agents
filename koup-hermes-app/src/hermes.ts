@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { ARTIFACT_SKILL } from "./artifacts.ts";
+import { botSoul, getBot } from "./bots.ts";
 import { config, TOOLS } from "./config.ts";
 import { all, type User } from "./db.ts";
 
@@ -16,6 +17,8 @@ const HINT = [
   "A schedule made in this chat posts its results back into this chat.",
   "Company apps such as Meta Ads and any app the user added are reached with the koup tools: apps, use_app and add_app.",
 ].join(" ");
+
+const BOT_HINT = HINT.replace("A schedule made in this chat posts its results back into this chat.", "Koup gives each schedule its own chat and posts the results there.");
 
 /** The owner's agent gets these directly. The values are in the owner's Hermes .env file. */
 const OWNER_LINKS = ["KOUP_LIVE_READONLY_DATABASE_URL", "GHL_API_BASE_URL", "GHL_CREDENTIALS_ENCRYPTION_KEY", "WINDSOR_API_KEY", "WINDSOR_DATA_BASE_URL", "WINDSOR_ONBOARD_BASE_URL"];
@@ -35,11 +38,14 @@ function writePrivate(path: string, body: string) {
 /** Writes the person's Hermes settings. Hermes reads them again at the next message. */
 export function writeProfileConfig(user: User) {
   const off = new Set(all<{ tool: string }>("SELECT tool FROM tools_off WHERE user_id = ?", user.id).map((row) => row.tool));
-  const sets = ["todo", "koup", ...TOOLS.filter((tool) => !off.has(tool.id)).flatMap((tool) => [...tool.sets])];
+  const bot = getBot(user.id);
+  // A bot cannot search its past chats, because several people talk to it and each of them has private chats.
+  const sets = ["todo", "koup", ...TOOLS.filter((tool) => !off.has(tool.id)).flatMap((tool) => [...tool.sets])].filter((name) => !bot || name !== "session_search");
   mkdirSync(filesDir(user), { recursive: true, mode: 0o700 });
   const skill = join(profileDir(user), "skills/koup/koup-artifacts");
   mkdirSync(skill, { recursive: true, mode: 0o700 });
   writePrivate(join(skill, "SKILL.md"), ARTIFACT_SKILL);
+  if (bot) writePrivate(join(profileDir(user), "SOUL.md"), botSoul(bot));
   writePrivate(join(profileDir(user), "config.yaml"), stringify({
     _config_version: 59,
     model: { default: "gpt-6.2-sol", provider: "openai-codex", base_url: "https://chatgpt.com/backend-api/codex" },
@@ -48,7 +54,7 @@ export function writeProfileConfig(user: User) {
     delegation: { max_concurrent_children: 3, gateway_mode: "inline" },
     // Commands run inside the person's own container, so Hermes does not stop to ask about each one.
     approvals: { mode: "off", unattended_mode: "approve", cron_mode: "approve" },
-    platform_hints: { api_server: { replace: user.role === "owner" ? HINT + OWNER_HINT : HINT } },
+    platform_hints: { api_server: { replace: user.role === "owner" ? HINT + OWNER_HINT : bot ? BOT_HINT : HINT } },
     platform_toolsets: { api_server: sets, cron: sets.filter((name) => name !== "cronjob") },
     terminal: {
       backend: "docker", docker_image: config.sandboxImage, docker_run_as_host_user: true, container_persistent: true,

@@ -53,8 +53,12 @@ function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readO
   };
   const buttons = (yes: string, no: string) => readOnly ? <p className="small" style={{ marginTop: 9 }}>Waiting for an answer.</p>
     : <div className="b"><button className="btn p" disabled={busy} onClick={() => answer(true)}>{busy ? "Please wait…" : yes}</button><button className="btn" disabled={busy} onClick={() => answer(false)}>{no}</button></div>;
-  if (kind === "add_app") return <div className="card"><h2>Add {data.name}?</h2><p className="small">{data.url}<br />Only you will be able to use it.</p>
-    {data.status !== "waiting" ? <p className="small" style={{ marginTop: 9 }}>{data.status === "done" ? `${data.name} is added. You can use it now.` : data.status === "declined" ? "Cancelled. Nothing was added." : OUTCOME[data.status]}</p>
+  if (kind === "new_bot") return <div className="card"><h2>Make the bot “{data.name}”?</h2><dl><dt>Job</dt><dd>{data.job}</dd>
+    <dt>Tools</dt><dd>{data.apps.map((app: { name: string; level: string }) => `${app.name} (${app.level === "auto" ? "changes by itself" : app.level === "ask" ? "changes, asks first" : "only reads"})`).join("\n") || "None"}</dd>
+    <dt>People</dt><dd>{["You", ...data.people.map((person: { name: string }) => person.name)].join(", ")}</dd>{data.first && <><dt>Starts with</dt><dd>{data.first}</dd></>}</dl>
+    {data.status === "waiting" ? buttons("Create", "Cancel") : data.status === "done" ? <div className="b"><button className="btn" onClick={() => go(`/bots/${data.botId}`)}>Open {data.name}</button></div> : <p className="small" style={{ marginTop: 9 }}>{data.status === "declined" ? "Cancelled. No bot was made." : "Making the bot, up to a minute…"}</p>}</div>;
+  if (kind === "add_app") return <div className="card"><h2>Add {data.name}?</h2><p className="small">{data.url}<br />{data.bot ? `${data.bot} will be able to use it. Only the owner can add it.` : "Only you will be able to use it."}</p>
+    {data.status !== "waiting" ? <p className="small" style={{ marginTop: 9 }}>{data.status === "done" ? `${data.name} is added. ${data.bot ?? "You"} can use it now.` : data.status === "declined" ? "Cancelled. Nothing was added." : OUTCOME[data.status]}</p>
       : <>{!readOnly && <input className="inp" type="password" autoComplete="off" aria-label="Key" placeholder="Key, only if the app gave you one" value={key} onChange={(event) => setKey(event.target.value)} />}{buttons("Add", "Cancel")}</>}</div>;
   return <div className="card"><h2>{data.tool.replaceAll("_", " ").replace(/^./, (letter: string) => letter.toUpperCase())} in {data.app}?</h2>
     <dl>{Object.entries(data.args).map(([name, value]) => <div key={name} style={{ display: "contents" }}><dt>{name.replaceAll("_", " ")}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 1)}</dd></div>)}</dl>
@@ -63,7 +67,7 @@ function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readO
 
 export function Items({ items, artifacts, readOnly = false, person }: { items: Item[]; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string }) {
   return <>{items.map((item) => item.type === "user"
-    ? <div className="u" key={item.id}><Files paths={item.files} person={person} /><div className="say">{item.text}</div></div>
+    ? <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} /><div className="say">{item.text}</div></div>
     : item.type === "assistant"
       ? <div className="a" key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /></div>
       : item.kind === "schedule"
@@ -83,7 +87,7 @@ export function findSkills(skills: Skill[], typed: string) {
   return skills.filter((skill) => rank(skill) < 3).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string) => Promise<boolean>; onStop: () => void }) {
+function Composer({ me, chat, busy, onSend, onStop, bot }: { me: Me; bot?: { id: string; name: string } | null; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string) => Promise<boolean>; onStop: () => void }) {
   const [text, setText] = useState(""), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
   const [model, setModel] = useState(chat?.model ?? me.defaultModel), [effort, setEffort] = useState(chat?.effort ?? "medium");
   const picker = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), { open } = useContext(Viewing), loading = files.some((file) => !file.path);
@@ -91,7 +95,7 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
   // "/" at the start of a message opens the skills. The + button opens them too, also when something is already written.
   const [skills, setSkills] = useState<Skill[] | null>(null), [spot, setSpot] = useState(0), [hidden, setHidden] = useState(false), [more, setMore] = useState(false), area = useRef<HTMLTextAreaElement>(null);
   const typed = text.match(/^\/(\S*)$/)?.[1], choosing = menu === "skills" || (typed !== undefined && !hidden), found = choosing ? findSkills(skills ?? [], typed ?? "") : [];
-  useEffect(() => { if (choosing) api<Skill[]>("/commands").then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing]);
+  useEffect(() => { if (choosing) api<Skill[]>(`/commands${bot ? `?bot=${bot.id}` : ""}`).then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing, bot?.id]);
   useEffect(() => setSpot(0), [typed, choosing]);
   // The chosen model is in view when the menu opens.
   const shown = useCallback((row: HTMLElement | null) => row?.scrollIntoView({ block: "nearest" }), []);
@@ -105,7 +109,7 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
       const worked = await attempt(async () => {
         if (file.size > 25 * 1_048_576) throw new Error(`${draft.name} is over 25 MB.`);
         const form = new FormData(); form.set("file", file);
-        const { path } = await api<{ path: string }>("/files", "POST", form);
+        const { path } = await api<{ path: string }>(`/files${bot ? `?bot=${bot.id}` : ""}`, "POST", form);
         setFiles((all) => all.map((item) => item.key === draft.key ? { ...item, path } : item));
       });
       if (!worked) setFiles((all) => all.filter((item) => item.key !== draft.key));
@@ -134,7 +138,7 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
     {files.length > 0 && <div className="atts">{files.map((file) => <span className={`att ${file.path ? "" : "wait"}`} key={file.key}>
       <button aria-label={`Open ${file.name}`} onClick={() => { if (isImage(file.name) || isVideo(file.name)) open({ file: { url: file.url, name: file.name } }); }}><FileLook name={file.name} url={file.url} note={file.path ? file.size : "Adding…"} />{!file.path && <i className="spin" style={{ position: "absolute", inset: 0, margin: "auto", width: 20, height: 20 }} />}</button>
       <button className="del" aria-label={`Remove ${file.name}`} onClick={() => setFiles((all) => all.filter((item) => item.key !== file.key))}><Icon name="x" /></button></span>)}</div>}
-    <textarea ref={area} autoFocus aria-label="Message" placeholder="Ask anything, or type / for skills" value={text} onChange={(event) => { setText(event.target.value); setHidden(false); }} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload([...event.clipboardData.files]); } }}
+    <textarea ref={area} autoFocus aria-label="Message" placeholder={bot ? `Message ${bot.name}` : "Ask anything, or type / for skills"} value={text} onChange={(event) => { setText(event.target.value); setHidden(false); }} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload([...event.clipboardData.files]); } }}
       onKeyDown={(event) => {
         if (choosing && found.length && !event.nativeEvent.isComposing) {
           const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -156,6 +160,14 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
   </div></div>{dragging && <div className="drop" style={{ display: "grid" }}>Drop photos, videos or files here</div>}</div>;
 }
 
+/** The message box on a bot's page. It starts a new private chat with that bot. */
+export function NewChat({ me, bot }: { me: Me; bot: { id: string; name: string } }) {
+  return <div className="newchat"><Composer me={me} bot={bot} chat={null} busy={false} onStop={() => {}} onSend={(text, files, model, effort) => attempt(async () => {
+    const { id } = await api<{ id: string }>("/chats", "POST", { text, files, model, effort, bot: bot.id });
+    if (location.pathname === `/bots/${bot.id}`) go(`/chat/${id}`);
+  })} /></div>;
+}
+
 export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: ChatRow[]; top: (title: string, extra?: React.ReactNode) => React.ReactNode }) {
   const [chat, setChat] = useState<ChatData | null>(null), [live, setLive] = useState<Live | null>(null), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
   const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
@@ -163,7 +175,7 @@ export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: C
     if (!id) return;
     // Only the newest load counts, and only while its chat is still open.
     const mine = ++turn.current;
-    try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== location.pathname.split("/")[2]) return; setChat(data); setLive(data.live); setPending(null); setError(""); }
+    try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== location.pathname.split("/")[2]) return; setChat(data); setLive(data.live); setPending(null); setError(""); if (data.bot) window.dispatchEvent(new Event("koup-bot-seen")); }
     catch (problem) {
       setError((problem as Error).message);
       // Hermes or Koup is restarting, so look again soon.
@@ -199,15 +211,17 @@ export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: C
     if (!worked) setPending(null);
     return worked;
   };
-  const composer = <Composer key={id ?? "new"} me={me} chat={chat} busy={Boolean(live)} onSend={onSend} onStop={() => void attempt(() => api(`/chats/${id}/stop`, "POST", {}))} />;
+  const bot = chat?.bot ?? null, person = bot?.id;
+  const composer = bot && !bot.on ? <div className="comp"><p className="small col">{bot.name} is turned off.</p></div> : <Composer key={id ?? "new"} me={me} bot={bot} chat={chat} busy={Boolean(live)} onSend={onSend} onStop={() => void attempt(() => api(`/chats/${id}/stop`, "POST", {}))} />;
   if (!id && !pending) return <>{top("")}<div className="hello"><h1>Hi {me.name.split(" ")[0]}, what do you need?</h1>{composer}</div></>;
   const title = rows.find((row) => row.id === id)?.title ?? chat?.title ?? "";
   const last = chat?.last;
-  return <>{top(title, chat && <ChatArtifacts rows={chat.artifacts} />)}<div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div className="col">
+  return <>{top(title, chat && <>{bot && <button className="pill" aria-label={`Open ${bot.name}`} onClick={() => go(`/bots/${bot.id}`)}><Icon name="bot" /><span className="w">{bot.name}</span></button>}<ChatArtifacts rows={chat.artifacts} /></>)}<div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div className="col">
     {error && <p className="err">{error}</p>}
-    {chat && <Items items={chat.items} artifacts={chat.artifacts} />}
-    {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><Files paths={pending.files} />{pending.text && <div className="say">{pending.text}</div>}</div>}
-    {(live || pending) && <div className="a" aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />Thinking…</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</div>}
+    {chat && <Items items={chat.items} artifacts={chat.artifacts} person={person} />}
+    {bot?.task && !chat!.items.length && !live && !pending && <p className="small">The results of this task come here. Everyone who can use {bot.name} sees this chat and can write in it.</p>}
+    {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><Files paths={pending.files} person={person} />{pending.text && <div className="say">{pending.text}</div>}</div>}
+    {(live || pending) && <div className="a" aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />Thinking…</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</div>}
     {!live && !pending && last && last.status !== "completed" && last.status !== "running" && <p className={last.status === "failed" ? "err" : "small"}>{last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>}
   </div></div>{composer}</>;
 }
