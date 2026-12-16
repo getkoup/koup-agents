@@ -22,6 +22,10 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Agents: made by the owner and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
 - Settings for how the agent behaves and what it remembers.
 - A Skills page: read, write, edit and switch off skills, with versions. The owner can share a skill with people and agents and push new versions.
+- Sharing: any artifact can be shared with single people to view or to edit, also without the agent that made it. They talk about it with their own agent in their own chat.
+- Suggestions in an artifact: a button prepares the change in the clicker's own chat, and Koup writes into the artifact who did it and when.
+- Meta: the owner connects it once, under Settings, Meta. Off by default. Rights for each person and agent (read, upload, edit, turn on, raise and lower budget), a maximum a day, and ad accounts. Every change needs a yes.
+- Analytics, for the owner only: every upload and change, tokens by person, agent and chat, trends, and the ChatGPT limits.
 - Settings: memory, skills, apps, look, password. For the owner also people, company apps and uploads.
 
 ## How a message travels
@@ -47,6 +51,9 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Agents (called bots in the code), who may open what | `src/bots.ts`, `web/agents.tsx`, `web/face.tsx` |
 | Profile, how it behaves, memory | `src/behave.ts`, `web/you.tsx` |
 | Skills, versions and sharing | `src/skills.ts`, `web/skills.tsx` |
+| Sharing, suggestions, list of changes | `src/shares.ts`, `artifactLevel` in `src/bots.ts`, `web/share.tsx` |
+| Meta rights and budgets, a made-up Meta for tests | `src/meta.ts`, `src/test-meta.ts`, `web/meta.tsx` |
+| Analytics | `src/usage.ts`, `web/analytics.tsx` |
 | Schedules, files | `src/schedules.ts`, `src/files.ts` |
 | Settings pages | `web/settings.tsx` (the frame and Apps), `web/you.tsx`, `web/skills.tsx`, `web/people.tsx`, `web/parts.tsx`, `web/skill-names.ts` |
 | Screens, pins, undo, panel widths | `web/main.tsx`, `web/chat.tsx`, `web/ui.tsx`, `web/grip.tsx`, `web/styles.css` |
@@ -65,7 +72,7 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Never print, log or commit secrets: tokens, keys, passwords, connection strings.
 - Production data is read-only.
 - Never use or renew a GHL refresh token. Each works once, so using it breaks Koup Platform's sync. Read only the current access token.
-- Real Meta is not connected. Connecting it, or making any change there, needs the owner's clear yes.
+- Real Meta is not connected. Koup connects under its own name, never as another app. Connecting it, or making any change there, needs the owner's clear yes.
 - Never stop, change or remove the container `koup-platform-production-copy`, its volume, or any other Koup Platform service.
 - Do not touch the separate personal Hermes in `~/.hermes`.
 - Do not make up data or claim a cause without evidence.
@@ -76,6 +83,7 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Before restarting `koup-app`, check that nobody is waiting for an answer: no row in `runs` has the status `running` or `starting`.
 - Changes in `web/` or `src/` need a restart of `koup-app`. If a Koup tool's description or input changes, restart `koup-app-hermes` afterwards too.
 - `tests/bots.test.ts` checks agents, skills and access against a fake Hermes, and `tests/messages.test.ts` checks that no message is lost when Hermes is busy, full or broken. `tests/fake-hermes.ts` also gives a demo copy (see the README).
+- `tests/sharing.test.ts` checks sharing between accounts, suggestions, every right in Meta and Analytics.
 - `tests/live.ts` uses the real app and the real ChatGPT login. Run only the parts you need.
 - The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
 
@@ -85,7 +93,11 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Agents were not yet tested with a real scheduled run or real WhatsApp.
 - Not tested with the real AI: making a skill by describing it or from a chat, and a shared skill with scripts in the Docker container.
 - Read `client-crm-reporting` with the founder before sharing it: it may hold things only they should see.
+- Never tried with the real Meta: whether it takes the token, how it gives the current budget, whether budgets are in cents, and image uploads. Koup blocks a change when it cannot read what it needs. Check the amounts on the card in the first tests.
+- The maximum budget counts only daily budgets set through Koup. Changes made in Meta itself are not seen.
+- "Meta Ads (practice)" is the old practice app and follows the normal app rules, not the Meta rights.
+- Not decided: a full access switch that skips the card, and an admin role.
 - The agent cannot watch videos.
 - Not tested on a real phone: dragging the artifact panel (it is hidden there), the model chooser and the `/` menu.
 - In a page with a "done" button, a question can be marked done although the agent was still busy and refused it.
-- Not decided: connecting real Meta, a daily backup, keeping the Koup Data app, turning on Hermes's browser.
+- Not decided: a daily backup, keeping the Koup Data app, turning on Hermes's browser.

@@ -2,9 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { backTo, copySkill, deleteSkill, editSkill, newSkill, pushSkill, setSkill, shareChoices, shareSkill, skillFile, skillRows, skillView } from "./skills.ts";
 import { z } from "zod";
 import index from "../web/index.html";
-import { addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, newData, PHOTOS, renameArtifact, serveArtifact, servePicture, setSaved } from "./artifacts.ts";
+import { type Artifact, addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, newData, PHOTOS, renameArtifact, serveArtifact, servePicture, setSaved } from "./artifacts.ts";
 import { COLOURS, faceOf, freeFace, LENGTHS, setStyle, SHAPES, soulText, styleOf, TONES } from "./behave.ts";
-import { appsForBots, artifactPerson, botAccess, botChats, botPeople, botsFor, canEditArtifact, canEditChat, canOpenArtifact, canOpenChat, canUseBot, getBot, LEVELS, levelOf, sawChat, setBotPerson, setLevel, type Bot } from "./bots.ts";
+import { appsForBots, artifactPerson, botAccess, botChats, botPeople, botsFor, artifactLevel, canEditArtifact, canEditChat, canOpenArtifact, canOpenChat, canShareArtifact, canUseBot, getBot, LEVELS, levelOf, sawChat, setBotPerson, type Bot } from "./bots.ts";
 import { config, EFFORTS, TOOLS } from "./config.ts";
 import { DEFAULT_MODEL, hasModel, keepModelsFresh, loginEnds, models, skillCommands } from "./models.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
@@ -15,7 +15,11 @@ import { connect, finishSignIn, forgetTools } from "./outbound.ts";
 import { createUser, hashPassword } from "./people.ts";
 import { DATA_URL } from "./koup-data.ts";
 import { PRACTICE_URL } from "./practice-meta.ts";
-import { accessFor, answerConfirm, appsFor, handleMcp, makeBot, peopleForBots } from "./proxy.ts";
+import { TEST_META_URL } from "./test-meta.ts";
+import { ACTIONS, forgetAccounts, isMeta, isMetaUrl, LATER, metaAccounts, metaApp, ruleFor, setRule, switchMeta } from "./meta.ts";
+import { attach, historyOf, itemsOf, setItem, share, sharedPeople, shareList } from "./shares.ts";
+import { chatGptLimits, startCounting, tokenUse, uploads } from "./usage.ts";
+import { accessFor, answerConfirm, appsFor, giveLevel, handleMcp, makeBot, peopleForBots } from "./proxy.ts";
 import { artifactsFor, chatItems, getChat, getUser, lastRun, newChat, resumeRuns, retryRun, startRun, stopRun } from "./runs.ts";
 import { listJobs, startScheduleDelivery } from "./schedules.ts";
 
@@ -65,10 +69,13 @@ const person = (id: string) => { const found = getUser(id); if (!found || getBot
 const myBot = (user: User, id: string) => { const bot = getBot(id); if (!bot || !canUseBot(user, id)) throw new Problem("Agent not found.", 404); return bot; };
 const showUser = (user: User) => ({ face: faceOf(user), id: user.id, name: user.name, email: user.email, role: user.role, color: user.color, dark: Boolean(user.dark), shade: user.shade, active: Boolean(user.active) });
 /** Adds whether this person may rename and delete each artifact. */
-const withMine = <T extends { id: string }>(user: User, rows: T[]) => rows.map((row) => ({ ...row, mine: canEditArtifact(user, getArtifact(row.id)!) }));
+const withMine = <T extends { id: string }>(user: User, rows: T[]) => rows.map((row) => { const found = getArtifact(row.id)!; return { ...row, mine: canEditArtifact(user, found), canShare: canShareArtifact(user, found) }; });
+/** Typing into an artifact: whoever may change it. */
+const typeArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (artifactLevel(user, found) !== "edit") throw new Problem("You can only read this artifact.", 403); return found; };
+const shareArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (!canShareArtifact(user, found)) throw new Problem("Only the person who made it, or the owner for an agent, can share it.", 403); return found; };
 const chatList = (user: User) => all<Chat & { pinned: number }>("SELECT *, EXISTS (SELECT 1 FROM pins WHERE pins.user_id = chats.user_id AND item_id = chats.id) AS pinned FROM chats WHERE user_id = ? ORDER BY updated_at DESC", user.id)
   .map((chat) => ({ id: chat.id, pinned: Boolean(chat.pinned), title: chat.title, model: chat.model, effort: chat.effort, unread: Boolean(chat.unread), at: chat.updated_at, busy: liveRuns.has(chat.id) }));
-const showMcp = (mcp: Mcp) => ({ id: mcp.id, name: mcp.name, url: mcp.url === PRACTICE_URL ? "Practice data inside Koup" : mcp.url === DATA_URL ? "Koup's own data, read-only" : mcp.url, status: mcp.status, practice: mcp.url === PRACTICE_URL });
+const showMcp = (mcp: Mcp) => ({ id: mcp.id, name: mcp.name, url: mcp.url === PRACTICE_URL || mcp.url === TEST_META_URL ? "Practice data inside Koup" : mcp.url === DATA_URL ? "Koup's own data, read-only" : mcp.url, status: mcp.status, practice: mcp.url === PRACTICE_URL, meta: isMeta(mcp) });
 
 const modelShape = z.string().max(100).refine(hasModel, "This model is not available any more. Choose another one.");
 const effortShape = z.enum(EFFORTS);
@@ -117,7 +124,7 @@ function events(req: Req, user: User) {
 
 const messageShape = z.object({
   text: z.string().trim().max(100_000), files: z.array(z.string().startsWith("/workspace/uploads/").max(300).regex(/^[^\n]*$/)).max(10).default([]),
-  model: modelShape, effort: effortShape, bot: z.string().max(100).optional(),
+  model: modelShape, effort: effortShape, bot: z.string().max(100).optional(), about: z.string().max(100).optional(),
 }).refine((body) => body.text || body.files.length, "Write a message first.");
 
 /** The chat and the message are saved before Hermes is asked, so a busy Hermes cannot lose them. */
@@ -128,26 +135,45 @@ async function send(req: Req, user: User) {
   if (!agent.active) throw new Problem(`${agent.name} is turned off.`);
   chat ??= newChat(agent, body.text || "Files", body.model, body.effort, withBot ? user.id : null);
   run("UPDATE chats SET model = ?, effort = ? WHERE id = ?", body.model, body.effort, chat.id);
-  startRun(agent, getChat(chat.id)!, body.text || "Please look at the attached files.", body.files, [], withBot ? user : undefined);
+  const about = body.about ? openArtifact(user, body.about) : null;
+  if (about && artifactLevel(agent, about)) attach(chat.id, about.id);
+  startRun(agent, getChat(chat.id)!, body.text || "Please look at the attached files.", body.files, about && artifactLevel(agent, about) ? [aboutNote(agent, about)] : [], withBot ? user : undefined);
   return { id: chat.id };
 }
+/** What an agent is told when a chat starts from an artifact. */
+const aboutNote = (agent: User, found: Artifact, item = "") => `This is about the artifact "${found.title}" (id ${found.id}), which the person has open. Read it with the tool artifact, action read, before you answer. ${artifactLevel(agent, found) === "edit" ? "You can change it with action edit." : "You can read it but not change it."}`
+  + (item ? ` The person clicked the suggestion "${item}". Prepare exactly that change now with use_app, and give "${item}" as suggestion. Koup shows the person a card with the details, and nothing happens before their yes. If something is missing or no longer right, say so instead.` : "");
 
-/** A button inside an artifact: "ask" starts the agent in the artifact's chat, "tell" waits for the person's next message. */
+/**
+ * Where a button inside an artifact sends its message: the chat that is open beside it, else the chat the artifact was changed in last.
+ * Someone it was only shared with gets a chat of their own, with their own agent.
+ */
+function chatFor(user: User, found: Artifact, openId: string | undefined) {
+  const usable = (chat: Chat | null) => chat && canOpenChat(user, chat) && artifactLevel(agentOf(chat), found) ? chat : null;
+  const beside = openId ? usable(getChat(openId)) : null;
+  if (beside) return beside;
+  if (!canEditArtifact(user, found)) return newChat(user, found.title, DEFAULT_MODEL, "medium");
+  for (const id of [one<{ chat_id: string | null }>("SELECT chat_id FROM artifact_versions WHERE artifact_id = ? AND by_id = ? ORDER BY version DESC LIMIT 1", found.id, found.user_id)?.chat_id, found.chat_id]) { const chat = id ? usable(getChat(id)) : null; if (chat) return chat; }
+  const chat = newChat(getUser(found.user_id)!, found.title, DEFAULT_MODEL, "medium", artifactPerson(found));
+  run("UPDATE artifacts SET chat_id = ? WHERE id = ?", chat.id, found.id);
+  return chat;
+}
+/** "ask" starts the agent, "tell" waits for the person's next message. */
 async function fromArtifact(req: Req, user: User) {
-  const found = myArtifact(user, req.params.id), agent = getUser(found.user_id)!, withBot = agent.id !== user.id;
-  if (!agent.active) throw new Problem(`${agent.name} is turned off.`);
-  const body = await read(req, z.object({ kind: z.enum(["ask", "tell"]), text: z.string().trim().min(1).max(4000), data: z.json().optional() }));
+  const found = openArtifact(user, req.params.id);
+  if (!artifactLevel(user, found)) throw new Problem("Only the person who made it can do this.", 403);
+  const body = await read(req, z.object({ kind: z.enum(["ask", "tell"]), text: z.string().trim().min(1).max(4000), data: z.json().optional(), chat: z.string().max(100).optional() }));
   if (JSON.stringify(body.data ?? null).length > 50_000) throw new Problem("This is too much to send from an artifact.");
-  let chat = found.chat_id ? getChat(found.chat_id) : null;
-  if (body.kind === "ask" && chat && liveRuns.has(chat.id)) throw new Problem("The agent is still answering. Try again when it is done.", 409);
-  if (!chat) {
-    chat = newChat(agent, found.title, DEFAULT_MODEL, "medium", artifactPerson(found));
-    run("UPDATE artifacts SET chat_id = ? WHERE id = ?", chat.id, found.id);
-  }
-  addMessage(found.id, body.kind, body.text, body.data);
-  if (body.kind === "ask") startRun(agent, chat, body.text, [], [], withBot ? user : undefined);
+  const said = (body.data as { suggestion?: unknown } | null | undefined)?.suggestion, item = body.kind === "ask" && typeof said === "string" ? said.slice(0, 100) : "";
+  const chat = chatFor(user, found, body.chat), agent = agentOf(chat);
+  if (!agent.active) throw new Problem(`${agent.name} is turned off.`);
+  if (body.kind === "ask" && liveRuns.has(chat.id)) throw new Problem("The agent is still answering. Try again when it is done.", 409);
+  if (item || agent.id !== found.user_id) attach(chat.id, found.id, item);
+  if (item) setItem(found.id, item, "progress", user.name, body.text, chat.id);
+  addMessage(user, chat.id, found.id, body.kind, body.text, body.data);
+  if (body.kind === "ask") startRun(agent, chat, body.text, [], item || agent.id !== found.user_id ? [aboutNote(agent, found, item)] : [], agent.id !== user.id ? user : undefined);
   else publish(agent.id, { type: "chats" });
-  return { chatId: chat.id };
+  return { chatId: chat.id, bot: getBot(agent.id)?.id ?? null };
 }
 
 /** Adds an app and connects it. If it needs a sign-in, the person gets that app's own sign-in page. */
@@ -155,10 +181,14 @@ async function addMcp(ownerId: string | null, name: string, url: string, key: st
   let link: URL;
   try { link = new URL(url); } catch { throw new Problem("That link does not look right."); }
   if (!["https:", "http:"].includes(link.protocol) || link.username || link.password) throw new Problem("The link must start with https://");
+  if (isMetaUrl(link.href) && ownerId) throw new Problem("Meta can only be added once for the whole company, by the owner in Settings, Meta.");
+  if (isMetaUrl(link.href) && metaApp()) throw new Problem("Meta is already connected. Remove it first to use another token.");
   if (one("SELECT 1 AS found FROM mcps WHERE name = ? COLLATE NOCASE AND (owner_id IS NULL OR owner_id = ?)", name, ownerId) || (ownerId && getBot(ownerId) && appsFor(getBot(ownerId)!).some((mcp) => mcp.name.toLowerCase() === name.toLowerCase()))) throw new Problem("You already have an app with that name.");
   const id = newId(), header = key?.trim() ? (/^\S+ \S/.test(key.trim()) ? key.trim() : `Bearer ${key.trim()}`) : undefined;
   run("INSERT INTO mcps (id, owner_id, name, url, uploads, secret, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'error', ?)", id, ownerId, name, link.href, uploads, seal(header ? { header } : {}), Date.now());
   const mcp = one<Mcp>("SELECT * FROM mcps WHERE id = ?", id)!;
+  // Meta starts switched off for everyone.
+  if (isMeta(mcp)) run("UPDATE mcps SET off = 1 WHERE id = ?", id);
   try { return { id, ...await connect(mcp) }; }
   catch (error) { run("DELETE FROM mcps WHERE id = ?", id); throw new Problem(`Could not connect: ${(error as Error).message.slice(0, 200)}`); }
 }
@@ -259,7 +289,7 @@ const tellSkills = (people: User[]) => { for (const target of people) { writePro
 const server = Bun.serve({
   hostname: config.host, port: config.port, idleTimeout: 0, maxRequestBodySize: config.maxUploadBytes + 1024 * 1024, development: process.env.NODE_ENV !== "production",
   routes: {
-    "/": index, "/chat/:id": index, "/schedules": index, "/artifacts": index, "/bots": index, "/bots/*": index, "/agents": index, "/agents/*": index, "/settings": index, "/settings/*": index,
+    "/": index, "/chat/:id": index, "/schedules": index, "/artifacts": index, "/bots": index, "/bots/*": index, "/agents": index, "/agents/*": index, "/analytics": index, "/analytics/*": index, "/settings": index, "/settings/*": index,
     "/mcp": handleMcp,
     "/api/login": { POST: login },
     "/api/logout": { POST: guard((req) => { run("DELETE FROM logins WHERE token_hash = ?", hash(req.cookies.get("koup_login")!)); req.cookies.delete("koup_login"); }) },
@@ -330,9 +360,10 @@ const server = Bun.serve({
     },
     "/api/artifacts/:id": {
       GET: guard((req, user) => {
-        const found = openArtifact(user, req.params.id), mine = canEditArtifact(user, found), shared = getBot(found.user_id) && artifactPerson(found) === null, chat = found.chat_id ? getChat(found.chat_id) : null;
+        const found = openArtifact(user, req.params.id), mine = canEditArtifact(user, found), shared = artifactLevel(user, found) !== null, chat = found.chat_id ? getChat(found.chat_id) : null;
         if (!mine && !shared) audit(user.id, "artifact_viewed", { person: found.user_id, artifact: found.id });
-        return { id: found.id, title: found.title, kind: found.kind, mime: found.mime, chatId: chat && canOpenChat(user, chat) ? chat.id : null, mine, shared: Boolean(shared), changed: Object.keys(getSaved(found.id).saved).length > 0, versions: listVersions(found.id) };
+        return { id: found.id, title: found.title, kind: found.kind, mime: found.mime, chatId: chat && canOpenChat(user, chat) ? chat.id : null, mine, shared: Boolean(shared), changed: Object.keys(getSaved(found.id).saved).length > 0, versions: listVersions(found.id),
+          level: artifactLevel(user, found), canShare: canShareArtifact(user, found), maker: getUser(found.user_id)!.name, sharedWith: canShareArtifact(user, found) ? sharedPeople(found.id).length : 0, items: itemsOf(found.id), history: historyOf(found.id) };
       }),
       PATCH: guard(async (req, user) => {
         const found = myArtifact(user, req.params.id), { title } = await read(req, z.object({ title: z.string().trim().min(1).max(100) }));
@@ -347,12 +378,21 @@ const server = Bun.serve({
     // What the person types into an artifact. It belongs to the artifact, so every version shows it.
     "/api/artifacts/:id/saved": {
       PUT: guard(async (req, user) => {
-        const found = myArtifact(user, req.params.id), shape = z.record(z.string().max(200), z.json());
+        const found = typeArtifact(user, req.params.id), shape = z.record(z.string().max(200), z.json());
         const body = await read(req, z.object({ saved: shape, was: shape }));
         if (JSON.stringify(body).length > 1_000_000) throw new Problem("This is too much to save inside an artifact.");
         setSaved(found.id, body);
       }),
-      DELETE: guard((req, user) => { setSaved(myArtifact(user, req.params.id).id, { saved: {}, was: {} }); }),
+      DELETE: guard((req, user) => { setSaved(typeArtifact(user, req.params.id).id, { saved: {}, was: {} }); }),
+    },
+    "/api/artifacts/:id/share": {
+      GET: guard((req, user) => shareList(shareArtifact(user, req.params.id))),
+      PUT: guard(async (req, user) => {
+        const found = shareArtifact(user, req.params.id), body = await read(req, z.object({ person: z.string(), level: z.enum(["off", "view", "edit"]) })), target = person(body.person);
+        if (target.id === found.user_id) throw new Problem("This person made it.");
+        share(found, target.id, body.level);
+        audit(user.id, "artifact_shared", { artifact: found.id, title: found.title, person: target.id, level: body.level });
+      }),
     },
     "/api/artifacts/:id/say": { POST: guard(fromArtifact) },
     "/api/artifacts/:id/:version": { GET: guard((req, user) => serveArtifact(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams, req.headers.get("if-none-match"))) },
@@ -457,7 +497,7 @@ const server = Bun.serve({
       PATCH: owner(async (req, user) => {
         const bot = myBot(user, req.params.id), body = await read(req, z.object({ app: z.string(), level: levelShape }));
         if (!appsForBots(user, bot.id).some((mcp) => mcp.id === body.app)) throw new Problem("App not found.", 404);
-        setLevel(bot.id, body.app, body.level);
+        giveLevel(bot.id, body.app, body.level);
         audit(user.id, "access_changed", { bot: bot.id, ...body });
       }),
       POST: owner(async (req, user) => {
@@ -530,6 +570,7 @@ const server = Bun.serve({
       const mcp = one<Mcp>("SELECT * FROM mcps WHERE id = ? AND owner_id IS NULL", body.app);
       if (!mcp) throw new Problem("App not found.", 404);
       const now = accessFor(target, mcp);
+      if (isMeta(mcp)) giveLevel(target.id, mcp.id, body.can_use === false ? "off" : body.can_change ? "ask" : "read"); else
       run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET can_use = excluded.can_use, can_change = excluded.can_change", mcp.id, target.id, Number(body.can_use ?? now.can_use), Number(body.can_change ?? now.can_change));
       audit(user.id, "access_changed", { person: target.id, app: mcp.name, can_use: body.can_use, can_change: body.can_change });
     }) },
@@ -542,12 +583,32 @@ const server = Bun.serve({
       GET: owner(() => all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL ORDER BY name").map(showMcp)),
       POST: owner(async (req, user) => {
         const body = await read(req, mcpShape), result = await addMcp(null, body.name, body.url, body.key);
-        run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, 1, 0)", result.id, user.id);
+        if (!isMetaUrl(new URL(body.url).href)) run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, 1, 0)", result.id, user.id);
         audit(user.id, "company_app_added", { name: body.name, url: body.url });
         return result;
       }),
     },
-    "/api/company/:id": { DELETE: owner((req, user) => { run("DELETE FROM mcps WHERE id = ? AND owner_id IS NULL", req.params.id); forgetTools(req.params.id); audit(user.id, "company_app_removed", { id: req.params.id }); }) },
+    // Who may do what in Meta, with the main switch.
+    "/api/meta": {
+      GET: owner(() => {
+        const mcp = metaApp(), row = (item: User) => ({ ...showUser(item), ...ruleFor(item.id, mcp!.id), used: one<{ count: number }>("SELECT COUNT(*) AS count FROM meta_budgets WHERE mcp_id = ? AND user_id = ?", mcp!.id, item.id)!.count });
+        return { actions: ACTIONS, later: LATER, app: mcp && { ...showMcp(mcp), on: !mcp.off },
+          people: mcp ? all<User>("SELECT * FROM users WHERE id NOT IN (SELECT user_id FROM bots) ORDER BY role, name").map(row) : [], agents: mcp ? all<User>("SELECT * FROM users WHERE id IN (SELECT user_id FROM bots) ORDER BY name").map(row) : [] };
+      }),
+      PATCH: owner(async (req, user) => { const mcp = metaApp(); if (!mcp) throw new Problem("Meta is not connected."); switchMeta(user, mcp, (await read(req, z.object({ on: z.boolean() }))).on); }),
+    },
+    "/api/meta/accounts": { GET: owner(async () => { const mcp = metaApp(); if (!mcp) throw new Problem("Meta is not connected."); try { return await metaAccounts(mcp); } catch (error) { throw new Problem(`Meta did not give its accounts: ${(error as Error).message.slice(0, 200)}`, 502); } }) },
+    "/api/meta/rules/:id": { PUT: owner(async (req, user) => {
+      const mcp = metaApp(), target = getUser(req.params.id);
+      if (!mcp || !target) throw new Problem("Not found.", 404);
+      const body = await read(req, z.object({ actions: z.array(z.enum(ACTIONS.map((item) => item.id) as [(typeof ACTIONS)[number]["id"]])), max: z.number().min(0).max(10_000_000).nullable(), accounts: z.array(z.string().max(60)).max(2000).nullable() }));
+      setRule(target.id, mcp.id, { ...body, actions: [...new Set(body.actions)] });
+      audit(user.id, "meta_rule_changed", { person: target.id, ...body });
+    }) },
+    "/api/analytics/uploads": { GET: owner((req) => uploads(Number(new URL(req.url).searchParams.get("days")) || 30)) },
+    "/api/analytics/tokens": { GET: owner((req) => tokenUse(Number(new URL(req.url).searchParams.get("days")) || 30)) },
+    "/api/analytics/limits": { GET: owner(() => chatGptLimits()) },
+    "/api/company/:id": { DELETE: owner((req, user) => { run("DELETE FROM mcps WHERE id = ? AND owner_id IS NULL", req.params.id); forgetTools(req.params.id); forgetAccounts(req.params.id); audit(user.id, "company_app_removed", { id: req.params.id }); }) },
     "/api/*": () => Response.json({ error: "Not found" }, { status: 404 }),
   },
   fetch: () => new Response("Not found", { status: 404 }),
@@ -556,6 +617,7 @@ const server = Bun.serve({
 for (const user of all<User>("SELECT * FROM users")) writeProfileConfig(user);
 resumeRuns();
 startScheduleDelivery();
+startCounting();
 void keepModelsFresh();
 const cleanUp = () => { for (const user of all<User>("SELECT * FROM users")) try { deleteOld(user, PHOTOS, 24 * 3_600_000); } catch (error) { console.error(`old pictures of ${user.profile}: ${(error as Error).message}`); } };
 cleanUp();

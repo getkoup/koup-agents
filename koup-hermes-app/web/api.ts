@@ -2,7 +2,7 @@ export type Me = { id: string; face: string; name: string; email: string; role: 
 export type ChatRow = { id: string; title: string; model: string; effort: string; unread: boolean; pinned: boolean; at: number; busy: boolean };
 export type Step = { id: string; label: string; done: boolean; failed: boolean };
 export type ArtifactRef = { id: string; version: number };
-export type ArtifactRow = { id: string; title: string; kind: string; mime: string; versions: number; at: number; chatId: string | null; chatTitle: string | null; bot?: string; mine?: boolean };
+export type ArtifactRow = { id: string; title: string; kind: string; mime: string; versions: number; at: number; chatId: string | null; chatTitle: string | null; bot?: string; /** Who shared it with this person. */ from?: string; mine?: boolean; canShare?: boolean };
 export type Item =
   | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
@@ -14,7 +14,7 @@ export type ChatData = { id: string; title: string; mine: boolean; model: string
 export type Level = "off" | "read" | "ask" | "auto";
 /** A person or an agent, and what it may do with each company app. */
 export type Who = { id: string; name: string; email: string; role: "owner" | "user"; active: boolean; face: string; levels: Record<string, Level> };
-export type AppRow = { id: string; name: string; url: string; status: string; practice: boolean; can_use?: number; can_change?: number };
+export type AppRow = { id: string; name: string; url: string; status: string; practice: boolean; meta?: boolean; can_use?: number; can_change?: number };
 export type Job = { id: string; name: string; prompt: string; when: string; on: boolean; next: string | null; last: string | null; lastStatus: string | null; today: number[]; chatId: string | null };
 
 export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }

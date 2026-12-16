@@ -1,5 +1,5 @@
 /** Runs inside every artifact page. It keeps what the person types and gives the page the small `koup` functions. */
-function helper(saved: Record<string, unknown>, was: Record<string, unknown>) {
+function helper(saved: Record<string, unknown>, was: Record<string, unknown>, items: { item: string; status: string; person: string; at: number }[]) {
   const orig: Record<string, unknown> = {}, same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const post = (message: object) => { if (parent !== window) parent.postMessage(message, "*"); };
   const save = () => post({ koup: "save", saved, was });
@@ -30,12 +30,22 @@ function helper(saved: Record<string, unknown>, was: Record<string, unknown>) {
   // After the page's own scripts, so its first numbers are in place and its listeners hear the change.
   addEventListener("DOMContentLoaded", () => setTimeout(restore));
 
+  // How far each suggestion is. Koup knows it, so the page only says where it goes.
+  const WORDS: Record<string, string> = { progress: "In progress", done: "Done", declined: "Declined", failed: "Did not work", unsure: "Please check" };
+  const fill = () => { for (const box of document.querySelectorAll<HTMLElement>("[data-koup-status]")) {
+    const now = items.find((one) => one.item === box.dataset.koupStatus), text = now ? `${WORDS[now.status] ?? now.status} by ${now.person}, ${new Date(now.at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "Open";
+    if (box.textContent !== text) box.textContent = text;
+    if (box.dataset.state !== (now?.status ?? "open")) box.dataset.state = now?.status ?? "open";
+  } };
+  addEventListener("DOMContentLoaded", () => { fill(); new MutationObserver(fill).observe(document.body, { childList: true, subtree: true }); });
+
   // New numbers arrive while the page is open. A page that gave Koup its draw function shows them without loading again.
   const draws: ((data: unknown) => void)[] = [];
   const block = () => document.querySelector('script#data[type="application/json"]');
   const parsed = () => { try { return JSON.parse(block()?.textContent ?? "null"); } catch { return null; } };
   addEventListener("message", ({ source, data: said }) => {
     if (source !== parent || !said?.koup) return;
+    if (said.koup === "items") { items = said.items; fill(); }
     if (said.koup === "place") { const go = () => scrollTo(said.x, said.y); go(); setTimeout(go, 150); }
     if (said.koup !== "data" || !block() || !draws.length) return;
     const [x, y] = [scrollX, scrollY];
@@ -67,4 +77,4 @@ function helper(saved: Record<string, unknown>, was: Record<string, unknown>) {
   };
 }
 const inScript = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
-export const pageHelper = (saved: object, was: object) => `<script>(${helper.toString()})(${inScript(saved)},${inScript(was)})</script>`;
+export const pageHelper = (saved: object, was: object, items: object[] = []) => `<script>(${helper.toString()})(${inScript(saved)},${inScript(was)},${inScript(items)})</script>`;

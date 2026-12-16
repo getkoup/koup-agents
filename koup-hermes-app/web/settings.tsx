@@ -4,6 +4,7 @@ import { Face } from "./face.tsx";
 import { Badge, LevelTag, levelFrom, Look, Pop, Title } from "./parts.tsx";
 import { AccessPage, PeoplePage, PersonChat, PersonPage } from "./people.tsx";
 import { attempt, Empty, go, Icon, Switch, Tile, toast, useLoad, type IconName } from "./ui.tsx";
+import { MetaPage } from "./meta.tsx";
 import { SkillsPage } from "./skills.tsx";
 import { AccountPage, AgentPage, HomePage, LookPage, MemoryPage } from "./you.tsx";
 
@@ -53,17 +54,17 @@ function AppsPage({ owner }: { owner: boolean }) {
     {adding && <Pop title="Add your own app" close={() => setAdding(false)}><AddApp path="/apps" reload={reload} close={() => setAdding(false)} text="Only your own agent can use it." /></Pop>}</>;
 }
 
-export const PAGES = { home: ["Overview", "art"], agent: ["Look and behaviour", "face"], memory: ["Memory", "brain"], skills: ["Skills", "spark"], apps: ["Apps", "plug"], account: ["Account", "me"], look: ["Appearance", "half"], people: ["People", "people"], access: ["Company apps", "lock"] } as const satisfies Record<string, readonly [string, IconName]>;
+export const PAGES = { home: ["Overview", "art"], agent: ["Look and behaviour", "face"], memory: ["Memory", "brain"], skills: ["Skills", "spark"], apps: ["Apps", "plug"], account: ["Account", "me"], look: ["Appearance", "half"], people: ["People", "people"], access: ["Company apps", "lock"], meta: ["Meta", "share"] } as const satisfies Record<string, readonly [string, IconName]>;
 export type Page = keyof typeof PAGES;
-const FIND: Record<Page, string> = { home: "start summary profile", agent: "face colour shape tone talking rules short detailed behaviour style profile", memory: "knows facts notes remember", skills: "share push version ways of working", apps: "connect mcp tools", account: "password email name log out login", look: "dark light theme colour background", people: "users add person login password turn off chats", access: "permissions uploads changes who can use rights" };
-const GROUPS: [string, Page[]][] = [["", ["home"]], ["Your agent", ["agent", "memory", "skills", "apps"]], ["You", ["account", "look"]], ["Company", ["people", "access"]]];
+const FIND: Record<Page, string> = { home: "start summary profile", agent: "face colour shape tone talking rules short detailed behaviour style profile", memory: "knows facts notes remember", skills: "share push version ways of working", apps: "connect mcp tools", account: "password email name log out login", look: "dark light theme colour background", people: "users add person login password turn off chats", access: "permissions changes who can use rights", meta: "facebook ads token upload budget maximum accounts permissions" };
+const GROUPS: [string, Page[]][] = [["", ["home"]], ["Your agent", ["agent", "memory", "skills", "apps"]], ["You", ["account", "look"]], ["Company", ["people", "access", "meta"]]];
 /** Links to the pages as they were called before. */
 const OLD: Record<string, Page> = { profile: "home", behave: "agent", password: "account", company: "access", uploads: "access" };
 
 /** Settings take the whole window. On a phone the menu is a page of its own. */
 export function Settings({ me, path, look, back, logout }: { me: Me; path: string; look: (patch: Partial<Me>) => void; back: () => void; logout: () => void }) {
   const [, , name, id, part] = path.split("/"), [query, setQuery] = useState(""), owner = me.role === "owner";
-  const known = OLD[name ?? ""] ?? (name || "home"), page = known in PAGES && (owner || !["people", "access"].includes(known)) ? known as Page : null;
+  const known = OLD[name ?? ""] ?? (name || "home"), page = known in PAGES && (owner || !["people", "access", "meta"].includes(known)) ? known as Page : null;
   useEffect(() => {
     const query = new URLSearchParams(location.search), added = query.get("added"), failed = query.get("signin_failed");
     if (added) toast(`${added} is connected.`); if (failed) toast(`Signing in to ${failed} did not work. Try again.`);
@@ -75,6 +76,6 @@ export function Settings({ me, path, look, back, logout }: { me: Me; path: strin
     <div className="who-b"><span className="fc"><Face face={me.face} /></span><div><b>{me.name}</b><span className="small">{owner ? "Owner" : "User"}</span></div></div></nav>
     <main className="body" key={`${page}${page === "people" ? `${id}${part}` : ""}`}><button className="back mb" onClick={() => go("/settings")}>← Settings</button><div className="in-b">
       {page === "home" ? <HomePage me={me} /> : page === "agent" ? <AgentPage me={me} look={look} /> : page === "memory" ? <MemoryPage /> : page === "skills" ? <SkillsPage me={me} name={id && decodeURIComponent(id)} /> : page === "apps" ? <AppsPage owner={owner} /> : page === "account" ? <AccountPage me={me} logout={logout} /> : page === "look" ? <LookPage me={me} look={look} />
-        : page === "access" ? <AccessPage /> : page === "people" ? !id ? <PeoplePage /> : part && !["artifacts", "schedules", "memory"].includes(part) ? <PersonChat id={id} chat={part} /> : <PersonPage id={id} part={part} /> : <p className="none">{known in PAGES ? "This page is not open to you." : "Page not found."}</p>}
+        : page === "access" ? <AccessPage /> : page === "meta" ? <MetaPage /> : page === "people" ? !id ? <PeoplePage /> : part && !["artifacts", "schedules", "memory"].includes(part) ? <PersonChat id={id} chat={part} /> : <PersonPage id={id} part={part} /> : <p className="none">{known in PAGES ? "This page is not open to you." : "Page not found."}</p>}
     </div></main></div>;
 }

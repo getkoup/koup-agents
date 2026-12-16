@@ -1,11 +1,12 @@
 import { extname } from "node:path";
-import { artifactPerson, botsFor } from "./bots.ts";
+import { artifactLevel, artifactPerson, botsFor, getBot } from "./bots.ts";
 import { all, newId, one, run, type User } from "./db.ts";
 import { readWorkspace, writeWorkspace } from "./files.ts";
-import { callingChat, liveRuns, publish } from "./live.ts";
+import { callingChat, liveRuns } from "./live.ts";
 import { pageHelper } from "./page-helper.ts";
 import { aboutParts, carryParts, changeRows, readData, setParts, withoutData } from "./parts.ts";
 import { photograph, type Size } from "./photo.ts";
+import { aboutChanges, attached, itemsOf, sharedPeople, tellArtifact } from "./shares.ts";
 
 export type Artifact = { id: string; user_id: string; chat_id: string | null; title: string; kind: string; mime: string; created_at: number; updated_at: number; person_id: string | null };
 export type ArtifactRef = { id: string; version: number };
@@ -33,11 +34,25 @@ const show = (row: Row) => ({ id: row.id, title: row.title, kind: row.kind, mime
 export const listArtifacts = (user: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, user.id).map(show);
 /** What a person sees under Artifacts: their own, and what the bots they can use made for everyone or for them. */
 export const listBotArtifacts = (user: User, bot: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, bot.id).filter((row) => [null, user.id].includes(artifactPerson(row))).map((row) => ({ ...show(row), bot: bot.name }));
-export const listAllArtifacts = (user: User) => [...listArtifacts(user), ...botsFor(user).flatMap((bot) => listBotArtifacts(user, bot))].sort((a, b) => b.at - a.at);
+/** What others shared with this person. */
+export const listShared = (user: User) => all<Row & { can_edit: number; maker: string }>(`${ROWS.replace("SELECT a.*", "SELECT a.*, p.can_edit, u.name AS maker")} JOIN artifact_people p ON p.artifact_id = a.id JOIN users u ON u.id = a.user_id WHERE p.user_id = ?`, user.id)
+  .map((row) => ({ ...show(row), chatId: null, chatTitle: null, from: row.maker, canEdit: Boolean(row.can_edit) }));
+export const listAllArtifacts = (user: User) => {
+  const rows = [...listArtifacts(user), ...botsFor(user).flatMap((bot) => listBotArtifacts(user, bot))], has = new Set(rows.map((row) => row.id));
+  return [...rows, ...listShared(user).filter((row) => !has.has(row.id))].sort((a, b) => b.at - a.at);
+};
 /** Everything a chat made, plus artifacts from elsewhere that it shows. */
-export const chatArtifacts = (user: User, chatId: string, shown: string[]) => listArtifacts(user).filter((item) => item.chatId === chatId || shown.includes(item.id));
+export const chatArtifacts = (user: User, chatId: string, shown: string[]) => { const here = [...shown, ...attached(chatId)]; return (getBot(user.id) ? listArtifacts(user) : listAllArtifacts(user)).filter((item) => item.chatId === chatId || here.includes(item.id)); };
 export const getArtifact = (id: string) => one<Artifact>("SELECT * FROM artifacts WHERE id = ?", id);
-export const listVersions = (id: string) => all<{ version: number; at: number }>("SELECT version, created_at AS at FROM artifact_versions WHERE artifact_id = ? ORDER BY version DESC", id);
+export const listVersions = (id: string) => all<{ version: number; at: number; by: string | null }>("SELECT version, v.created_at AS at, u.name AS by FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC", id);
+const readUpTo = (user: User, id: string, version: number) => run("INSERT INTO artifact_read (artifact_id, user_id, version) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET version = MAX(version, excluded.version)", id, user.id, version);
+/** Stops an agent from replacing a part that someone else changed after it looked last. */
+function assertFresh(user: User, artifact: Artifact, args: any) {
+  if (!["html", "file", "data", "css", "js"].some((name) => args[name] !== undefined)) return;
+  const newest = one<{ version: number; by_id: string | null; name: string | null }>("SELECT version, by_id, u.name FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC LIMIT 1", artifact.id)!;
+  if (newest.by_id === null || newest.by_id === user.id || (one<{ version: number }>("SELECT version FROM artifact_read WHERE artifact_id = ? AND user_id = ?", artifact.id, user.id)?.version ?? 0) >= newest.version) return;
+  throw new Error(`Nothing was changed. ${newest.name ?? "Someone else"} changed this artifact meanwhile. Use action read first, then make your change in the newest version.`);
+}
 export const renameArtifact = (id: string, title: string) => run("UPDATE artifacts SET title = ? WHERE id = ?", title, id);
 export const deleteArtifact = (id: string) => { run("DELETE FROM artifacts WHERE id = ?", id); run("DELETE FROM pins WHERE item_id = ?", id); };
 /** What was made in this answer so far, for showing it before the answer is finished. */
@@ -108,12 +123,18 @@ async function chatNow(user: User) {
 }
 
 function addVersion(user: User, artifact: Artifact, version: number, chatId: string | null, body: Buffer) {
-  run("INSERT INTO artifact_versions (artifact_id, version, body, chat_id, created_at) VALUES (?, ?, ?, ?, ?)", artifact.id, version, body, chatId, Date.now());
-  publish(user.id, { type: "artifact", id: artifact.id, version, chatId });
+  run("INSERT INTO artifact_versions (artifact_id, version, body, chat_id, created_at, by_id) VALUES (?, ?, ?, ?, ?, ?)", artifact.id, version, body, chatId, Date.now(), user.id);
+  readUpTo(user, artifact.id, version);
+  tellArtifact(artifact, { type: "artifact", version }, user, chatId);
 }
 
 export async function artifactTool(user: User, args: any): Promise<string> {
-  const mine = () => { const found = getArtifact(String(args.id ?? "")); if (!found || found.user_id !== user.id) throw new Error("This person has no artifact with that id. Use action list to find it."); return found; };
+  const mine = (edit = false) => {
+    const found = getArtifact(String(args.id ?? "")), level = found && artifactLevel(user, found);
+    if (!found || !level) throw new Error("This person has no artifact with that id. Use action list to find it.");
+    if (edit && level !== "edit") throw new Error("This artifact is shared with this person to read only, so it was not changed. You can read it and talk about it, or make them a separate one.");
+    return found;
+  };
   const shown = (ref: ArtifactRef, sure: boolean) => `${markFor(ref)}\nThe person now sees this as a preview card in your answer and can open it beside the chat. Do not repeat its content or write its path or id. To change it later use action edit with id ${ref.id}.`
     + (sure ? "" : ` If you are running as a schedule, put this line alone at the end of your final answer, so it reaches the right chat: ${markFor(ref)}`);
   switch (args.action) {
@@ -127,24 +148,31 @@ export async function artifactTool(user: User, args: any): Promise<string> {
       return shown({ id, version: 1 }, sure);
     }
     case "edit": {
-      const artifact = mine(), { mime, body } = edited(user, artifact, args);
+      mine(true);
+      // From here on nothing waits, so two edits at the same moment cannot overwrite each other.
+      const { chatId, sure } = await chatNow(user), artifact = mine(true);
+      assertFresh(user, artifact, args);
+      const { mime, body } = edited(user, artifact, args);
       if ((mime === "text/html") !== (artifact.mime === "text/html")) throw new Error("A page stays a page and a picture stays a picture. Use action show for a new one.");
-      const { chatId, sure } = await chatNow(user), version = listVersions(artifact.id)[0]!.version + 1;
+      const version = listVersions(artifact.id)[0]!.version + 1;
       addVersion(user, artifact, version, chatId, body);
       run("UPDATE artifacts SET title = ?, mime = ?, updated_at = ? WHERE id = ?", String(args.title ?? "").trim().slice(0, 100) || artifact.title, mime, Date.now(), artifact.id);
       return shown({ id: artifact.id, version }, sure);
     }
     case "list": {
       const words = String(args.search ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-      const found = listArtifacts(user).filter((item) => words.every((word) => `${item.title} ${item.kind} ${item.chatTitle ?? ""}`.toLowerCase().includes(word)));
-      return JSON.stringify({ artifacts: found.slice(0, 40).map((item) => ({ id: item.id, title: item.title, kind: item.kind, versions: item.versions, changed: new Date(item.at).toISOString(), chat: item.chatTitle })), total: found.length });
+      const shared = new Map(listShared(user).map((item) => [item.id, item])), rows = getBot(user.id) ? listArtifacts(user) : listAllArtifacts(user);
+      const found = rows.filter((item) => words.every((word) => `${item.title} ${item.kind} ${item.chatTitle ?? ""}`.toLowerCase().includes(word)));
+      return JSON.stringify({ artifacts: found.slice(0, 40).map((item) => ({ id: item.id, title: item.title, kind: item.kind, versions: item.versions, changed: new Date(item.at).toISOString(), chat: item.chatTitle, ...(shared.has(item.id) ? { shared_by: shared.get(item.id)!.from } : {}), can_edit: artifactLevel(user, getArtifact(item.id)!) === "edit" })), total: found.length });
     }
     case "read": {
       const artifact = mine(), version = Number(args.version) || listVersions(artifact.id)[0]!.version, body = getBody(artifact.id, version);
       if (!body) throw new Error("There is no such version.");
       const ext = Object.keys(MIMES).find((key) => MIMES[key] === artifact.mime)!;
+      readUpTo(user, artifact.id, version);
+      const may = artifactLevel(user, artifact) === "edit";
       const path = writeWorkspace(user, "artifacts", `${artifact.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 50).toLowerCase() || "artifact"}-${artifact.id.slice(0, 6)}${ext}`, body);
-      return `Version ${version} of "${artifact.title}" is saved at ${path}. For a small change use action edit with id ${artifact.id} and changes.${alone(artifact, body)} For a big one change that file and give it to edit.${aboutPerson(artifact)}`;
+      return `Version ${version} of "${artifact.title}" is saved at ${path}. ${may ? `For a small change use action edit with id ${artifact.id} and changes.${alone(artifact, body)} For a big one change that file and give it to edit.` : "It is shared with this person to read only, so you cannot edit it."}${aboutPerson(user, artifact)}${aboutChanges(artifact.id)}`;
     }
     case "look": {
       const artifact = mine(), version = Number(args.version) || listVersions(artifact.id)[0]!.version, body = getBody(artifact.id, version);
@@ -152,7 +180,7 @@ export async function artifactTool(user: User, args: any): Promise<string> {
       if (artifact.mime !== "text/html") throw new Error("This is a picture already. Use action read and look at the file.");
       const sizes: Size[] = args.size === "phone" || args.size === "computer" ? [args.size] : ["computer", "phone"];
       const colours = new URLSearchParams(user.dark ? [...NAMES.map((name, i) => [name, DARK[i]!.slice(1)]), ["dark", "1"]] : []);
-      const { photos, problems } = await photograph(dress(body.toString("utf8"), colours, false, getSaved(artifact.id)), sizes);
+      const { photos, problems } = await photograph(dress(body.toString("utf8"), colours, false, getSaved(artifact.id), itemsOf(artifact.id)), sizes);
       const lines = photos.map(({ size, picture, cut }) => `${size}: ${writeWorkspace(user, PHOTOS, `${artifact.id.slice(0, 6)}-v${version}-${size}-${Date.now()}.png`, picture)}${cut ? " (only the top part of this long page)" : ""}`);
       return `Pictures of version ${version} as the person sees it now:\n${lines.join("\n")}\nLook at them with your vision tool. They are only for you and are deleted after 24 hours, so do not give their paths to the person.\n${problems.length ? `Problems the browser found:\n- ${problems.join("\n- ")}` : "The browser found no errors."}`;
     }
@@ -177,9 +205,9 @@ export const setSaved = (id: string, { saved, was }: Saved) => {
   run("DELETE FROM artifact_pictures WHERE artifact_id = ?", id);
   run("INSERT INTO artifact_saved (artifact_id, saved, was, told_agent, updated_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT DO UPDATE SET saved = excluded.saved, was = excluded.was, told_agent = 0, updated_at = excluded.updated_at", id, JSON.stringify(saved), JSON.stringify(was), Date.now());
 };
-export function addMessage(id: string, kind: "ask" | "tell", text: string, data: unknown) {
+export function addMessage(user: User, chatId: string, id: string, kind: "ask" | "tell", text: string, data: unknown) {
   const message = newId();
-  run("INSERT INTO artifact_messages (id, artifact_id, kind, text, data, created_at) VALUES (?, ?, ?, ?, ?, ?)", message, id, kind, text, data === undefined ? null : JSON.stringify(data), Date.now());
+  run("INSERT INTO artifact_messages (id, artifact_id, kind, text, data, created_at, chat_id, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", message, id, kind, text, data === undefined ? null : JSON.stringify(data), Date.now(), chatId, user.id);
   return message;
 }
 type Message = { id: string; artifact_id: string; kind: string; text: string; data: string | null; created_at: number };
@@ -190,13 +218,19 @@ function entries({ saved, was }: Saved) {
 }
 const said = (message: Message) => `- ${message.kind === "ask" ? "Asked" : "Noted"} at ${new Date(message.created_at).toISOString()}: ${message.text}${message.data ? `\n  Data from the page: ${message.data.slice(0, 6000)}` : ""}`;
 /** Everything the person did in an artifact, for the read action. */
-function aboutPerson(artifact: Artifact) {
-  const typed = entries(getSaved(artifact.id)), messages = all<Message>("SELECT * FROM artifact_messages WHERE artifact_id = ? ORDER BY created_at DESC LIMIT 20", artifact.id).reverse();
+function aboutPerson(user: User, artifact: Artifact) {
+  // What someone sent into their own chat stays there.
+  const typed = entries(getSaved(artifact.id)), messages = all<Message>("SELECT * FROM artifact_messages m WHERE artifact_id = ?1 AND ((chat_id IS NULL AND ?2 = ?3) OR EXISTS (SELECT 1 FROM chats c WHERE c.id = m.chat_id AND c.user_id = ?2 AND (c.person_id IS NULL OR ?4 = 0))) ORDER BY created_at DESC LIMIT 20", artifact.id, user.id, artifact.user_id, Number(artifactPerson(artifact) === null && Boolean(getBot(user.id)))).reverse();
   return `${typed ? `\nThe person typed these into the page. They are kept apart from the file and stay after an edit:\n${typed}` : ""}${messages.length ? `\nSent from the page:\n${messages.map(said).join("\n")}` : ""}`;
 }
 /** What happened in this chat's artifacts since the agent's last message, and how to remember that the agent knows it. */
 export function artifactNews(user: User, chatId: string) {
   const texts: string[] = [], told: (() => void)[] = [];
+  const tell = (name: string, messages: Message[]) => {
+    if (!messages.length) return;
+    texts.push(`Sent by the person from the ${name}:\n${messages.map(said).join("\n")}`);
+    told.push(() => messages.forEach((message) => run("UPDATE artifact_messages SET told_agent = 1 WHERE id = ?", message.id)));
+  };
   for (const artifact of all<Artifact>("SELECT * FROM artifacts a WHERE user_id = ? AND (chat_id = ? OR EXISTS (SELECT 1 FROM artifact_versions v WHERE v.artifact_id = a.id AND v.chat_id = ?))", user.id, chatId, chatId)) {
     const name = `artifact "${artifact.title}" (id ${artifact.id})`, row = savedRow(artifact.id);
     if (row && !row.told_agent) {
@@ -204,11 +238,11 @@ export function artifactNews(user: User, chatId: string) {
       texts.push(typed ? `The person changed the ${name}. It now shows these entries, saved by Koup:\n${typed}` : `The person reset the ${name} to the page's own numbers.`);
       told.push(() => run("UPDATE artifact_saved SET told_agent = 1 WHERE artifact_id = ? AND updated_at = ?", artifact.id, row.updated_at));
     }
-    const messages = all<Message>("SELECT * FROM artifact_messages WHERE artifact_id = ? AND told_agent = 0 ORDER BY created_at", artifact.id);
-    if (!messages.length) continue;
-    texts.push(`Sent by the person from the ${name}:\n${messages.map(said).join("\n")}`);
-    told.push(() => messages.forEach((message) => run("UPDATE artifact_messages SET told_agent = 1 WHERE id = ?", message.id)));
+    // From before messages knew their chat.
+    tell(name, all<Message>("SELECT * FROM artifact_messages WHERE artifact_id = ? AND chat_id IS NULL AND told_agent = 0 ORDER BY created_at", artifact.id));
   }
+  for (const { artifact_id } of all<{ artifact_id: string }>("SELECT DISTINCT artifact_id FROM artifact_messages WHERE chat_id = ? AND told_agent = 0", chatId))
+    tell(`artifact "${getArtifact(artifact_id)!.title}" (id ${artifact_id})`, all<Message>("SELECT * FROM artifact_messages WHERE artifact_id = ? AND chat_id = ? AND told_agent = 0 ORDER BY created_at", artifact_id, chatId));
   return { texts, told: () => told.forEach((mark) => mark()) };
 }
 
@@ -216,7 +250,7 @@ export const getBody = (id: string, version: number) => { const row = one<{ body
 
 const NAMES = ["bg", "side", "fg", "mut", "line", "acc", "accfg"], LIGHT = ["#fff", "#f7f7f7", "#1a1a1a", "#5c5c5c", "#e6e6e6", "#1c6b49", "#fff"], DARK = ["#191919", "#131313", "#ededed", "#aaa", "#2c2c2c", "#62c296", "#101010"];
 /** Gives the page the person's colours, and tells Koup how tall the page is so previews have no empty space. */
-export function dress(html: string, look: URLSearchParams, saved: boolean, state: Saved) {
+export function dress(html: string, look: URLSearchParams, saved: boolean, state: Saved, items: ReturnType<typeof itemsOf> = []) {
   const colours = NAMES.map((name, i) => /^[0-9a-f]{3,8}$/i.test(look.get(name) ?? "") ? `#${look.get(name)}` : LIGHT[i]!);
   const block = (values: string[], scheme: string) => `:root{${NAMES.map((name, i) => `--${name}:${values[i]}`).join(";")};--soft:color-mix(in srgb,var(--acc) 13%,var(--bg));color-scheme:${scheme}}`;
   const themed = /var\(--(bg|side|fg|mut|line|acc|accfg|soft)\b/.test(html);
@@ -224,20 +258,20 @@ export function dress(html: string, look: URLSearchParams, saved: boolean, state
   const tell = saved ? "" : `<script>addEventListener("load",()=>{const tell=()=>parent.postMessage({koupHeight:Math.ceil(Math.max(document.body?.getBoundingClientRect().bottom||0,document.body?.scrollHeight||0))},"*");tell();setTimeout(tell,600)})</script>`;
   const meta = /<meta[^>]+charset/i.test(html) ? "" : '<meta charset="utf-8">';
   const at = html.match(/<head[^>]*>/i) ?? html.match(/<html[^>]*>/i) ?? html.match(/^\s*<!doctype[^>]*>/i), end = at ? at.index! + at[0].length : 0;
-  return `${at ? html.slice(0, end) : "<!doctype html>"}${meta}${style}${tell}${pageHelper(state.saved, state.was)}${html.slice(end)}`;
+  return `${at ? html.slice(0, end) : "<!doctype html>"}${meta}${style}${tell}${pageHelper(state.saved, state.was, items)}${html.slice(end)}`;
 }
 /** The page runs in a closed box: it has its own origin, so it cannot use the person's login or read Koup. A link opens outside the box, as a normal tab, because sites such as Frame.io do not work inside it. */
 const BOX = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads; frame-ancestors 'self'";
 /** Changes when Koup puts something else around a page, so browsers do not keep an old copy. */
 const DRESS = Bun.hash(dress("", new URLSearchParams(), false, { saved: {}, was: {} })).toString(36);
 export function serveArtifact(artifact: Artifact, version: number, look: URLSearchParams, has: string | null = null) {
-  const saved = look.has("download"), tag = `"${Bun.hash(`${DRESS} ${artifact.id} ${version} ${artifact.mime} ${look} ${savedRow(artifact.id)?.updated_at ?? 0}`).toString(36)}"`;
+  const saved = look.has("download"), items = itemsOf(artifact.id), tag = `"${Bun.hash(`${DRESS} ${artifact.id} ${version} ${artifact.mime} ${look} ${savedRow(artifact.id)?.updated_at ?? 0} ${items[0]?.at ?? 0}`).toString(36)}"`;
   // The browser still has exactly this page, so it does not need to be sent again.
   if (!saved && has === tag) return new Response(null, { status: 304, headers: { ETag: tag, "Cache-Control": "private, no-cache", "Content-Security-Policy": BOX } });
   const body = getBody(artifact.id, version);
   if (!body) return new Response("Not found", { status: 404 });
   const page = artifact.mime === "text/html", ext = Object.keys(MIMES).find((key) => MIMES[key] === artifact.mime)!;
-  return new Response(page ? dress(body.toString("utf8"), look, saved, getSaved(artifact.id)) : new Uint8Array(body), { headers: {
+  return new Response(page ? dress(body.toString("utf8"), look, saved, getSaved(artifact.id), items) : new Uint8Array(body), { headers: {
     "Content-Type": page ? "text/html; charset=utf-8" : artifact.mime, "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", ETag: tag, "Content-Security-Policy": BOX,
     ...(saved ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${artifact.title.replace(/[/\\:*?"<>|]/g, " ").trim() || "artifact"}${ext}`)}` } : {}),
   } });
@@ -263,7 +297,7 @@ export function servePicture(artifact: Artifact, version: number, asked: URLSear
   if (!making.has(key)) {
     making.add(key);
     const typed = savedRow(artifact.id)?.updated_at;
-    void photograph(dress(body.toString("utf8"), new URLSearchParams(look), false, getSaved(artifact.id)), ["card"]).then(({ photos }) => {
+    void photograph(dress(body.toString("utf8"), new URLSearchParams(look), false, getSaved(artifact.id), itemsOf(artifact.id)), ["card"]).then(({ photos }) => {
       // It was deleted or the person typed something meanwhile, so this picture is already old.
       if (!getArtifact(artifact.id) || savedRow(artifact.id)?.updated_at !== typed) return;
       run("INSERT OR REPLACE INTO artifact_pictures (artifact_id, version, look, picture, made_at) VALUES (?, ?, ?, ?, ?)", artifact.id, version, look, photos[0]!.picture, Date.now());
@@ -277,7 +311,7 @@ export const ARTIFACT_TOOL = {
   name: "artifact",
   description: "Show the person something visual in the chat: a chart, report, dashboard, web page, prototype, diagram or picture. Use it whenever seeing is better than reading, or when they ask to see, show, draw, design or make a page. Not for short answers or plain text. "
     + "show = new one (title, kind, and html or file). edit = new version of one you made before; always edit instead of making a second one, and send only what is different: rows for single numbers or rows of the data, data for all numbers, css for the design, js for the actions, changes for a few words, html or file for the page itself. list = find older ones. read = save one to /workspace and see what the person typed or sent in it. look = take pictures of one (id, size) so you can check your own work. "
-    + "A page is one self-contained HTML document that works on a phone. Use the CSS variables Koup sets: --bg --side --fg --mut --line --acc --accfg --soft, so it matches the person's colours and dark mode. Pictures with src=\"/workspace/...\" are put inside the page for you. Fields the person changes are saved by themselves, and a button can call koup.ask(text) to message you. Read the skill koup-artifacts before you make one with fields, buttons or many numbers.",
+    + "A page is one self-contained HTML document that works on a phone. Use the CSS variables Koup sets: --bg --side --fg --mut --line --acc --accfg --soft, so it matches the person's colours and dark mode. Pictures with src=\"/workspace/...\" are put inside the page for you. Fields the person changes are saved by themselves, and a button can call koup.ask(text) to message you. People can share artifacts: the list says who shared one and whether you can edit it. read also says what people did with the suggestions in it. Read the skill koup-artifacts before you make one with fields, buttons or many numbers.",
   inputSchema: { type: "object", properties: {
     action: { type: "string", enum: ["show", "edit", "list", "read", "look"] }, title: { type: "string" }, kind: { type: "string", enum: KINDS },
     html: { type: "string", description: "The page. Leave out css, js and data here when you give them apart." }, css: { type: "string", description: "The design of the page, without a style tag." }, js: { type: "string", description: "The actions of the page, without a script tag. It draws everything from the data with koup.onData(draw)." }, file: { type: "string", description: "Path in /workspace of an .html file or picture. Good for big pages." },
@@ -292,7 +326,7 @@ export const ARTIFACT_TOOL = {
 export const ARTIFACT_SKILL = `---
 name: koup-artifacts
 description: How to make good charts, reports, dashboards, pages and prototypes with the Koup artifact tool.
-version: 3.0.0
+version: 4.0.0
 ---
 # Artifacts in Koup
 
@@ -344,6 +378,17 @@ For estimators, calculators, plans and forecasts, make the important numbers rea
 - Both work only right after a real click. Write the text as the person would say it. \`data\` is optional and small.
 - Say on the button what happens. Use one or two such buttons, and only when they help.
 - A button never changes anything in a real app by itself. You do that afterwards, and the person confirms it as always.
+
+## A report with suggestions
+For a report that tells people what to change, such as an ads report, give every suggestion its own short id that never changes and is never used again, for example \`tintlab-spring-budget-1216\`.
+- Say what is wrong, the numbers behind it, and the exact change: which app, which ad account, the exact id of the campaign, ad set or ad, the old and the new value.
+- Give it one button that says what it does: \`koup.ask("Prepare this change: raise Spring offer from $50 to $80 a day", {suggestion: "tintlab-spring-budget-1216", account: "...", id: "...", daily_budget: 80})\`. The report can be shared. The button then opens the own chat of whoever clicks it, and their own agent prepares the change with their own rights.
+- Put \`<span data-koup-status="tintlab-spring-budget-1216"></span>\` beside it. Koup fills it in by itself, for example "Done by Maya, 16 Dec, 3:40 PM". Never write such a status yourself.
+- When you update the report, also in a schedule, call \`read\` first. It lists what was done, by whom and when. Then: show how the numbers look since a finished change, take away what no longer makes sense, keep open suggestions with the same id, and add new ones.
+
+## Shared artifacts
+- \`list\` also shows what others shared with this person. With \`can_edit\` false you can read it and talk about it, but not change it.
+- If someone else changed it after you looked last, Koup refuses your edit. Use \`read\` and make the change in the newest version.
 
 ## Check your work
 After a new page or a big change, use \`look\` once. Open the pictures with your vision tool and check: nothing is cut off, the text can be read, the numbers are right, it works on a phone. Fix what is wrong with a small \`edit\`. Skip this for small changes and for new numbers in the same design.

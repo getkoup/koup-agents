@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { api, type ArtifactRow, type ChatRow, type Job, type Me } from "./api.ts";
 import { Library, pinArtifact, readLook, removeArtifact, renameArtifact, Viewer, Viewing, type Shown } from "./artifacts.tsx";
 import { Agents } from "./agents.tsx";
+import { Analytics } from "./analytics.tsx";
 import { Chat } from "./chat.tsx";
 import { fitPanels, Grip } from "./grip.tsx";
 import { Schedules, Settings } from "./settings.tsx";
@@ -52,7 +53,7 @@ function App() {
     loadRows();
     let source: EventSource | null = null, heard = 0, hiding: Timer;
     const close = () => { source?.close(); source = null; };
-    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (data.type === "chats" || data.type === "hello") loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
+    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (["chats", "hello", "artifact-share"].includes(data.type)) loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
     // A browser allows only six open connections for all tabs together, so only a tab that is being looked at keeps one. It catches up when it is shown again.
     const look = () => { clearTimeout(hiding); if (document.hidden) hiding = setTimeout(close, 2000); else if (!source) open(); };
     const again = () => { if (!document.hidden) open(); };
@@ -100,13 +101,14 @@ function App() {
         <label className="find"><Icon name="search" /><input aria-label="Search" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <button className={`row ${path === "/artifacts" ? "on" : ""}`} onClick={() => go("/artifacts")}><Icon name="art" /><span>Artifacts</span></button>
         {(me.role === "owner" || bots.length > 0) && <button className={`row ${path.startsWith("/agents") ? "on" : ""}`} onClick={() => go("/agents")}><Icon name="bot" /><span>Agents</span>{bots.some((bot) => bot.unread) && <i className="un" aria-label="New" />}</button>}
-        <button className={`row ${path === "/schedules" ? "on" : ""}`} onClick={() => go("/schedules")}><Icon name="clock" /><span>Schedules</span></button></div>
+        <button className={`row ${path === "/schedules" ? "on" : ""}`} onClick={() => go("/schedules")}><Icon name="clock" /><span>Schedules</span></button>
+        {me.role === "owner" && <button className={`row ${path.startsWith("/analytics") ? "on" : ""}`} onClick={() => go("/analytics")}><Icon name="bars" /><span>Analytics</span></button>}</div>
       <div className="list">{(kept.length > 0 || found.some((row) => row.pinned)) && <div><h3>Pinned</h3>{found.filter((row) => row.pinned).map(chatRow)}{kept.map(artRow)}</div>}
         {["Today", "Yesterday", "Last 7 days", "Older"].map((when) => { const group = found.filter((row) => !row.pinned && day(row.at) === when); return group.length > 0 && <div key={when}><h3>{when}</h3>{group.map(chatRow)}</div>; })}
         {!found.length && !kept.length && <p className="small" style={{ padding: 9 }}>{query ? "Nothing found." : "Your chats will be here."}</p>}</div>
       <div className="me">{menu && <div className="menu" style={{ left: 8, right: 8, bottom: 60 }}><button className="row" onClick={() => go("/settings")}><Icon name="gear" /><span>Settings</span></button><button className="row" onClick={logout}><Icon name="out" /><span>Log out</span></button></div>}
         <button className="row" style={{ minHeight: 40 }} aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}><span className="av">{me.name[0]}</span><span style={{ flex: 1, lineHeight: 1.25 }}>{me.name}<br /><small className="small">{me.role === "owner" ? "Owner" : "User"}</small></span></button></div></aside>
-    <main className="main">{path.startsWith("/agents") ? <Agents me={me} path={path} top={top} menu={burger} /> : path === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : path === "/schedules" ? <>{top("")}<SchedulePage /></> : <Chat me={me} id={chatId} rows={rows} top={top} />}</main></>}{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={path} />}{toastBox}</div></Viewing.Provider>;
+    <main className="main">{path.startsWith("/agents") ? <Agents me={me} path={path} top={top} menu={burger} /> : path.startsWith("/analytics") ? <>{top("")}<div className="page"><div className="wide">{me.role === "owner" ? <Analytics part={path.split("/")[2]} /> : <p className="small">Only the owner can see this.</p>}</div></div></> : path === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : path === "/schedules" ? <>{top("")}<SchedulePage /></> : <Chat me={me} id={chatId} rows={rows} top={top} />}</main></>}{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={path} />}{toastBox}</div></Viewing.Provider>;
 }
 function SchedulePage() {
   const { data, error, reload } = useLoad(() => api<Job[]>("/schedules"), [], "schedules");
