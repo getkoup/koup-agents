@@ -126,7 +126,7 @@ async function bots(user: User, args: any): Promise<CallResult> {
       if (mine.some((bot) => bot.name.toLowerCase() === name.toLowerCase())) throw new Error("There is already a bot with that name.");
       const chosen = (Array.isArray(args.apps) ? args.apps : []).map((item: any) => { const mcp = pick(apps, item?.app ?? item, "app"); return { id: mcp.id, name: mcp.name, level: (["read", "ask", "auto"] as Level[]).find((level) => level === item?.changes) ?? "read" }; });
       const who = (Array.isArray(args.people) ? args.people : []).filter((item: unknown) => String(item).trim().toLowerCase() !== user.name.toLowerCase()).map((item: unknown) => { const person = pick(people, item, "person"); return { id: person.id, name: person.name }; });
-      addNote(chatId, "new_bot", { name, job, apps: chosen, people: who, first: String(args.first_message ?? "").trim().slice(0, 20_000), status: "waiting" });
+      addNote(chatId, "new_bot", { face: freeFace(), name, job, apps: chosen, people: who, first: String(args.first_message ?? "").trim().slice(0, 20_000), status: "waiting" });
       return say("Not made yet. Koup is now showing the owner a card with these exact details. Tell them to check the card, then end your turn. Koup will tell you the outcome with their next message. Do not call this again.");
     }
     if (args.action === "tell") {

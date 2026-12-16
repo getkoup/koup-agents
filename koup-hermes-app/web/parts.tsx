@@ -1,0 +1,32 @@
+import { useEffect, useRef, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import type { Level } from "./api.ts";
+import { Face } from "./face.tsx";
+import { Icon, type IconName } from "./ui.tsx";
+
+/** The small parts every settings page is made of. */
+export const Title = ({ children, text, action }: { children: ReactNode; text: ReactNode; action?: ReactNode }) => <header className="pt"><div><h1>{children}</h1><p>{text}</p></div>{action}</header>;
+export const Box = ({ title, text, children, action, className = "" }: { title?: string; text?: string; children?: ReactNode; action?: ReactNode; className?: string }) => <section className={`box ${className}`}>{title && <div className="bh"><div><h2>{title}</h2>{text && <p className="small">{text}</p>}</div>{action}</div>}{children}</section>;
+export const Look = ({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) => <label className="look"><Icon name="search" /><input aria-label={label} placeholder={label} value={value} onChange={(event) => onChange(event.target.value)} /></label>;
+const TINTS = ["#3b74d8", "#8a4fb0", "#1f8a5c", "#c94f6d", "#e0732b", "#a8851a", "#2b8fa3"];
+/** The same name always gets the same colour. */
+const tint = (name: string) => ({ "--t": TINTS[[...name].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) >>> 0, 7) % TINTS.length] }) as CSSProperties;
+export const Badge = ({ icon = "plug", name, big }: { icon?: IconName; name?: string; big?: boolean }) => <span className={`badge ${big ? "big" : ""}`} style={name ? tint(name) : undefined}><Icon name={icon} /></span>;
+/** A person is a letter, an agent is its face. */
+export const Pic = ({ name, face, big }: { name: string; face?: string; big?: boolean }) => <span className={`pic-w ${big ? "big" : ""}`} style={tint(name)}>{face ? <Face face={face} /> : name[0]}</span>;
+export const Seg = ({ value, options, onChange, label }: { value: string | null; options: string[]; onChange: (value: string) => void; label: string }) => <div className="seg fit" role="group" aria-label={label}>{options.map((option) => <button key={option} className={value === option ? "on" : ""} aria-pressed={value === option} onClick={() => onChange(option)}>{option}</button>)}</div>;
+/** A window over the page. It closes with Escape too. */
+export function Pop({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDialogElement>(null);
+  useEffect(() => { box.current!.showModal(); }, []);
+  return <dialog ref={box} className="dlg" aria-label={title} onClose={close} onMouseDown={(event) => { if (event.target === box.current) close(); }}><div><div className="sh"><h1>{title}</h1><button className="ic" aria-label="Close" onClick={close}><Icon name="x" /></button></div>{children}</div></dialog>;
+}
+/** One line to type in, with its button. */
+export function AddLine({ label, hint, button, value = "", onAdd, onCancel }: { label: string; hint?: string; button: string; value?: string; onAdd: (text: string) => Promise<boolean>; onCancel?: () => void }) {
+  const submit = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const form = event.currentTarget, text = String(new FormData(form).get("text")).trim(); if (text && await onAdd(text)) form.reset(); };
+  return <form className="addl" onSubmit={submit}><input className="inp" name="text" aria-label={label} placeholder={hint} defaultValue={value} autoComplete="off" autoFocus={Boolean(onCancel)} /><button className="btn">{button}</button>{onCancel && <button type="button" className="btn" onClick={onCancel}>Cancel</button>}</form>;
+}
+
+export const LEVELS: Record<Level, [string, string]> = { off: ["Off", "Cannot use this app"], read: ["Read only", "Looks things up, changes nothing"], ask: ["Asks first", "Every change needs a yes"], auto: ["By itself", "Makes changes without asking. Agents only"] };
+export const levelFrom = (access?: { can_use?: number; can_change?: number }): Level => !access?.can_use ? "off" : (access.can_change ?? 0) >= 2 ? "auto" : access.can_change ? "ask" : "read";
+export const LevelTag = ({ level }: { level: Level }) => <span className={`lvl plain ${level}`} title={LEVELS[level][1]}>{LEVELS[level][0]}</span>;
+export const LevelPick = ({ level, agent, label, onChange }: { level: Level; agent?: boolean; label: string; onChange: (level: Level) => void }) => <span className={`lvl ${level}`}><select aria-label={label} value={level} onChange={(event) => onChange(event.target.value as Level)}>{(Object.keys(LEVELS) as Level[]).filter((one) => one !== "auto" || agent || level === "auto").map((one) => <option key={one} value={one}>{LEVELS[one][0]}</option>)}</select><Icon name="down" /></span>;

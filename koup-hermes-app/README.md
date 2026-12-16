@@ -67,6 +67,13 @@ docker build -t koup-browser:1 browser
 - A receiver can use the skill, turn it off for themselves or make an own copy. An own skill with the same name hides the shared one. The share window says so.
 - Off is Hermes's setting `skills.disabled`, per person.
 
+## Chats, pins and Settings
+- A chat or artifact can be pinned and renamed. Pins are per person (table `pins` in `koup.db`).
+- Deleting a chat or artifact waits 6 seconds in the browser so it can be undone (`removeLater` in `web/ui.tsx`). After that it is really deleted.
+- A finished card shrinks to one line, with its details behind a button.
+- Settings take the whole window. Their styles all start with `.frame` in `web/styles.css`, so they do not touch the chat screens.
+- The owner's Overview warns 14 days before the ChatGPT login ends.
+
 ## Artifacts
 - Charts, reports, pages and pictures an agent makes with the koup tool `artifact` (`src/artifacts.ts`). Every edit is a new version. All versions are kept in `koup.db`.
 - They belong to the person and stay when the chat is deleted. The owner can open everyone's.

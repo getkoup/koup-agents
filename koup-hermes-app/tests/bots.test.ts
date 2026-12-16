@@ -262,3 +262,33 @@ test("a skill with the same name is named before sharing", async () => {
   expect((await ok("ben", "/skills/same")).body).toBe("Ben's");
   expect((await ok("maya", "/skills/same")).body).toContain("Use");
 });
+test("people pin and rename their own chats, and nobody else's", async () => {
+  const chat = await say("maya", "hello"), row = async () => (await ok("maya", "/chats")).find((item: any) => item.id === chat.id);
+  expect([chat.mine, (await row()).pinned]).toEqual([true, false]);
+  await ok("maya", "/pins", "PUT", { id: chat.id, on: true }); await ok("maya", "/pins", "PUT", { id: chat.id, on: true });
+  await ok("maya", `/chats/${chat.id}`, "PATCH", { title: "Spring offer" });
+  expect(await row()).toMatchObject({ pinned: true, title: "Spring offer" });
+  expect((await call("ben", "/pins", "PUT", { id: chat.id, on: true })).status).toBe(404);
+  expect((await call("ben", `/chats/${chat.id}`, "PATCH", { title: "Mine" })).status).toBe(404);
+  await ok("maya", "/pins", "PUT", { id: chat.id, on: false });
+  expect((await row()).pinned).toBe(false);
+});
+test("pinned artifacts stay pinned after a new name and go away when deleted", async () => {
+  const chat = await say("maya", 'do artifact {"action":"show","title":"Leads","kind":"chart","html":"<h1>Leads</h1>"}'), [made] = (await ok("maya", `/chats/${chat.id}`)).artifacts;
+  expect(made).toMatchObject({ mine: true });
+  await ok("maya", "/pins", "PUT", { id: made.id, on: true });
+  await ok("maya", `/artifacts/${made.id}`, "PATCH", { title: "Leads in spring" });
+  expect(await ok("maya", "/pins")).toMatchObject([{ id: made.id, title: "Leads in spring", mine: true }]);
+  for (const [path, method, body] of [["/pins", "PUT", { id: made.id, on: true }], [`/artifacts/${made.id}`, "PATCH", { title: "x" }]] as const) expect((await call("ben", path, method, body)).status).toBe(404);
+  expect(await ok("ben", "/pins")).toEqual([]);
+  await ok("maya", `/artifacts/${made.id}`, "DELETE");
+  expect(await ok("maya", "/pins")).toEqual([]);
+});
+test("only the owner sees who may use which company app", async () => {
+  expect((await call("maya", "/access")).status).toBe(403);
+  await ok("olga", `/people/${ben}/access`, "PATCH", { app: meta, can_use: true, can_change: true }); await ok("olga", `/bots/${bot}/apps`, "PATCH", { app: meta, level: "auto" });
+  const { apps, people, agents } = await ok("olga", "/access");
+  expect(apps.map((app: any) => app.id)).toContain(meta); expect(apps.map((app: any) => app.id)).not.toContain(own);
+  expect([people.find((one: any) => one.id === ben).levels[meta], agents.find((one: any) => one.id === bot).levels[meta]]).toEqual(["ask", "auto"]);
+  expect(["loginEnds" in await ok("olga", "/me"), "loginEnds" in await ok("maya", "/me")]).toEqual([true, false]);
+});

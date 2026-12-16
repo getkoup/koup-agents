@@ -35,7 +35,8 @@ export const listAllArtifacts = (user: User) => [...listArtifacts(user), ...bots
 export const chatArtifacts = (user: User, chatId: string, shown: string[]) => listArtifacts(user).filter((item) => item.chatId === chatId || shown.includes(item.id));
 export const getArtifact = (id: string) => one<Artifact>("SELECT * FROM artifacts WHERE id = ?", id);
 export const listVersions = (id: string) => all<{ version: number; at: number }>("SELECT version, created_at AS at FROM artifact_versions WHERE artifact_id = ? ORDER BY version DESC", id);
-export const deleteArtifact = (id: string) => run("DELETE FROM artifacts WHERE id = ?", id);
+export const renameArtifact = (id: string, title: string) => run("UPDATE artifacts SET title = ? WHERE id = ?", title, id);
+export const deleteArtifact = (id: string) => { run("DELETE FROM artifacts WHERE id = ?", id); run("DELETE FROM pins WHERE item_id = ?", id); };
 /** What was made in this answer so far, for showing it before the answer is finished. */
 export const madeSince = (chatId: string, at: number): ArtifactRef[] =>
   all<ArtifactRef>("SELECT a.id, MAX(v.version) AS version FROM artifacts a JOIN artifact_versions v ON v.artifact_id = a.id WHERE v.chat_id = ? AND v.created_at >= ? GROUP BY a.id ORDER BY MAX(v.created_at)", chatId, at);

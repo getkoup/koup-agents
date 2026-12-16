@@ -46,7 +46,8 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Profile, how it behaves, memory | `src/behave.ts`, `web/you.tsx` |
 | Skills, versions and sharing | `src/skills.ts`, `web/skills.tsx` |
 | Schedules, files | `src/schedules.ts`, `src/files.ts` |
-| Screens | `web/main.tsx`, `web/chat.tsx`, `web/settings.tsx`, `web/ui.tsx`, `web/styles.css` |
+| Settings pages | `web/settings.tsx` (the frame and Apps), `web/you.tsx`, `web/skills.tsx`, `web/people.tsx`, `web/parts.tsx`, `web/skill-names.ts` |
+| Screens, pins, undo | `web/main.tsx`, `web/chat.tsx`, `web/ui.tsx`, `web/styles.css` |
 | Docker images | `sandbox/` (terminal), `browser/` (artifact pictures) |
 
 Messages are in each Hermes profile. People, the chat list, access, cards and artifacts are in `koup.db`. Both are under `~/.local/share/koup-hermes`, outside Git. There is no automatic backup.

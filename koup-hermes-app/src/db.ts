@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS skill_versions (
 CREATE TABLE IF NOT EXISTS shared_skills (name TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, everyone INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS skill_people (name TEXT NOT NULL REFERENCES shared_skills(name) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (name, user_id));
 CREATE TABLE IF NOT EXISTS skills_off (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (user_id, name));
+-- The chats and artifacts each person keeps at the top.
+CREATE TABLE IF NOT EXISTS pins (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, item_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, item_id));
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 `);
 // Added later: which dark background a person picked.
