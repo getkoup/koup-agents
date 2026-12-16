@@ -166,9 +166,9 @@ if (wants("artifacts")) {
     const page = await fetch(`${base}/api/artifacts/${made.id}/1`); check("It does not open without a login", page.status === 401, page.status);
     check("Ben cannot open it", (await ben.call(`/artifacts/${made.id}`)).status === 404 && (await ben.call(`/artifacts/${made.id}/1`)).status === 404 && (await ben.call(`/artifacts/${made.id}`, "DELETE")).status === 404);
     check("The owner can open it", (await sachita.call(`/artifacts/${made.id}/1`)).status === 200 && (await sachita.call(`/people/${maya.me.id}/artifacts`)).data.some((i: any) => i.id === made.id));
-    const b = await ask(maya, "Sort the bars from big to small.", a.id), again = b.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+    const b = await ask(maya, "Add a bar for Purple 4 to the chart.", a.id), again = b.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
     check("An edit is version 2 of the same artifact", again?.id === made.id && again.version === 2, [again, b.steps]);
-    const c = await ask(maya, "Find my bar chart with the colours from another chat and add Yellow 7 to it."), far = c.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+    const c = await ask(maya, "Find the bar chart with Red, Blue and Green you made in my other chat and add Yellow 7 to it."), far = c.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
     check("It can be changed from another chat", far?.id === made.id && far.version === 3, [far, c.steps]);
     const d = await ask(maya, "Make a schedule that runs once, 1 minute from now: show an artifact, a page that says Hello from the schedule.");
     let note: any; for (let i = 0; i < 40 && !note; i++) { await sleep(6000); note = (await maya.call(`/chats/${d.id}`)).data.items.find((i: any) => i.type === "note" && i.kind === "schedule"); }
