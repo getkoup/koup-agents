@@ -11,7 +11,7 @@ systemctl --user restart koup-app koup-app-hermes
 journalctl --user -u koup-app -f
 bun run typecheck
 KOUP_DATA_DIR=$(mktemp -d) bun test tests/unit.test.ts
-bun tests/live.ts <logins file> [together data search meta tools models helpers files stop people apps schedule artifacts restart]
+bun tests/live.ts <logins file> [together data search meta tools models helpers files stop people apps schedule artifacts restart skills]
 ```
 
 `tests/live.ts` talks to the running app and real Hermes. It uses the ChatGPT login and adds chats, and `people` adds a person called Temp.
@@ -21,6 +21,10 @@ bun tests/live.ts <logins file> [together data search meta tools models helpers 
 - A tool that does not say it is read-only counts as a change.
 - Hermes's browser and its own MCP installer stay off because they run outside Docker.
 - The ChatGPT login is a copied access token without a refresh token. When it ends, this Hermes needs its own sign-in.
+
+## Models and skills
+- The model chooser shows what the ChatGPT login really has. `src/models.ts` asks Hermes every hour and keeps the last good list in `koup/models.json`. If Hermes only has its short built-in list, the last good one stays.
+- "/" in the message box shows the skills in the person's Hermes profile, read fresh each time it opens. The app adds a hidden note that tells the agent which skill to open. Hermes itself is not changed.
 
 ## Artifacts
 - Charts, reports, pages and pictures an agent makes with the koup tool `artifact` (`src/artifacts.ts`). Every edit is a new version. All versions are kept in `koup.db`.

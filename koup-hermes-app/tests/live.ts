@@ -23,6 +23,14 @@ async function ask(p: Person, text: string, id?: string, more: object = {}) {
 }
 const sachita = await login("sachita"), maya = await login("maya"), ben = await login("ben");
 
+if (wants("skills")) {
+  const list = (await ben.call("/commands")).data; check("The skills are listed", list.length > 10 && list.some((skill: any) => skill.name === "pdf"), list.length);
+  const a = await ask(ben, "/pdf What can you do with this? One short sentence."); check("A slash opens the skill", a.steps.some((step: string) => /skill: pdf/i.test(step)), a.steps);
+  check("The message is shown as typed", a.data.items[0].text === "/pdf What can you do with this? One short sentence.", a.data.items[0].text);
+  const b = await ask(ben, "Say OK.", undefined, { model: "gpt-6.3-astra" }); check("A model from the live list answers", b.text.includes("OK"), b.text);
+  check("An unknown model is refused", (await ben.call("/chats", "POST", { text: "hi", files: [], model: "gpt-nope", effort: "low" })).status === 400);
+}
+
 if (wants("together")) {
   const t = Date.now();
   const [a, b] = await Promise.all([

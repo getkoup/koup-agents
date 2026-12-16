@@ -1,4 +1,4 @@
-export type Me = { id: string; name: string; email: string; role: "owner" | "user"; color: string; dark: boolean; shade: string; models: { id: string; label: string; hint: string }[] };
+export type Me = { id: string; name: string; email: string; role: "owner" | "user"; color: string; dark: boolean; shade: string; defaultModel: string; models: { id: string; label: string; long: boolean }[] };
 export type ChatRow = { id: string; title: string; model: string; effort: string; unread: boolean; at: number; busy: boolean };
 export type Step = { id: string; label: string; done: boolean; failed: boolean };
 export type ArtifactRef = { id: string; version: number };

@@ -76,12 +76,27 @@ type Draft = { key: string; name: string; url: string; size: string; path: strin
 const sizeOf = (bytes: number) => bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 const ADD = [["image", "Photos", "JPG, PNG, WebP", "image/*"], ["video", "Videos", "MP4, MOV", "video/*"], ["file", "Files", "CSV, PDF, Word, Excel", ""]] as const;
 
+type Skill = { name: string; description: string };
+/** Skills whose name starts with the typed word come first, then other matches. */
+export function findSkills(skills: Skill[], typed: string) {
+  const word = typed.toLowerCase(), rank = ({ name, description }: Skill) => name.toLowerCase().startsWith(word) ? 0 : name.toLowerCase().includes(word) ? 1 : (description ?? "").toLowerCase().includes(word) ? 2 : 3;
+  return skills.filter((skill) => rank(skill) < 3).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
 function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string) => Promise<boolean>; onStop: () => void }) {
-  const [text, setText] = useState(""), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
-  const [model, setModel] = useState(chat?.model ?? me.models[0]!.id), [effort, setEffort] = useState(chat?.effort ?? "medium");
+  const [text, setText] = useState(""), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
+  const [model, setModel] = useState(chat?.model ?? me.defaultModel), [effort, setEffort] = useState(chat?.effort ?? "medium");
   const picker = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), { open } = useContext(Viewing), loading = files.some((file) => !file.path);
   useEffect(() => { if (chat) { setModel(chat.model); setEffort(chat.effort); } }, [chat?.model, chat?.effort]);
-  useClose(Boolean(menu), bar, () => setMenu(""));
+  // "/" at the start of a message opens the skills. The + button opens them too, also when something is already written.
+  const [skills, setSkills] = useState<Skill[] | null>(null), [spot, setSpot] = useState(0), [hidden, setHidden] = useState(false), [more, setMore] = useState(false), area = useRef<HTMLTextAreaElement>(null);
+  const typed = text.match(/^\/(\S*)$/)?.[1], choosing = menu === "skills" || (typed !== undefined && !hidden), found = choosing ? findSkills(skills ?? [], typed ?? "") : [];
+  useEffect(() => { if (choosing) api<Skill[]>("/commands").then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing]);
+  useEffect(() => setSpot(0), [typed, choosing]);
+  // The chosen model is in view when the menu opens.
+  const shown = useCallback((row: HTMLElement | null) => row?.scrollIntoView({ block: "nearest" }), []);
+  const choose = (skill: Skill) => { setText(`/${skill.name} ${typed === undefined ? text : ""}`); setMenu(""); area.current?.focus(); };
+  useClose(Boolean(menu) || choosing, bar, () => { setMenu(""); setHidden(true); });
   const upload = async (list: File[]) => {
     const added = list.map((file) => ({ file, draft: { key: crypto.randomUUID?.() ?? String(Math.random()), name: file.name || "file", url: URL.createObjectURL(file), size: sizeOf(file.size), path: null } as Draft }));
     if (files.length + added.length > 10) return void attempt(async () => { throw new Error("You can send up to 10 files at once."); });
@@ -111,18 +126,30 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
     if (await onSend(text, files.map((file) => file.path!), model, effort)) { setText(""); setFiles([]); }
     setSending(false);
   };
-  const label = me.models.find((item) => item.id === model)?.label ?? model, big = (word: string) => word[0]!.toUpperCase() + word.slice(1);
+  const current = me.models.find((item) => item.id === model), big = (word: string) => word[0]!.toUpperCase() + word.slice(1);
+  // Both menus open upwards, so they may only be as tall as the free space above.
+  const place = bar.current?.parentElement?.getBoundingClientRect();
+  const modelRow = (item: Me["models"][number]) => <button key={item.id} className="row" aria-pressed={model === item.id} ref={model === item.id ? shown : undefined} onClick={() => setModel(item.id)}><span>{item.label}{item.long ? " (long)" : ""}</span>{model === item.id && <Icon name="check" />}</button>;
   return <div className="comp"><div className="col"><div className="box">
     {files.length > 0 && <div className="atts">{files.map((file) => <span className={`att ${file.path ? "" : "wait"}`} key={file.key}>
       <button aria-label={`Open ${file.name}`} onClick={() => { if (isImage(file.name) || isVideo(file.name)) open({ file: { url: file.url, name: file.name } }); }}><FileLook name={file.name} url={file.url} note={file.path ? file.size : "Adding…"} />{!file.path && <i className="spin" style={{ position: "absolute", inset: 0, margin: "auto", width: 20, height: 20 }} />}</button>
       <button className="del" aria-label={`Remove ${file.name}`} onClick={() => setFiles((all) => all.filter((item) => item.key !== file.key))}><Icon name="x" /></button></span>)}</div>}
-    <textarea autoFocus aria-label="Message" placeholder="Ask anything" value={text} onChange={(event) => setText(event.target.value)} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload([...event.clipboardData.files]); } }}
-      onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
+    <textarea ref={area} autoFocus aria-label="Message" placeholder="Ask anything, or type / for skills" value={text} onChange={(event) => { setText(event.target.value); setHidden(false); }} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload([...event.clipboardData.files]); } }}
+      onKeyDown={(event) => {
+        if (choosing && found.length && !event.nativeEvent.isComposing) {
+          const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+          if (step) { event.preventDefault(); return setSpot((spot + step + found.length) % found.length); }
+          if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") { event.preventDefault(); return choose(found[spot] ?? found[0]!); }
+        }
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
     <div className="bar" ref={bar}><input ref={picker} className="hide" type="file" multiple onChange={(event) => { void upload([...event.target.files ?? []]); event.target.value = ""; }} />
       <button className="ic" aria-label="Add photos, videos or files" title="Add photos, videos or files" aria-haspopup="true" aria-expanded={menu === "add"} onClick={() => setMenu(menu === "add" ? "" : "add")}><Icon name="plus" /></button>
-      {menu === "add" && <div className="menu" style={{ left: 0, bottom: "calc(100% + 8px)", width: 230 }}>{ADD.map(([icon, name, hint, accept]) => <button key={name} className="row" onClick={() => { setMenu(""); picker.current!.accept = accept; picker.current!.click(); }}><Icon name={icon} /><span>{name}<small>{hint}</small></span></button>)}</div>}
-      <button className="model" aria-haspopup="true" aria-expanded={menu === "model"} onClick={() => setMenu(menu === "model" ? "" : "model")}>{label} · {big(effort)} thinking <Icon name="down" /></button>
-      {menu === "model" && <div className="menu" style={{ right: 48, bottom: 50, width: 270 }}><div className="small" style={{ padding: "4px 9px" }}>Model</div>{me.models.map((item) => <button key={item.id} className="row" onClick={() => setModel(item.id)}><span>{item.label}<small>{item.hint}</small></span>{model === item.id && <Icon name="check" />}</button>)}<hr />
+      {menu === "add" && <div className="menu" style={{ left: 0, bottom: "calc(100% + 8px)", width: 230 }}>{ADD.map(([icon, name, hint, accept]) => <button key={name} className="row" onClick={() => { setMenu(""); picker.current!.accept = accept; picker.current!.click(); }}><Icon name={icon} /><span>{name}<small>{hint}</small></span></button>)}<button className="row" onClick={() => setMenu("skills")}><Icon name="spark" /><span>Skills<small>Or type / in an empty message</small></span></button></div>}
+      {choosing && <div className="menu cmds" style={{ maxHeight: Math.min(340, (place?.top ?? 340) - 16) }} role="listbox" aria-label="Skills">{found.map((skill, i) => <button key={skill.name} className={`row ${i === spot ? "on" : ""}`} role="option" aria-selected={i === spot} ref={i === spot ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined} onClick={() => choose(skill)}><span>/{skill.name}<small>{skill.description}</small></span></button>)}
+        {!found.length && <p className="small">{skills ? "No skills to use here." : "Loading skills…"}</p>}</div>}
+      <button className="model" aria-haspopup="true" aria-expanded={menu === "model"} onClick={() => { setMenu(menu === "model" ? "" : "model"); setMore(Boolean(current?.long)); }}><span>{current?.label ?? model}{current?.long ? " (long)" : ""} · {big(effort)}<i className="w"> thinking</i></span> <Icon name="down" /></button>
+      {menu === "model" && <div className="menu models" style={{ maxHeight: Math.min(560, (place?.bottom ?? 560) - 60) }}><div className="list"><div className="small" style={{ padding: "4px 9px" }}>Model</div>{me.models.filter((item) => !item.long).map(modelRow)}
+        {me.models.some((item) => item.long) && <button className="row" aria-expanded={more} onClick={() => setMore(!more)}><span style={{ color: "var(--mut)" }}>Versions for very long chats</span><Icon name="down" /></button>}{more && me.models.filter((item) => item.long).map(modelRow)}</div><hr />
         <div className="small" style={{ padding: "2px 9px 6px" }}>Thinking</div><div className="seg">{["low", "medium", "high"].map((item) => <button key={item} className={effort === item ? "on" : ""} aria-pressed={effort === item} onClick={() => setEffort(item)}>{big(item)}</button>)}</div>
         <div className="small" style={{ padding: "7px 9px 3px" }}>Low is quicker. High is slower, but better for hard questions.</div></div>}
       {busy ? <button className="send" aria-label="Stop" onClick={onStop}><Icon name="stop" /></button> : <button className="send" aria-label="Send" disabled={sending || loading || (!text.trim() && !files.length)} onClick={submit}><Icon name="up" /></button>}</div>

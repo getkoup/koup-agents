@@ -2,7 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import index from "../web/index.html";
 import { addMessage, deleteArtifact, getArtifact, getSaved, listArtifacts, listVersions, PHOTOS, serveArtifact, setSaved } from "./artifacts.ts";
-import { config, EFFORTS, MODELS, TOOLS } from "./config.ts";
+import { config, EFFORTS, TOOLS } from "./config.ts";
+import { DEFAULT_MODEL, hasModel, keepModelsFresh, listSkills, models, skillCommands, skillNote } from "./models.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
 import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, writeProfileConfig } from "./hermes.ts";
@@ -61,7 +62,7 @@ const chatList = (user: User) => all<Chat>("SELECT * FROM chats WHERE user_id = 
   .map((chat) => ({ id: chat.id, title: chat.title, model: chat.model, effort: chat.effort, unread: Boolean(chat.unread), at: chat.updated_at, busy: liveRuns.has(chat.id) }));
 const showMcp = (mcp: Mcp) => ({ id: mcp.id, name: mcp.name, url: mcp.url === PRACTICE_URL ? "Practice data inside Koup" : mcp.url === DATA_URL ? "Koup's own data, read-only" : mcp.url, status: mcp.status, practice: mcp.url === PRACTICE_URL });
 
-const modelShape = z.enum(MODELS.map((model) => model.id) as [string, ...string[]]);
+const modelShape = z.string().max(100).refine(hasModel, "This model is not available any more. Choose another one.");
 const effortShape = z.enum(EFFORTS);
 const password = z.string().min(8, "Use at least 8 characters for the password.").max(200);
 const attempts = new Map<string, { count: number; until: number }>();
@@ -113,11 +114,13 @@ const messageShape = z.object({
 
 async function send(req: Req, user: User) {
   const body = await read(req, messageShape);
+  // Without the list of skills the message still goes out, as normal text.
+  const skill = body.text.startsWith("/") ? skillNote(body.text, await skillCommands(user).catch(() => [])) : null;
   let chat = req.params.id ? myChat(user, req.params.id) : null;
   const created = !chat;
   chat ??= newChat(user, body.text || "Files", body.model, body.effort);
   run("UPDATE chats SET model = ?, effort = ? WHERE id = ?", body.model, body.effort, chat.id);
-  try { await startRun(user, getChat(chat.id)!, body.text || "Please look at the attached files.", body.files); }
+  try { await startRun(user, getChat(chat.id)!, body.text || "Please look at the attached files.", body.files, skill ? [skill] : []); }
   catch (error) { if (created) run("DELETE FROM chats WHERE id = ?", chat.id); throw error; }
   return { id: chat.id };
 }
@@ -131,7 +134,7 @@ async function fromArtifact(req: Req, user: User) {
   if (body.kind === "ask" && chat && liveRuns.has(chat.id)) throw new Problem("The agent is still answering. Try again when it is done.", 409);
   const created = !chat;
   if (!chat) {
-    chat = newChat(user, found.title, MODELS[0].id, "medium");
+    chat = newChat(user, found.title, DEFAULT_MODEL, "medium");
     run("UPDATE artifacts SET chat_id = ? WHERE id = ?", chat.id, found.id);
   }
   const message = addMessage(found.id, body.kind, body.text, body.data);
@@ -194,7 +197,7 @@ const server = Bun.serve({
     "/api/login": { POST: login },
     "/api/logout": { POST: guard((req) => { run("DELETE FROM logins WHERE token_hash = ?", hash(req.cookies.get("koup_login")!)); req.cookies.delete("koup_login"); }) },
     "/api/me": {
-      GET: guard((_req, user) => ({ ...showUser(user), models: MODELS, tools: TOOLS.map(({ id, label }) => ({ id, label })) })),
+      GET: guard((_req, user) => ({ ...showUser(user), models: models(), defaultModel: DEFAULT_MODEL, tools: TOOLS.map(({ id, label }) => ({ id, label })) })),
       PATCH: guard(async (req, user) => {
         const body = await read(req, z.object({ color: z.enum(["green", "blue", "plum", "orange", "mono"]), dark: z.boolean(), shade: z.enum(["grey", "charcoal", "black"]) }).partial());
         run("UPDATE users SET color = ?, dark = ?, shade = ? WHERE id = ?", body.color ?? user.color, Number(body.dark ?? user.dark), body.shade ?? user.shade, user.id);
@@ -270,7 +273,8 @@ const server = Bun.serve({
     "/api/schedules": { GET: guard((_req, user) => listJobs(user)) },
     "/api/schedules/:job": { PATCH: guard(changeJob), DELETE: guard(changeJob) },
     "/api/memory": { GET: guard((_req, user) => listMemory(user)), DELETE: guard(async (req, user) => { const body = await read(req, memoryShape); deleteMemory(user, body.kind, body.text); }) },
-    "/api/skills": { GET: guard(async (_req, user) => { const found = await hermes<any>(user, "/v1/skills"); return (Array.isArray(found) ? found : found.data ?? found.skills ?? []).map((skill: any) => ({ name: skill.name, description: skill.description })); }) },
+    "/api/skills": { GET: guard((_req, user) => listSkills(user)) },
+    "/api/commands": { GET: guard((_req, user) => skillCommands(user)) },
     "/api/apps": {
       GET: guard((_req, user) => ({ mine: all<Mcp>("SELECT * FROM mcps WHERE owner_id = ? ORDER BY name", user.id).map(showMcp), company: all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL ORDER BY name").filter((mcp) => accessFor(user, mcp).can_use).map((mcp) => ({ ...showMcp(mcp), can_change: accessFor(user, mcp).can_change })) })),
       POST: guard(async (req, user) => { const body = await read(req, mcpShape); const result = await addMcp(user.id, body.name, body.url, body.key); audit(user.id, "app_added", { name: body.name, url: body.url }); return result; }),
@@ -357,6 +361,7 @@ const server = Bun.serve({
 for (const user of all<User>("SELECT * FROM users")) writeProfileConfig(user);
 resumeRuns();
 startScheduleDelivery();
+void keepModelsFresh();
 const cleanUp = () => { for (const user of all<User>("SELECT * FROM users")) try { deleteOld(user, PHOTOS, 24 * 3_600_000); } catch (error) { console.error(`old pictures of ${user.profile}: ${(error as Error).message}`); } };
 cleanUp();
 setInterval(cleanUp, 3_600_000);

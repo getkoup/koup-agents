@@ -58,13 +58,13 @@ async function linkArtifacts(user: User, chatId: string) {
   settleChat(user, chatId, buildItems(await chatMessages(user, chatId), []).flatMap((item) => item.type === "assistant" ? item.artifacts : []));
 }
 
-export async function startRun(user: User, chat: Chat, text: string, files: string[]) {
+export async function startRun(user: User, chat: Chat, text: string, files: string[], extra: string[] = []) {
   if (liveRuns.has(chat.id)) throw new HermesError("This chat is still answering.", 409);
   const live: LiveRun = { chatId: chat.id, userId: user.id, runId: "", input: { text, files }, text: "", steps: [], startedAt: Date.now() };
   liveRuns.set(chat.id, live);
   try {
     const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? AND told_agent = 0 AND agent_text IS NOT NULL ORDER BY created_at", chat.id), news = artifactNews(user, chat.id);
-    const body = { session_id: chat.id, input: buildInput(text, files, [...notes.map((note) => note.agent_text!), ...news.texts]), model: chat.model, provider: "openai-codex", model_options: { reasoning_effort: chat.effort } };
+    const body = { session_id: chat.id, input: buildInput(text, files, [...notes.map((note) => note.agent_text!), ...news.texts, ...extra]), model: chat.model, provider: "openai-codex", model_options: { reasoning_effort: chat.effort } };
     const started = await hermes<{ run_id: string }>(user, "/v1/runs", { method: "POST", body: JSON.stringify(body), headers: { "Idempotency-Key": newId() } });
     live.runId = started.run_id;
     run("INSERT INTO runs (id, chat_id, status, started_at) VALUES (?, ?, 'running', ?)", started.run_id, chat.id, live.startedAt);

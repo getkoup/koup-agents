@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL } from "./models.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { findArtifacts, settleChat, withoutMarks } from "./artifacts.ts";
@@ -47,7 +48,7 @@ function deliver(user: User) {
       if (result.text === "[SILENT]") { run("INSERT OR IGNORE INTO delivered (source) VALUES (?)", source); continue; }
       let chat = link?.chat_id ? getChat(link.chat_id) : null;
       if (!chat) {
-        chat = newChat(user, result.name, "gpt-6.2-sol", "medium");
+        chat = newChat(user, result.name, DEFAULT_MODEL, "medium");
         run("INSERT INTO schedules (job_id, user_id, chat_id, name) VALUES (?, ?, ?, ?) ON CONFLICT(job_id) DO UPDATE SET chat_id = excluded.chat_id", jobId, user.id, chat.id, result.name);
       }
       const artifacts = findArtifacts(result.text);

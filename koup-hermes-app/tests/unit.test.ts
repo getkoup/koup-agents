@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyChanges, findArtifacts, replaceData, withoutMarks } from "../src/artifacts.ts";
-import { filesIn } from "../web/chat.tsx";
+import { filesIn, findSkills } from "../web/chat.tsx";
 import { parseOutput } from "../src/schedules.ts";
 import { buildInput, buildItems, readInput } from "../src/transcript.ts";
 
@@ -51,4 +51,18 @@ test("new numbers leave the design alone and cannot end the script early", () =>
   const made = replaceData(page, { a: "</script>$&" });
   expect(made).toBe('<h1>Hi</h1><script id="data" type="application/json">{"a":"\\u003c/script>$&"}</script><script>draw()</script>');
   expect(() => replaceData("<p>x</p>", { a: 1 })).toThrow("no <script");
+});
+
+test("models get a readable name", async () => {
+  const { showModel } = await import("../src/models.ts");
+  expect(showModel("gpt-6.2-sol")).toEqual({ id: "gpt-6.2-sol", long: false, label: "GPT-6.2 Sol" });
+  expect(showModel("gpt-6-luna-900k")).toEqual({ id: "gpt-6-luna-900k", long: true, label: "GPT-6 Luna" });
+});
+test("a slash starts a skill only when that skill exists, and the person's text stays as typed", async () => {
+  const { skillNote } = await import("../src/models.ts"), skills = [{ name: "pdf", description: "Work with PDF files" }, { name: "maps", description: "Find places" }];
+  const note = skillNote("/pdf join these", skills)!;
+  expect(note).toContain('"pdf"');
+  expect(readInput(buildInput("/pdf join these", [], [note])).text).toBe("/pdf join these");
+  for (const text of ["/workspace/a.csv is broken", "/pdfs", "use /pdf", "/"]) expect(skillNote(text, skills)).toBeNull();
+  expect(findSkills(skills, "p").map((skill) => skill.name)).toEqual(["pdf", "maps"]);
 });

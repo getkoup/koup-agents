@@ -22,11 +22,6 @@ export const config = {
   maxUploadBytes: 25 * 1024 * 1024,
 };
 
-/** Models that were checked against the ChatGPT login. */
-export const MODELS = [
-  { id: "gpt-6.2-sol", label: "Strong", hint: "GPT-6.2 Sol. Best for hard work" },
-  { id: "gpt-6-luna", label: "Fast", hint: "GPT-6 Luna. Quick, short answers" },
-] as const;
 export const EFFORTS = ["low", "medium", "high"] as const;
 
 /** Hermes toolsets a person can have. Browser and Hermes's own MCP installer are left out: both run outside Docker. */
