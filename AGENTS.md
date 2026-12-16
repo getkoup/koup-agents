@@ -25,7 +25,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 
 ## How a message travels
 1. `web/chat.tsx` sends it to `src/server.ts`.
-2. `src/runs.ts` starts a run in the person's Hermes profile and follows its events.
+2. `src/runs.ts` saves the message first, offers it to the person's Hermes profile until it is taken, and follows the run's events.
 3. The browser gets the steps and text over one event stream (`src/live.ts`).
 4. When the agent needs an app or an artifact, Hermes calls Koup's MCP server, `/mcp` in `src/proxy.ts`.
 5. The finished messages stay in Hermes. `src/transcript.ts` turns them into what the person sees.
@@ -38,6 +38,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Database tables | `src/db.ts` |
 | Hermes profiles, their settings and API calls | `src/hermes.ts`, `src/people.ts` |
 | Runs, events and what is shown | `src/runs.ts`, `src/live.ts`, `src/transcript.ts` |
+| Reading old chats straight from Hermes's database | `src/history.ts` |
 | Models and `/` skills | `src/models.ts` |
 | Apps, access and confirm cards | `src/proxy.ts`, `src/outbound.ts` |
 | Koup's numbers, and a made-up Meta account | `src/koup-data.ts`, `data-guide/`, `src/practice-meta.ts` |
@@ -71,9 +72,9 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 ## Building and testing
 - Never start a second copy on the real data: start-up rewrites the real profiles. For a test copy set `KOUP_HERMES_ROOT` to an empty temp folder, and also `KOUP_PORT`, `KOUP_HOST=127.0.0.1`, `KOUP_HERMES_URL` (a fake) and `KOUP_LIVE_ENV=/nonexistent`.
 - Before every commit run `bun run typecheck` and the unit tests. For a screen change, also look at it in a browser at computer and phone size.
-- Before restarting `koup-app`, check that nobody is waiting for an answer: no row in `runs` has the status `running`.
+- Before restarting `koup-app`, check that nobody is waiting for an answer: no row in `runs` has the status `running` or `starting`.
 - Changes in `web/` or `src/` need a restart of `koup-app`. If a Koup tool's description or input changes, restart `koup-app-hermes` afterwards too.
-- `tests/bots.test.ts` checks agents, skills and access against a fake Hermes. `tests/fake-hermes.ts` also gives a demo copy (see the README).
+- `tests/bots.test.ts` checks agents, skills and access against a fake Hermes, and `tests/messages.test.ts` checks that no message is lost when Hermes is busy, full or broken. `tests/fake-hermes.ts` also gives a demo copy (see the README).
 - `tests/live.ts` uses the real app and the real ChatGPT login. Run only the parts you need.
 - The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
 

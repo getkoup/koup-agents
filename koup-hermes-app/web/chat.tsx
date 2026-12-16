@@ -219,6 +219,13 @@ export function NewChat({ me, bot }: { me: Me; bot: { id: string; name: string }
   })} />;
 }
 
+/** What the person reads before the first words or steps of an answer. */
+function working(live: Live | null) {
+  if (live?.state === "waiting") return "Waiting for a free place. Your message is saved.";
+  if (live?.state === "stopping") return "Stopping…";
+  return live?.state === "starting" ? "Starting. Your message is saved." : "Working…";
+}
+
 export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null; rows: ChatRow[]; inside?: boolean; top: (title: React.ReactNode, extra?: React.ReactNode) => React.ReactNode }) {
   const [chat, setChat] = useState<ChatData | null>(null), [live, setLive] = useState<Live | null>(null), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
   const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { pins, open } = useContext(Viewing), gone = useGone();
@@ -243,12 +250,15 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
       const data = (event as CustomEvent).detail;
       if (data.type === "hello") return void load();
       if (data.chatId !== id) return;
-      if (data.type === "live") setLive({ text: data.text, steps: data.steps });
+      if (data.type === "live") setLive({ text: data.text, steps: data.steps, state: data.state });
       if (data.type === "done" || data.type === "chat" || data.type === "artifact") void load();
     };
     addEventListener("koup-event", onEvent); addEventListener("koup-reload-chat", load);
     return () => { removeEventListener("koup-event", onEvent); removeEventListener("koup-reload-chat", load); };
   }, [id, load]);
+  // The answer normally comes by itself. This look now and then also finds it when that news was missed.
+  const busy = Boolean(live);
+  useEffect(() => { if (!busy) return; const timer = setInterval(() => { if (!document.hidden) void load(); }, 10_000); return () => clearInterval(timer); }, [busy, load]);
   useEffect(() => {
     const inner = list.current?.firstElementChild;
     if (!inner) return;
@@ -276,6 +286,11 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
   const rename = (next: string | null) => { setNaming(false); if (next && chat) { setChat({ ...chat, title: next }); void attempt(() => api(`/chats/${id}`, "PATCH", { title: next })).then(changed); } };
   const name = !chat?.mine ? title : naming ? <Rename value={title} onDone={rename} /> : <button className="q-title" title="Click to rename" onClick={() => setNaming(true)}>{title}</button>;
   const resend = (text: string, files: string[]) => { if (idle && chat) void onSend(text, files, chat.model, chat.effort); };
+  const again = () => {
+    if (last?.unsent) return void attempt(async () => { await api(`/chats/${id}/retry`, "POST", {}); await load(); });
+    const asked = chat?.items.findLast((item) => item.type === "user") as Extract<Item, { type: "user" }> | undefined;
+    if (asked) resend(asked.text, asked.files);
+  };
   const keep = () => void pin(id!, !row?.pinned), down = () => list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" }), face = bot?.face ?? me.face;
   return <>{top(name, chat && <><ChatArtifacts rows={chat.artifacts} />{row && <><PinButton name={title} on={row.pinned} onClick={keep} /><More name={title} pinned={row.pinned} onPin={keep} onRename={() => setNaming(true)} onDelete={live ? undefined : () => { go("/"); removeLater(id!, title, `/chats/${id}`); }} /></>}</>)}
   <div className="q-wrap"><div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget, left = box.scrollHeight - box.scrollTop - box.clientHeight; stick.current = left < 80; setLow(left < 240); }}><div className={`col ${bot ? "" : "own"}`}>
@@ -283,7 +298,8 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
     {chat && <Items items={chat.items} artifacts={chat.artifacts} person={person} face={face} onEdit={!bot || bot.on ? (text) => { window.dispatchEvent(new CustomEvent("koup-write", { detail: text })); toast("Change it below and send it again."); } : undefined} onAgain={idle ? resend : undefined} />}
     {bot?.task && !chat!.items.length && !live && !pending && <p className="small">The results of this task come here. Everyone who can use {bot.name} sees this chat and can write in it.</p>}
     {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><Files paths={pending.files} person={person} />{pending.text && <div className="say">{pending.text}</div>}</div>}
-    {(live || pending) && <Answer face={face} mood={live?.text ? "talk" : live?.steps.length ? "work" : "think"} aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />Thinking…</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</Answer>}
-    {!live && !pending && last && last.status !== "completed" && last.status !== "running" && <p className={last.status === "failed" ? "err" : "small"}>{last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>}
+    {(live || pending) && <Answer face={face} mood={live?.text ? "talk" : live?.steps.length ? "work" : "think"} aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />{working(live)}</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</Answer>}
+    {!live && !pending && last && last.status !== "completed" && last.status !== "running" && last.status !== "starting" && <><p className={last.status === "failed" ? "err" : "small"}>{last.unsent ? `Your message is saved, but the agent did not get it. ${last.error ?? ""}` : last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>
+      {last.status === "failed" && idle && <button className="btn" onClick={again}><Icon name="again" />Try again</button>}</>}
   </div></div>{!low && <button className="q-down" onClick={down}><Icon name="down" />Newest</button>}</div>{composer}</>;
 }

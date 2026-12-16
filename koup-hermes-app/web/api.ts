@@ -7,8 +7,9 @@ export type Item =
   | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
-export type Live = { text: string; steps: Step[] };
-export type ChatData = { id: string; title: string; mine: boolean; model: string; effort: string; items: Item[]; artifacts: ArtifactRow[]; liveArtifacts: ArtifactRef[]; live: Live | null; last: { status: string; error: string | null } | null; bot: { id: string; name: string; face: string; on: boolean; task: boolean } | null };
+/** `state` is set until the agent has started. */
+export type Live = { text: string; steps: Step[]; state?: "starting" | "waiting" | "stopping" };
+export type ChatData = { id: string; title: string; mine: boolean; model: string; effort: string; items: Item[]; artifacts: ArtifactRow[]; liveArtifacts: ArtifactRef[]; live: Live | null; last: { status: string; error: string | null; unsent: boolean } | null; bot: { id: string; name: string; face: string; on: boolean; task: boolean } | null };
 /** What a bot may do with an app. */
 export type Level = "off" | "read" | "ask" | "auto";
 /** A person or an agent, and what it may do with each company app. */

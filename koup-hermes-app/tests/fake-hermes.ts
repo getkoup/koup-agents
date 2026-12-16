@@ -1,5 +1,6 @@
 // A stand-in for Hermes with no AI and no login, for tests and for looking at the screens. It answers with fixed text.
 // "bun tests/fake-hermes.ts" starts a whole Koup on it, in an empty temp folder. See README.
+import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ const sleep = Bun.sleep;
 export function startFake(root: string, port: number) {
   const profiles = join(root, "data/profiles"), chats = new Map<string, Message[]>(), jobs = new Map<string, Job[]>(), runs = new Map<string, { events: object[]; status: string }>();
   const key = (profile: string, id: string) => `${profile}/${id}`;
+  const keys = new Map<string, string>(), tries: string[] = [], mode = { now: "normal" as "normal" | "busy" | "full" | "broken" };
   let count = 0;
   mkdirSync(profiles, { recursive: true });
   writeFileSync(join(root, "h"), `#!/bin/sh\n[ "$1 $2" = "profile create" ] && mkdir -p "${profiles}/$3"\n[ "$4" = "refresh-prompts" ] && echo "$2" >> "${root}/refreshed"\nexit 0\n`, { mode: 0o700 });
@@ -25,7 +27,22 @@ export function startFake(root: string, port: number) {
     for (const profile of readdirSync(profiles)) if (!known.has(profile) && existsSync(join(profiles, profile, "config.yaml"))) { known.add(profile); await koup(profile, "tools/list").catch(() => known.delete(profile)); }
   }, 200);
 
-  const add = (id: string, message: Omit<Message, "id" | "timestamp">) => { const list = chats.get(id) ?? []; chats.set(id, list); list.push({ id: ++count, timestamp: Date.now() / 1000, ...message }); };
+  /** Like Hermes, each profile has its own database, which Koup also reads. */
+  const stores = new Map<string, Database>(), store = (profile: string) => {
+    let db = stores.get(profile);
+    if (!db) {
+      stores.set(profile, db = new Database(join(profiles, profile, "state.db"), { create: true }));
+      db.exec(`PRAGMA journal_mode = WAL; CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, parent_session_id TEXT, end_reason TEXT);
+        CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_call_id TEXT, tool_calls TEXT, tool_name TEXT, timestamp REAL, finish_reason TEXT, display_order INTEGER, display_metadata TEXT, active INTEGER DEFAULT 1, compacted INTEGER DEFAULT 0, _compressed_summary INTEGER DEFAULT 0)`);
+    }
+    return db;
+  };
+  const add = (id: string, message: Omit<Message, "id" | "timestamp">) => {
+    const list = chats.get(id) ?? [], row = { id: ++count, timestamp: Date.now() / 1000, ...message }, [profile, chat] = id.split("/") as [string, string];
+    chats.set(id, list); list.push(row);
+    store(profile).query("INSERT OR IGNORE INTO sessions (id, source) VALUES (?, 'api_server')").run(chat);
+    store(profile).query("INSERT INTO messages (id, session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp, display_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(row.id, chat, row.role, row.content, row.tool_call_id ?? null, row.tool_calls ? JSON.stringify(row.tool_calls) : null, row.tool_name ?? null, row.timestamp, row.id);
+  };
   async function answer(profile: string, chat: string, runId: string, input: string) {
     const run = runs.get(runId)!, text = input.replace(/^<koup-notes>[\s\S]*?<\/koup-notes>\n\n/, ""), id = key(profile, chat);
     const tool = async (name: string, args: object, work: () => Promise<string>) => {
@@ -69,7 +86,20 @@ export function startFake(root: string, port: number) {
     if (path === "/health") return Response.json({ status: "ok" });
     const [, profile = "", rest = ""] = path.match(/^\/p\/([^/]+)(\/.*)$/) ?? [];
     const body: any = request.method === "POST" ? await request.json().catch(() => ({})) : {}, part = rest.split("/");
-    if (rest === "/v1/runs") { const id = `run${++count}`; runs.set(id, { events: [], status: "running" }); void answer(profile, body.session_id, id, body.input).catch((error) => { const run = runs.get(id)!; run.status = "failed"; run.events.push({ event: "run.failed", error: String(error) }); }); return Response.json({ run_id: id }); }
+    // For tests: "busy" starts the work but answers very late, "full" has no free place, "broken" refuses.
+    if (rest === "/v1/runs") {
+      const sent = request.headers.get("Idempotency-Key") ?? "", same = keys.get(sent);
+      tries.push(sent);
+      if (same) return Response.json({ run_id: same });
+      if (mode.now === "full") return Response.json({ error: { message: "Too many concurrent runs (max 8)" } }, { status: 429 });
+      // In the demo a message that starts with "refuse" fails the first time.
+      if (mode.now === "broken" || (/^refuse\b/i.test(body.input) && tries.filter((item) => item === sent).length === 1)) return Response.json({ error: { message: "Not allowed" } }, { status: 400 });
+      const late = mode.now === "busy" || /^slow\b/i.test(body.input);
+      const id = `run${++count}`; keys.set(sent, id); runs.set(id, { events: [], status: "running" }); void answer(profile, body.session_id, id, body.input).catch((error) => { const run = runs.get(id)!; run.status = "failed"; run.events.push({ event: "run.failed", error: String(error) }); });
+      // Longer than Koup waits for one try. In the demo a message that starts with "slow" shows this.
+      if (late) await sleep(22_000);
+      return Response.json({ run_id: id });
+    }
     if (rest.startsWith("/v1/runs/")) {
       const run = runs.get(part[3]!);
       if (!run) return Response.json({ error: "no run" }, { status: 404 });
@@ -80,7 +110,8 @@ export function startFake(root: string, port: number) {
         stream.close();
       } }), { headers: { "Content-Type": "text/event-stream" } });
     }
-    if (rest.startsWith("/api/sessions/")) { const id = key(profile, part[3]!); if (!chats.has(id)) return Response.json({ error: "no session" }, { status: 404 }); if (request.method === "DELETE") { chats.delete(id); return Response.json({}); } return Response.json({ data: chats.get(id) }); }
+    if (mode.now === "busy" && request.method === "GET" && rest.startsWith("/api/")) await sleep(22_000);
+    if (rest.startsWith("/api/sessions/")) { const id = key(profile, part[3]!); if (!chats.has(id)) return Response.json({ error: "no session" }, { status: 404 }); if (request.method === "DELETE") { chats.delete(id); store(profile).query("DELETE FROM messages WHERE session_id = ?").run(part[3]!); store(profile).query("DELETE FROM sessions WHERE id = ?").run(part[3]!); return Response.json({}); } return Response.json({ data: chats.get(id) }); }
     if (rest === "/api/jobs") return Response.json({ jobs: jobs.get(profile) ?? [] });
     if (rest.startsWith("/api/jobs/")) {
       const mine = jobs.get(profile) ?? [], job = mine.find((item) => item.id === part[3]);
@@ -96,15 +127,19 @@ export function startFake(root: string, port: number) {
     }
     return Response.json({ error: "not in the fake" }, { status: 404 });
   } });
-  return { runJob, jobs, stop: () => { clearInterval(connect); void server.stop(true); } };
+  return { runJob, jobs, mode, tries, chats, stop: () => { clearInterval(connect); void server.stop(true); } };
 }
 
 export const koupEnv = (root: string, port: number) => ({ ...process.env, NODE_ENV: "production", KOUP_HERMES_ROOT: root, KOUP_DATA_DIR: join(root, "koup"), KOUP_PORT: String(port), KOUP_HOST: "127.0.0.1", KOUP_PUBLIC_URL: `http://127.0.0.1:${port}`, KOUP_HERMES_URL: `http://127.0.0.1:${port + 20}`, KOUP_LIVE_ENV: "/nonexistent" });
 /** Starts Koup on the fake, with the owner Olga and the people Maya and Ben. Everyone's password is "test-password". */
 export async function startKoup(port: number) {
   const root = mkdtempSync(join(tmpdir(), "koup-fake-")), fake = startFake(root, port + 20), env = koupEnv(root, port), app = join(import.meta.dir, "..");
-  const server = Bun.spawn(["bun", "src/server.ts"], { cwd: app, env, stdout: "inherit", stderr: "inherit" });
-  for (let i = 0; i < 100 && !await fetch(`http://127.0.0.1:${port}/api/me`).then(() => true, () => false); i++) await sleep(100);
+  const open = async () => {
+    const child = Bun.spawn(["bun", "src/server.ts"], { cwd: app, env, stdout: "inherit", stderr: "inherit" });
+    for (let i = 0; i < 100 && !await fetch(`http://127.0.0.1:${port}/api/me`).then(() => true, () => false); i++) await sleep(100);
+    return child;
+  };
+  let server = await open();
   const seed = `import { run, newId, seal } from "./src/db.ts"; import { createUser } from "./src/people.ts"; import { connectedProfiles } from "./src/live.ts"; import { PRACTICE_URL } from "./src/practice-meta.ts";
     // The running server sees the profiles connect, this small program does not, so it must not wait for that.
     connectedProfiles.has = () => true;
@@ -115,7 +150,7 @@ export async function startKoup(port: number) {
     run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, 1, 1)", meta, ids[1]);`;
   const seeded = Bun.spawnSync(["bun", "-e", seed], { cwd: app, env });
   if (seeded.exitCode) throw new Error(seeded.stderr.toString());
-  return { root, fake, url: `http://127.0.0.1:${port}`, stop: () => { server.kill(); fake.stop(); } };
+  return { root, fake, url: `http://127.0.0.1:${port}`, restart: async () => { server.kill(9); await server.exited; server = await open(); }, stop: () => { server.kill(); fake.stop(); } };
 }
 
 if (import.meta.main) {

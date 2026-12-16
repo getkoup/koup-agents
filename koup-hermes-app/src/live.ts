@@ -3,7 +3,9 @@ import { one, type Chat, type User } from "./db.ts";
 import type { Step } from "./transcript.ts";
 
 /** What is happening right now: one entry per chat that is answering. */
-export type LiveRun = { chatId: string; userId: string; runId: string; input: { text: string; files: string[]; from?: string } | null; text: string; steps: Step[]; startedAt: number };
+export type LiveRun = { chatId: string; userId: string; runId: string; input: { text: string; files: string[]; from?: string } | null; text: string; steps: Step[]; startedAt: number; state?: LiveState };
+/** Before Hermes has said it started: "starting" while Koup sends the message, "waiting" while Hermes has no free place, "stopping" when the person pressed stop. */
+export type LiveState = "starting" | "waiting" | "stopping";
 export const liveRuns = new Map<string, LiveRun>();
 
 /** People whose Hermes profile has connected to Koup's app tools since Koup started. */
@@ -28,7 +30,7 @@ export function publish(userId: string, event: Record<string, unknown>) {
 
 /** The chat an app call came from: the person's run that is inside a Koup tool now, else their newest run. */
 export function callingChat(userId: string) {
-  const runs = [...liveRuns.values()].filter((item) => item.userId === userId).sort((a, b) => b.startedAt - a.startedAt);
+  const runs = [...liveRuns.values()].filter((item) => item.userId === userId).sort((a, b) => Number(Boolean(b.runId)) - Number(Boolean(a.runId)) || b.startedAt - a.startedAt);
   return (runs.find((item) => item.steps.some((step) => !step.done && step.tool.includes("koup"))) ?? runs[0])?.chatId ?? null;
 }
 

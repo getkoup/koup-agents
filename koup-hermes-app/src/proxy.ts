@@ -134,7 +134,7 @@ async function bots(user: User, args: any): Promise<CallResult> {
       if (!message) throw new Error("Write the message for the bot.");
       if (!bot.active) throw new Error(`${bot.name} is turned off.`);
       const chat = newChat(bot, message, DEFAULT_MODEL, "medium", user.id);
-      try { await startRun(bot, chat, message, [], ["The owner's own agent passed this message on."], user); } catch (error) { run("DELETE FROM chats WHERE id = ?", chat.id); throw error; }
+      startRun(bot, chat, message, [], ["The owner's own agent passed this message on."], user);
       audit(user.id, "bot_told", { bot: bot.name });
       // Hermes waits 180 seconds for a tool.
       for (let i = 0; i < 150 && liveRuns.has(chat.id); i++) await Bun.sleep(1000);
@@ -153,12 +153,8 @@ export async function makeBot(owner: User, input: { face?: string; name: string;
   for (const id of input.people) if (people.has(id)) setBotPerson(bot.id, id, true);
   audit(owner.id, "bot_added", { id: bot.id, name: bot.name });
   publish(bot.id, { type: "chats" });
-  let started = !input.first;
-  if (input.first) {
-    const chat = newChat(bot, input.first, DEFAULT_MODEL, "medium", owner.id);
-    try { await startRun(bot, chat, input.first, [], [], owner); started = true; } catch (error) { run("DELETE FROM chats WHERE id = ?", chat.id); console.error(`first message for ${bot.profile}: ${(error as Error).message}`); }
-  }
-  return { bot, started };
+  if (input.first) startRun(bot, newChat(bot, input.first, DEFAULT_MODEL, "medium", owner.id), input.first, [], [], owner);
+  return bot;
 }
 
 /** The one MCP server every Hermes profile connects to. It speaks plain JSON over HTTP and keeps no session. */

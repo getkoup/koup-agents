@@ -68,6 +68,9 @@ for (const column of ["face", "style"]) if (!(db.query("PRAGMA table_info(users)
 // Added later: whose chat with a bot this is. Empty for a person's own chats and for a bot's task chats.
 for (const table of ["chats", "artifacts"]) if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((column) => column.name === "person_id")) db.exec(`ALTER TABLE ${table} ADD COLUMN person_id TEXT`);
 
+// Added later: the message a run was started with, kept until it is answered, so it can be sent again and is never lost.
+if (!(db.query("PRAGMA table_info(runs)").all() as { name: string }[]).some((column) => column.name === "send")) db.exec("ALTER TABLE runs ADD COLUMN send TEXT");
+
 export type User = {
   id: string; email: string; name: string; role: "owner" | "user"; password_hash: string; profile: string; mcp_token: string;
   active: number; color: string; dark: number; shade: string; face: string; style: string; created_at: number;

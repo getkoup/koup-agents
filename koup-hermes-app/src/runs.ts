@@ -2,23 +2,27 @@ import { artifactNews, chatArtifacts, madeSince, settleChat, type ArtifactRef } 
 import { getBot } from "./bots.ts";
 import { all, newId, one, run, type Chat, type Note, type User } from "./db.ts";
 import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
+import { chatMessages } from "./history.ts";
 import { liveRuns, publish, type LiveRun } from "./live.ts";
-import { buildInput, buildItems, stepLabel } from "./transcript.ts";
+import { skillCommands, skillNote } from "./models.ts";
+import { buildInput, buildItems, readInput, stepLabel } from "./transcript.ts";
 
 const DONE = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export const getUser = (id: string) => one<User>("SELECT * FROM users WHERE id = ?", id);
 export const getChat = (id: string) => one<Chat>("SELECT * FROM chats WHERE id = ?", id);
 
-export async function chatMessages(user: User, chatId: string): Promise<any[]> {
-  try { return (await hermes<{ data: any[] }>(user, `/api/sessions/${chatId}/messages?include_compacted=true&inline_images=false`)).data; }
-  catch (error) { if (error instanceof HermesError && error.status === 404) return []; throw error; }
-}
 export async function chatItems(user: User, chatId: string) {
   const messages = await chatMessages(user, chatId);
   const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? ORDER BY created_at", chatId);
   const live = liveRuns.get(chatId);
   const items = buildItems(messages, notes);
+  // A message that Hermes never saved is still shown where it was written.
+  for (const row of all<{ id: string; started_at: number; send: string }>("SELECT id, started_at, send FROM runs WHERE chat_id = ? AND send IS NOT NULL AND status NOT IN ('starting', 'running') ORDER BY started_at", chatId)) {
+    const { input } = readSend(row.send)!, saved = readInput(buildInput(input.text, [], [])).text, next = items.findIndex((item) => item.at > row.started_at);
+    if (items.some((item) => item.type === "user" && item.text === saved && item.at >= row.started_at - 1000)) continue;
+    items.splice(next < 0 ? items.length : next, 0, { id: `sent-${row.id}`, type: "user", ...input, at: row.started_at });
+  }
   // The live answer is shown from the stream, so leave the half-saved copy out.
   if (live) {
     for (let i = items.length - 1; i >= 0; i--) if (items[i]!.type === "assistant" && items[i]!.at >= live.startedAt) items.splice(i, 1);
@@ -64,29 +68,88 @@ async function linkArtifacts(user: User, chatId: string) {
   settleChat(user, chatId, buildItems(await chatMessages(user, chatId), []).flatMap((item) => item.type === "assistant" ? item.artifacts : []));
 }
 
-export async function startRun(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User) {
+/** The message of a run as Koup keeps it. `body` is what goes to Hermes, the same at every try. */
+type Send = { input: { text: string; files: string[]; from?: string }; name?: string; extra: string[]; body?: string };
+const readSend = (value: string | null) => value ? JSON.parse(value) as Send : null;
+const WAIT = 2000, GIVE_UP = 30 * 60_000;
+
+/** Saves the message and returns at once. Koup then keeps trying until Hermes has it, also after a restart. */
+export function startRun(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User) {
+  if (liveRuns.has(chat.id)) throw new HermesError("This chat is still answering.", 409);
   // Several people can write to a bot, so it is told who this is.
   const name = from && `${from.name.replace(/\s+/g, " ")}${from.role === "owner" ? " (the owner)" : ""}`;
-  if (liveRuns.has(chat.id)) throw new HermesError("This chat is still answering.", 409);
-  const live: LiveRun = { chatId: chat.id, userId: user.id, runId: "", input: { text, files, ...(from ? { from: from.name } : {}) }, text: "", steps: [], startedAt: Date.now() };
-  liveRuns.set(chat.id, live);
-  try {
-    const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? AND told_agent = 0 AND agent_text IS NOT NULL ORDER BY created_at", chat.id), news = artifactNews(user, chat.id);
-    const body = { session_id: chat.id, input: buildInput(text, files, [...notes.map((note) => note.agent_text!), ...news.texts, ...extra], name), model: chat.model, provider: "openai-codex", model_options: { reasoning_effort: chat.effort } };
-    const started = await hermes<{ run_id: string }>(user, "/v1/runs", { method: "POST", body: JSON.stringify(body), headers: { "Idempotency-Key": newId() } });
-    live.runId = started.run_id;
-    run("INSERT INTO runs (id, chat_id, status, started_at) VALUES (?, ?, 'running', ?)", started.run_id, chat.id, live.startedAt);
-    for (const note of notes) run("UPDATE notes SET told_agent = 1 WHERE id = ? AND agent_text = ?", note.id, note.agent_text);
-    news.told();
-    run("UPDATE chats SET updated_at = ? WHERE id = ?", Date.now(), chat.id);
-  } catch (error) { liveRuns.delete(chat.id); throw error; }
-  publish(user.id, { type: "chats" });
-  publish(user.id, { type: "live", chatId: chat.id, text: "", steps: [] });
-  void follow(user, live);
+  const id = newId(), now = Date.now(), send: Send = { input: { text, files, ...(from ? { from: from.name } : {}) }, ...(name ? { name } : {}), extra };
+  run("INSERT INTO runs (id, chat_id, status, started_at, send) VALUES (?, ?, 'starting', ?, ?)", id, chat.id, now, JSON.stringify(send));
+  run("UPDATE chats SET updated_at = ? WHERE id = ?", now, chat.id);
+  begin(user, chat, id, send, now);
 }
 
+/** Sends a message again that never reached Hermes. */
+export function retryRun(user: User, chatId: string) {
+  if (liveRuns.has(chatId)) throw new HermesError("This chat is still answering.", 409);
+  const last = lastRun(chatId), send = last && readSend(last.send), now = Date.now();
+  if (!last || !send || !last.unsent) throw new HermesError("There is nothing to send again.", 409);
+  run("UPDATE runs SET status = 'starting', error = NULL, started_at = ? WHERE id = ?", now, last.id);
+  begin(user, getChat(chatId)!, last.id, send, now);
+}
+
+/** `unsent` says that the message never reached Hermes, so sending it again cannot do the work twice. */
+export function lastRun(chatId: string) {
+  const row = one<{ id: string; status: string; error: string | null; send: string | null }>("SELECT id, status, error, send FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1", chatId);
+  return row && { ...row, unsent: row.status === "failed" && Boolean(row.send) && /^[0-9a-f]{8}-/.test(row.id) };
+}
+
+function begin(user: User, chat: Chat, id: string, send: Send, startedAt: number) {
+  const live: LiveRun = { chatId: chat.id, userId: user.id, runId: "", input: send.input, text: "", steps: [], startedAt, state: "starting" };
+  liveRuns.set(chat.id, live);
+  publish(user.id, { type: "chats" });
+  show(user, live);
+  void deliver(user, chat, live, id, send).catch((error) => {
+    console.error(`message in ${chat.id}: ${(error as Error).stack}`);
+    if (liveRuns.get(chat.id) === live) finish(user, live, "failed", "Koup could not send the message.", id);
+  });
+}
+
+/** Brings the message to Hermes. Every try has the same key and the same body, so Hermes starts the work only once. */
+async function deliver(user: User, chat: Chat, live: LiveRun, id: string, send: Send) {
+  let told = () => {}, unsure = Boolean(send.body);
+  for (const began = Date.now(); ; await sleep(WAIT)) {
+    if (live.state === "stopping" && !unsure) return finish(user, live, "cancelled", null, id);
+    let problem: HermesError;
+    try {
+      if (!send.body) {
+        const { text, files } = send.input, skill = text.startsWith("/") ? skillNote(text, await skillCommands(user).catch((error) => { if (later(error)) throw error; return []; })) : null;
+        // The skills can take a while, and the person may have pressed stop meanwhile.
+        if ((live.state as string) === "stopping") continue;
+        const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? AND told_agent = 0 AND agent_text IS NOT NULL ORDER BY created_at", chat.id), news = artifactNews(user, chat.id);
+        const input = buildInput(text, files, [...notes.map((note) => note.agent_text!), ...news.texts, ...send.extra, ...(skill ? [skill] : [])], send.name);
+        told = () => { for (const note of notes) run("UPDATE notes SET told_agent = 1 WHERE id = ? AND agent_text = ?", note.id, note.agent_text); news.told(); };
+        send.body = JSON.stringify({ session_id: chat.id, input, model: chat.model, provider: "openai-codex", model_options: { reasoning_effort: chat.effort } });
+        run("UPDATE runs SET send = ? WHERE id = ?", JSON.stringify(send), id);
+      }
+      const started = await hermes<{ run_id: string }>(user, "/v1/runs", { method: "POST", body: send.body, headers: { "Idempotency-Key": id } });
+      live.runId = started.run_id;
+      run("UPDATE runs SET id = ?, status = 'running' WHERE id = ?", started.run_id, id);
+      told();
+      if (live.state === "stopping") await hermes(user, `/v1/runs/${live.runId}/stop`, { method: "POST", body: "{}" }).catch((error) => console.warn(`stop of ${live.runId}: ${(error as Error).message}`));
+      live.state = undefined;
+      show(user, live);
+      return void follow(user, live);
+    } catch (error) { problem = error instanceof HermesError ? error : new HermesError((error as Error).message, 503); }
+    if (!later(problem)) return finish(user, live, "failed", problem.message, id);
+    // A full Hermes said clearly that it did not take the message. After silence it may still have it.
+    const full = problem.status === 429;
+    if (!full && send.body) unsure = true;
+    if (!full && Date.now() - began > GIVE_UP) return finish(user, live, "failed", "Hermes did not answer for 30 minutes.", id);
+    const state = live.state === "stopping" ? "stopping" : full ? "waiting" : "starting";
+    if (state !== live.state) { live.state = state; show(user, live); }
+  }
+}
+/** Whether it makes sense to try again: Hermes is busy, full or starting. */
+const later = (error: unknown) => !(error instanceof HermesError) || [408, 425, 429].includes(error.status) || error.status >= 500;
+const show = (user: User, live: LiveRun) => publish(user.id, { type: "live", chatId: live.chatId, text: live.text, steps: live.steps, state: live.state });
+
 async function follow(user: User, live: LiveRun) {
-  const show = () => publish(user.id, { type: "live", chatId: live.chatId, text: live.text, steps: live.steps });
   let status = "", error: string | null = null, lastShown = 0, newPart = false, seen = -1;
   // If the stream breaks, Hermes sends everything after the last event that arrived.
   for (let tries = 0; tries < 5 && !status; tries++) try {
@@ -99,16 +162,16 @@ async function follow(user: User, live: LiveRun) {
         if (newPart && live.text) live.text += "\n\n";
         newPart = false;
         live.text += live.text ? event.delta : event.delta.trimStart();
-        if (Date.now() - lastShown > 60) { lastShown = Date.now(); show(); }
+        if (Date.now() - lastShown > 60) { lastShown = Date.now(); show(user, live); }
       } else if (event.event === "tool.started") {
         newPart = true;
         live.steps.push({ id: event.tool_call_id, tool: event.tool, label: stepLabel(event.tool, {}, event.preview), done: false, failed: false });
-        show();
+        show(user, live);
       } else if (event.event === "tool.completed") {
         const step = live.steps.find((item) => item.id === event.tool_call_id);
         if (step) { step.done = true; step.failed = Boolean(event.error); }
         if (String(event.tool).startsWith("cronjob") || event.tool === "tool_call") void linkSchedules(user, live.chatId).catch(() => {});
-        show();
+        show(user, live);
       } else if (String(event.event).startsWith("run.")) {
         status = event.event.slice(4);
         if (!DONE.has(status)) { status = ""; continue; }
@@ -145,9 +208,9 @@ async function waitForEnd(user: User, runId: string): Promise<{ status: string; 
   }
 }
 
-function finish(user: User, live: LiveRun, status: string, error: string | null) {
+function finish(user: User, live: LiveRun, status: string, error: string | null, id = live.runId) {
   liveRuns.delete(live.chatId);
-  run("UPDATE runs SET status = ?, error = ? WHERE id = ?", status, error, live.runId);
+  run(`UPDATE runs SET status = ?, error = ?${status === "completed" ? ", send = NULL" : ""} WHERE id = ?`, status, error, id);
   run("UPDATE chats SET updated_at = ?, unread = 1 WHERE id = ?", Date.now(), live.chatId);
   publish(user.id, { type: "done", chatId: live.chatId, status, error });
   publish(user.id, { type: "chats" });
@@ -156,14 +219,16 @@ function finish(user: User, live: LiveRun, status: string, error: string | null)
 export async function stopRun(user: User, chatId: string) {
   const live = liveRuns.get(chatId);
   if (live?.runId) await hermes(user, `/v1/runs/${live.runId}/stop`, { method: "POST", body: "{}" });
+  else if (live) { live.state = "stopping"; show(user, live); }
 }
 
-/** Picks up answers that were still running when Koup was restarted. */
+/** Picks up messages and answers that were still going when Koup was restarted. */
 export function resumeRuns() {
-  for (const row of all<{ id: string; chat_id: string; started_at: number }>("SELECT id, chat_id, started_at FROM runs WHERE status = 'running'")) {
-    const chat = getChat(row.chat_id), user = chat && getUser(chat.user_id);
+  for (const row of all<{ id: string; chat_id: string; started_at: number; status: string; send: string | null }>("SELECT id, chat_id, started_at, status, send FROM runs WHERE status IN ('starting', 'running')")) {
+    const chat = getChat(row.chat_id), user = chat && getUser(chat.user_id), send = readSend(row.send);
     if (!user) continue;
-    const live: LiveRun = { chatId: row.chat_id, userId: user.id, runId: row.id, input: null, text: "", steps: [], startedAt: row.started_at };
+    if (row.status === "starting" && send) { begin(user, chat, row.id, send, row.started_at); continue; }
+    const live: LiveRun = { chatId: row.chat_id, userId: user.id, runId: row.id, input: send?.input ?? null, text: "", steps: [], startedAt: row.started_at };
     liveRuns.set(row.chat_id, live);
     void follow(user, live);
   }

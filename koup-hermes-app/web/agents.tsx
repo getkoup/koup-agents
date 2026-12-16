@@ -59,8 +59,7 @@ function NewAgent() {
     event.preventDefault(); setBusy(true);
     const form = new FormData(event.currentTarget);
     await attempt(async () => {
-      const { id, started } = await api<{ id: string; started: boolean }>("/bots", "POST", { face, name: form.get("name"), job: form.get("job"), first: form.get("first") || undefined, people, apps: Object.entries(levels).filter(([, level]) => level !== "off").map(([app, level]) => ({ id: app, level })) });
-      if (!started) toast("The agent is made, but its first message could not be sent. Send it again in a chat.");
+      const { id } = await api<{ id: string }>("/bots", "POST", { face, name: form.get("name"), job: form.get("job"), first: form.get("first") || undefined, people, apps: Object.entries(levels).filter(([, level]) => level !== "off").map(([app, level]) => ({ id: app, level })) });
       go(`/agents/${id}`);
     });
     setBusy(false);
