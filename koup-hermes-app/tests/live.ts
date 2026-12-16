@@ -31,6 +31,16 @@ if (wants("skills")) {
   check("An unknown model is refused", (await ben.call("/chats", "POST", { text: "hi", files: [], model: "gpt-nope", effort: "low" })).status === 400);
 }
 
+if (wants("behave")) {
+  const { full: _, ...was } = (await ben.call("/style")).data, fact = "The office plant is called Gerald";
+  const a = await ask(ben, "Say OK.");
+  await ben.call("/style", "PUT", { ...was, rules: [...was.rules, "End every answer with the word PINEAPPLE"] }); await ben.call("/memory", "PUT", { kind: "memory", text: fact });
+  await sleep(6000);
+  const b = await ask(ben, "Without using any tool: what is the office plant called, and what was my first message here?", a.id);
+  check("A new rule counts in an open chat", /PINEAPPLE/i.test(b.text) && !/PINEAPPLE/i.test(a.text), b.text); check("A new memory counts in an open chat", /Gerald/.test(b.text)); check("The chat is still known", /say ok/i.test(b.text));
+  await ben.call("/style", "PUT", was); await ben.call("/memory", "DELETE", { kind: "memory", text: fact }); await ben.call(`/chats/${a.id}`, "DELETE");
+}
+
 if (wants("together")) {
   const t = Date.now();
   const [a, b] = await Promise.all([
