@@ -10,7 +10,10 @@ export const config = {
   publicUrl: process.env.KOUP_PUBLIC_URL ?? `http://localhost:${process.env.KOUP_PORT ?? 4500}`,
   root,
   hermesUrl: process.env.KOUP_HERMES_URL ?? "http://127.0.0.1:4520",
-  hermesCommand: join(root, "h"),
+  /** Runs a command of Hermes. On a server it goes into the container of Hermes. */
+  hermesCommand: process.env.KOUP_HERMES_COMMAND ?? join(root, "h"),
+  /** Where Hermes finds Koup. */
+  mcpUrl: process.env.KOUP_MCP_URL ?? `http://127.0.0.1:${process.env.KOUP_PORT ?? 4500}/mcp`,
   profilesDir: join(root, "data/profiles"),
   dataDir: process.env.KOUP_DATA_DIR ?? join(root, "koup"),
   /** Holds the read-only login for the Koup Platform database. Only names may ever be printed. */

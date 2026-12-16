@@ -7,6 +7,7 @@ import { soulText, styleOf } from "./behave.ts";
 import { botSoul, getBot } from "./bots.ts";
 import { config, TOOLS } from "./config.ts";
 import { all, type User } from "./db.ts";
+import { powerOf } from "./power.ts";
 import { sharedRoot, skillsOff, syncShared } from "./skills.ts";
 
 export const profileDir = (user: Pick<User, "profile">) => join(config.profilesDir, user.profile);
@@ -64,7 +65,7 @@ export function writeProfileConfig(user: User) {
     platform_toolsets: { api_server: sets, cron: sets.filter((name) => name !== "cronjob") },
     terminal: {
       backend: "docker", docker_image: config.sandboxImage, docker_run_as_host_user: true, container_persistent: true,
-      docker_volumes: [`${filesDir(user)}:/workspace`], container_cpu: 2, container_memory: 2048,
+      docker_volumes: [`${filesDir(user)}:/workspace`], container_cpu: powerOf(user).cpu, container_memory: Math.round(powerOf(user).ram * 1024),
       // Docker copies the address book of the Wi-Fi at the moment the container is made. After a change of Wi-Fi nothing could be found any more, so it gets fixed ones.
       docker_extra_args: ["--dns", "1.1.1.1", "--dns", "8.8.8.8"], ...(user.role === "owner" ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
     },
@@ -72,7 +73,7 @@ export function writeProfileConfig(user: User) {
     plugins: { enabled: [], disabled: [] },
     auxiliary: { title_generation: { enabled: false } },
     mcp_servers: {
-      koup: { url: `http://127.0.0.1:${config.port}/mcp`, headers: { Authorization: `Bearer ${user.mcp_token}` }, timeout: 180 },
+      koup: { url: config.mcpUrl, headers: { Authorization: `Bearer ${user.mcp_token}` }, timeout: 180 },
     },
   }));
 }

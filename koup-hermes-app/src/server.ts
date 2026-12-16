@@ -20,7 +20,9 @@ import { PRACTICE_URL } from "./practice-meta.ts";
 import { TEST_META_URL } from "./test-meta.ts";
 import { ACTIONS, forgetAccounts, isMeta, isMetaUrl, LATER, metaAccounts, metaApp, ruleFor, setRule, switchMeta } from "./meta.ts";
 import { attach, historyOf, itemsOf, setItem, share, sharedPeople, shareList, tellArtifact } from "./shares.ts";
-import { chatGptLimits, startCounting, tokenUse, uploads } from "./usage.ts";
+import { cancelSignIn, chatGptState, startSignIn } from "./chatgpt.ts";
+import { applyPower, CORES, defaultPower, MEMORY, saveDefault, serverNow } from "./power.ts";
+import { chatGptLimits, forgetLimits, startCounting, tokenUse, uploads } from "./usage.ts";
 import { accessFor, answerConfirm, appChoices, appsFor, giveLevel, handleMcp, makeBot, peopleForBots } from "./proxy.ts";
 import { artifactsFor, chatItems, getChat, getUser, lastRun, newChat, resumeRuns, retryRun, startRun, stopRun } from "./runs.ts";
 import { listJobs, startScheduleDelivery } from "./schedules.ts";
@@ -92,6 +94,14 @@ const showMcp = (mcp: Mcp) => ({ id: mcp.id, name: mcp.name, url: mcp.url === PR
 const modelShape = z.string().max(100).refine(hasModel, "This model is not available any more. Choose another one.");
 const effortShape = z.enum(EFFORTS);
 const password = z.string().min(8, "Use at least 8 characters for the password.").max(200);
+const cpuShape = z.number().min(0.5, "Use at least half a CPU.").max(CORES, `This server has ${CORES} CPU.`), ramShape = z.number().min(0.5, "Use at least 0.5 GB.").max(MEMORY, `This server has ${MEMORY} GB of RAM.`);
+/** Saves the limits for terminals that start later and gives them to those that run now. */
+async function newPower(people: User[]) {
+  for (const one of people) writeProfileConfig(one);
+  const failed = (await Promise.allSettled(people.map(applyPower))).filter((one) => one.status === "rejected");
+  for (const one of failed) console.error(`new limit: ${one.reason}`);
+  if (failed.length) throw new Problem("Saved, but some terminals that run now keep the old limit until they start again.", 502);
+}
 const attempts = new Map<string, { count: number; until: number }>();
 const wrongHash = await hashPassword(randomBytes(16).toString("hex"));
 
@@ -647,6 +657,24 @@ const server = Bun.serve({
     }) },
     "/api/analytics/uploads": { GET: owner((req) => uploads(Number(new URL(req.url).searchParams.get("days")) || 30)) },
     "/api/analytics/tokens": { GET: staff((req, user) => tokenUse(Number(new URL(req.url).searchParams.get("days")) || 30, user.role === "owner")) },
+    // The one ChatGPT login all agents use.
+    "/api/chatgpt": {
+      GET: owner(() => chatGptState()),
+      POST: owner(async (_req, user) => { try { await startSignIn(() => { forgetLimits(); audit(user.id, "chatgpt_connected", {}); void keepModelsFresh(); }); } catch (error) { console.error(`ChatGPT sign-in: ${(error as Error).message}`); throw new Problem("ChatGPT gave no code right now. Try again in a minute.", 502); } return chatGptState(); }),
+      DELETE: owner(() => { cancelSignIn(); }),
+    },
+    // How much of the server each terminal may use.
+    "/api/power": {
+      GET: owner(() => ({ base: defaultPower(), cores: CORES, memory: MEMORY, rows: all<User>("SELECT * FROM users ORDER BY role, name").map((row) => ({ id: row.id, name: row.name, face: faceOf(row), agent: Boolean(getBot(row.id)), cpu: row.cpu, ram: row.ram })) })),
+      PUT: owner(async (req, user) => { const body = await read(req, z.object({ cpu: cpuShape, ram: ramShape })); saveDefault(body); audit(user.id, "power_changed", body); await newPower(all<User>("SELECT * FROM users")); }),
+    },
+    "/api/power/now": { GET: owner(() => serverNow()) },
+    "/api/power/:id": { PUT: owner(async (req, user) => {
+      const target = getUser(req.params.id), body = await read(req, z.object({ cpu: cpuShape.nullable(), ram: ramShape.nullable() }));
+      if (!target) throw new Problem("Not found.", 404);
+      run("UPDATE users SET cpu = ?, ram = ? WHERE id = ?", body.cpu, body.ram, target.id); audit(user.id, "power_changed", { person: target.id, ...body });
+      await newPower([getUser(target.id)!]);
+    }) },
     "/api/analytics/limits": { GET: owner(() => chatGptLimits()) },
     "/api/company/:id": { DELETE: owner((req, user) => { run("DELETE FROM mcps WHERE id = ? AND owner_id IS NULL", req.params.id); forgetTools(req.params.id); forgetAccounts(req.params.id); audit(user.id, "company_app_removed", { id: req.params.id }); }) },
     "/api/*": () => Response.json({ error: "Not found" }, { status: 404 }),
@@ -654,7 +682,7 @@ const server = Bun.serve({
   fetch: () => new Response("Not found", { status: 404 }),
 });
 // Keep every profile on the current settings after an update.
-for (const user of all<User>("SELECT * FROM users")) writeProfileConfig(user);
+for (const user of all<User>("SELECT * FROM users")) { writeProfileConfig(user); applyPower(user).catch((error) => console.error(`limit of ${user.profile}: ${(error as Error).message}`)); }
 resumeRuns();
 startScheduleDelivery();
 startCounting();
