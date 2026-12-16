@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { api, type AppRow, type ArtifactRow, type ChatRow, type Item, type Job, type Level, type Who } from "./api.ts";
+import { Days, Rank, short, sum, Tile, TIMES, type Tokens } from "./analytics.tsx";
 import { Library } from "./artifacts.tsx";
 import { Items } from "./chat.tsx";
 import { Badge, Box, LEVELS, levelFrom, LevelPick, LevelTag, Pic, Pop, Title } from "./parts.tsx";
 import { AddApp, Back, Field, Oops, Schedules, signIn } from "./settings.tsx";
-import { ask, attempt, go, Icon, Switch, toast, useLoad } from "./ui.tsx";
+import { Pick, ask, attempt, go, Icon, Switch, toast, useLoad } from "./ui.tsx";
 
 type Memory = { kind: string; text: string }[];
 type Person = { id: string; name: string; email: string; role: string; active: boolean; apps: Record<string, { can_use: number; can_change: number }> };
@@ -37,16 +38,23 @@ export function PersonPage({ id, part }: { id: string; part?: string }) {
   if (part === "schedules") return <>{head("Schedules", `Work the agent of ${data.name} does by itself.`)}<Oops error={jobs.error} />{jobs.data && <Schedules jobs={jobs.data} base={`/people/${id}/schedules`} reload={jobs.reload} />}</>;
   if (part === "memory") return <>{head("Memory", `What the agent of ${data.name} knows.`)}<Box>{data.memory.map((entry) => <div className="item" key={entry.kind + entry.text}><span>{entry.text}</span><button className="ic" aria-label={`Delete ${entry.text}`} title="Delete" onClick={async () => { if (await ask("Delete this from the memory?")) change("/memory", "DELETE", entry); }}><Icon name="trash" /></button></div>)}{!data.memory.length && <p className="none">Nothing saved yet.</p>}</Box></>;
   const row = (to: string, title: string, text: string) => <button className="item" onClick={() => go(`${base}/${to}`)}><span>{title}<br /><span className="small">{text}</span></span><Icon name="next" /></button>;
-  return <><Back to="/settings/people">People</Back><div className="phead"><Pic name={data.name} big /><div><h1>{data.name}</h1><p className="small">{data.email} · {data.role === "owner" ? "Owner" : "User"}{data.active ? "" : " · Turned off"} · Profile {data.profile}</p></div></div><div className="halves">
+  return <><Back to="/settings/people">People</Back><div className="phead"><Pic name={data.name} big /><div><h1>{data.name}</h1><p className="small">{data.email} · {data.role === "owner" ? "Owner" : "User"}{data.active ? "" : " · Turned off"} · Profile {data.profile}</p></div></div><div className="halves cols"><div>
     <Box title="Company apps" text="What their agent may do.">{data.apps.map((app) => <div className="item" key={app.id}><Badge name={app.name} /><span>{app.name}</span>{app.meta ? <button className="lk" onClick={() => go("/settings/meta")}>{LEVELS[levelFrom(app)][0]} · Choose</button> : <LevelPick label={`${app.name} for ${data.name}`} level={levelFrom(app)} onChange={(level) => void attempt(() => giveApp(id, app.id, level)).then(reload)} />}</div>)}{!data.apps.length && <p className="none">No company apps yet.</p>}
       {data.ownApps.map((app) => <div className="item" key={app.id}><Badge name={app.name} /><span>{app.name}<br /><span className="small">Added by {data.name} · {app.url}</span></span><button className="lk" onClick={async () => { if (await ask(`Remove ${app.name}?`, "Remove")) change(`/apps/${app.id}`, "DELETE"); }}>Remove</button></div>)}</Box>
-    <Box title="Built-in tools">{data.tools.map((tool) => <div className="item slim" key={tool.id}><span>{tool.label}</span><Switch on={tool.on} label={tool.label} onChange={(on) => change("/tools", "PATCH", { tool: tool.id, on })} /></div>)}</Box>
+    <TokenBox id={id} />
     <Box title="Chats" text="Read only. Every visit is logged.">{data.chats.slice(0, all ? undefined : 5).map((chat) => <button className="item" key={chat.id} onClick={() => go(`${base}/${chat.id}`)}><span>{chat.title}<br /><span className="small">{new Date(chat.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span></span><Icon name="next" /></button>)}
-      {data.chats.length > 5 && !all && <button className="lk" onClick={() => setAll(true)}>Show all {data.chats.length}</button>}{!data.chats.length && <p className="none">No chats yet.</p>}</Box>
+      {data.chats.length > 5 && !all && <button className="lk" onClick={() => setAll(true)}>Show all {data.chats.length}</button>}{!data.chats.length && <p className="none">No chats yet.</p>}</Box></div><div>
+    <Box title="Built-in tools">{data.tools.map((tool) => <div className="item slim" key={tool.id}><span>{tool.label}</span><Switch on={tool.on} label={tool.label} onChange={(on) => change("/tools", "PATCH", { tool: tool.id, on })} /></div>)}</Box>
     <Box title="Work and memory">{row("artifacts", "Artifacts", "Charts, reports and pages")}{row("schedules", "Schedules", jobs.data ? jobs.data.length ? `${jobs.data.filter((job) => job.on).length} on, ${jobs.data.length} in all` : "None" : jobs.error || "…")}{row("memory", "Memory", data.memory.length === 1 ? "1 thing it knows" : `${data.memory.length} things it knows`)}</Box>
-    <Box title="Login" className="wide-b">{data.role !== "owner" && <div className="item"><span>Can log in<br /><span className="small">Off stops their work and pauses their schedules. Chats are kept.</span></span><Switch on={data.active} label="Can log in" onChange={(active) => change("", "PATCH", { active })} /></div>}
-      <div className="item"><span>Password<br /><span className="small">Set a new one when they forgot it.</span></span><button className="btn" onClick={() => setLocking(true)}>Set new password</button></div></Box></div>
+    <Box title="Login">{data.role !== "owner" && <div className="item"><span>Can log in<br /><span className="small">Off stops their work and pauses their schedules. Chats are kept.</span></span><Switch on={data.active} label="Can log in" onChange={(active) => change("", "PATCH", { active })} /></div>}
+      <div className="item"><span>Password<br /><span className="small">Set a new one when they forgot it.</span></span><button className="btn" onClick={() => setLocking(true)}>Set new password</button></div></Box></div></div>
     {locking && <Pop title={`New password for ${data.name}`} close={() => setLocking(false)}><form className="frm plain" onSubmit={(event) => { event.preventDefault(); void attempt(() => api(`/people/${id}`, "PATCH", Object.fromEntries(new FormData(event.currentTarget)))).then((worked) => { if (worked) { setLocking(false); toast("The password is changed."); } }); }}><Field label="New password" name="password" type="password" autoComplete="new-password" minLength={8} placeholder="8 letters or more" autoFocus /><div><button className="btn p">Set password</button></div></form></Pop>}</>;
+}
+/** What one person's agent used. The details are in Analytics. */
+function TokenBox({ id }: { id: string }) {
+  const [days, setDays] = useState("30"), { data, error } = useLoad(() => api<Tokens>(`/people/${id}/tokens?days=${days}`), [id, days], `person tokens ${id} ${days}`), one = data?.who[0];
+  return <Box title="Token use" text="How much AI their agent used." action={<Pick label="Time" value={days} options={[...TIMES]} onChange={setDays} />}><Oops error={error} />{data && (!one ? <p className="none">Nothing used in this time.</p> : <><div className="an-ts"><Tile name="Tokens used" value={short(one.used)} /><Tile name="Written by the AI" value={short(one.output)} /><Tile name="Read again" value={short(one.cached)} /></div>
+    <Days unit="tokens" points={data.days.map((day) => ({ day, value: sum(data.daily.filter((row) => row.day === day), (row) => row.used) }))} /><h3 className="tk-h">Chats that used the most</h3><Rank unit="tokens" rows={data.chats.slice(0, 5).map((chat) => ({ id: chat.id, label: chat.title, total: chat.used }))} /><button className="lk tk-a" onClick={() => go(`/analytics/tokens/${id}`)}>Open in Analytics</button></>)}</Box>;
 }
 export function PersonChat({ id, chat }: { id: string; chat: string }) {
   const { data, error } = useLoad(() => api<{ title: string; items: Item[]; artifacts: ArtifactRow[] }>(`/people/${id}/chats/${chat}`), [id, chat]);

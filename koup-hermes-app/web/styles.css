@@ -447,3 +447,5 @@ height:100dvh;display:flex;position:relative;overflow:hidden;background:var(--bg
 /* The heading of a page stays, and its content moves under it. */
 @media(min-width:641px){.page .sh,.an .stay,.frame .pt:not(:has(~.bar)){position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 0 12px;margin-bottom:8px}.page .sh,.an .stay{top:-6px}.page .an .sh{position:static;padding:0;margin:0}.page .an .stay .tabs{margin:12px 0 0}.page .stand{z-index:0}}
 @media(max-width:640px){.app .pers{display:none}}
+/* One person: two columns, each as long as its own content, so there is no empty space between the boxes */
+.frame .cols{align-items:start}.frame .cols>div{display:grid;gap:16px;min-width:0}.frame .box>.item:last-child,.app .frame .box>button.item:last-child{border-bottom:0}.app .frame .box .an-ts{grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-top:14px}.frame .box .an-t{padding:10px 12px}.frame .box .an-t b{font-size:21px}.frame .tk-h{font-size:13px;font-weight:500;color:var(--mut);margin:14px 0 0}.app .frame .tk-a:hover{color:var(--fg)}.frame .tk-a{margin:6px 0 0 -3px}

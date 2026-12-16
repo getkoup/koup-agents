@@ -188,6 +188,8 @@ test("tokens are counted for each person and chat, and stay after the chat is de
   const before = await of();
   expect(before.chat).toMatchObject({ title: "count me", used: 1000, cached: 4000 });
   expect(before.days).toBe(7);
+  expect((await call("maya", `/people/${ids.ben}/tokens`)).status).toBe(403);
+  expect((await ok("olga", `/people/${ids.ben}/tokens?days=7`)).who).toMatchObject([{ name: "Ben", used: before.ben.used }]);
   await ok("ben", `/chats/${chat.id}`, "DELETE");
   const after = await of();
   expect([after.ben.used, after.chat.title]).toEqual([before.ben.used, "Deleted chat"]);

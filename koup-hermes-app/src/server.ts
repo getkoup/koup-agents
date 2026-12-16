@@ -555,6 +555,7 @@ const server = Bun.serve({
       return { title: chat.title, items, ...artifactsFor(target, chat.id, items) };
     }) },
     "/api/people/:id/artifacts": { GET: owner((req) => listArtifacts(person(req.params.id))) },
+    "/api/people/:id/tokens": { GET: owner((req) => tokenUse(Number(new URL(req.url).searchParams.get("days")) || 30, person(req.params.id))) },
     "/api/people/:id/memory": { DELETE: owner(async (req, user) => { const target = person(req.params.id), body = await read(req, memoryShape); deleteMemory(target, body.kind, body.text); audit(user.id, "memory_deleted", { person: target.id }); }) },
     "/api/people/:id/schedules": { GET: owner((req) => listJobs(person(req.params.id))) },
     "/api/people/:id/schedules/:job": { PATCH: owner((req) => changeJob(req, person(req.params.id))), DELETE: owner((req) => changeJob(req, person(req.params.id))) },

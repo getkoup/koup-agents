@@ -4,14 +4,14 @@ import { Pick, go, Head, Icon, useLoad, type IconName } from "./ui.tsx";
 
 type Change = { id: string; at: number; done_at: number | null; agent: string; asked: string; approved: string | null; app: string; meta: boolean; tool: string; client: string | null; what: string; args: unknown; status: string; result: string | null; chat_id: string | null; open: boolean; day: string };
 type Who = { id: string; name: string; agent: boolean; test: boolean; used: number; cached: number; output: number; calls: number };
-type Tokens = { days: string[]; who: Who[]; chats: { id: string; who: string; title: string; kind: string; used: number; cached: number; last: string }[]; daily: { day: string; id: string; used: number; cached: number; kinds: Record<string, number>; models: Record<string, number> }[] };
+export type Tokens = { days: string[]; who: Who[]; chats: { id: string; who: string; title: string; kind: string; used: number; cached: number; last: string }[]; daily: { day: string; id: string; used: number; cached: number; kinds: Record<string, number>; models: Record<string, number> }[] };
 type Limits = { windows: { seconds: number; used: number; resets: number | null }[]; plan: string | null; problem: string | null; at?: number };
 
 const TABS = [["uploads", "Upload tracker"], ["tokens", "Token use"], ["trends", "Trends"], ["limits", "ChatGPT limits"]] as const;
 const STATUS: Record<string, [string, IconName]> = { done: ["Done", "check"], waiting: ["Waiting for a yes", "clock"], working: ["Working", "clock"], declined: ["Said no", "x"], blocked: ["Blocked", "lock"], failed: ["Did not work", "x"], unsure: ["Please check", "search"] };
-const short = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${(value / 1e3).toFixed(value >= 1e5 ? 0 : 1)}K` : String(Math.round(value));
+export const short = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${(value / 1e3).toFixed(value >= 1e5 ? 0 : 1)}K` : String(Math.round(value));
 const dayName = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" });
-const sum = <T,>(rows: T[], value: (row: T) => number) => rows.reduce((all, row) => all + value(row), 0);
+export const sum = <T,>(rows: T[], value: (row: T) => number) => rows.reduce((all, row) => all + value(row), 0);
 /** Adds up the rows for each name, the largest first. */
 function by<T>(rows: T[], name: (row: T) => string | null, value: (row: T) => number = () => 1) {
   const found = new Map<string, number>();
@@ -19,12 +19,12 @@ function by<T>(rows: T[], name: (row: T) => string | null, value: (row: T) => nu
   return [...found].map(([label, total]) => ({ label, total })).sort((a, b) => b.total - a.total);
 }
 
-const Tile = ({ name, value, note }: { name: string; value: string; note?: string }) => <div className="an-t"><span className="small">{name}</span><b>{value}</b>{note && <span className="small">{note}</span>}</div>;
+export const Tile = ({ name, value, note }: { name: string; value: string; note?: string }) => <div className="an-t"><span className="small">{name}</span><b>{value}</b>{note && <span className="small">{note}</span>}</div>;
 const Panel = ({ title, text, children }: { title: string; text?: string; children: ReactNode }) => <section className="an-p"><h2>{title}</h2>{text && <p className="small">{text}</p>}{children}</section>;
 const None = ({ children }: { children: ReactNode }) => <p className="small an-none">{children}</p>;
 
 /** One bar for each day. The exact number shows on hover and with the keyboard. */
-function Days({ points, unit }: { points: { day: string; value: number }[]; unit: string }) {
+export function Days({ points, unit }: { points: { day: string; value: number }[]; unit: string }) {
   const [over, setOver] = useState<number | null>(null), top = Math.max(1, ...points.map((point) => point.value)), now = over === null ? null : points[over];
   if (!points.some((point) => point.value)) return <None>Nothing in this time.</None>;
   const step = Math.max(1, Math.ceil(points.length / 5));
@@ -33,7 +33,7 @@ function Days({ points, unit }: { points: { day: string; value: number }[]; unit
     <div className="an-x">{points.filter((_, i) => i % step === 0).map((point) => <span key={point.day} style={{ left: `${(points.indexOf(point) + .5) / points.length * 100}%` }}>{dayName(point.day)}</span>)}</div></div>;
 }
 /** A list of bars with their names and numbers. */
-function Rank({ rows, unit = "", onPick, picked }: { rows: { label: string; total: number; id?: string; note?: string }[]; unit?: string; onPick?: (id: string) => void; picked?: string }) {
+export function Rank({ rows, unit = "", onPick, picked }: { rows: { label: string; total: number; id?: string; note?: string }[]; unit?: string; onPick?: (id: string) => void; picked?: string }) {
   const [all, setAll] = useState(false), top = Math.max(1, ...rows.map((row) => row.total));
   if (!rows.length) return <None>Nothing in this time.</None>;
   return <div className="an-r">{rows.slice(0, all ? undefined : 8).map((row) => { const inside = <><span className="one">{row.label}{row.note && <em>{row.note}</em>}</span><b title={`${row.total.toLocaleString()} ${unit}`}>{short(row.total)}</b><i><u style={{ width: `${row.total / top * 100}%` }} /></i></>;
@@ -41,11 +41,14 @@ function Rank({ rows, unit = "", onPick, picked }: { rows: { label: string; tota
     {rows.length > 8 && <button className="lk" onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${rows.length}`}</button>}</div>;
 }
 
-export function Analytics({ part }: { part?: string }) {
+/** The choices of time, the same on every page that counts something. */
+export const TIMES = [["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last year"]] as const;
+/** `who` is chosen already when someone comes from that person's page. */
+export function Analytics({ part, who }: { part?: string; who?: string }) {
   const tab = TABS.some(([key]) => key === part) ? part! : "uploads", [days, setDays] = useState(30);
-  return <div className="an"><div className="stay"><Head title="Analytics" action={tab !== "limits" && <Pick label="Time" value={String(days)} options={[["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last year"]]} onChange={(next) => setDays(Number(next))} />}>Only you can see this page.</Head>
+  return <div className="an"><div className="stay"><Head title="Analytics" action={tab !== "limits" && <Pick label="Time" value={String(days)} options={[...TIMES]} onChange={(next) => setDays(Number(next))} />}>Only you can see this page.</Head>
     <div className="tabs">{TABS.map(([key, name]) => <button key={key} className={tab === key ? "on" : ""} aria-pressed={tab === key} onClick={() => go(`/analytics/${key}`)}>{name}</button>)}</div></div>
-    {tab === "uploads" ? <Uploads days={days} /> : tab === "limits" ? <LimitsTab /> : <TokensTab days={days} trend={tab === "trends"} />}</div>;
+    {tab === "uploads" ? <Uploads days={days} /> : tab === "limits" ? <LimitsTab /> : <TokensTab key={who} who={who} days={days} trend={tab === "trends"} />}</div>;
 }
 
 function Uploads({ days }: { days: number }) {
@@ -64,10 +67,10 @@ function Uploads({ days }: { days: number }) {
 }
 
 const KINDS: Record<string, string> = { chat: "Chats", schedule: "Schedules", helper: "Helper agents", other: "Other" };
-function TokensTab({ days, trend }: { days: number; trend: boolean }) {
-  const { data, error } = useLoad(() => api<Tokens>(`/analytics/tokens?days=${days}`), [days], `tokens ${days}`), [picked, setPicked] = useState(""), [tests, setTests] = useState(false), [weekly, setWeekly] = useState(false);
+function TokensTab({ days, trend, who: first = "" }: { days: number; trend: boolean; who?: string }) {
+  const { data, error } = useLoad(() => api<Tokens>(`/analytics/tokens?days=${days}`), [days], `tokens ${days}`), [picked, setPicked] = useState(first), [tests, setTests] = useState(false), [weekly, setWeekly] = useState(false);
   if (!data) return error ? <p className="err">{error}</p> : null;
-  const people = data.who.filter((one) => tests || !one.test), has = new Set(people.map((one) => one.id)), who = picked && has.has(picked) ? picked : "", mine = people.filter((one) => !who || one.id === who), daily = data.daily.filter((row) => has.has(row.id) && (!who || row.id === who)), name = people.find((one) => one.id === who)?.name;
+  const people = data.who.filter((one) => tests || !one.test || one.id === first), has = new Set(people.map((one) => one.id)), who = picked && has.has(picked) ? picked : "", mine = people.filter((one) => !who || one.id === who), daily = data.daily.filter((row) => has.has(row.id) && (!who || row.id === who)), name = people.find((one) => one.id === who)?.name;
   const note = data.who.some((one) => one.test) && <label className="an-c"><input type="checkbox" checked={tests} onChange={(event) => setTests(event.target.checked)} />Include test accounts</label>;
   const filter = <div className="an-f"><Pick label="Person or agent" value={who} options={[["", "Everyone"], ...people.map((one) => [one.id, `${one.name}${one.agent ? " (agent)" : ""}`] as const)]} onChange={setPicked} />{trend && <div className="seg fit">{["By day", "By week"].map((label, i) => <button key={label} className={weekly === Boolean(i) ? "on" : ""} aria-pressed={weekly === Boolean(i)} onClick={() => setWeekly(Boolean(i))}>{label}</button>)}</div>}{note}</div>;
   if (trend) {

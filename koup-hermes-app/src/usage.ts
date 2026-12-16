@@ -41,10 +41,10 @@ const isTest = (name: string) => /^test \d+$/i.test(name);
 const since = (days: number) => Date.now() - (Math.min(Math.max(1, Math.round(days)), 365) - 1) * DAY;
 
 /** Tokens by person, agent, chat, kind, model and day. "used" is what was new; "cached" was only read again. */
-export function tokenUse(days: number) {
-  countAll();
+export function tokenUse(days: number, only?: User) {
+  if (only) try { count(only); } catch (error) { console.warn(`tokens of ${only.profile}: ${(error as Error).message}`); } else countAll();
   const from = dayOf(since(days)), users = new Map(all<User>("SELECT * FROM users").map((user) => [user.id, user])), titles = new Map(all<{ id: string; title: string }>("SELECT id, title FROM chats").map((chat) => [chat.id, chat.title]));
-  const rows = all<{ day: string; user_id: string; session_id: string; kind: string; model: string; input: number; output: number; cached: number; calls: number }>("SELECT * FROM token_days WHERE day >= ?", from);
+  const rows = all<{ day: string; user_id: string; session_id: string; kind: string; model: string; input: number; output: number; cached: number; calls: number }>("SELECT * FROM token_days WHERE day >= ?1 AND (?2 = '' OR user_id = ?2)", from, only?.id ?? "");
   const who = new Map<string, any>(), chats = new Map<string, any>();
   const daily = new Map<string, { day: string; id: string; used: number; cached: number; kinds: Record<string, number>; models: Record<string, number> }>();
   for (const row of rows) {
