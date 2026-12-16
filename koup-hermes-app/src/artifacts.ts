@@ -329,7 +329,7 @@ export const ARTIFACT_TOOL = {
 export const ARTIFACT_SKILL = `---
 name: koup-artifacts
 description: How to make good charts, reports, dashboards, pages and prototypes with the Koup artifact tool.
-version: 4.0.0
+version: 4.1.0
 ---
 # Artifacts in Koup
 
@@ -381,6 +381,16 @@ For estimators, calculators, plans and forecasts, make the important numbers rea
 - Both work only right after a real click. Write the text as the person would say it. \`data\` is optional and small.
 - Say on the button what happens. Use one or two such buttons, and only when they help.
 - A button never changes anything in a real app by itself. You do that afterwards, and the person confirms it as always.
+
+## When people work in it: make a small app
+For a board, tracker, queue, planner or gallery, do not make a long report. Think about who uses it every day and what they do there, then make that take one click.
+- Top: one line that says what it is, two to four big numbers, then search and filters. Show what is late or needs someone first.
+- Each thing is a card with a picture, its client, one clear name and one main button. A click on the card opens the details in a \`<dialog>\`. Choose the form that fits the work: columns to drag between, a gallery, a calendar, a checklist.
+- Everything that can be dragged also has a button, because dragging does not work on a phone.
+- Answer every click at once on the page. If the agent has to do something, say "Sent to the chat" and show the result through \`koup.onData\`.
+- Show 24 things and a "Show more" button. Load pictures and videos only when they come into view.
+- Play videos inside the page with \`<video controls playsinline preload="metadata">\` and a direct file link. Such links can expire, so keep the time it ends and offer a refresh after it. Without a file that plays, write only "No data".
+- Keep it calm: few borders, one main colour, short words, the same spacing everywhere.
 
 ## A report with suggestions
 For a report that tells people what to change, such as an ads report, give every suggestion its own short id that never changes and is never used again, for example \`tintlab-spring-budget-1216\`.

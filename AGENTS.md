@@ -96,6 +96,8 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Hermes's own browser and its MCP installer are off, because they run outside Docker.
 - Agents were not yet tested with a real scheduled run or real WhatsApp.
 - Not tested with the real AI: making a skill by describing it or from a chat, and a shared skill with scripts in the Docker container.
+- The founder's own skill `koup-analytics` (in their profile, not in Git) sends questions to the Koup analytics MCP first, and to the database, GHL and Windsor only to verify or when something is missing.
+- Terminal containers use fixed DNS servers (`docker_extra_args` in `src/hermes.ts`), because Docker keeps the ones of the Wi-Fi where a container was made.
 - Read `client-crm-reporting` with the founder before sharing it: it may hold things only they should see.
 - Never tried with the real Meta: whether it takes the token, how it gives the current budget, whether budgets are in cents, and image uploads. Koup blocks a change when it cannot read what it needs. Check the amounts on the card in the first tests.
 - The maximum budget counts only daily budgets set through Koup. Changes made in Meta itself are not seen.
