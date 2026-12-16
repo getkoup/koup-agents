@@ -1,0 +1,141 @@
+import { createHmac, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { stringify } from "yaml";
+import { config, TOOLS } from "./config.ts";
+import { all, type User } from "./db.ts";
+
+export const profileDir = (user: Pick<User, "profile">) => join(config.profilesDir, user.profile);
+export const filesDir = (user: Pick<User, "profile">) => join(profileDir(user), "files");
+
+const HINT = [
+  "You are chatting in the Koup web app, which shows GitHub-flavoured Markdown. Use real Markdown tables for tables.",
+  "Files in /workspace are kept. To give the user a file, save it in /workspace and write its full path.",
+  "A schedule made in this chat posts its results back into this chat.",
+  "Company apps such as Meta Ads and any app the user added are reached with the koup tools: apps, use_app and add_app.",
+].join(" ");
+
+/** The owner's agent gets these directly. The values are in the owner's Hermes .env file. */
+const OWNER_LINKS = ["KOUP_LIVE_READONLY_DATABASE_URL", "GHL_API_BASE_URL", "GHL_CREDENTIALS_ENCRYPTION_KEY", "WINDSOR_API_KEY", "WINDSOR_DATA_BASE_URL", "WINDSOR_ONBOARD_BASE_URL"];
+const OWNER_HINT = [
+  "",
+  "In the terminal you have direct links as environment variables. Live Koup database (read-only PostgreSQL): psql \"$KOUP_LIVE_READONLY_DATABASE_URL\".",
+  "GHL: run python3 /workspace/ghl_token.py to list clients, and python3 /workspace/ghl_token.py '<client name>' to get that client's location_id and current access token from the database; call $GHL_API_BASE_URL with it as a Bearer token and the header Version: 2021-07-28. Koup Platform renews these tokens; never renew one yourself, because that would break its sync.",
+  "Windsor: $WINDSOR_DATA_BASE_URL with api_key=$WINDSOR_API_KEY.",
+].join(" ");
+
+function writePrivate(path: string, body: string) {
+  const temp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
+  writeFileSync(temp, body, { mode: 0o600 });
+  renameSync(temp, path);
+}
+
+/** Writes the person's Hermes settings. Hermes reads them again at the next message. */
+export function writeProfileConfig(user: User) {
+  const off = new Set(all<{ tool: string }>("SELECT tool FROM tools_off WHERE user_id = ?", user.id).map((row) => row.tool));
+  const sets = ["todo", "koup", ...TOOLS.filter((tool) => !off.has(tool.id)).flatMap((tool) => [...tool.sets])];
+  mkdirSync(filesDir(user), { recursive: true, mode: 0o700 });
+  writePrivate(join(profileDir(user), "config.yaml"), stringify({
+    _config_version: 59,
+    model: { default: "gpt-6.2-sol", provider: "openai-codex", base_url: "https://chatgpt.com/backend-api/codex" },
+    timezone: config.timezone,
+    // Helpers finish inside the same answer, so the person sees one complete result.
+    delegation: { max_concurrent_children: 3, gateway_mode: "inline" },
+    // Commands run inside the person's own container, so Hermes does not stop to ask about each one.
+    approvals: { mode: "off", unattended_mode: "approve", cron_mode: "approve" },
+    platform_hints: { api_server: { replace: user.role === "owner" ? HINT + OWNER_HINT : HINT } },
+    platform_toolsets: { api_server: sets, cron: sets.filter((name) => name !== "cronjob") },
+    terminal: {
+      backend: "docker", docker_image: config.sandboxImage, docker_run_as_host_user: true, container_persistent: true,
+      docker_volumes: [`${filesDir(user)}:/workspace`], container_cpu: 2, container_memory: 2048, ...(user.role === "owner" ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
+    },
+    plugins: { enabled: [], disabled: [] },
+    auxiliary: { title_generation: { enabled: false } },
+    mcp_servers: {
+      koup: { url: `http://127.0.0.1:${config.port}/mcp`, headers: { Authorization: `Bearer ${user.mcp_token}` }, timeout: 180 },
+    },
+  }));
+}
+
+export async function createProfile(user: User) {
+  if (!existsSync(profileDir(user))) {
+    const child = Bun.spawn([config.hermesCommand, "profile", "create", user.profile, "--no-alias"], { stdout: "pipe", stderr: "pipe" });
+    const finished = Promise.all([child.exited, new Response(child.stderr).text()]);
+    let running = true;
+    void finished.then(() => { running = false; });
+    // Hermes starts using a profile as soon as its folder exists, so the settings must be there early.
+    while (running && !existsSync(profileDir(user))) await Bun.sleep(50);
+    if (existsSync(profileDir(user))) writeSettings(user);
+    const [code, error] = await finished;
+    if (code !== 0 || !existsSync(profileDir(user))) throw new Error(`Hermes could not create the profile: ${error.slice(-300)}`);
+  }
+  writeSettings(user);
+}
+function writeSettings(user: User) {
+  const env = join(profileDir(user), ".env");
+  writePrivate(env, `API_SERVER_KEY=${createHmac("sha256", user.mcp_token).update("hermes-api").digest("hex")}\n`);
+  writeProfileConfig(user);
+}
+
+function apiKey(user: Pick<User, "profile">) {
+  const match = readFileSync(join(profileDir(user), ".env"), "utf8").match(/^API_SERVER_KEY=(.+)$/m);
+  if (!match) throw new Error("This Hermes profile has no key.");
+  return match[1].trim();
+}
+
+export class HermesError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+export async function hermesRaw(user: User, path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${apiKey(user)}`);
+  if (init.body) headers.set("Content-Type", "application/json");
+  let response: Response;
+  try { response = await fetch(`${config.hermesUrl}/p/${user.profile}${path}`, { ...init, headers }); }
+  catch { throw new HermesError("Hermes is not answering right now. It may be starting again.", 503); }
+  if (!response.ok) {
+    const body = await response.text();
+    let message = body.slice(0, 300);
+    try { const parsed = JSON.parse(body); message = parsed.error?.message ?? parsed.error ?? message; } catch { /* keep the text */ }
+    throw new HermesError(String(message), response.status);
+  }
+  return response;
+}
+export async function hermes<T>(user: User, path: string, init?: RequestInit): Promise<T> {
+  return (await hermesRaw(user, path, { signal: AbortSignal.timeout(20_000), ...init })).json() as Promise<T>;
+}
+
+/** Reads a server-sent event stream as JSON objects. */
+export async function* readEvents(response: Response): AsyncGenerator<Record<string, any>> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    buffer += decoder.decode(chunk, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const data = buffer.slice(0, end).split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
+      buffer = buffer.slice(end + 2);
+      if (data) yield JSON.parse(data);
+    }
+  }
+}
+
+const DELIMITER = "\n§\n";
+const MEMORY_FILES = { memory: "MEMORY.md", user: "USER.md" } as const;
+export type MemoryKind = keyof typeof MEMORY_FILES;
+const memoryPath = (user: User, kind: MemoryKind) => join(profileDir(user), "memories", MEMORY_FILES[kind]);
+function readMemory(user: User, kind: MemoryKind) {
+  const path = memoryPath(user, kind);
+  return existsSync(path) ? readFileSync(path, "utf8").split(DELIMITER).map((entry) => entry.trim()).filter(Boolean) : [];
+}
+export const listMemory = (user: User) =>
+  (Object.keys(MEMORY_FILES) as MemoryKind[]).flatMap((kind) => readMemory(user, kind).map((text) => ({ kind, text })));
+export function deleteMemory(user: User, kind: MemoryKind, text: string) {
+  const entries = readMemory(user, kind);
+  const index = entries.indexOf(text);
+  if (index < 0) return false;
+  entries.splice(index, 1);
+  writePrivate(memoryPath(user, kind), entries.join(DELIMITER));
+  return true;
+}

@@ -1,0 +1,87 @@
+import type { Note } from "./db.ts";
+
+export type Step = { id: string; tool: string; label: string; done: boolean; failed: boolean };
+export type Item =
+  | { id: string; type: "user"; text: string; files: string[]; at: number }
+  | { id: string; type: "assistant"; text: string; steps: Step[]; at: number }
+  | { id: string; type: "note"; kind: string; data: any; at: number };
+
+const NOTES = /^<koup-notes>\n[\s\S]*?\n<\/koup-notes>\n\n/;
+const FILES = /\n\n<koup-files>\n([\s\S]*?)\n<\/koup-files>$/;
+
+/** Adds what the agent must know (schedule results, confirmed uploads) and the attached files to the person's message. */
+export function buildInput(text: string, files: string[], notes: string[]) {
+  const safe = (value: string) => value.replace(/<(\/?)koup-/g, "<$1 koup-");
+  return (notes.length ? `<koup-notes>\n${notes.map(safe).join("\n\n")}\n</koup-notes>\n\n` : "") + safe(text)
+    + (files.length ? `\n\n<koup-files>\n${files.join("\n")}\n</koup-files>` : "");
+}
+export function readInput(input: string) {
+  const body = input.replace(NOTES, "");
+  const match = body.match(FILES);
+  return { text: match ? body.slice(0, match.index) : body, files: match ? match[1].split("\n") : [] };
+}
+
+const short = (value: unknown, length = 70) => {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  return text.length > length ? `${text.slice(0, length)}…` : text;
+};
+
+export function stepLabel(tool: string, args: any, preview = ""): string {
+  const detail = short(preview);
+  if (tool === "tool_call") return stepLabel(String(args?.name ?? args?.tool_name ?? "app"), args?.arguments ?? {}, preview);
+  if (tool.endsWith("use_app")) return args?.app ? `${short(args.app, 30)}: ${short(args.tool, 40).replaceAll("_", " ")}` : "Used an app";
+  if (tool.endsWith("add_app")) return "Asked to add an app";
+  if (tool.includes("koup") && tool.endsWith("apps")) return "Looked at your apps";
+  if (tool.startsWith("tool_")) return "Looked up a tool";
+  const names: Record<string, string> = {
+    terminal: `Ran ${short(args?.command) || detail || "a command"}`, process_manage: "Checked a running command", execute_code: "Ran code",
+    read_file: `Read ${short(args?.path) || detail || "a file"}`, write_file: `Wrote ${short(args?.path) || detail || "a file"}`,
+    patch: `Edited ${short(args?.path) || "a file"}`, search_files: "Searched files", web_search: `Searched the web: ${short(args?.query) || detail}`,
+    web_extract: "Read a web page", memory: "Updated memory", session_search: "Searched past chats", skill_view: `Opened a skill: ${short(args?.name) || detail}`,
+    skills_list: "Looked at skills", skill_manage: "Updated a skill", todo: "Updated the plan", todo_write: "Updated the plan",
+    delegate_task: "Sent work to helpers", vision_analyze: "Looked at an image", image_generate: "Made an image",
+  };
+  if (tool.startsWith("cronjob")) return ({ create: "Created a schedule", list: "Looked at schedules", remove: "Removed a schedule" } as Record<string, string>)[args?.action ?? preview] ?? "Changed a schedule";
+  return names[tool] ?? short(tool.replace(/^mcp_+/, "").replaceAll("_", " "));
+}
+
+const parse = (value: unknown) => { if (typeof value !== "string") return value ?? {}; try { return JSON.parse(value); } catch { return {}; } };
+export function toolFailed(content: unknown) {
+  const value = parse(content) as any;
+  return Boolean(value?.error) || (typeof value?.exit_code === "number" && value.exit_code !== 0);
+}
+const textOf = (content: unknown) => typeof content === "string" ? content
+  : Array.isArray(content) ? content.map((part: any) => part.text ?? "").join("") : "";
+
+/** Turns Hermes's stored messages plus Koup's own notes into what the chat shows. */
+export function buildItems(messages: any[], notes: Note[]): Item[] {
+  const items: Item[] = [];
+  let answer: Extract<Item, { type: "assistant" }> | null = null;
+  for (const message of messages) {
+    const at = Math.round(message.timestamp * 1000), content = textOf(message.content);
+    if (message.role === "user") {
+      answer = null;
+      // Hermes stores finished background work as a user message. The person did not write it.
+      if (/^\[(ASYNC DELEGATION|IMPORTANT: Background process)/.test(content)) continue;
+      items.push({ id: `m${message.id}`, type: "user", ...readInput(content), at });
+    } else if (message.role === "assistant") {
+      if (!answer) items.push(answer = { id: `m${message.id}`, type: "assistant", text: "", steps: [], at });
+      if (content.trim()) answer.text = [answer.text, content.trim()].filter(Boolean).join("\n\n");
+      for (const call of message.tool_calls ?? []) {
+        const name = call.function?.name ?? "tool", args = parse(call.function?.arguments) as any;
+        // Hermes can put several calls inside one "tool_call".
+        const inner: any[] = name === "tool_call" && Array.isArray(args.calls) ? args.calls : [{ name, arguments: args }];
+        inner.forEach((item, index) => answer!.steps.push({ id: index ? `${call.id}.${index}` : call.id, tool: item.name, label: stepLabel(String(item.name), parse(item.arguments)), done: true, failed: false }));
+      }
+    } else if (message.role === "tool" && answer) {
+      const step = answer.steps.find((item) => item.id === message.tool_call_id);
+      if (step) step.failed = toolFailed(content);
+    }
+  }
+  for (const note of notes) {
+    const item: Item = { id: note.id, type: "note", kind: note.kind, data: JSON.parse(note.data), at: note.created_at };
+    const next = items.findIndex((other) => other.at > note.created_at && other.type !== "assistant");
+    if (next < 0) items.push(item); else items.splice(next, 0, item);
+  }
+  return items;
+}

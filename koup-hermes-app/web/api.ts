@@ -1,0 +1,26 @@
+export type Me = { id: string; name: string; email: string; role: "owner" | "user"; color: string; dark: boolean; models: { id: string; label: string; hint: string }[] };
+export type ChatRow = { id: string; title: string; model: string; effort: string; unread: boolean; at: number; busy: boolean };
+export type Step = { id: string; label: string; done: boolean; failed: boolean };
+export type Item =
+  | { id: string; type: "user"; text: string; files: string[]; at: number }
+  | { id: string; type: "assistant"; text: string; steps: Step[]; at: number }
+  | { id: string; type: "note"; kind: string; data: any; at: number };
+export type Live = { text: string; steps: Step[] };
+export type ChatData = { id: string; title: string; model: string; effort: string; items: Item[]; live: Live | null; last: { status: string; error: string | null } | null };
+export type AppRow = { id: string; name: string; url: string; status: string; practice: boolean; can_use?: number; can_change?: number };
+export type Job = { id: string; name: string; prompt: string; when: string; on: boolean; next: string | null; last: string | null; lastStatus: string | null; chatId: string | null };
+
+export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
+export async function api<T = any>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const form = body instanceof FormData;
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { method, ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body), headers: form ? undefined : { "Content-Type": "application/json" } }) });
+  } catch { throw new ApiError("Koup is not reachable. Check your connection.", 0); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401 && path !== "/login" && path !== "/me") window.dispatchEvent(new Event("koup-logged-out"));
+    throw new ApiError(data.error ?? "Something went wrong.", response.status);
+  }
+  return data;
+}

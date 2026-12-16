@@ -1,0 +1,72 @@
+import { Database } from "bun:sqlite";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { config } from "./config.ts";
+
+mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+const file = join(config.dataDir, "koup.db");
+export const db = new Database(file, { create: true, strict: true });
+chmodSync(file, 0o600);
+db.exec(`
+PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('owner','user')),
+  password_hash TEXT NOT NULL, profile TEXT NOT NULL UNIQUE, mcp_token TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1,
+  color TEXT NOT NULL DEFAULT 'green', dark INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS one_owner ON users(role) WHERE role = 'owner';
+CREATE TABLE IF NOT EXISTS logins (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS chats (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
+  unread INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, status TEXT NOT NULL, error TEXT, started_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS schedules (job_id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, chat_id TEXT, name TEXT NOT NULL);
+-- Things Koup adds to a chat itself: schedule results, confirm cards and their outcome.
+CREATE TABLE IF NOT EXISTS delivered (source TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS notes (
+  id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, kind TEXT NOT NULL, data TEXT NOT NULL, agent_text TEXT,
+  told_agent INTEGER NOT NULL DEFAULT 0, source TEXT UNIQUE, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mcps (
+  id TEXT PRIMARY KEY, owner_id TEXT REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, url TEXT NOT NULL, uploads INTEGER NOT NULL DEFAULT 0,
+  secret TEXT, status TEXT NOT NULL DEFAULT 'connected', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mcp_access (
+  mcp_id TEXT NOT NULL REFERENCES mcps(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  can_use INTEGER NOT NULL DEFAULT 0, can_change INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (mcp_id, user_id));
+CREATE TABLE IF NOT EXISTS tools_off (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, tool TEXT NOT NULL, PRIMARY KEY (user_id, tool));
+CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
+`);
+
+export type User = {
+  id: string; email: string; name: string; role: "owner" | "user"; password_hash: string; profile: string; mcp_token: string;
+  active: number; color: string; dark: number; created_at: number;
+};
+export type Chat = { id: string; user_id: string; title: string; model: string; effort: string; unread: number; created_at: number; updated_at: number };
+export type Note = { id: string; chat_id: string; kind: string; data: string; agent_text: string | null; told_agent: number; source: string | null; created_at: number };
+export type Mcp = { id: string; owner_id: string | null; name: string; url: string; uploads: number; secret: string | null; status: string; created_at: number };
+
+type Value = string | number | null;
+export const one = <T>(sql: string, ...values: Value[]) => db.query(sql).get(...values) as T | null;
+export const all = <T>(sql: string, ...values: Value[]) => db.query(sql).all(...values) as T[];
+export const run = (sql: string, ...values: Value[]) => db.query(sql).run(...values);
+export const newId = () => crypto.randomUUID();
+export const audit = (userId: string, action: string, detail: unknown) =>
+  run("INSERT INTO audit (at, user_id, action, detail) VALUES (?, ?, ?, ?)", Date.now(), userId, action, JSON.stringify(detail));
+
+const keyFile = join(config.dataDir, "secret.key");
+if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32), { mode: 0o600, flag: "wx" });
+const key = readFileSync(keyFile);
+
+export function seal(value: unknown): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const body = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64");
+}
+export function unseal<T>(value: string | null): T | null {
+  if (!value) return null;
+  const raw = Buffer.from(value, "base64");
+  const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+  decipher.setAuthTag(raw.subarray(12, 28));
+  return JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8")) as T;
+}

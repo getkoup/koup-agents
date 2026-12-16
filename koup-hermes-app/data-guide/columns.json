@@ -1,0 +1,2749 @@
+{
+  "checkedAt": "2026-12-14",
+  "tables": {
+    "agency_ad": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "ad_group_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_ad_group": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "campaign_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "daily_budget",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "status_checked_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "destination_type",
+        "type": "character varying",
+        "nullable": true
+      }
+    ],
+    "agency_ad_performance_daily": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "source_account_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "campaign_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "ad_group_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "ad_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "date",
+        "type": "date",
+        "nullable": false
+      },
+      {
+        "name": "currency",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "spend",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "impressions",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "reach",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "clicks",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "link_clicks",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "engagements",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "conversions",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "leads",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "messaging_conversations",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "messaging_connections",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "cpc",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "ctr",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "provider_metrics",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "raw_payload",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "meta_lead_forms",
+        "type": "bigint",
+        "nullable": true
+      }
+    ],
+    "agency_all_client_sync_run": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "requested_by_user_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "requested_client_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "mode",
+        "type": "agency_synchronization_mode",
+        "nullable": false
+      },
+      {
+        "name": "scope",
+        "type": "agency_synchronization_scope",
+        "nullable": false
+      },
+      {
+        "name": "trigger",
+        "type": "agency_synchronization_trigger",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "agency_all_client_sync_status",
+        "nullable": false
+      },
+      {
+        "name": "started_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "heartbeat_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "worker_lease_expires_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "completed_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "windsor_sync_run_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "discovered_account_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "performance_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "lead_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "contact_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "opportunity_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "matched_opportunity_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "error_message",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "purpose",
+        "type": "agency_all_client_sync_purpose",
+        "nullable": false
+      },
+      {
+        "name": "report_date",
+        "type": "date",
+        "nullable": true
+      },
+      {
+        "name": "reporting_timezone",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "publication_attempt_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "publication_error_message",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "publication_lease_expires_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "publication_lease_token",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "published_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "report_from",
+        "type": "date",
+        "nullable": true
+      },
+      {
+        "name": "report_data_mode",
+        "type": "agency_daily_report_data_mode",
+        "nullable": true
+      },
+      {
+        "name": "data_from",
+        "type": "date",
+        "nullable": true
+      },
+      {
+        "name": "data_to",
+        "type": "date",
+        "nullable": true
+      },
+      {
+        "name": "schedule_date",
+        "type": "date",
+        "nullable": true
+      },
+      {
+        "name": "daily_report_work_kind",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "collection_deadline_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "collection_stopped_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "collection_stop_reason",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "collection_stopped_by_user_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "message_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "history_days",
+        "type": "integer",
+        "nullable": true
+      }
+    ],
+    "agency_all_client_sync_target": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "run_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "integration_mapping_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "client_slug",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "client_name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "provider",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "priority",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "agency_all_client_sync_target_status",
+        "nullable": false
+      },
+      {
+        "name": "started_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "heartbeat_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "available_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "lease_expires_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "lease_token",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "completed_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "failure_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "checkpoint",
+        "type": "jsonb",
+        "nullable": true
+      },
+      {
+        "name": "source_account_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "performance_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "lead_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "contact_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "opportunity_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "matched_opportunity_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "error_message",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "source_location_external_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "message_row_count",
+        "type": "integer",
+        "nullable": false
+      }
+    ],
+    "agency_analytics_attribution": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "integration_mapping_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "contact_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "appointment_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "subject_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "attributed_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "source",
+        "type": "agency_analytics_source",
+        "nullable": false
+      },
+      {
+        "name": "match_level",
+        "type": "agency_analytics_match_level",
+        "nullable": false
+      },
+      {
+        "name": "evidence",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "conflict",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "conflict_sources",
+        "type": "agency_analytics_source[]",
+        "nullable": false
+      },
+      {
+        "name": "google_click_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "campaign_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "ad_group_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "ad_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "meta_lead_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "keyword_text",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "touch_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "first_source",
+        "type": "agency_analytics_source",
+        "nullable": true
+      },
+      {
+        "name": "first_google_click_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "first_campaign_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "first_ad_group_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "first_ad_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "first_meta_lead_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "first_keyword_text",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "first_touch_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "advertised_service",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "matched_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_analytics_campaign_service": [
+      {
+        "name": "campaign_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "service",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "is_default",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_analytics_matching_state": [
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "incremental_through_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "daily_checked_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "backfilled_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "lease_token",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "lease_expires_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_analytics_tag_mapping": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "tag_pattern",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "source",
+        "type": "agency_analytics_source",
+        "nullable": false
+      },
+      {
+        "name": "priority",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_campaign": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "source_account_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "objective",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "status",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "daily_budget",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "campaign_type",
+        "type": "character varying",
+        "nullable": true
+      }
+    ],
+    "agency_client_settings": [
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "daily_booking_goal",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "hidden",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "budget",
+        "type": "numeric",
+        "nullable": true
+      }
+    ],
+    "agency_client_synchronization_state": [
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "provider",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "last_attempt_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "last_succeeded_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "last_failed_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "last_error_message",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_custom_spend": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "date",
+        "type": "date",
+        "nullable": false
+      },
+      {
+        "name": "amount",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "currency",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "label",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "created_by",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "updated_by",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_daily_report_day_fact": [
+      {
+        "name": "sync_target_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "metric_date",
+        "type": "date",
+        "nullable": false
+      },
+      {
+        "name": "daily_goal",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "booking_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "appointment_source_fresh_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "reporting_timezone",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "snapshotted_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "collection_completed_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      }
+    ],
+    "agency_fixed_spend": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "series_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "label",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "amount",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "currency",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "start_month",
+        "type": "date",
+        "nullable": false
+      },
+      {
+        "name": "end_month",
+        "type": "date",
+        "nullable": true
+      },
+      {
+        "name": "created_by",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "updated_by",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_ghl_appointment": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "integration_mapping_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "calendar_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "contact_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "agency_appointment_status",
+        "nullable": false
+      },
+      {
+        "name": "title",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "notes",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "assigned_user_external_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "created_by_user_external_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "created_by_source",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "starts_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "ends_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "provider_created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "provider_updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "deleted",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "raw_payload",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "analytics_price_cents",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "analytics_category",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "analytics_category_match_status",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "analytics_service",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "analytics_car",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "analytics_deposit_status",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "analytics_lead_source",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "analytics_parse_status",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "analytics_review_reasons",
+        "type": "text[]",
+        "nullable": false
+      },
+      {
+        "name": "analytics_expected_cents",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "analytics_actual_cents",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "analytics_missed_cents",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "analytics_parsed_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      }
+    ],
+    "agency_ghl_calendar": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "integration_mapping_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "is_active",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_ghl_contact": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "integration_mapping_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "full_name",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "email",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "normalized_email",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "phone_number",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "normalized_phone",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "source",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "attribution_source",
+        "type": "jsonb",
+        "nullable": true
+      },
+      {
+        "name": "last_attribution_source",
+        "type": "jsonb",
+        "nullable": true
+      },
+      {
+        "name": "tags",
+        "type": "text[]",
+        "nullable": false
+      },
+      {
+        "name": "provider_updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "raw_payload",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "first_touch_meta_campaign_id",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "first_touch_meta_ad_id",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "first_touch_gclid",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "first_touch_gbraid",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "first_touch_wbraid",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "first_touch_session_source",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "first_touch_medium",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "first_touch_ad_source",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "last_touch_meta_campaign_id",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "last_touch_meta_ad_id",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "last_touch_gclid",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "last_touch_gbraid",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "last_touch_wbraid",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "last_touch_session_source",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "last_touch_medium",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "last_touch_ad_source",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "provider_created_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      }
+    ],
+    "agency_ghl_opportunity": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "integration_mapping_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "contact_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "pipeline_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "pipeline_stage_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "monetary_value",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "currency",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "source",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "tags",
+        "type": "text[]",
+        "nullable": false
+      },
+      {
+        "name": "won_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "provider_updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "raw_payload",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_ghl_pipeline_stage": [
+      {
+        "name": "integration_mapping_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_pipeline_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "pipeline_name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "external_stage_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "stage_name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "position",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "synced_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_google_click": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "gclid",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "source_account_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "campaign_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "ad_group_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "keyword_text",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "match_type",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "click_date",
+        "type": "date",
+        "nullable": false
+      },
+      {
+        "name": "raw_payload",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_google_conversion_action_daily": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "source_account_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "campaign_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "action_name",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "category",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "date",
+        "type": "date",
+        "nullable": false
+      },
+      {
+        "name": "conversions",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "conversion_value",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "raw_payload",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_google_keyword_daily": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "source_account_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "campaign_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "ad_group_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "keyword_text",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "date",
+        "type": "date",
+        "nullable": false
+      },
+      {
+        "name": "spend",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "clicks",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "impressions",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "conversions",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "raw_payload",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_google_performance_daily": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "source_account_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "campaign_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "ad_group_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "date",
+        "type": "date",
+        "nullable": false
+      },
+      {
+        "name": "currency",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "spend",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "impressions",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "clicks",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "conversions",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "conversion_value",
+        "type": "numeric",
+        "nullable": true
+      },
+      {
+        "name": "provider_metrics",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "raw_payload",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_integration_mapping": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "provider",
+        "type": "agency_integration_provider",
+        "nullable": false
+      },
+      {
+        "name": "external_location_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "timezone",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "sync_from_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "last_successful_sync_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "credential_source",
+        "type": "agency_ghl_credential_source",
+        "nullable": false
+      },
+      {
+        "name": "ghl_analytics_location_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ghl_contacts_created_through_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "ghl_contacts_updated_through_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "ghl_messages_through_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "ghl_contact_update_cursor",
+        "type": "jsonb",
+        "nullable": true
+      },
+      {
+        "name": "ghl_message_history_start",
+        "type": "date",
+        "nullable": true
+      },
+      {
+        "name": "ghl_messages_history_from_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "ghl_messages_older_history_from_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "ghl_messages_older_history_through_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "connection_released_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      }
+    ],
+    "agency_lead": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "source_account_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "campaign_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "ad_group_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "ad_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "lead_form_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "occurred_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "full_name",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "email",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "phone_number",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "raw_payload",
+        "type": "jsonb",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "form_answers",
+        "type": "jsonb",
+        "nullable": false
+      }
+    ],
+    "agency_lead_form": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "source_account_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_lead_insight": [
+      {
+        "name": "contact_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "integration_mapping_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_location_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "contact_external_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "lead_created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "display_name",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "service",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "campaign_name",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ad_name",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "booked",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "booking_status",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "booking_cancelled",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "messages_covered",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "replied",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "inbound_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "message_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "first_reply_minutes",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "call_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "days_touched",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "last_speaker",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "last_message_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "last_message_external_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "current_pipeline_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "current_stage_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "furthest_pipeline_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "furthest_stage_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "furthest_stage_position",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "spanish_keyword",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "phone_state",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "out_of_state",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "ai_status",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "ai_reason",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ai_intent",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ai_summary",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "ai_spanish",
+        "type": "boolean",
+        "nullable": true
+      },
+      {
+        "name": "ai_too_far",
+        "type": "boolean",
+        "nullable": true
+      },
+      {
+        "name": "ai_read_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "ai_last_message_external_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ai_model",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ai_prompt_version",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "ai_attempts",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "ai_error",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "facts_updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "rule_car_year",
+        "type": "smallint",
+        "nullable": true
+      },
+      {
+        "name": "first_automation_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "replied_to_automation",
+        "type": "boolean",
+        "nullable": true
+      },
+      {
+        "name": "refollowup_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "replied_after_followup",
+        "type": "boolean",
+        "nullable": true
+      },
+      {
+        "name": "opted_out_keyword",
+        "type": "boolean",
+        "nullable": true
+      },
+      {
+        "name": "ai_car_year",
+        "type": "smallint",
+        "nullable": true
+      },
+      {
+        "name": "ai_car",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ai_offer",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ai_objection",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ai_price_objection",
+        "type": "boolean",
+        "nullable": true
+      },
+      {
+        "name": "ai_price_quote",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ai_talk_later",
+        "type": "boolean",
+        "nullable": true
+      },
+      {
+        "name": "ai_talk_later_quote",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "ai_opted_out",
+        "type": "boolean",
+        "nullable": true
+      }
+    ],
+    "agency_salesperson": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "external_user_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "provider_name",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "display_name",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "name_is_placeholder",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "agency_record_status",
+        "nullable": false
+      },
+      {
+        "name": "first_seen_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "last_seen_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "agency_setting": [
+      {
+        "name": "id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "reporting_timezone",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "campaign_cpl_warning_threshold",
+        "type": "numeric",
+        "nullable": false
+      },
+      {
+        "name": "campaign_cpl_critical_threshold",
+        "type": "numeric",
+        "nullable": false
+      },
+      {
+        "name": "sales_commissions_v2_admin_enabled",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "updated_by_user_id",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "lead_reading_enabled",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "lead_reading_quiet_hours",
+        "type": "integer",
+        "nullable": false
+      }
+    ],
+    "agency_source_account": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "data_provider",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "platform",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "connector",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "connector_account_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "external_account_id",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "external_account_name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "normalized_name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "agency_source_account_status",
+        "nullable": false
+      },
+      {
+        "name": "first_seen_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "last_seen_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "last_synced_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "google_backfilled_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "google_restated_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "meta_leads_backfilled_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      }
+    ],
+    "agency_sync_run": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "data_provider",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "agency_sync_status",
+        "nullable": false
+      },
+      {
+        "name": "started_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "completed_at",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "discovered_account_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "performance_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "lead_row_count",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "error_message",
+        "type": "text",
+        "nullable": true
+      }
+    ],
+    "client": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "slug",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "name",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "normalized_key",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "status",
+        "type": "client_status",
+        "nullable": false
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "client_alias": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "client_id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "source",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "original_label",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "normalized_key",
+        "type": "character varying",
+        "nullable": false
+      },
+      {
+        "name": "source_identifier",
+        "type": "character varying",
+        "nullable": true
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ]
+  },
+  "enums": {
+    "agency_all_client_sync_purpose": [
+      "operational",
+      "daily_reporting"
+    ],
+    "agency_all_client_sync_status": [
+      "running",
+      "succeeded",
+      "failed"
+    ],
+    "agency_all_client_sync_target_status": [
+      "pending",
+      "running",
+      "succeeded",
+      "failed",
+      "skipped"
+    ],
+    "agency_analytics_match_level": [
+      "exact",
+      "tag",
+      "staff_note",
+      "none"
+    ],
+    "agency_analytics_source": [
+      "google",
+      "meta",
+      "website",
+      "unmatched",
+      "returning_customer"
+    ],
+    "agency_appointment_status": [
+      "new",
+      "confirmed",
+      "showed",
+      "cancelled",
+      "noshow",
+      "invalid"
+    ],
+    "agency_daily_report_data_mode": [
+      "reuse",
+      "reconcile"
+    ],
+    "agency_ghl_credential_source": [
+      "client_token",
+      "agency_oauth"
+    ],
+    "agency_integration_provider": [
+      "ghl"
+    ],
+    "agency_record_status": [
+      "active",
+      "inactive"
+    ],
+    "agency_source_account_status": [
+      "active",
+      "disconnected",
+      "ignored"
+    ],
+    "agency_sync_status": [
+      "running",
+      "succeeded",
+      "failed"
+    ],
+    "agency_synchronization_mode": [
+      "fresh",
+      "full"
+    ],
+    "agency_synchronization_scope": [
+      "all",
+      "client"
+    ],
+    "agency_synchronization_trigger": [
+      "scheduled",
+      "manual",
+      "retry"
+    ],
+    "client_status": [
+      "active",
+      "inactive"
+    ]
+  }
+}
