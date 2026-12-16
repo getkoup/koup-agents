@@ -3,7 +3,7 @@ import { api, type AppRow, type Me } from "./api.ts";
 import { Face, Hello, LookPick } from "./face.tsx";
 import { AddLine, Badge, Box, Look, Pic, Seg, Title } from "./parts.tsx";
 import { Field, Oops, PAGES, type Page } from "./settings.tsx";
-import { attempt, go, Icon, toast, useLoad } from "./ui.tsx";
+import { ask, attempt, go, Icon, toast, useLoad } from "./ui.tsx";
 
 type Entry = { kind: "memory" | "user"; text: string };
 type Memory = { entries: Entry[]; limits: Record<Entry["kind"], number> };
@@ -34,7 +34,7 @@ export function AgentPage({ me, look }: { me: Me; look: (patch: Partial<Me>) => 
   const { data, error, reload } = useLoad(() => api<Style>("/style"), [], "style"), [full, setFull] = useState(false);
   const save = async (patch: Partial<Style>) => {
     if (!data) return false;
-    if (data.text !== null && !("text" in patch) && !confirm("You wrote the full text yourself. This replaces it with the choices on this page. Go on?")) return false;
+    if (data.text !== null && !("text" in patch) && !await ask("You wrote the full text yourself. This replaces it with the choices on this page. Go on?", "Replace")) return false;
     const { full: _, ...now } = data, worked = await attempt(() => api("/style", "PUT", { ...now, text: null, ...patch }));
     await reload(); if (worked) toast("Saved. It counts from your next message."); return worked;
   };

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { api, type ArtifactRef, type ArtifactRow } from "./api.ts";
 import { fitPanels, Grip } from "./grip.tsx";
 import { Share } from "./share.tsx";
-import { attempt, changed, day, draft, go, Head, Icon, isGone, More, pin, PinButton, removeLater, Rename, toast, useClose, useGone, useLoad } from "./ui.tsx";
+import { ask, attempt, changed, day, draft, go, Head, Icon, isGone, More, pin, PinButton, removeLater, Rename, toast, useClose, useGone, useLoad } from "./ui.tsx";
 
 export type Shown = { artifact: ArtifactRef } | { file: { url: string; name: string } };
 /** What is open beside the page, how to open something else, and what this person pinned. */
@@ -190,7 +190,7 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
   if (error) return wrap("Artifact", <>{bar("Artifact", "")}<p className="err" style={{ padding: 18 }}>{error}</p></>);
   const pinned = pins.some((one) => one.id === ref.id), keepIt = () => pinArtifact(ref.id, !pinned), seen = item && (item.mine || item.shared);
   const remove = () => { close(); removeArtifact(item!, () => open({ artifact: ref })); };
-  const reset = () => { if (!confirm("Put back the original numbers? What you typed in this artifact is removed.")) return; clearTimeout(waiting.current?.timer); waiting.current = null; void attempt(() => api(`/artifacts/${ref.id}/saved`, "DELETE")).then((worked) => { if (worked) { setChanged(false); setFresh((now) => now + 1); } }); };
+  const reset = async () => { if (!await ask("Put back the original numbers? What you typed in this artifact is removed.", "Put back")) return; clearTimeout(waiting.current?.timer); waiting.current = null; void attempt(() => api(`/artifacts/${ref.id}/saved`, "DELETE")).then((worked) => { if (worked) { setChanged(false); setFresh((now) => now + 1); } }); };
   const name = !item ? "" : naming ? <Rename value={item.title} max={100} onDone={(title) => { setNaming(false); void renameArtifact(item.id, title); }} /> : item.mine ? <button className="q-title" title="Click to rename" onClick={() => setNaming(true)}>{item.title}</button> : item.title;
   return wrap("Artifact", <>{bar(name, item ? `${kindName(item.kind)}${item.mine ? "" : ` · ${item.maker}${item.level === "view" ? " · You can view" : ""}`}` : "", item && <>
     {item.versions.length > 1 && <div ref={box}><button className="ver" aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}>Version {ref.version}<Icon name="down" /></button>

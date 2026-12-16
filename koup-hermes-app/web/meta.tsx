@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api, type AppRow, type Who } from "./api.ts";
 import { Box, Pic, Pop, Title } from "./parts.tsx";
 import { Field, Oops, signIn } from "./settings.tsx";
-import { attempt, Icon, Switch, toast, useLoad } from "./ui.tsx";
+import { ask, attempt, Icon, Switch, toast, useLoad } from "./ui.tsx";
 
 type Action = { id: string; label: string; note: string };
 type Row = Who & { actions: string[]; max: number | null; accounts: string[] | null };
@@ -21,7 +21,7 @@ export function MetaPage() {
   return <><Title text="Connect Meta once. Everyone works through Koup with the same token, and nobody sees it." action={data && !app && <button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Connect Meta</button>}>Meta</Title><Oops error={error} />
     {data && !app && <p className="none">Meta is not connected yet. You need its MCP link and your token.</p>}
     {app && <div className="stack-m"><Box><div className="item"><span><b>{app.on ? "Meta is on" : "Meta is off"}</b><br /><span className="small">{app.on ? "The people and agents below can use it." : "Nobody can use it, also not you."} {app.status === "connected" ? "Connected" : "Needs a sign-in"} · {app.url}</span></span>{app.status !== "connected" && <button className="btn" onClick={() => signIn(app, reload)}>Sign in</button>}<Switch on={app.on} label="Meta" onChange={(on) => void attempt(() => api("/meta", "PATCH", { on })).then(reload)} /></div>
-      <div className="item"><span className="small">Every change shows a card first, and a person has to say yes. So a schedule can read Meta but not change it.</span><button className="lk" onClick={() => { if (confirm("Remove Meta? The token and everyone's access are deleted.")) void attempt(() => api(`/company/${app.id}`, "DELETE")).then(reload); }}>Remove</button></div></Box>
+      <div className="item"><span className="small">Every change shows a card first, and a person has to say yes. So a schedule can read Meta but not change it.</span><button className="lk" onClick={async () => { if (await ask("Remove Meta? The token and everyone's access are deleted.", "Remove")) void attempt(() => api(`/company/${app.id}`, "DELETE")).then(reload); }}>Remove</button></div></Box>
       {rows("People", data!.people)}{rows("Agents", data!.agents, true)}
       <Box title="Not switched on yet" text="Blocked for everyone for now.">{data!.later.map((name) => <div className="item slim is-off" key={name}><span>{name}</span><Icon name="lock" /></div>)}</Box></div>}
     {adding && <Pop title="Connect Meta" close={() => setAdding(false)}><form className="frm plain" onSubmit={add}><p className="small">It starts switched off, and nobody has access until you choose them.</p><Field label="Name" name="name" defaultValue="Meta Ads" /><Field label="MCP link" name="url" defaultValue="https://mcp.facebook.com/ads" /><Field label="Token" name="key" type="password" autoComplete="off" autoFocus /><div><button className="btn p" disabled={busy}>{busy ? "Connecting…" : "Connect"}</button></div></form></Pop>}

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { api } from "./api.ts";
-import { go, Head, Icon, useLoad, type IconName } from "./ui.tsx";
+import { Pick, go, Head, Icon, useLoad, type IconName } from "./ui.tsx";
 
 type Change = { id: string; at: number; done_at: number | null; agent: string; asked: string; approved: string | null; app: string; meta: boolean; tool: string; client: string | null; what: string; args: unknown; status: string; result: string | null; chat_id: string | null; open: boolean; day: string };
 type Who = { id: string; name: string; agent: boolean; test: boolean; used: number; cached: number; output: number; calls: number };
@@ -43,8 +43,8 @@ function Rank({ rows, unit = "", onPick, picked }: { rows: { label: string; tota
 
 export function Analytics({ part }: { part?: string }) {
   const tab = TABS.some(([key]) => key === part) ? part! : "uploads", [days, setDays] = useState(30);
-  return <div className="an"><Head title="Analytics" action={tab !== "limits" && <select className="pick" aria-label="Time" value={days} onChange={(event) => setDays(Number(event.target.value))}>{[[7, "Last 7 days"], [30, "Last 30 days"], [90, "Last 90 days"], [365, "Last year"]].map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>}>Only you can see this page.</Head>
-    <div className="tabs">{TABS.map(([key, name]) => <button key={key} className={tab === key ? "on" : ""} aria-pressed={tab === key} onClick={() => go(`/analytics/${key}`)}>{name}</button>)}</div>
+  return <div className="an"><div className="stay"><Head title="Analytics" action={tab !== "limits" && <Pick label="Time" value={String(days)} options={[["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last year"]]} onChange={(next) => setDays(Number(next))} />}>Only you can see this page.</Head>
+    <div className="tabs">{TABS.map(([key, name]) => <button key={key} className={tab === key ? "on" : ""} aria-pressed={tab === key} onClick={() => go(`/analytics/${key}`)}>{name}</button>)}</div></div>
     {tab === "uploads" ? <Uploads days={days} /> : tab === "limits" ? <LimitsTab /> : <TokensTab days={days} trend={tab === "trends"} />}</div>;
 }
 
@@ -53,8 +53,8 @@ function Uploads({ days }: { days: number }) {
   if (!data) return error ? <p className="err">{error}</p> : null;
   // Meta is what this page is for. Other apps are one click away.
   const apps = by(data.rows, (row) => row.app), first = data.rows.find((row) => row.meta)?.app ?? "", chosen = app ?? first, rows = data.rows.filter((row) => (!chosen || row.app === chosen) && (!state || row.status === state)), done = rows.filter((row) => row.status === "done");
-  return <><div className="an-f">{apps.length > 1 && <select className="pick" aria-label="App" value={chosen} onChange={(event) => setApp(event.target.value)}><option value="">All apps</option>{apps.map((item) => <option key={item.label}>{item.label}</option>)}</select>}
-      <select className="pick" aria-label="Result" value={state} onChange={(event) => setState(event.target.value)}><option value="">Every result</option>{Object.entries(STATUS).map(([key, [name]]) => <option key={key} value={key}>{name}</option>)}</select></div>
+  return <><div className="an-f">{apps.length > 1 && <Pick label="App" value={chosen} options={[["", "All apps"], ...apps.map((item) => [item.label, item.label] as const)]} onChange={setApp} />}
+      <Pick label="Result" value={state} options={[["", "Every result"], ...Object.entries(STATUS).map(([key, [name]]) => [key, name] as const)]} onChange={setState} /></div>
     <div className="an-ts"><Tile name="Uploads and changes" value={String(done.length)} note="Done" /><Tile name="Blocked" value={String(rows.filter((row) => row.status === "blocked").length)} note="By your rules" /><Tile name="Waiting" value={String(rows.filter((row) => row.status === "waiting").length)} note="For a yes" /><Tile name="Did not work" value={String(rows.filter((row) => ["failed", "unsure"].includes(row.status)).length)} note="Or not sure" /></div>
     {!data.rows.length ? <None>No uploads or changes yet. Everything people and agents change in an app will be listed here.</None> : <>
       <Panel title="Done each day"><Days unit="changes" points={data.days.map((day) => ({ day, value: done.filter((row) => row.day === day).length }))} /></Panel>
@@ -69,7 +69,7 @@ function TokensTab({ days, trend }: { days: number; trend: boolean }) {
   if (!data) return error ? <p className="err">{error}</p> : null;
   const people = data.who.filter((one) => tests || !one.test), has = new Set(people.map((one) => one.id)), who = picked && has.has(picked) ? picked : "", mine = people.filter((one) => !who || one.id === who), daily = data.daily.filter((row) => has.has(row.id) && (!who || row.id === who)), name = people.find((one) => one.id === who)?.name;
   const note = data.who.some((one) => one.test) && <label className="an-c"><input type="checkbox" checked={tests} onChange={(event) => setTests(event.target.checked)} />Include test accounts</label>;
-  const filter = <div className="an-f"><select className="pick" aria-label="Person or agent" value={who} onChange={(event) => setPicked(event.target.value)}><option value="">Everyone</option>{people.map((one) => <option key={one.id} value={one.id}>{one.name}{one.agent ? " (agent)" : ""}</option>)}</select>{trend && <div className="seg fit">{["By day", "By week"].map((label, i) => <button key={label} className={weekly === Boolean(i) ? "on" : ""} aria-pressed={weekly === Boolean(i)} onClick={() => setWeekly(Boolean(i))}>{label}</button>)}</div>}{note}</div>;
+  const filter = <div className="an-f"><Pick label="Person or agent" value={who} options={[["", "Everyone"], ...people.map((one) => [one.id, `${one.name}${one.agent ? " (agent)" : ""}`] as const)]} onChange={setPicked} />{trend && <div className="seg fit">{["By day", "By week"].map((label, i) => <button key={label} className={weekly === Boolean(i) ? "on" : ""} aria-pressed={weekly === Boolean(i)} onClick={() => setWeekly(Boolean(i))}>{label}</button>)}</div>}{note}</div>;
   if (trend) {
     const perDay = new Map(by(daily, (row) => row.day, (row) => row.used).map((row) => [row.label, row.total])), points = data.days.map((day) => ({ day, value: perDay.get(day) ?? 0 }));
     const weeks = points.reduce<{ day: string; value: number }[]>((all, point, i) => { if ((points.length - 1 - i) % 7 === 6 || !all.length) all.push({ ...point }); else all.at(-1)!.value += point.value; return all; }, []);

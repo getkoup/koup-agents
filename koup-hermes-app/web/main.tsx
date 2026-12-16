@@ -6,6 +6,7 @@ import { Agents } from "./agents.tsx";
 import { Analytics } from "./analytics.tsx";
 import { Chat } from "./chat.tsx";
 import { fitPanels, Grip } from "./grip.tsx";
+import { Asking } from "./parts.tsx";
 import { Schedules, Settings } from "./settings.tsx";
 import { attempt, changed, day, finishRemoving, forgetAll, go, Head, keepSame, Icon, More, pin, removeLater, Rename, UNDO_TIME, useGone, useLoad, usePath, type IconName } from "./ui.tsx";
 
@@ -83,7 +84,7 @@ function App() {
   useEffect(() => { if (!path.startsWith("/settings")) before.current = path; setShown(null); setSide(false); setMenu(false); setRows((all) => all.some((row) => row.id === chatId && row.unread) ? all.map((row) => row.id === chatId ? { ...row, unread: false } : row) : all); }, [path]);
   const viewing = useMemo(() => ({ shown, open: setShown, look: vars, pins }), [shown, vars, pins]);
   const skin = `app ${theme.dark ? "dark" : ""} ${shown ? "viewing" : ""}`, skinData = { "data-c": theme.color, "data-s": theme.shade, ref: app };
-  const toastBox = note && <div className="toast" role="status"><span>{note.text}</span>{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>;
+  const toastBox = <><Asking />{note && <div className="toast" role="status"><span>{note.text}</span>{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>}</>;
   if (me === undefined) return <div className={skin} {...skinData}>{toastBox}</div>;
   if (me === null) return <div className={skin} {...skinData}><Login onDone={loadMe} /></div>;
 
@@ -103,8 +104,8 @@ function App() {
         {(me.role === "owner" || bots.length > 0) && <button className={`row ${path.startsWith("/agents") ? "on" : ""}`} onClick={() => go("/agents")}><Icon name="bot" /><span>Agents</span>{bots.some((bot) => bot.unread) && <i className="un" aria-label="New" />}</button>}
         <button className={`row ${path === "/schedules" ? "on" : ""}`} onClick={() => go("/schedules")}><Icon name="clock" /><span>Schedules</span></button>
         {me.role === "owner" && <button className={`row ${path.startsWith("/analytics") ? "on" : ""}`} onClick={() => go("/analytics")}><Icon name="bars" /><span>Analytics</span></button>}</div>
-      <div className="list">{(kept.length > 0 || found.some((row) => row.pinned)) && <div><h3>Pinned</h3>{found.filter((row) => row.pinned).map(chatRow)}{kept.map(artRow)}</div>}
-        {["Today", "Yesterday", "Last 7 days", "Older"].map((when) => { const group = found.filter((row) => !row.pinned && day(row.at) === when); return group.length > 0 && <div key={when}><h3>{when}</h3>{group.map(chatRow)}</div>; })}
+      {(kept.length > 0 || found.some((row) => row.pinned)) && <div className="pins"><h3>Pinned</h3><div>{found.filter((row) => row.pinned).map(chatRow)}{kept.map(artRow)}</div></div>}
+      <div className="list">{["Today", "Yesterday", "Last 7 days", "Older"].map((when) => { const group = found.filter((row) => !row.pinned && day(row.at) === when); return group.length > 0 && <div key={when}><h3>{when}</h3>{group.map(chatRow)}</div>; })}
         {!found.length && !kept.length && <p className="small" style={{ padding: 9 }}>{query ? "Nothing found." : "Your chats will be here."}</p>}</div>
       <div className="me">{menu && <div className="menu" style={{ left: 8, right: 8, bottom: 60 }}><button className="row" onClick={() => go("/settings")}><Icon name="gear" /><span>Settings</span></button><button className="row" onClick={logout}><Icon name="out" /><span>Log out</span></button></div>}
         <button className="row" style={{ minHeight: 40 }} aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}><span className="av">{me.name[0]}</span><span style={{ flex: 1, lineHeight: 1.25 }}>{me.name}<br /><small className="small">{me.role === "owner" ? "Owner" : "User"}</small></span></button></div></aside>

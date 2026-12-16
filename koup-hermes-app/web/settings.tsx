@@ -3,7 +3,7 @@ import { api, type AppRow, type Job, type Me } from "./api.ts";
 import { Face } from "./face.tsx";
 import { Badge, LevelTag, levelFrom, Look, Pop, Title } from "./parts.tsx";
 import { AccessPage, PeoplePage, PersonChat, PersonPage } from "./people.tsx";
-import { attempt, Empty, go, Icon, Switch, Tile, toast, useLoad, type IconName } from "./ui.tsx";
+import { ask, attempt, Empty, go, Icon, Switch, Tile, toast, useLoad, type IconName } from "./ui.tsx";
 import { MetaPage } from "./meta.tsx";
 import { SkillsPage } from "./skills.tsx";
 import { AccountPage, AgentPage, HomePage, LookPage, MemoryPage } from "./you.tsx";
@@ -25,7 +25,7 @@ export function Schedules({ jobs, base, reload, openChat }: { jobs: Job[]; base:
   if (!jobs.length) return <Empty>No schedules yet. Ask in a chat, for example "Check my ads every morning at 9".</Empty>;
   return <Card>{jobs.map((job) => <div className="li" key={job.id}><div className="g"><b>{job.name}</b><div className="small">{job.when} · {finished(job) ? "Finished" : job.on ? job.next ? `Next: ${new Date(job.next).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "On" : "Paused"}</div></div>
     {openChat && job.chatId && <button className="btn" onClick={() => go(`/chat/${job.chatId}`)}>Open chat</button>}
-    {!finished(job) && <Switch on={job.on} label={job.name} onChange={(on) => change(() => api(`${base}/${job.id}`, "PATCH", { on }))} />}<Remove onClick={() => { if (confirm(`Delete "${job.name}"?`)) change(() => api(`${base}/${job.id}`, "DELETE")); }}>Delete</Remove></div>)}</Card>;
+    {!finished(job) && <Switch on={job.on} label={job.name} onChange={(on) => change(() => api(`${base}/${job.id}`, "PATCH", { on }))} />}<Remove onClick={async () => { if (await ask(`Delete "${job.name}"?`)) change(() => api(`${base}/${job.id}`, "DELETE")); }}>Delete</Remove></div>)}</Card>;
 }
 export function AddApp({ path, reload, close, text }: { path: string; reload: () => void; close: () => void; /** In a window of its own, with this line on top. */ text?: string }) {
   const [busy, setBusy] = useState(false);
@@ -46,7 +46,7 @@ const TOOL_ICONS: Record<string, IconName> = { terminal: "gear", file: "file", w
 function AppsPage({ owner }: { owner: boolean }) {
   const { data, error, reload } = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), [], "apps"), tools = useLoad(() => api<{ id: string; label: string; on: boolean }[]>("/tools"), [], "tools"), [adding, setAdding] = useState(false);
   const card = (app: AppRow, own: boolean) => <div className="ac" key={app.id}><Badge name={app.name} big /><b>{app.name}</b><p className="small one" title={app.url}>{app.url}</p><div className="af">{app.status === "connected" ? <span className="ok">Connected</span> : own ? <button className="btn" onClick={() => signIn(app, reload)}>Sign in</button> : <span className="small">Needs a sign-in by the owner</span>}
-    {own ? <button className="lk" onClick={() => { if (confirm(`Remove ${app.name}?`)) void attempt(() => api(`/apps/${app.id}`, "DELETE")).then(reload); }}>Remove</button> : <LevelTag level={levelFrom({ can_use: 1, can_change: app.can_change })} />}</div></div>;
+    {own ? <button className="lk" onClick={async () => { if (await ask(`Remove ${app.name}?`, "Remove")) void attempt(() => api(`/apps/${app.id}`, "DELETE")).then(reload); }}>Remove</button> : <LevelTag level={levelFrom({ can_use: 1, can_change: app.can_change })} />}</div></div>;
   return <><Title text="What your agent can look things up in, or work with. You can also ask for an app in a chat." action={<button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Add app</button>}>Apps</Title><Oops error={error || tools.error} />
     {data && <><h2 className="sec">From the company{owner && <button className="lk go-l" onClick={() => go("/settings/access")}>Choose who can use them</button>}</h2>{data.company.length ? <div className="cds">{data.company.map((app) => card(app, false))}</div> : <p className="small">No company app is open to you yet.</p>}
       <h2 className="sec">Your own</h2><div className="cds">{data.mine.map((app) => card(app, true))}<button className="ac new" onClick={() => setAdding(true)}><Icon name="plus" /><b>Add an app</b><span className="small">Only your agent can use it</span></button></div></>}

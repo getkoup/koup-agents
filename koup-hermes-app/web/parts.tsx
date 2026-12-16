@@ -1,7 +1,7 @@
-import { useEffect, useRef, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import type { Level } from "./api.ts";
 import { Face } from "./face.tsx";
-import { Icon, type IconName } from "./ui.tsx";
+import { Pick, Icon, type IconName } from "./ui.tsx";
 
 /** The small parts every settings page is made of. */
 export const Title = ({ children, text, action }: { children: ReactNode; text: ReactNode; action?: ReactNode }) => <header className="pt"><div><h1>{children}</h1><p>{text}</p></div>{action}</header>;
@@ -17,8 +17,16 @@ export const Seg = ({ value, options, onChange, label }: { value: string | null;
 /** A window over the page. It closes with Escape too. */
 export function Pop({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null);
-  useEffect(() => { box.current!.showModal(); }, []);
+  useEffect(() => { box.current!.showModal(); box.current!.querySelector<HTMLElement>("[data-first]")?.focus(); }, []);
   return <dialog ref={box} className="dlg" aria-label={title} onClose={close} onMouseDown={(event) => { if (event.target === box.current) close(); }}><div><div className="sh"><h1>{title}</h1><button className="ic" aria-label="Close" onClick={close}><Icon name="x" /></button></div>{children}</div></dialog>;
+}
+/** The window behind `ask`. There is one for the whole app. */
+export function Asking() {
+  const [now, setNow] = useState<{ text: string; yes: string; answer: (yes: boolean) => void } | null>(null);
+  useEffect(() => { const hear = (event: Event) => setNow((old) => { old?.answer(false); return (event as CustomEvent).detail; }); addEventListener("koup-ask", hear); return () => removeEventListener("koup-ask", hear); }, []);
+  if (!now) return null;
+  const end = (yes: boolean) => { now.answer(yes); setNow(null); }, [title, ...more] = now.text.split(/(?<=\?) /);
+  return <Pop title={title!} close={() => end(false)}>{more.length > 0 && <p className="small">{more.join(" ")}</p>}<div className="ask-b"><button className="btn" onClick={() => end(false)}>Cancel</button><button className="btn p" data-first onClick={() => end(true)}>{now.yes}</button></div></Pop>;
 }
 /** One line to type in, with its button. */
 export function AddLine({ label, hint, button, value = "", onAdd, onCancel }: { label: string; hint?: string; button: string; value?: string; onAdd: (text: string) => Promise<boolean>; onCancel?: () => void }) {
@@ -29,4 +37,4 @@ export function AddLine({ label, hint, button, value = "", onAdd, onCancel }: { 
 export const LEVELS: Record<Level, [string, string]> = { off: ["Off", "Cannot use this app"], read: ["Read only", "Looks things up, changes nothing"], ask: ["Asks first", "Every change needs a yes"], auto: ["By itself", "Makes changes without asking. Agents only"] };
 export const levelFrom = (access?: { can_use?: number; can_change?: number }): Level => !access?.can_use ? "off" : (access.can_change ?? 0) >= 2 ? "auto" : access.can_change ? "ask" : "read";
 export const LevelTag = ({ level }: { level: Level }) => <span className={`lvl plain ${level}`} title={LEVELS[level][1]}>{LEVELS[level][0]}</span>;
-export const LevelPick = ({ level, agent, label, onChange }: { level: Level; agent?: boolean; label: string; onChange: (level: Level) => void }) => <span className={`lvl ${level}`}><select aria-label={label} value={level} onChange={(event) => onChange(event.target.value as Level)}>{(Object.keys(LEVELS) as Level[]).filter((one) => one !== "auto" || agent || level === "auto").map((one) => <option key={one} value={one}>{LEVELS[one][0]}</option>)}</select><Icon name="down" /></span>;
+export const LevelPick = ({ level, agent, label, onChange }: { level: Level; agent?: boolean; label: string; onChange: (level: Level) => void }) => <Pick className={`lvl ${level}`} label={label} value={level} options={(Object.keys(LEVELS) as Level[]).filter((one) => one !== "auto" || agent || level === "auto").map((one) => [one, LEVELS[one][0]] as const)} onChange={(next) => onChange(next as Level)} />;
