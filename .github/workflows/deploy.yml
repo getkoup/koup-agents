@@ -35,6 +35,6 @@ jobs:
         run: |
           umask 077; mkdir -p ~/.ssh; printf '%s\n' "$KEY" > ~/.ssh/key; printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
           remote() { ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 "$SERVER" "$@"; }
-          tar -cf - -C deploy compose.yml update.sh backup.sh | remote 'cd /opt/koup-agents && mkdir -p .new && tar -xf - -C .new && mv .new/compose.yml compose.next.yml && mv .new/update.sh .new/backup.sh . && rmdir .new'
-          # The key for the private store is gone from the server again afterwards.
-          printf '%s' "$TOKEN" | remote "export DOCKER_CONFIG=\$(mktemp -d); trap 'rm -rf \$DOCKER_CONFIG' EXIT; docker login ghcr.io -u ${{ github.actor }} --password-stdin >/dev/null && docker pull -q $IMAGE && DOCKER_CONFIG= /opt/koup-agents/update.sh $IMAGE"
+          # The key can only do these two things on the server, see deploy/from-github.sh.
+          tar -cf - -C deploy compose.yml update.sh backup.sh | remote files
+          printf '%s' "$TOKEN" | remote "update $IMAGE ${{ github.actor }}"

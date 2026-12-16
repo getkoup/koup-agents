@@ -1,6 +1,6 @@
 # Koup on a server
 
-Not live yet. Everything here was rehearsed on the founder's computer on 2026-12-16 with test data.
+Live at https://agents.getkoup.com, on the server of Koup Platform (`koup-platform-production`, AWS Lightsail).
 
 ## What runs
 | Container | What it is |
@@ -27,6 +27,8 @@ A merge into `main` runs `.github/workflows/deploy.yml` when the repository vari
 2. waits until no agent works, but only when Hermes has to start again (its settings or Koup's tools changed),
 3. swaps the container. People see the updating screen for a few seconds, and answers go on,
 4. goes back to the old version by itself when the new one does not become healthy. The data is not changed back; use the backup for that.
+
+The key of GitHub (`KOUP_SSH_KEY` in the environment `production`) can only run `from-github.sh`, nothing else. A change in `from-github.sh`, `firewall.sh` or the front door is not deployed by itself.
 
 ## The front door
 `koup-agents.caddy` is added to the Caddyfile of Koup Platform, with `KOUP_HOST` replaced by the address. Run `caddy validate` before `caddy reload`. Never replace the whole file: on the server it also has the landing pages, which the copy in the platform's repository may not have.
