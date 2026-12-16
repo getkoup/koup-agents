@@ -214,3 +214,12 @@ test("tokens are counted for each person and chat, and stay after the chat is de
   const after = await of();
   expect([after.ben.used, after.chat.title]).toEqual([before.ben.used, "Deleted chat"]);
 }, 30_000);
+
+test("the owner adds a person with an email address and a password, and they can log in", async () => {
+  const add = (email: string) => call("olga", "/people", "POST", { name: "Nina", email, password: "first-password" }), login = (password: string) => fetch(`${koup.url}/api/login`, { method: "POST", body: JSON.stringify({ email: "nina.koup@gmail.com", password }) }).then((response) => response.status);
+  expect((await add("nina.koup@gmial.com")).data.error).toBe("Did you mean nina.koup@gmail.com?");
+  expect((await add("nina")).data.error).toBe("Add a real email address.");
+  expect((await add("Nina.Koup@gmail.com")).status).toBe(200);
+  expect([await login("first-password"), await login("wrong-password")]).toEqual([200, 401]);
+  expect((await add("nina.koup@gmail.com")).data.error).toContain("already uses");
+}, 60_000);

@@ -12,6 +12,7 @@ import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshChats, saveMemory, writeProfileConfig } from "./hermes.ts";
 import { listen, liveRuns, publish } from "./live.ts";
 import { connect, finishSignIn, forgetTools } from "./outbound.ts";
+import { emailProblem } from "./email.ts";
 import { createUser, hashPassword } from "./people.ts";
 import { DATA_URL } from "./koup-data.ts";
 import { PRACTICE_URL } from "./practice-meta.ts";
@@ -534,6 +535,8 @@ const server = Bun.serve({
       POST: owner(async (req, user) => {
         const body = await read(req, z.object({ name: z.string().trim().min(1, "Add a name.").max(60), email: z.email("Add a real email address.").max(200), password }));
         if (one("SELECT 1 AS found FROM users WHERE email = ?", body.email.toLowerCase())) throw new Problem("Someone already uses that email.");
+        const wrong = await emailProblem(body.email);
+        if (wrong) throw new Problem(wrong);
         const added = await createUser({ ...body, role: "user" });
         audit(user.id, "person_added", { id: added.id, name: added.name });
         return showUser(added);

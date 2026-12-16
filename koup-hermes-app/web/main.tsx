@@ -76,11 +76,6 @@ function App() {
     document.body.style.background = app.current ? getComputedStyle(app.current).backgroundColor : "";
     if (me) try { localStorage.setItem("koup-look", JSON.stringify({ color: me.color, dark: me.dark, shade: me.shade })); } catch { /* private window */ }
   }, [theme.color, theme.dark, theme.shade, me === undefined, me === null]);
-  // A new version of the open artifact shows at once.
-  useEffect(() => {
-    const hear = (event: Event) => { const data = (event as CustomEvent).detail; if (data.type === "artifact") setShown((now) => now && "artifact" in now && now.artifact.id === data.id ? { artifact: { id: data.id, version: data.version } } : now); };
-    addEventListener("koup-event", hear); return () => removeEventListener("koup-event", hear);
-  }, []);
   // What was deleted closes: the artifact beside the page, and the chat that is open.
   useEffect(() => { const hear = () => { setShown((now) => now && "artifact" in now && gone(now.artifact.id) ? null : now); }; addEventListener("koup-gone", hear); return () => removeEventListener("koup-gone", hear); }, []);
   const closeViewer = useCallback(() => setShown(null), []);
