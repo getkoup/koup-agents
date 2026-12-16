@@ -131,17 +131,19 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
 
 export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: ChatRow[]; top: (title: string, extra?: React.ReactNode) => React.ReactNode }) {
   const [chat, setChat] = useState<ChatData | null>(null), [live, setLive] = useState<Live | null>(null), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
-  const list = useRef<HTMLDivElement>(null), stick = useRef(true);
+  const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
   const load = useCallback(async () => {
     if (!id) return;
-    try { const data = await api<ChatData>(`/chats/${id}`); if (data.id !== location.pathname.split("/")[2]) return; setChat(data); setLive(data.live); setPending(null); setError(""); }
+    // Only the newest load counts, and only while its chat is still open.
+    const mine = ++turn.current;
+    try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== location.pathname.split("/")[2]) return; setChat(data); setLive(data.live); setPending(null); setError(""); }
     catch (problem) {
       setError((problem as Error).message);
       // Hermes or Koup is restarting, so look again soon.
       if ([0, 502, 503].includes((problem as ApiError).status) && id === location.pathname.split("/")[2]) setTimeout(() => void load(), 3000);
     }
   }, [id]);
-  useEffect(() => { setChat(null); setLive(null); setError(""); stick.current = true; void load(); if (!id) setPending(null); }, [id]);
+  useEffect(() => { setChat(null); setLive(null); setError(""); stick.current = true; void load(); if (id !== sentTo.current) setPending(null); }, [id]);
   useEffect(() => {
     const onEvent = (event: Event) => {
       const data = (event as CustomEvent).detail;
@@ -165,7 +167,7 @@ export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: C
     setPending({ text, files }); stick.current = true;
     const worked = await attempt(async () => {
       const result = await api<{ id: string }>(id ? `/chats/${id}/messages` : "/chats", "POST", { text, files, model, effort });
-      if (!id) go(`/chat/${result.id}`); else await load();
+      if (!id) { if (location.pathname !== "/") return; sentTo.current = result.id; go(`/chat/${result.id}`); } else await load();
     });
     if (!worked) setPending(null);
     return worked;

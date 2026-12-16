@@ -17,7 +17,7 @@ export async function api<T = any>(path: string, method = "GET", body?: unknown)
   const form = body instanceof FormData;
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, { method, ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body), headers: form ? undefined : { "Content-Type": "application/json" } }) });
+    response = await fetch(`/api${path}`, { method, ...(method === "GET" ? { signal: AbortSignal.timeout(30_000) } : {}), ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body), headers: form ? undefined : { "Content-Type": "application/json" } }) });
   } catch { throw new ApiError("Koup is not reachable. Check your connection.", 0); }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {

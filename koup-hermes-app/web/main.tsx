@@ -40,12 +40,17 @@ function App() {
   useEffect(() => {
     if (!me) return;
     loadRows();
-    let source: EventSource;
-    const open = () => { source = new EventSource("/api/events"); source.onmessage = (event) => { const data = JSON.parse(event.data); if (data.type === "chats" || data.type === "hello") loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
-    // A browser allows only a few open connections, so a page that is left must give its one back.
-    const leave = () => source.close(), back = (event: PageTransitionEvent) => { if (event.persisted) open(); };
-    open(); addEventListener("pagehide", leave); addEventListener("pageshow", back);
-    return () => { source.close(); removeEventListener("pagehide", leave); removeEventListener("pageshow", back); };
+    let source: EventSource | null = null, heard = 0, hiding: Timer;
+    const close = () => { source?.close(); source = null; };
+    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (data.type === "chats" || data.type === "hello") loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
+    // A browser allows only six open connections for all tabs together, so only a tab that is being looked at keeps one. It catches up when it is shown again.
+    const look = () => { clearTimeout(hiding); if (document.hidden) hiding = setTimeout(close, 2000); else if (!source) open(); };
+    const again = () => { if (!document.hidden) open(); };
+    const back = (event: PageTransitionEvent) => { if (event.persisted) again(); };
+    // Koup says something every 20 seconds. Silence means the connection is dead, even when the browser has not noticed.
+    const watch = setInterval(() => { if (source && Date.now() - heard > 45_000) open(); }, 5000);
+    look(); addEventListener("pagehide", close); addEventListener("pageshow", back); addEventListener("online", again); document.addEventListener("visibilitychange", look);
+    return () => { close(); clearTimeout(hiding); clearInterval(watch); removeEventListener("pagehide", close); removeEventListener("pageshow", back); removeEventListener("online", again); document.removeEventListener("visibilitychange", look); };
   }, [me?.id]);
   const theme: Look = me ?? savedLook();
   useLayoutEffect(() => {

@@ -95,7 +95,7 @@ function events(req: Req, user: User) {
     start(controller) {
       const send = (text: string) => { try { controller.enqueue(encoder.encode(text)); } catch { stop(); } };
       const unlisten = listen(user.id, (event) => send(`data: ${JSON.stringify(event)}\n\n`));
-      const timer = setInterval(() => send(": still here\n\n"), 20_000);
+      const timer = setInterval(() => send('data: {"type":"ping"}\n\n'), 20_000);
       stop = () => { unlisten(); clearInterval(timer); };
       req.signal.addEventListener("abort", () => { stop(); try { controller.close(); } catch { /* already closed */ } });
       send('data: {"type":"hello"}\n\n');
@@ -190,9 +190,10 @@ const server = Bun.serve({
     "/api/chats": { GET: guard((_req, user) => chatList(user)), POST: guard(send) },
     "/api/chats/:id": {
       GET: guard(async (req, user) => {
-        const chat = myChat(user, req.params.id), live = liveRuns.get(chat.id);
+        const chat = myChat(user, req.params.id);
         run("UPDATE chats SET unread = 0 WHERE id = ?", chat.id);
-        const items = await chatItems(user, chat.id);
+        // Read after the history, so an answer that finished meanwhile is not shown twice.
+        const items = await chatItems(user, chat.id), live = liveRuns.get(chat.id);
         const last = one<{ status: string; error: string | null }>("SELECT status, error FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1", chat.id);
         return { id: chat.id, title: chat.title, model: chat.model, effort: chat.effort, items, ...artifactsFor(user, chat.id, items), live: live ? { text: live.text, steps: live.steps } : null, last };
       }),
