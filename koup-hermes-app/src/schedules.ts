@@ -2,17 +2,40 @@ import { DEFAULT_MODEL } from "./models.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { findArtifacts, settleChat, withoutMarks } from "./artifacts.ts";
+import { config } from "./config.ts";
 import { all, one, run, type User } from "./db.ts";
 import { hermes, profileDir } from "./hermes.ts";
 import { liveRuns, publish } from "./live.ts";
 import { addNote } from "./proxy.ts";
 import { getChat, newChat } from "./runs.ts";
 
-export type Job = { id: string; name: string; prompt: string; schedule_display: string; enabled: boolean; next_run_at: string | null; last_run_at: string | null; last_status: string | null };
+export type Job = { id: string; name: string; prompt: string; schedule_display: string; enabled: boolean; next_run_at: string | null; last_run_at: string | null; last_status: string | null; schedule?: { kind?: string; expr?: string; minutes?: number }; created_at?: string };
+// Whether a number fits one part of a cron rule, such as "9-18", "1,3" or a step.
+export const fits = (part: string, value: number, top: number) => part.split(",").some((item) => {
+  const [range = "", step] = item.split("/"), [from, to] = range === "*" ? [0, top] : range.split("-").map(Number);
+  return value >= from! && value <= (to ?? (step ? top : from!)) && (value - from!) % Number(step ?? 1) === 0;
+});
+/** The moments of today at which a schedule runs. Empty when Koup does not understand its rule. */
+export function today(job: Pick<Job, "schedule" | "next_run_at" | "created_at">, now = Date.now()) {
+  const offset = new Date(new Date(now).toLocaleString("en-US", { timeZone: config.timezone })).getTime() - new Date(new Date(now).toLocaleString("en-US", { timeZone: "UTC" })).getTime();
+  const day = 86_400_000, start = Math.floor((now + offset) / day) * day - offset, found: number[] = [], next = job.next_run_at ? Date.parse(job.next_run_at) : NaN, { kind, expr = "", minutes = 0 } = job.schedule ?? {};
+  if (kind === "interval" && minutes > 0 && next) {
+    const step = minutes * 60_000;
+    for (let at = next - Math.floor((next - start) / step) * step; at < start + day; at += step) if (at >= start) found.push(at);
+  } else if (kind === "cron" && /^[\d*,/-]+( [\d*,/-]+){4}$/.test(expr)) {
+    const [minute, hour, date, month, week] = expr.split(" ") as [string, string, string, string, string], local = new Date(start + offset), weekday = local.getUTCDay();
+    const inWeek = fits(week, weekday, 7) || (weekday === 0 && fits(week, 7, 7)), inMonth = fits(date, local.getUTCDate(), 31);
+    // Cron runs when either day rule fits, if both are given.
+    if (fits(month, local.getUTCMonth() + 1, 12) && (date !== "*" && week !== "*" ? inWeek || inMonth : inWeek && inMonth))
+      for (let i = 0; i < 1440; i++) if (fits(hour, Math.floor(i / 60), 23) && fits(minute, i % 60, 59)) found.push(start + i * 60_000);
+  } else if (next >= start && next < start + day) found.push(next);
+  const made = job.created_at ? Date.parse(job.created_at) : 0;
+  return found.filter((at) => at >= made);
+}
 export async function listJobs(user: User) {
   const { jobs } = await hermes<{ jobs: Job[] }>(user, "/api/jobs?include_disabled=true");
   return jobs.map((job) => ({
-    id: job.id, name: job.name, prompt: job.prompt, when: job.schedule_display, on: job.enabled, next: job.next_run_at, last: job.last_run_at, lastStatus: job.last_status,
+    id: job.id, name: job.name, prompt: job.prompt, when: job.schedule_display, on: job.enabled, next: job.next_run_at, last: job.last_run_at, lastStatus: job.last_status, today: today(job),
     chatId: one<{ chat_id: string | null }>("SELECT chat_id FROM schedules WHERE job_id = ? AND user_id = ?", job.id, user.id)?.chat_id ?? null,
   }));
 }

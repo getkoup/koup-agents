@@ -1,0 +1,128 @@
+// A stand-in for Hermes with no AI and no login, for tests and for looking at the screens. It answers with fixed text.
+// "bun tests/fake-hermes.ts" starts a whole Koup on it, in an empty temp folder. See README.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parse } from "yaml";
+
+type Message = { id: number; role: string; content: string; timestamp: number; tool_name?: string; tool_call_id?: string; tool_calls?: unknown[] };
+type Job = { id: string; name: string; prompt: string; schedule_display: string; enabled: boolean; next_run_at: string | null; last_run_at: string | null; last_status: string | null };
+const sleep = Bun.sleep;
+
+export function startFake(root: string, port: number) {
+  const profiles = join(root, "data/profiles"), chats = new Map<string, Message[]>(), jobs = new Map<string, Job[]>(), runs = new Map<string, { events: object[]; status: string }>();
+  const key = (profile: string, id: string) => `${profile}/${id}`;
+  let count = 0;
+  mkdirSync(profiles, { recursive: true });
+  writeFileSync(join(root, "h"), `#!/bin/sh\n[ "$1 $2" = "profile create" ] && mkdir -p "${profiles}/$3"\n[ "$4" = "refresh-prompts" ] && echo "$2" >> "${root}/refreshed"\nexit 0\n`, { mode: 0o700 });
+
+  const koup = async (profile: string, method: string, params: object = {}) => {
+    const { url, headers } = parse(readFileSync(join(profiles, profile, "config.yaml"), "utf8")).mcp_servers.koup;
+    return (await (await fetch(url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json() as any).result;
+  };
+  /** Like Hermes, it connects each profile to Koup's tools by itself. */
+  const known = new Set<string>(), connect = setInterval(async () => {
+    for (const profile of readdirSync(profiles)) if (!known.has(profile) && existsSync(join(profiles, profile, "config.yaml"))) { known.add(profile); await koup(profile, "tools/list").catch(() => known.delete(profile)); }
+  }, 200);
+
+  const add = (id: string, message: Omit<Message, "id" | "timestamp">) => { const list = chats.get(id) ?? []; chats.set(id, list); list.push({ id: ++count, timestamp: Date.now() / 1000, ...message }); };
+  async function answer(profile: string, chat: string, runId: string, input: string) {
+    const run = runs.get(runId)!, text = input.replace(/^<koup-notes>[\s\S]*?<\/koup-notes>\n\n/, ""), id = key(profile, chat);
+    const tool = async (name: string, args: object, work: () => Promise<string>) => {
+      const call = `c${++count}`;
+      run.events.push({ event: "tool.started", tool: name, tool_call_id: call, preview: "" });
+      add(id, { role: "assistant", content: "", tool_calls: [{ id: call, function: { name, arguments: JSON.stringify(args) } }] });
+      await sleep(150);
+      const result = await work();
+      add(id, { role: "tool", tool_name: name, tool_call_id: call, content: result });
+      run.events.push({ event: "tool.completed", tool: name, tool_call_id: call });
+      return result;
+    };
+    const ask = async (name: string, args: object) => tool(`mcp__koup__${name}`, args, async () => (await koup(profile, "tools/call", { name, arguments: args })).content[0].text);
+    let said = "This is a test copy without AI, so I can only give fixed answers.";
+    add(id, { role: "user", content: input });
+    await sleep(100);
+    // "do artifact {...}" calls one of Koup's tools. "task Name" makes a schedule. "wait 900" takes its time.
+    const asked = text.match(/^do (\w+) (\{[\s\S]*\})$/), task = text.match(/(?:^task |\bevery (?:hour|morning|day|evening|week)\b)(.*)/i);
+    if (asked) said = await ask(asked[1]!, JSON.parse(asked[2]!));
+    else if (text === "instructions") said = readFileSync(join(profiles, profile, "SOUL.md"), "utf8");
+    else if (text === "input") said = input;
+    else if (task) {
+      const job: Job = { id: `job${++count}`, name: text.startsWith("task ") ? task[1]! : text.slice(0, 40), prompt: text, schedule_display: "every 60m", enabled: true, next_run_at: new Date(Date.now() + 3_600_000).toISOString(), last_run_at: null, last_status: null };
+      await tool("cronjob", { action: "create" }, async () => { jobs.set(profile, [...jobs.get(profile) ?? [], job]); return JSON.stringify({ success: true, job_id: job.id, name: job.name }); });
+      said = `I made the schedule "${job.name}".`;
+    } else if (/^wait \d+$/.test(text)) await sleep(Number(text.slice(5)));
+    run.events.push({ event: "message.delta", delta: said });
+    add(id, { role: "assistant", content: said });
+    run.status = "completed"; run.events.push({ event: "run.completed" });
+  }
+  /** What a scheduled run does: it works without a chat and leaves its result in a file. */
+  async function runJob(profile: string, jobId: string, text: string) {
+    const job = jobs.get(profile)!.find((item) => item.id === jobId)!, folder = join(profiles, profile, "cron/output", jobId);
+    mkdirSync(folder, { recursive: true });
+    job.last_run_at = new Date().toISOString(); job.last_status = "ok";
+    writeFileSync(join(folder, `${++count}.md`), `# Cron Job: ${job.name}\n\n**Response Characters:** ${text.length}\n\n## Response\n\n${text}\n`);
+  }
+
+  const server = Bun.serve({ port, hostname: "127.0.0.1", idleTimeout: 0, async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/health") return Response.json({ status: "ok" });
+    const [, profile = "", rest = ""] = path.match(/^\/p\/([^/]+)(\/.*)$/) ?? [];
+    const body: any = request.method === "POST" ? await request.json().catch(() => ({})) : {}, part = rest.split("/");
+    if (rest === "/v1/runs") { const id = `run${++count}`; runs.set(id, { events: [], status: "running" }); void answer(profile, body.session_id, id, body.input).catch((error) => { const run = runs.get(id)!; run.status = "failed"; run.events.push({ event: "run.failed", error: String(error) }); }); return Response.json({ run_id: id }); }
+    if (rest.startsWith("/v1/runs/")) {
+      const run = runs.get(part[3]!);
+      if (!run) return Response.json({ error: "no run" }, { status: 404 });
+      if (part[4] === "stop") { run.status = "cancelled"; run.events.push({ event: "run.cancelled" }); return Response.json({}); }
+      if (part[4] !== "events") return Response.json({ status: run.status });
+      return new Response(new ReadableStream({ async start(stream) {
+        for (let seq = 0; ;) { while (seq < run.events.length) stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ seq: seq, ...run.events[seq++] })}\n\n`)); if (run.status !== "running") break; await sleep(20); }
+        stream.close();
+      } }), { headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (rest.startsWith("/api/sessions/")) { const id = key(profile, part[3]!); if (!chats.has(id)) return Response.json({ error: "no session" }, { status: 404 }); if (request.method === "DELETE") { chats.delete(id); return Response.json({}); } return Response.json({ data: chats.get(id) }); }
+    if (rest === "/api/jobs") return Response.json({ jobs: jobs.get(profile) ?? [] });
+    if (rest.startsWith("/api/jobs/")) {
+      const mine = jobs.get(profile) ?? [], job = mine.find((item) => item.id === part[3]);
+      if (!job) return Response.json({ error: "no job" }, { status: 404 });
+      if (request.method === "DELETE") jobs.set(profile, mine.filter((item) => item !== job)); else job.enabled = part[4] === "resume";
+      return Response.json({});
+    }
+    if (rest === "/v1/skills") {
+      // Like Hermes: own skills first, then the shared folders, without the ones that are off.
+      const { skills } = parse(readFileSync(join(profiles, profile, "config.yaml"), "utf8")), data = new Map([[`skill-of-${profile}`, { name: `skill-of-${profile}`, description: "A test skill" }]]);
+      for (const folder of [join(profiles, profile, "skills"), ...skills.external_dirs]) for (const file of new Bun.Glob("**/SKILL.md").scanSync(folder)) { const head = parse(readFileSync(join(folder, file), "utf8").split("---")[1]!); if (!data.has(head.name) && !skills.disabled.includes(head.name)) data.set(head.name, head); }
+      return Response.json({ data: [...data.values()] });
+    }
+    return Response.json({ error: "not in the fake" }, { status: 404 });
+  } });
+  return { runJob, jobs, stop: () => { clearInterval(connect); void server.stop(true); } };
+}
+
+export const koupEnv = (root: string, port: number) => ({ ...process.env, NODE_ENV: "production", KOUP_HERMES_ROOT: root, KOUP_DATA_DIR: join(root, "koup"), KOUP_PORT: String(port), KOUP_HOST: "127.0.0.1", KOUP_PUBLIC_URL: `http://127.0.0.1:${port}`, KOUP_HERMES_URL: `http://127.0.0.1:${port + 20}`, KOUP_LIVE_ENV: "/nonexistent" });
+/** Starts Koup on the fake, with the owner Olga and the people Maya and Ben. Everyone's password is "test-password". */
+export async function startKoup(port: number) {
+  const root = mkdtempSync(join(tmpdir(), "koup-fake-")), fake = startFake(root, port + 20), env = koupEnv(root, port), app = join(import.meta.dir, "..");
+  const server = Bun.spawn(["bun", "src/server.ts"], { cwd: app, env, stdout: "inherit", stderr: "inherit" });
+  for (let i = 0; i < 100 && !await fetch(`http://127.0.0.1:${port}/api/me`).then(() => true, () => false); i++) await sleep(100);
+  const seed = `import { run, newId, seal } from "./src/db.ts"; import { createUser } from "./src/people.ts"; import { connectedProfiles } from "./src/live.ts"; import { PRACTICE_URL } from "./src/practice-meta.ts";
+    // The running server sees the profiles connect, this small program does not, so it must not wait for that.
+    connectedProfiles.has = () => true;
+    const ids = []; for (const [name, role] of [["Olga","owner"],["Maya","user"],["Ben","user"]]) ids.push((await createUser({ name, email: name.toLowerCase() + "@koup.test", role, password: "test-password" })).id);
+    const meta = newId(), own = newId();
+    run("INSERT INTO mcps (id, owner_id, name, url, uploads, secret, status, created_at) VALUES (?, NULL, 'Meta Ads (practice)', ?, 1, ?, 'connected', ?)", meta, PRACTICE_URL, seal({}), Date.now());
+    run("INSERT INTO mcps (id, owner_id, name, url, uploads, secret, status, created_at) VALUES (?, ?, 'My own app', ?, 1, ?, 'connected', ?)", own, ids[0], PRACTICE_URL, seal({}), Date.now());
+    run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, 1, 1)", meta, ids[1]);`;
+  const seeded = Bun.spawnSync(["bun", "-e", seed], { cwd: app, env });
+  if (seeded.exitCode) throw new Error(seeded.stderr.toString());
+  return { root, fake, url: `http://127.0.0.1:${port}`, stop: () => { server.kill(); fake.stop(); } };
+}
+
+if (import.meta.main) {
+  const koup = await startKoup(Number(process.env.KOUP_PORT ?? 4600));
+  console.log(`Test copy at ${koup.url}. Log in as olga@koup.test, maya@koup.test or ben@koup.test with the password test-password.`);
+  // Each task gives a result a few seconds after it was made.
+  const ran = new Set<string>();
+  setInterval(() => { for (const [profile, jobs] of koup.fake.jobs) for (const job of jobs) if (!ran.has(job.id)) { ran.add(job.id); setTimeout(() => void koup.fake.runJob(profile, job.id, `This is a fixed test result for "${job.name}". A real bot would write its report here.`), 8000); } }, 1000);
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { koup.stop(); process.exit(0); });
+}

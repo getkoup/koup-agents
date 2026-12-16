@@ -1,11 +1,12 @@
 import { extname } from "node:path";
+import { artifactPerson, botsFor } from "./bots.ts";
 import { all, newId, one, run, type User } from "./db.ts";
 import { readWorkspace, writeWorkspace } from "./files.ts";
 import { callingChat, liveRuns, publish } from "./live.ts";
 import { pageHelper } from "./page-helper.ts";
 import { photograph, type Size } from "./photo.ts";
 
-export type Artifact = { id: string; user_id: string; chat_id: string | null; title: string; kind: string; mime: string; created_at: number; updated_at: number };
+export type Artifact = { id: string; user_id: string; chat_id: string | null; title: string; kind: string; mime: string; created_at: number; updated_at: number; person_id: string | null };
 export type ArtifactRef = { id: string; version: number };
 
 /** The tool's answer carries this mark. It is how the chat knows where each artifact belongs, also after a restart. */
@@ -27,11 +28,15 @@ const ROWS = `SELECT a.*, c.title AS chat_title, (SELECT MAX(version) FROM artif
 type Row = Artifact & { chat_title: string | null; versions: number };
 const show = (row: Row) => ({ id: row.id, title: row.title, kind: row.kind, mime: row.mime, versions: row.versions, at: row.updated_at, chatId: row.chat_id, chatTitle: row.chat_title });
 export const listArtifacts = (user: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, user.id).map(show);
+/** What a person sees under Artifacts: their own, and what the bots they can use made for everyone or for them. */
+export const listBotArtifacts = (user: User, bot: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, bot.id).filter((row) => [null, user.id].includes(artifactPerson(row))).map((row) => ({ ...show(row), bot: bot.name }));
+export const listAllArtifacts = (user: User) => [...listArtifacts(user), ...botsFor(user).flatMap((bot) => listBotArtifacts(user, bot))].sort((a, b) => b.at - a.at);
 /** Everything a chat made, plus artifacts from elsewhere that it shows. */
 export const chatArtifacts = (user: User, chatId: string, shown: string[]) => listArtifacts(user).filter((item) => item.chatId === chatId || shown.includes(item.id));
 export const getArtifact = (id: string) => one<Artifact>("SELECT * FROM artifacts WHERE id = ?", id);
 export const listVersions = (id: string) => all<{ version: number; at: number }>("SELECT version, created_at AS at FROM artifact_versions WHERE artifact_id = ? ORDER BY version DESC", id);
-export const deleteArtifact = (id: string) => run("DELETE FROM artifacts WHERE id = ?", id);
+export const renameArtifact = (id: string, title: string) => run("UPDATE artifacts SET title = ? WHERE id = ?", title, id);
+export const deleteArtifact = (id: string) => { run("DELETE FROM artifacts WHERE id = ?", id); run("DELETE FROM pins WHERE item_id = ?", id); };
 /** What was made in this answer so far, for showing it before the answer is finished. */
 export const madeSince = (chatId: string, at: number): ArtifactRef[] =>
   all<ArtifactRef>("SELECT a.id, MAX(v.version) AS version FROM artifacts a JOIN artifact_versions v ON v.artifact_id = a.id WHERE v.chat_id = ? AND v.created_at >= ? GROUP BY a.id ORDER BY MAX(v.created_at)", chatId, at);

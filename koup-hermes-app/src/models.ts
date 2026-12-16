@@ -15,6 +15,13 @@ export function showModel(id: string) {
 
 let ids: string[] = [DEFAULT_MODEL, "gpt-6-luna"];
 try { const kept = JSON.parse(readFileSync(FILE, "utf8")); if (Array.isArray(kept) && kept.includes(DEFAULT_MODEL)) ids = kept; } catch { /* not asked yet */ }
+/** When the ChatGPT login ends, read from the date inside the login itself. The login never leaves this function. */
+export function loginEnds() {
+  try {
+    const { providers } = JSON.parse(readFileSync(join(config.root, "data/auth.json"), "utf8")), token: string = providers["openai-codex"].tokens.access_token;
+    return Number(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")).exp) * 1000 || null;
+  } catch { return null; }
+}
 export const models = () => ids.map(showModel);
 export const hasModel = (id: string) => ids.includes(id);
 

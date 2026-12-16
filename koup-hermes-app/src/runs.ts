@@ -1,4 +1,5 @@
 import { artifactNews, chatArtifacts, madeSince, settleChat, type ArtifactRef } from "./artifacts.ts";
+import { getBot } from "./bots.ts";
 import { all, newId, one, run, type Chat, type Note, type User } from "./db.ts";
 import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
 import { liveRuns, publish, type LiveRun } from "./live.ts";
@@ -34,10 +35,11 @@ export function artifactsFor(user: User, chatId: string, items: Awaited<ReturnTy
   return { artifacts: chatArtifacts(user, chatId, shown.map((ref) => ref.id)), liveArtifacts };
 }
 
-export function newChat(user: User, title: string, model: string, effort: string) {
+/** `personId` is only for chats with a bot: the person who talks to it, or nobody for a task chat. */
+export function newChat(user: User, title: string, model: string, effort: string, personId: string | null = null) {
   const id = `koup_${newId()}`, now = Date.now(), clean = title.replace(/\s+/g, " ").trim();
   const name = clean.length > 60 ? `${clean.slice(0, 58).replace(/\s+\S*$/, "")}…` : clean;
-  run("INSERT INTO chats (id, user_id, title, model, effort, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, user.id, name || "New chat", model, effort, now, now);
+  run("INSERT INTO chats (id, user_id, title, model, effort, created_at, updated_at, person_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, user.id, name || "New chat", model, effort, now, now, personId);
   return getChat(id)!;
 }
 
@@ -48,8 +50,12 @@ async function linkSchedules(user: User, chatId: string) {
     if (!String(message.tool_name ?? "").match(/^(cronjob|tool_call)/)) continue;
     try {
       const value = JSON.parse(message.content), job = value.job ?? value;
-      if (typeof value.job_id === "string" || typeof job.job_id === "string")
-        run("INSERT OR IGNORE INTO schedules (job_id, user_id, chat_id, name) VALUES (?, ?, ?, ?)", value.job_id ?? job.job_id, user.id, chatId, String(value.name ?? job.name ?? "Schedule"));
+      const jobId = value.job_id ?? job.job_id, name = String(value.name ?? job.name ?? "Schedule");
+      if (typeof jobId !== "string" || one("SELECT 1 AS found FROM schedules WHERE job_id = ?", jobId)) continue;
+      // Each task of a bot gets its own chat, which everyone who can use the bot sees.
+      const bot = getBot(user.id), model = getChat(chatId)?.model;
+      run("INSERT OR IGNORE INTO schedules (job_id, user_id, chat_id, name) VALUES (?, ?, ?, ?)", jobId, user.id, bot && model ? newChat(user, name, model, "medium").id : chatId, name);
+      if (bot) publish(user.id, { type: "chats" });
     } catch { /* not a schedule result */ }
   }
 }
@@ -58,13 +64,15 @@ async function linkArtifacts(user: User, chatId: string) {
   settleChat(user, chatId, buildItems(await chatMessages(user, chatId), []).flatMap((item) => item.type === "assistant" ? item.artifacts : []));
 }
 
-export async function startRun(user: User, chat: Chat, text: string, files: string[], extra: string[] = []) {
+export async function startRun(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User) {
+  // Several people can write to a bot, so it is told who this is.
+  const name = from && `${from.name.replace(/\s+/g, " ")}${from.role === "owner" ? " (the owner)" : ""}`;
   if (liveRuns.has(chat.id)) throw new HermesError("This chat is still answering.", 409);
-  const live: LiveRun = { chatId: chat.id, userId: user.id, runId: "", input: { text, files }, text: "", steps: [], startedAt: Date.now() };
+  const live: LiveRun = { chatId: chat.id, userId: user.id, runId: "", input: { text, files, ...(from ? { from: from.name } : {}) }, text: "", steps: [], startedAt: Date.now() };
   liveRuns.set(chat.id, live);
   try {
     const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? AND told_agent = 0 AND agent_text IS NOT NULL ORDER BY created_at", chat.id), news = artifactNews(user, chat.id);
-    const body = { session_id: chat.id, input: buildInput(text, files, [...notes.map((note) => note.agent_text!), ...news.texts, ...extra]), model: chat.model, provider: "openai-codex", model_options: { reasoning_effort: chat.effort } };
+    const body = { session_id: chat.id, input: buildInput(text, files, [...notes.map((note) => note.agent_text!), ...news.texts, ...extra], name), model: chat.model, provider: "openai-codex", model_options: { reasoning_effort: chat.effort } };
     const started = await hermes<{ run_id: string }>(user, "/v1/runs", { method: "POST", body: JSON.stringify(body), headers: { "Idempotency-Key": newId() } });
     live.runId = started.run_id;
     run("INSERT INTO runs (id, chat_id, status, started_at) VALUES (?, ?, 'running', ?)", started.run_id, chat.id, live.startedAt);

@@ -3,8 +3,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { ARTIFACT_SKILL } from "./artifacts.ts";
+import { soulText, styleOf } from "./behave.ts";
+import { botSoul, getBot } from "./bots.ts";
 import { config, TOOLS } from "./config.ts";
 import { all, type User } from "./db.ts";
+import { sharedRoot, skillsOff, syncShared } from "./skills.ts";
 
 export const profileDir = (user: Pick<User, "profile">) => join(config.profilesDir, user.profile);
 export const filesDir = (user: Pick<User, "profile">) => join(profileDir(user), "files");
@@ -17,8 +20,10 @@ const HINT = [
   "Company apps such as Meta Ads and any app the user added are reached with the koup tools: apps, use_app and add_app.",
 ].join(" ");
 
+const BOT_HINT = HINT.replace("A schedule made in this chat posts its results back into this chat.", "Koup gives each schedule its own chat and posts the results there.");
+
 /** The owner's agent gets these directly. The values are in the owner's Hermes .env file. */
-const OWNER_LINKS = ["KOUP_LIVE_READONLY_DATABASE_URL", "GHL_API_BASE_URL", "GHL_CREDENTIALS_ENCRYPTION_KEY", "WINDSOR_API_KEY", "WINDSOR_DATA_BASE_URL", "WINDSOR_ONBOARD_BASE_URL"];
+export const OWNER_LINKS = ["KOUP_LIVE_READONLY_DATABASE_URL", "GHL_API_BASE_URL", "GHL_CREDENTIALS_ENCRYPTION_KEY", "WINDSOR_API_KEY", "WINDSOR_DATA_BASE_URL", "WINDSOR_ONBOARD_BASE_URL"];
 const OWNER_HINT = [
   "",
   "In the terminal you have direct links as environment variables. Live Koup database (read-only PostgreSQL): psql \"$KOUP_LIVE_READONLY_DATABASE_URL\".",
@@ -35,11 +40,16 @@ function writePrivate(path: string, body: string) {
 /** Writes the person's Hermes settings. Hermes reads them again at the next message. */
 export function writeProfileConfig(user: User) {
   const off = new Set(all<{ tool: string }>("SELECT tool FROM tools_off WHERE user_id = ?", user.id).map((row) => row.tool));
-  const sets = ["todo", "koup", ...TOOLS.filter((tool) => !off.has(tool.id)).flatMap((tool) => [...tool.sets])];
+  const bot = getBot(user.id);
+  // A bot cannot search its past chats, because several people talk to it and each of them has private chats.
+  const sets = ["todo", "koup", ...TOOLS.filter((tool) => !off.has(tool.id)).flatMap((tool) => [...tool.sets])].filter((name) => !bot || name !== "session_search");
   mkdirSync(filesDir(user), { recursive: true, mode: 0o700 });
   const skill = join(profileDir(user), "skills/koup/koup-artifacts");
   mkdirSync(skill, { recursive: true, mode: 0o700 });
   writePrivate(join(skill, "SKILL.md"), ARTIFACT_SKILL);
+  syncShared(user);
+  // Someone who never changed how their agent talks keeps the file Hermes made.
+  if (bot || user.style) writePrivate(join(profileDir(user), "SOUL.md"), bot ? botSoul(bot) : soulText(styleOf(user)));
   writePrivate(join(profileDir(user), "config.yaml"), stringify({
     _config_version: 59,
     model: { default: "gpt-6.2-sol", provider: "openai-codex", base_url: "https://chatgpt.com/backend-api/codex" },
@@ -48,18 +58,32 @@ export function writeProfileConfig(user: User) {
     delegation: { max_concurrent_children: 3, gateway_mode: "inline" },
     // Commands run inside the person's own container, so Hermes does not stop to ask about each one.
     approvals: { mode: "off", unattended_mode: "approve", cron_mode: "approve" },
-    platform_hints: { api_server: { replace: user.role === "owner" ? HINT + OWNER_HINT : HINT } },
+    platform_hints: { api_server: { replace: user.role === "owner" ? HINT + OWNER_HINT : bot ? BOT_HINT : HINT } },
     platform_toolsets: { api_server: sets, cron: sets.filter((name) => name !== "cronjob") },
     terminal: {
       backend: "docker", docker_image: config.sandboxImage, docker_run_as_host_user: true, container_persistent: true,
       docker_volumes: [`${filesDir(user)}:/workspace`], container_cpu: 2, container_memory: 2048, ...(user.role === "owner" ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
     },
+    skills: { external_dirs: [sharedRoot(user)], disabled: skillsOff(user) },
     plugins: { enabled: [], disabled: [] },
     auxiliary: { title_generation: { enabled: false } },
     mcp_servers: {
       koup: { url: `http://127.0.0.1:${config.port}/mcp`, headers: { Authorization: `Bearer ${user.mcp_token}` }, timeout: 180 },
     },
   }));
+}
+
+/** Chats that are already open keep their old instructions. This asks Hermes to read them again at each chat's next message. */
+const refreshing = new Map<string, Timer>();
+export function refreshChats(user: User) {
+  clearTimeout(refreshing.get(user.id));
+  // Several changes in a row are told once.
+  refreshing.set(user.id, setTimeout(async () => {
+    refreshing.delete(user.id);
+    const child = Bun.spawn([config.hermesCommand, "-p", user.profile, "sessions", "refresh-prompts"], { stdout: "ignore", stderr: "pipe" });
+    const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (code) console.error(`refresh of ${user.profile}: ${error.slice(-300)}`);
+  }, 1000));
 }
 
 export async function createProfile(user: User) {
@@ -136,6 +160,19 @@ function readMemory(user: User, kind: MemoryKind) {
 }
 export const listMemory = (user: User) =>
   (Object.keys(MEMORY_FILES) as MemoryKind[]).flatMap((kind) => readMemory(user, kind).map((text) => ({ kind, text })));
+/** How many letters Hermes keeps in each file. What is over the limit is refused, as Hermes does itself. */
+export const MEMORY_LIMITS = { memory: 2200, user: 1375 } as const;
+/** Adds an entry, or changes `old` into `text`. Gives a problem in plain words when it does not work. */
+export function saveMemory(user: User, kind: MemoryKind, text: string, old?: string) {
+  const entries = readMemory(user, kind), index = old === undefined ? entries.length : entries.indexOf(old);
+  if (index < 0) return "This entry was changed in the meantime. Open the page again.";
+  if (entries.some((entry, i) => entry === text && i !== index)) return "This is already saved.";
+  entries[index] = text;
+  if (entries.join(DELIMITER).length > MEMORY_LIMITS[kind]) return "There is not enough space. Shorten it or delete something first.";
+  mkdirSync(join(profileDir(user), "memories"), { recursive: true, mode: 0o700 });
+  writePrivate(memoryPath(user, kind), entries.join(DELIMITER));
+  return null;
+}
 export function deleteMemory(user: User, kind: MemoryKind, text: string) {
   const entries = readMemory(user, kind);
   const index = entries.indexOf(text);

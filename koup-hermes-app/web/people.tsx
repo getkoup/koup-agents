@@ -1,0 +1,68 @@
+import { useState } from "react";
+import { api, type AppRow, type ArtifactRow, type ChatRow, type Item, type Job, type Level, type Who } from "./api.ts";
+import { Library } from "./artifacts.tsx";
+import { Items } from "./chat.tsx";
+import { Badge, Box, LEVELS, levelFrom, LevelPick, LevelTag, Pic, Pop, Title } from "./parts.tsx";
+import { AddApp, Back, Field, Oops, Schedules, signIn } from "./settings.tsx";
+import { attempt, go, Icon, Switch, toast, useLoad } from "./ui.tsx";
+
+type Memory = { kind: string; text: string }[];
+type Person = { id: string; name: string; email: string; role: string; active: boolean; apps: Record<string, { can_use: number; can_change: number }> };
+type PersonFull = Omit<Person, "apps"> & { profile: string; chats: ChatRow[]; memory: Memory; tools: { id: string; label: string; on: boolean }[]; apps: AppRow[]; ownApps: AppRow[] };
+const giveApp = (person: string, app: string, level: Level) => api(`/people/${person}/access`, "PATCH", { app, can_use: level !== "off", can_change: level === "ask" });
+
+export function PeoplePage() {
+  const { data, error, reload } = useLoad(() => api<Person[]>("/people"), []), apps = useLoad(() => api<AppRow[]>("/company"), []), [busy, setBusy] = useState(false), [adding, setAdding] = useState(false);
+  const add = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setBusy(true);
+    const body = Object.fromEntries(new FormData(event.currentTarget));
+    let made = "";
+    if (await attempt(async () => { made = (await api<{ id: string }>("/people", "POST", body)).id; })) { toast(`${body.name} is added. Now choose their apps.`); go(`/settings/people/${made}`); } else void reload();
+    setBusy(false);
+  };
+  return <><Title text="Each person has their own agent, chats and memory." action={<button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Add person</button>}>People</Title><Oops error={error || apps.error} />
+    <div className="cds big">{data?.map((person) => <button className={`pc ${person.active ? "" : "is-off"}`} key={person.id} onClick={() => go(`/settings/people/${person.id}`)}><span className="ph"><Pic name={person.name} big /><span><b>{person.name}</b><span className="small">{person.email}</span></span><span className="tag">{!person.active ? "Turned off" : person.role === "owner" ? "Owner" : "User"}</span></span>
+      <span className="pa">{apps.data?.map((app) => <span key={app.id}><em>{app.name}</em><LevelTag level={levelFrom(person.apps[app.id])} /></span>)}</span></button>)}</div>
+    {adding && <Pop title="Add a person" close={() => setAdding(false)}><form className="frm plain" onSubmit={add}><Field label="Name" name="name" autoFocus /><Field label="Email" name="email" type="email" autoComplete="off" /><Field label="First password" name="password" type="password" autoComplete="new-password" minLength={8} placeholder="8 letters or more" />
+      <div><button className="btn p" disabled={busy}>{busy ? "Creating, up to a minute…" : "Add person"}</button></div></form></Pop>}</>;
+}
+
+/** One person. The fourth part of the address opens one of their chats, or a list. */
+export function PersonPage({ id, part }: { id: string; part?: string }) {
+  const { data, error, reload } = useLoad(() => api<PersonFull>(`/people/${id}`), [id]), jobs = useLoad(() => api<Job[]>(`/people/${id}/schedules`), [id]), [all, setAll] = useState(false), [locking, setLocking] = useState(false);
+  if (!data) return <><Back to="/settings/people">People</Back><Oops error={error} /></>;
+  const base = `/settings/people/${id}`, change = (path: string, method: string, body?: unknown) => void attempt(() => api(`/people/${id}${path}`, method, body)).then(reload);
+  const head = (title: string, text: string) => <><Back to={base}>{data.name}</Back><Title text={text}>{title}</Title></>;
+  if (part === "artifacts") return <>{head("Artifacts", `What the agent of ${data.name} made.`)}<Library path={`/people/${id}/artifacts`} person={id} /></>;
+  if (part === "schedules") return <>{head("Schedules", `Work the agent of ${data.name} does by itself.`)}<Oops error={jobs.error} />{jobs.data && <Schedules jobs={jobs.data} base={`/people/${id}/schedules`} reload={jobs.reload} />}</>;
+  if (part === "memory") return <>{head("Memory", `What the agent of ${data.name} knows.`)}<Box>{data.memory.map((entry) => <div className="item" key={entry.kind + entry.text}><span>{entry.text}</span><button className="ic" aria-label={`Delete ${entry.text}`} title="Delete" onClick={() => { if (confirm("Delete this from the memory?")) change("/memory", "DELETE", entry); }}><Icon name="trash" /></button></div>)}{!data.memory.length && <p className="none">Nothing saved yet.</p>}</Box></>;
+  const row = (to: string, title: string, text: string) => <button className="item" onClick={() => go(`${base}/${to}`)}><span>{title}<br /><span className="small">{text}</span></span><Icon name="next" /></button>;
+  return <><Back to="/settings/people">People</Back><div className="phead"><Pic name={data.name} big /><div><h1>{data.name}</h1><p className="small">{data.email} · {data.role === "owner" ? "Owner" : "User"}{data.active ? "" : " · Turned off"} · Profile {data.profile}</p></div></div><div className="halves">
+    <Box title="Company apps" text="What their agent may do.">{data.apps.map((app) => <div className="item" key={app.id}><Badge name={app.name} /><span>{app.name}</span><LevelPick label={`${app.name} for ${data.name}`} level={levelFrom(app)} onChange={(level) => void attempt(() => giveApp(id, app.id, level)).then(reload)} /></div>)}{!data.apps.length && <p className="none">No company apps yet.</p>}
+      {data.ownApps.map((app) => <div className="item" key={app.id}><Badge name={app.name} /><span>{app.name}<br /><span className="small">Added by {data.name} · {app.url}</span></span><button className="lk" onClick={() => { if (confirm(`Remove ${app.name}?`)) change(`/apps/${app.id}`, "DELETE"); }}>Remove</button></div>)}</Box>
+    <Box title="Built-in tools">{data.tools.map((tool) => <div className="item slim" key={tool.id}><span>{tool.label}</span><Switch on={tool.on} label={tool.label} onChange={(on) => change("/tools", "PATCH", { tool: tool.id, on })} /></div>)}</Box>
+    <Box title="Chats" text="Read only. Every visit is logged.">{data.chats.slice(0, all ? undefined : 5).map((chat) => <button className="item" key={chat.id} onClick={() => go(`${base}/${chat.id}`)}><span>{chat.title}<br /><span className="small">{new Date(chat.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span></span><Icon name="next" /></button>)}
+      {data.chats.length > 5 && !all && <button className="lk" onClick={() => setAll(true)}>Show all {data.chats.length}</button>}{!data.chats.length && <p className="none">No chats yet.</p>}</Box>
+    <Box title="Work and memory">{row("artifacts", "Artifacts", "Charts, reports and pages")}{row("schedules", "Schedules", jobs.data ? jobs.data.length ? `${jobs.data.filter((job) => job.on).length} on, ${jobs.data.length} in all` : "None" : jobs.error || "…")}{row("memory", "Memory", data.memory.length === 1 ? "1 thing it knows" : `${data.memory.length} things it knows`)}</Box>
+    <Box title="Login" className="wide-b">{data.role !== "owner" && <div className="item"><span>Can log in<br /><span className="small">Off stops their work and pauses their schedules. Chats are kept.</span></span><Switch on={data.active} label="Can log in" onChange={(active) => change("", "PATCH", { active })} /></div>}
+      <div className="item"><span>Password<br /><span className="small">Set a new one when they forgot it.</span></span><button className="btn" onClick={() => setLocking(true)}>Set new password</button></div></Box></div>
+    {locking && <Pop title={`New password for ${data.name}`} close={() => setLocking(false)}><form className="frm plain" onSubmit={(event) => { event.preventDefault(); void attempt(() => api(`/people/${id}`, "PATCH", Object.fromEntries(new FormData(event.currentTarget)))).then((worked) => { if (worked) { setLocking(false); toast("The password is changed."); } }); }}><Field label="New password" name="password" type="password" autoComplete="new-password" minLength={8} placeholder="8 letters or more" autoFocus /><div><button className="btn p">Set password</button></div></form></Pop>}</>;
+}
+export function PersonChat({ id, chat }: { id: string; chat: string }) {
+  const { data, error } = useLoad(() => api<{ title: string; items: Item[]; artifacts: ArtifactRow[] }>(`/people/${id}/chats/${chat}`), [id, chat]);
+  return <><Back to={`/settings/people/${id}`}>Back to the person</Back><Oops error={error} />{data && <><Title text="Read only. This visit is logged.">{data.title}</Title><div className="col" style={{ margin: 0 }}><Items items={data.items} artifacts={data.artifacts} readOnly person={id} /></div></>}</>;
+}
+
+export function AccessPage() {
+  const { data, error, reload } = useLoad(() => api<{ apps: AppRow[]; people: Who[]; agents: Who[] }>("/access"), []), [adding, setAdding] = useState(false);
+  const set = (one: Who, agent: boolean, app: AppRow, level: Level) => void attempt(() => agent ? api(`/bots/${one.id}/apps`, "PATCH", { app: app.id, level }) : giveApp(one.id, app.id, level)).then((worked) => { if (worked) toast(`${one.name}: ${app.name} is now "${LEVELS[level][0]}".`); return reload(); });
+  const rows = (title: string, list: Who[], agent = false) => list.length > 0 && <><tr className="grp"><th colSpan={data!.apps.length + 1}>{title}</th></tr>{list.map((one) => <tr key={one.id}><th scope="row"><span className="wn"><Pic name={one.name} face={agent ? one.face : undefined} />{one.name}{!one.active && <span className="tag">Turned off</span>}</span></th>
+    {data!.apps.map((app) => <td key={app.id} data-app={app.name}><LevelPick label={`${app.name} for ${one.name}`} agent={agent} level={one.levels[app.id] ?? "off"} onChange={(level) => set(one, agent, app, level)} /></td>)}</tr>)}</>;
+  return <><Title text="Add an app once, then choose what each person and agent may do with it. Keys stay in Koup." action={<button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Add app</button>}>Company apps</Title><Oops error={error} />
+    {data && !data.apps.length && <p className="none">No company apps yet.</p>}
+    {data && data.apps.length > 0 && <><div className="matrix"><table><thead><tr><td />{data.apps.map((app) => <th key={app.id} scope="col"><span className="an"><Badge name={app.name} /><b>{app.name}</b></span></th>)}</tr></thead><tbody>{rows("People", data.people)}{rows("Agents", data.agents, true)}</tbody></table></div>
+      <div className="legend">{(Object.keys(LEVELS) as Level[]).map((level) => <div key={level}><LevelTag level={level} /><span className="small">{LEVELS[level][1]}</span></div>)}</div>
+      <h2 className="sec">The apps</h2><Box>{data.apps.map((app) => <div className="item" key={app.id}><Badge name={app.name} /><span><b>{app.name}</b><br /><span className="small">{app.status === "connected" ? "Connected" : "Needs a sign-in"} · {app.url}</span></span>{app.status !== "connected" && <button className="btn" onClick={() => signIn(app, reload)}>Sign in</button>}
+        <button className="lk" aria-label={`Remove ${app.name}`} onClick={() => { if (confirm(`Remove ${app.name} for everyone?`)) void attempt(() => api(`/company/${app.id}`, "DELETE")).then(reload); }}>Remove</button></div>)}</Box></>}
+    {adding && <Pop title="Add a company app" close={() => setAdding(false)}><AddApp path="/company" reload={reload} close={() => setAdding(false)} text="Only you can use it until you choose who else." /></Pop>}</>;
+}

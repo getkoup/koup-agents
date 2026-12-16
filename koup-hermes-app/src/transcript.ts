@@ -3,7 +3,7 @@ import type { Note } from "./db.ts";
 
 export type Step = { id: string; tool: string; label: string; done: boolean; failed: boolean };
 export type Item =
-  | { id: string; type: "user"; text: string; files: string[]; at: number }
+  | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
 
@@ -11,15 +11,16 @@ const NOTES = /^<koup-notes>\n[\s\S]*?\n<\/koup-notes>\n\n/;
 const FILES = /\n\n<koup-files>\n([\s\S]*?)\n<\/koup-files>$/;
 
 /** Adds what the agent must know (schedule results, confirmed uploads) and the attached files to the person's message. */
-export function buildInput(text: string, files: string[], notes: string[]) {
+export function buildInput(text: string, files: string[], notes: string[], from = "") {
+  if (from) notes = [`Message from ${from}.`, ...notes];
   const safe = (value: string) => value.replace(/<(\/?)koup-/g, "<$1 koup-");
   return (notes.length ? `<koup-notes>\n${notes.map(safe).join("\n\n")}\n</koup-notes>\n\n` : "") + safe(text)
     + (files.length ? `\n\n<koup-files>\n${files.join("\n")}\n</koup-files>` : "");
 }
 export function readInput(input: string) {
-  const body = input.replace(NOTES, "");
+  const body = input.replace(NOTES, ""), from = input.match(/^<koup-notes>\nMessage from (.+?)(?: \(the owner\))?\.\n/)?.[1];
   const match = body.match(FILES);
-  return { text: match ? body.slice(0, match.index) : body, files: match ? match[1].split("\n") : [] };
+  return { text: match ? body.slice(0, match.index) : body, files: match ? match[1].split("\n") : [], ...(from ? { from } : {}) };
 }
 
 const short = (value: unknown, length = 70) => {

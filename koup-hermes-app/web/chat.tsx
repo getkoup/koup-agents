@@ -2,8 +2,9 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type ApiError, type ArtifactRow, type ChatData, type ChatRow, type Item, type Live, type Me, type Step } from "./api.ts";
-import { ChatArtifacts, isImage, isVideo, Made, Viewing } from "./artifacts.tsx";
-import { attempt, go, Icon, useClose } from "./ui.tsx";
+import { ChatArtifacts, isImage, isVideo, kindName, Made, Viewing } from "./artifacts.tsx";
+import { Face, type Mood } from "./face.tsx";
+import { attempt, changed, day, draft, go, Icon, More, openChat, pin, PinButton, removeLater, Rename, toast, useClose, useGone } from "./ui.tsx";
 
 const fileUrl = (path: string, person?: string) => `/api/files?path=${encodeURIComponent(path)}${person ? `&person=${person}` : ""}`;
 const fileName = (path: string) => path.split("/").at(-1)!;
@@ -25,7 +26,7 @@ function Files({ paths, person }: { paths: string[]; person?: string }) {
 /** Files the answer points to, so the person can open them. */
 export const filesIn = (text: string) => [...new Set(text.match(/\/workspace\/[^\s`"'<>()[\]*|]+\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9/])/g) ?? [])];
 
-function Text({ text, person }: { text: string; person?: string }) {
+export function Text({ text, person }: { text: string; person?: string }) {
   return <div className="md"><Markdown remarkPlugins={[remarkGfm]} components={{
     a: ({ href, children }) => <a href={href?.startsWith("/workspace/") ? fileUrl(decodeURI(href), person) : href} target="_blank" rel="noreferrer">{children}</a>,
     // Pictures from the web are shown as links, so a chat cannot quietly call other sites.
@@ -42,34 +43,85 @@ function Steps({ steps, live }: { steps: Step[]; live?: boolean }) {
     {open && <div className="steps">{steps.map((step) => <div key={step.id} className={step.failed ? "bad" : ""}>{step.label}{step.failed ? " (did not work)" : ""}</div>)}</div>}</>;
 }
 
-const OUTCOME: Record<string, string> = { working: "Working on it…", done: "Done.", declined: "You said no. Nothing was changed.", blocked: "Blocked. The owner turned this off for you.", failed: "It did not work.", unsure: "The app did not answer. Check it before you try again.", sign_in: "Finish signing in from Settings, My apps." };
+const OUTCOME: Record<string, string> = { working: "Working on it…", done: "Done", declined: "You said no. Nothing was changed.", blocked: "Blocked. The owner turned this off for you.", failed: "It did not work.", unsure: "The app did not answer. Check it before you try again.", sign_in: "Finish signing in from Settings, Apps." };
+const LONG = 400, TEXTS = ["text", "message", "body", "content", "caption"], TO = ["to", "recipient", "chat", "group", "phone", "number", "contact", "channel", "email"];
+/** One value of what an app is asked to do. Nothing is hidden: a long one only starts folded. */
+function Value({ value }: { value: unknown }) {
+  const text = typeof value === "string" ? value : JSON.stringify(value, null, 1) ?? "", [open, setOpen] = useState(false);
+  return <>{open || text.length <= LONG ? text : `${text.slice(0, LONG)}…`}{text.length > LONG && <button className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show everything"}</button>}</>;
+}
+/** What an app is asked to do. A message looks like a message, everything else is a list. */
+function Args({ args }: { args: Record<string, unknown> }) {
+  const has = (names: string[]) => names.find((name) => typeof args[name] === "string" && args[name]), text = has(TEXTS), to = text && has(TO), rest = Object.entries(args).filter(([name]) => name !== text && name !== to);
+  return <>{to && <div className="q-to"><span className="small">To</span><b>{String(args[to])}</b></div>}{text && <blockquote><Value value={args[text]} /></blockquote>}
+    {rest.length > 0 && <dl>{rest.map(([name, value]) => <div key={name}><dt>{name.replaceAll("_", " ")}</dt><dd><Value value={value} /></dd></div>)}</dl>}</>;
+}
+const firstLine = (text: string) => { const line = text.trim().split(/(?<=[.!?])\s|\n/)[0]!; return line.length > 140 ? `${line.slice(0, 139)}…` : line; };
+type NewAgent = { name: string; face?: string; job: string; first?: string; apps: { name: string; level: string }[]; people: { name: string }[] };
+const About = ({ data }: { data: NewAgent }) => <><div className="q-who"><Face face={data.face ?? "round-0"} /><div><b>{data.name}</b><span>{firstLine(data.job)}</span></div></div>
+  <div className="q-tags">{data.apps.map((app) => <span key={app.name} className={app.level === "auto" ? "warn" : ""}><Icon name="plug" />{app.name}: {app.level === "auto" ? "changes by itself" : app.level === "ask" ? "asks first" : "only reads"}</span>)}{!data.apps.length && <span><Icon name="plug" />No apps</span>}<span><Icon name="people" />{data.people.length ? ["You", ...data.people.map((person) => person.name)].join(", ") : "Only you"}</span></div></>;
+
 function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readOnly: boolean }) {
-  const { data, kind } = item, [busy, setBusy] = useState(false), [key, setKey] = useState("");
+  const { data, kind } = item, [busy, setBusy] = useState(false), [key, setKey] = useState(""), [open, setOpen] = useState(false);
   const answer = async (yes: boolean) => {
     setBusy(true);
     await attempt(async () => { const result = await api(`/notes/${item.id}`, "POST", { yes, ...(key.trim() ? { key } : {}) }); if (result?.status === "sign_in") location.assign(result.url); });
     setBusy(false);
     window.dispatchEvent(new Event("koup-reload-chat"));
   };
-  const buttons = (yes: string, no: string) => readOnly ? <p className="small" style={{ marginTop: 9 }}>Waiting for an answer.</p>
-    : <div className="b"><button className="btn p" disabled={busy} onClick={() => answer(true)}>{busy ? "Please wait…" : yes}</button><button className="btn" disabled={busy} onClick={() => answer(false)}>{no}</button></div>;
-  if (kind === "add_app") return <div className="card"><h2>Add {data.name}?</h2><p className="small">{data.url}<br />Only you will be able to use it.</p>
-    {data.status !== "waiting" ? <p className="small" style={{ marginTop: 9 }}>{data.status === "done" ? `${data.name} is added. You can use it now.` : data.status === "declined" ? "Cancelled. Nothing was added." : OUTCOME[data.status]}</p>
-      : <>{!readOnly && <input className="inp" type="password" autoComplete="off" aria-label="Key" placeholder="Key, only if the app gave you one" value={key} onChange={(event) => setKey(event.target.value)} />}{buttons("Add", "Cancel")}</>}</div>;
-  return <div className="card"><h2>{data.tool.replaceAll("_", " ").replace(/^./, (letter: string) => letter.toUpperCase())} in {data.app}?</h2>
-    <dl>{Object.entries(data.args).map(([name, value]) => <div key={name} style={{ display: "contents" }}><dt>{name.replaceAll("_", " ")}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 1)}</dd></div>)}</dl>
-    {data.status === "waiting" ? buttons("Yes, do it", "No") : <p className="small" style={{ marginTop: 9 }}>{OUTCOME[data.status]}</p>}</div>;
+  const agent = kind === "new_bot", app = kind === "add_app", what = agent || app ? "" : data.tool.replaceAll("_", " ").replace(/^./, (letter: string) => letter.toUpperCase());
+  const full = agent ? <div className="q-full"><b>Its job</b>{"\n"}{data.job}{data.first && <>{"\n\n"}<b>Starts with</b>{"\n"}{data.first}</>}</div> : null;
+  if (data.status !== "waiting") {
+    const said = agent ? ({ done: `${data.name} is ready`, declined: "The agent was not made", working: `Making ${data.name}, up to a minute…` } as Record<string, string>)[data.status] : app ? ({ done: `${data.name} is added`, declined: `${data.name} was not added` } as Record<string, string>)[data.status] : data.status === "done" ? `${what} in ${data.app}: done` : data.status === "declined" ? `${what}: you said no` : undefined;
+    return <div className={`q-done ${data.status === "working" || data.status === "done" ? "" : "no"}`} role="status"><div>{data.status === "working" ? <i className="spin" /> : <span className="q-mark"><Icon name={data.status === "done" ? "check" : "x"} /></span>}<b>{said ?? `${what || data.name}: ${OUTCOME[data.status] ?? data.status}`}</b>
+      <button className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide" : "Details"}</button>{agent && data.status === "done" && <button className="btn" onClick={() => go(`/agents/${data.botId}`)}>Open</button>}</div>
+      {open && <div className="q-in">{agent ? <><About data={data} />{full}</> : app ? <p className="small">{data.url}<br />{data.bot ? `For ${data.bot}` : "Only for your own agent"}</p> : <><p className="small">{OUTCOME[data.status]}</p><Args args={data.args} /></>}</div>}</div>;
+  }
+  return <div className="q-ask"><p className="small">{agent ? "Make this agent?" : app ? "Add this app?" : `${what} in ${data.app}?`}</p>
+    {agent ? <About data={data} /> : app ? <div className="q-who"><span className="tile"><Icon name="plug" /></span><div><b>{data.name}</b><span>{data.url}<br />{data.bot ? `${data.bot} will be able to use it. Only the owner can add it.` : "Only you will be able to use it."}</span></div></div> : <Args args={data.args} />}
+    {app && !readOnly && <input className="inp" type="password" autoComplete="off" aria-label="Key" placeholder="Key, only if the app gave you one" value={key} onChange={(event) => setKey(event.target.value)} />}
+    {open && full}<div className="q-btns">{readOnly ? <span className="small">Waiting for an answer.</span> : <><button className="btn p" disabled={busy} onClick={() => answer(true)}>{busy ? "Please wait…" : agent ? "Make agent" : app ? "Add" : "Yes, do it"}</button><button className="btn" disabled={busy} onClick={() => answer(false)}>No</button></>}
+      <span className="q-gap" />{full && <button className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide details" : "Details"}</button>}</div></div>;
 }
 
-export function Items({ items, artifacts, readOnly = false, person }: { items: Item[]; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string }) {
-  return <>{items.map((item) => item.type === "user"
-    ? <div className="u" key={item.id}><Files paths={item.files} person={person} /><div className="say">{item.text}</div></div>
-    : item.type === "assistant"
-      ? <div className="a" key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /></div>
-      : item.kind === "schedule"
-        ? <div className="note" key={item.id}><div className="small"><Icon name="clock" />{item.data.name} · {new Date(item.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
-          {item.data.failed ? <p className="err">This schedule did not finish. {item.data.text}</p> : <><Text text={item.data.text} person={person} /><Made refs={item.data.artifacts} rows={artifacts} /><Files paths={filesIn(item.data.text)} person={person} /></>}</div>
-        : <Card key={item.id} item={item} readOnly={readOnly} />)}</>;
+/** An answer, with the face of the agent beside it. */
+const Answer = ({ face, mood = "idle", children, ...rest }: { face?: string; mood?: Mood; children: React.ReactNode } & React.HTMLAttributes<HTMLDivElement>) => face
+  ? <div className="a faced" {...rest}><Face face={face} mood={mood} /><div>{children}</div></div> : <div className="a" {...rest}>{children}</div>;
+
+/** What a schedule posted. */
+const Result = ({ face, children }: { face?: string; children: React.ReactNode }) => face ? <Answer face={face}>{children}</Answer> : <div className="note">{children}</div>;
+
+/** Small buttons under a message. */
+function Tools({ item, again, edit }: { item: { text: string; at: number }; again?: () => void; edit?: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    // Other computers in the Wi-Fi open Koup without https, and there the browser has no clipboard for pages.
+    let worked = true;
+    if (navigator.clipboard) await navigator.clipboard.writeText(item.text).catch(() => { worked = false; });
+    else { const box = document.createElement("textarea"); box.value = item.text; box.style.cssText = "position:fixed;opacity:0"; document.body.append(box); box.select(); worked = document.execCommand("copy"); box.remove(); }
+    if (!worked) return toast("Your browser did not allow copying.");
+    setCopied(true); setTimeout(() => setCopied(false), 1400);
+  };
+  return <div className="q-tools"><span>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>{item.text && <button onClick={() => void copy()}><Icon name={copied ? "check" : "copy"} />{copied ? "Copied" : "Copy"}</button>}
+    {edit && <button onClick={edit}><Icon name="pen" />Edit and resend</button>}{again && <button onClick={again}><Icon name="again" />Ask again</button>}</div>;
+}
+const dayName = (at: number) => { const name = day(at); return name === "Today" || name === "Yesterday" ? name : new Date(at).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }); };
+
+export function Items({ items, artifacts, readOnly = false, person, face, onEdit, onAgain }: { items: Item[]; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string; face?: string; onEdit?: (text: string) => void; onAgain?: (text: string, files: string[]) => void }) {
+  let shown = "";
+  return <>{items.map((item, i) => {
+    const name = dayName(item.at), line = name !== shown && <div className="q-day" key={`day-${item.id}`}><span>{name}</span></div>; shown = name;
+    if (item.type === "user") return [line, <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} />{item.text && <div className="say">{item.text}</div>}<Tools item={item} edit={onEdit && item.text ? () => onEdit(item.text) : undefined} /></div>];
+    if (item.type === "assistant") {
+      // Only the last answer to a question can be asked again.
+      const before = onAgain && items[i + 1]?.type !== "assistant" ? items.slice(0, i).findLast((one) => one.type === "user") as Extract<Item, { type: "user" }> | undefined : undefined;
+      return [line, <Answer face={face} key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /><Tools item={item} again={before && (() => onAgain!(before.text, before.files))} /></Answer>];
+    }
+    return [line, item.kind === "schedule"
+      ? <Result face={face} key={item.id}><div className="small q-sch"><Icon name="clock" />{item.data.name} · {new Date(item.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
+        {item.data.failed ? <p className="err">This schedule did not finish. {item.data.text}</p> : <><Text text={item.data.text} person={person} /><Made refs={item.data.artifacts} rows={artifacts} /><Files paths={filesIn(item.data.text)} person={person} /></>}</Result>
+      : <Card key={item.id} item={item} readOnly={readOnly} />];
+  })}</>;
 }
 
 type Draft = { key: string; name: string; url: string; size: string; path: string | null };
@@ -83,15 +135,17 @@ export function findSkills(skills: Skill[], typed: string) {
   return skills.filter((skill) => rank(skill) < 3).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string) => Promise<boolean>; onStop: () => void }) {
-  const [text, setText] = useState(""), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
+function Composer({ me, chat, busy, onSend, onStop, bot }: { me: Me; bot?: { id: string; name: string } | null; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string) => Promise<boolean>; onStop: () => void }) {
+  const [text, setText] = useState(draft.text), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
   const [model, setModel] = useState(chat?.model ?? me.defaultModel), [effort, setEffort] = useState(chat?.effort ?? "medium");
   const picker = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), { open } = useContext(Viewing), loading = files.some((file) => !file.path);
   useEffect(() => { if (chat) { setModel(chat.model); setEffort(chat.effort); } }, [chat?.model, chat?.effort]);
   // "/" at the start of a message opens the skills. The + button opens them too, also when something is already written.
   const [skills, setSkills] = useState<Skill[] | null>(null), [spot, setSpot] = useState(0), [hidden, setHidden] = useState(false), [more, setMore] = useState(false), area = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { draft.text = ""; }, []);
+  useEffect(() => { const hear = (event: Event) => { setText((event as CustomEvent).detail); setHidden(true); area.current?.focus(); }; addEventListener("koup-write", hear); return () => removeEventListener("koup-write", hear); }, []);
   const typed = text.match(/^\/(\S*)$/)?.[1], choosing = menu === "skills" || (typed !== undefined && !hidden), found = choosing ? findSkills(skills ?? [], typed ?? "") : [];
-  useEffect(() => { if (choosing) api<Skill[]>("/commands").then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing]);
+  useEffect(() => { if (choosing) api<Skill[]>(`/commands${bot ? `?bot=${bot.id}` : ""}`).then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing, bot?.id]);
   useEffect(() => setSpot(0), [typed, choosing]);
   // The chosen model is in view when the menu opens.
   const shown = useCallback((row: HTMLElement | null) => row?.scrollIntoView({ block: "nearest" }), []);
@@ -105,7 +159,7 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
       const worked = await attempt(async () => {
         if (file.size > 25 * 1_048_576) throw new Error(`${draft.name} is over 25 MB.`);
         const form = new FormData(); form.set("file", file);
-        const { path } = await api<{ path: string }>("/files", "POST", form);
+        const { path } = await api<{ path: string }>(`/files${bot ? `?bot=${bot.id}` : ""}`, "POST", form);
         setFiles((all) => all.map((item) => item.key === draft.key ? { ...item, path } : item));
       });
       if (!worked) setFiles((all) => all.filter((item) => item.key !== draft.key));
@@ -134,7 +188,7 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
     {files.length > 0 && <div className="atts">{files.map((file) => <span className={`att ${file.path ? "" : "wait"}`} key={file.key}>
       <button aria-label={`Open ${file.name}`} onClick={() => { if (isImage(file.name) || isVideo(file.name)) open({ file: { url: file.url, name: file.name } }); }}><FileLook name={file.name} url={file.url} note={file.path ? file.size : "Adding…"} />{!file.path && <i className="spin" style={{ position: "absolute", inset: 0, margin: "auto", width: 20, height: 20 }} />}</button>
       <button className="del" aria-label={`Remove ${file.name}`} onClick={() => setFiles((all) => all.filter((item) => item.key !== file.key))}><Icon name="x" /></button></span>)}</div>}
-    <textarea ref={area} autoFocus aria-label="Message" placeholder="Ask anything, or type / for skills" value={text} onChange={(event) => { setText(event.target.value); setHidden(false); }} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload([...event.clipboardData.files]); } }}
+    <textarea ref={area} autoFocus aria-label="Message" placeholder={bot ? `Message ${bot.name}` : "Ask anything, or type / for skills"} value={text} onChange={(event) => { setText(event.target.value); setHidden(false); }} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload([...event.clipboardData.files]); } }}
       onKeyDown={(event) => {
         if (choosing && found.length && !event.nativeEvent.isComposing) {
           const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -145,10 +199,10 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
     <div className="bar" ref={bar}><input ref={picker} className="hide" type="file" multiple onChange={(event) => { void upload([...event.target.files ?? []]); event.target.value = ""; }} />
       <button className="ic" aria-label="Add photos, videos or files" title="Add photos, videos or files" aria-haspopup="true" aria-expanded={menu === "add"} onClick={() => setMenu(menu === "add" ? "" : "add")}><Icon name="plus" /></button>
       {menu === "add" && <div className="menu" style={{ left: 0, bottom: "calc(100% + 8px)", width: 230 }}>{ADD.map(([icon, name, hint, accept]) => <button key={name} className="row" onClick={() => { setMenu(""); picker.current!.accept = accept; picker.current!.click(); }}><Icon name={icon} /><span>{name}<small>{hint}</small></span></button>)}<button className="row" onClick={() => setMenu("skills")}><Icon name="spark" /><span>Skills<small>Or type / in an empty message</small></span></button></div>}
-      {choosing && <div className="menu cmds" style={{ maxHeight: Math.min(340, (place?.top ?? 340) - 16) }} role="listbox" aria-label="Skills">{found.map((skill, i) => <button key={skill.name} className={`row ${i === spot ? "on" : ""}`} role="option" aria-selected={i === spot} ref={i === spot ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined} onClick={() => choose(skill)}><span>/{skill.name}<small>{skill.description}</small></span></button>)}
+      {choosing && <div className="menu cmds" style={{ maxHeight: Math.min(340, (place?.top ?? 340) - 68) }} role="listbox" aria-label="Skills">{found.map((skill, i) => <button key={skill.name} className={`row ${i === spot ? "on" : ""}`} role="option" aria-selected={i === spot} ref={i === spot ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined} onClick={() => choose(skill)}><span>/{skill.name}<small>{skill.description}</small></span></button>)}
         {!found.length && <p className="small">{skills ? "No skills to use here." : "Loading skills…"}</p>}</div>}
       <button className="model" aria-haspopup="true" aria-expanded={menu === "model"} onClick={() => { setMenu(menu === "model" ? "" : "model"); setMore(Boolean(current?.long)); }}><span>{current?.label ?? model}{current?.long ? " (long)" : ""} · {big(effort)}<i className="w"> thinking</i></span> <Icon name="down" /></button>
-      {menu === "model" && <div className="menu models" style={{ maxHeight: Math.min(560, (place?.bottom ?? 560) - 60) }}><div className="list"><div className="small" style={{ padding: "4px 9px" }}>Model</div>{me.models.filter((item) => !item.long).map(modelRow)}
+      {menu === "model" && <div className="menu models" style={{ maxHeight: Math.min(560, (place?.bottom ?? 560) - 112) }}><div className="list"><div className="small" style={{ padding: "4px 9px" }}>Model</div>{me.models.filter((item) => !item.long).map(modelRow)}
         {me.models.some((item) => item.long) && <button className="row" aria-expanded={more} onClick={() => setMore(!more)}><span style={{ color: "var(--mut)" }}>Versions for very long chats</span><Icon name="down" /></button>}{more && me.models.filter((item) => item.long).map(modelRow)}</div><hr />
         <div className="small" style={{ padding: "2px 9px 6px" }}>Thinking</div><div className="seg">{["low", "medium", "high"].map((item) => <button key={item} className={effort === item ? "on" : ""} aria-pressed={effort === item} onClick={() => setEffort(item)}>{big(item)}</button>)}</div>
         <div className="small" style={{ padding: "7px 9px 3px" }}>Low is quicker. High is slower, but better for hard questions.</div></div>}
@@ -156,21 +210,34 @@ function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: s
   </div></div>{dragging && <div className="drop" style={{ display: "grid" }}>Drop photos, videos or files here</div>}</div>;
 }
 
-export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: ChatRow[]; top: (title: string, extra?: React.ReactNode) => React.ReactNode }) {
+/** The message box for a new chat with an agent. It starts a new private chat with it. */
+export function NewChat({ me, bot }: { me: Me; bot: { id: string; name: string } }) {
+  const at = location.pathname;
+  return <Composer me={me} bot={bot} chat={null} busy={false} onStop={() => {}} onSend={(text, files, model, effort) => attempt(async () => {
+    const { id } = await api<{ id: string }>("/chats", "POST", { text, files, model, effort, bot: bot.id });
+    if (location.pathname === at) go(`/agents/${bot.id}/c/${id}`);
+  })} />;
+}
+
+export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null; rows: ChatRow[]; inside?: boolean; top: (title: React.ReactNode, extra?: React.ReactNode) => React.ReactNode }) {
   const [chat, setChat] = useState<ChatData | null>(null), [live, setLive] = useState<Live | null>(null), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
+  const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { pins, open } = useContext(Viewing), gone = useGone();
   const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
   const load = useCallback(async () => {
     if (!id) return;
     // Only the newest load counts, and only while its chat is still open.
     const mine = ++turn.current;
-    try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== location.pathname.split("/")[2]) return; setChat(data); setLive(data.live); setPending(null); setError(""); }
+    try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== openChat()) return;
+      // A chat with an agent belongs on that agent's page.
+      if (data.bot && !inside) { history.replaceState(null, "", `/agents/${data.bot.id}/c/${data.id}`); return void window.dispatchEvent(new PopStateEvent("popstate")); }
+      setChat(data); setLive(data.live); setPending(null); setError(""); if (data.bot) window.dispatchEvent(new Event("koup-rows")); }
     catch (problem) {
       setError((problem as Error).message);
       // Hermes or Koup is restarting, so look again soon.
-      if ([0, 502, 503].includes((problem as ApiError).status) && id === location.pathname.split("/")[2]) setTimeout(() => void load(), 3000);
+      if ([0, 502, 503].includes((problem as ApiError).status) && id === openChat()) setTimeout(() => void load(), 3000);
     }
   }, [id]);
-  useEffect(() => { setChat(null); setLive(null); setError(""); stick.current = true; void load(); if (id !== sentTo.current) setPending(null); }, [id]);
+  useEffect(() => { setChat(null); setLive(null); setError(""); setNaming(false); setLow(true); stick.current = true; void load(); if (id !== sentTo.current) setPending(null); }, [id]);
   useEffect(() => {
     const onEvent = (event: Event) => {
       const data = (event as CustomEvent).detail;
@@ -199,16 +266,24 @@ export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: C
     if (!worked) setPending(null);
     return worked;
   };
-  const composer = <Composer key={id ?? "new"} me={me} chat={chat} busy={Boolean(live)} onSend={onSend} onStop={() => void attempt(() => api(`/chats/${id}/stop`, "POST", {}))} />;
-  if (!id && !pending) return <>{top("")}<div className="hello"><h1>Hi {me.name.split(" ")[0]}, what do you need?</h1>{composer}</div></>;
-  const title = rows.find((row) => row.id === id)?.title ?? chat?.title ?? "";
-  const last = chat?.last;
-  return <>{top(title, chat && <ChatArtifacts rows={chat.artifacts} />)}<div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div className="col">
+  const bot = chat?.bot ?? null, person = bot?.id;
+  const composer = bot && !bot.on ? <div className="comp"><p className="small col">{bot.name} is turned off.</p></div> : <Composer key={id ?? "new"} me={me} bot={bot} chat={chat} busy={Boolean(live)} onSend={onSend} onStop={() => void attempt(() => api(`/chats/${id}/stop`, "POST", {}))} />;
+  if (!id && !pending) { const last = rows.filter((row) => !gone(row.id)).slice(0, 3), kept = pins.filter((item) => !gone(item.id)).slice(0, 5);
+    return <>{top("")}<div className="q-start"><div className="q-hi"><Face face={me.face} /><h1>Hi {me.name.split(" ")[0]}, what do you need?</h1></div>{composer}
+      {last.length > 0 && <div className="q-two"><section><h2>Go on with</h2>{last.map((row) => <button className="row" key={row.id} onClick={() => go(`/chat/${row.id}`)}><Icon name="chat" /><span>{row.title}</span><em>{day(row.at)}</em></button>)}</section>
+        <section><h2>Pinned artifacts</h2>{kept.map((item) => <button className="row" key={item.id} onClick={() => open({ artifact: { id: item.id, version: item.versions } })}><Icon name="art" /><span>{item.title}</span><em>{kindName(item.kind)}</em></button>)}{!kept.length && <p className="small">Pin a chart or report and it is here.</p>}</section></div>}</div></>; }
+  const row = rows.find((one) => one.id === id), title = row?.title ?? chat?.title ?? "", last = chat?.last, idle = !live && !pending && (!bot || bot.on);
+  const rename = (next: string | null) => { setNaming(false); if (next && chat) { setChat({ ...chat, title: next }); void attempt(() => api(`/chats/${id}`, "PATCH", { title: next })).then(changed); } };
+  const name = !chat?.mine ? title : naming ? <Rename value={title} onDone={rename} /> : <button className="q-title" title="Click to rename" onClick={() => setNaming(true)}>{title}</button>;
+  const resend = (text: string, files: string[]) => { if (idle && chat) void onSend(text, files, chat.model, chat.effort); };
+  const keep = () => void pin(id!, !row?.pinned), down = () => list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" }), face = bot?.face ?? me.face;
+  return <>{top(name, chat && <><ChatArtifacts rows={chat.artifacts} />{row && <><PinButton name={title} on={row.pinned} onClick={keep} /><More name={title} pinned={row.pinned} onPin={keep} onRename={() => setNaming(true)} onDelete={live ? undefined : () => { go("/"); removeLater(id!, title, `/chats/${id}`); }} /></>}</>)}
+  <div className="q-wrap"><div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget, left = box.scrollHeight - box.scrollTop - box.clientHeight; stick.current = left < 80; setLow(left < 240); }}><div className={`col ${bot ? "" : "own"}`}>
     {error && <p className="err">{error}</p>}
-    {chat && <Items items={chat.items} artifacts={chat.artifacts} />}
-    {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><Files paths={pending.files} />{pending.text && <div className="say">{pending.text}</div>}</div>}
-    {(live || pending) && <div className="a" aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />Thinking…</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</div>}
+    {chat && <Items items={chat.items} artifacts={chat.artifacts} person={person} face={face} onEdit={!bot || bot.on ? (text) => { window.dispatchEvent(new CustomEvent("koup-write", { detail: text })); toast("Change it below and send it again."); } : undefined} onAgain={idle ? resend : undefined} />}
+    {bot?.task && !chat!.items.length && !live && !pending && <p className="small">The results of this task come here. Everyone who can use {bot.name} sees this chat and can write in it.</p>}
+    {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><Files paths={pending.files} person={person} />{pending.text && <div className="say">{pending.text}</div>}</div>}
+    {(live || pending) && <Answer face={face} mood={live?.text ? "talk" : live?.steps.length ? "work" : "think"} aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />Thinking…</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</Answer>}
     {!live && !pending && last && last.status !== "completed" && last.status !== "running" && <p className={last.status === "failed" ? "err" : "small"}>{last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>}
-  </div></div>{composer}</>;
+  </div></div>{!low && <button className="q-down" onClick={down}><Icon name="down" />Newest</button>}</div>{composer}</>;
 }
-

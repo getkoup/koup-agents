@@ -66,3 +66,22 @@ test("a slash starts a skill only when that skill exists, and the person's text 
   for (const text of ["/workspace/a.csv is broken", "/pdfs", "use /pdf", "/"]) expect(skillNote(text, skills)).toBeNull();
   expect(findSkills(skills, "p").map((skill) => skill.name)).toEqual(["pdf", "maps"]);
 });
+
+test("the day line shows the right runs of today", async () => {
+  const { today } = await import("../src/schedules.ts"), now = new Date(2026, 11, 16, 12, 0).getTime(); // a Wednesday
+  const runs = (schedule: object, more = {}) => today({ schedule, next_run_at: null, created_at: new Date(2026, 0, 1).toISOString(), ...more } as any, now).length;
+  expect(runs({ kind: "cron", expr: "0 9-18 * * *" })).toBe(10);
+  expect(runs({ kind: "cron", expr: "*/30 * * * *" })).toBe(48);
+  expect(runs({ kind: "cron", expr: "0 9 * * 1" })).toBe(0);
+  expect(runs({ kind: "cron", expr: "0 9 * * 1-5" })).toBe(1);
+  expect(runs({ kind: "cron", expr: "strange" })).toBe(0);
+});
+
+test("editing a skill keeps the rest of its head, and the change view shows only what differs", async () => {
+  const { joinSkill, splitSkill } = await import("../src/skills.ts"), { changes } = await import("../web/skills.tsx");
+  const made = joinSkill("---\nname: a\ndescription: old\nmetadata:\n  tags: [x]\n---\n\nText", { description: 'New: "better"', body: "One\n---\nTwo" });
+  expect(splitSkill(made)).toMatchObject({ name: "a", description: 'New: "better"', body: "One\n---\nTwo" });
+  expect(made).toContain("tags: [ x ]");
+  expect(splitSkill("only text")).toMatchObject({ name: "", body: "only text" });
+  expect(changes("a\nb\nc\nd", "a\nb\nx\nd").map((line) => line.kind + line.text)).toEqual(["sameb", "outc", "inx", "samed"]);
+});

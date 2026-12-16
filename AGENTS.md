@@ -18,6 +18,9 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Artifacts: pages, charts and pictures beside the chat, with versions, saved entries, and buttons that talk to the agent.
 - Schedules, made by asking in a chat. Results arrive in that same chat.
 - Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
+- Agents: made by the owner and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
+- Settings for how the agent behaves and what it remembers.
+- A Skills page: read, write, edit and switch off skills, with versions. The owner can share a skill with people and agents and push new versions.
 - Settings: memory, skills, apps, look, password. For the owner also people, company apps and uploads.
 
 ## How a message travels
@@ -39,8 +42,12 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Apps, access and confirm cards | `src/proxy.ts`, `src/outbound.ts` |
 | Koup's numbers, and a made-up Meta account | `src/koup-data.ts`, `data-guide/`, `src/practice-meta.ts` |
 | Artifacts | `src/artifacts.ts`, `src/page-helper.ts`, `src/photo.ts`, `web/artifacts.tsx` |
+| Agents (called bots in the code), who may open what | `src/bots.ts`, `web/agents.tsx`, `web/face.tsx` |
+| Profile, how it behaves, memory | `src/behave.ts`, `web/you.tsx` |
+| Skills, versions and sharing | `src/skills.ts`, `web/skills.tsx` |
 | Schedules, files | `src/schedules.ts`, `src/files.ts` |
-| Screens | `web/main.tsx`, `web/chat.tsx`, `web/settings.tsx`, `web/ui.tsx`, `web/styles.css` |
+| Settings pages | `web/settings.tsx` (the frame and Apps), `web/you.tsx`, `web/skills.tsx`, `web/people.tsx`, `web/parts.tsx`, `web/skill-names.ts` |
+| Screens, pins, undo | `web/main.tsx`, `web/chat.tsx`, `web/ui.tsx`, `web/styles.css` |
 | Docker images | `sandbox/` (terminal), `browser/` (artifact pictures) |
 
 Messages are in each Hermes profile. People, the chat list, access, cards and artifacts are in `koup.db`. Both are under `~/.local/share/koup-hermes`, outside Git. There is no automatic backup.
@@ -66,12 +73,16 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Before every commit run `bun run typecheck` and the unit tests. For a screen change, also look at it in a browser at computer and phone size.
 - Before restarting `koup-app`, check that nobody is waiting for an answer: no row in `runs` has the status `running`.
 - Changes in `web/` or `src/` need a restart of `koup-app`. If a Koup tool's description or input changes, restart `koup-app-hermes` afterwards too.
+- `tests/bots.test.ts` checks agents, skills and access against a fake Hermes. `tests/fake-hermes.ts` also gives a demo copy (see the README).
 - `tests/live.ts` uses the real app and the real ChatGPT login. Run only the parts you need.
 - The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
 
 ## Known limits and open points
 - The ChatGPT login is a copied token that cannot renew itself. It ends around 25 December 2026. Before then this Hermes needs its own sign-in.
 - Hermes's own browser and its MCP installer are off, because they run outside Docker.
+- Agents were not yet tested with a real scheduled run or real WhatsApp.
+- Not tested with the real AI: making a skill by describing it or from a chat, and a shared skill with scripts in the Docker container.
+- Read `client-crm-reporting` with the founder before sharing it: it may hold things only they should see.
 - The agent cannot watch videos.
 - Not tested on a real phone: dragging the artifact panel (it is hidden there), the model chooser and the `/` menu.
 - In a page with a "done" button, a question can be marked done although the agent was still busy and refused it.
