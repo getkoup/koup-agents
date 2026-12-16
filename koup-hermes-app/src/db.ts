@@ -13,7 +13,7 @@ PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('owner','user')),
   password_hash TEXT NOT NULL, profile TEXT NOT NULL UNIQUE, mcp_token TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1,
-  color TEXT NOT NULL DEFAULT 'green', dark INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+  color TEXT NOT NULL DEFAULT 'blue', dark INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_owner ON users(role) WHERE role = 'owner';
 CREATE TABLE IF NOT EXISTS logins (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS chats (
@@ -113,6 +113,9 @@ if (!(db.query("PRAGMA table_info(runs)").all() as { name: string }[]).some((col
 // whether a person is an admin, and who made an agent (empty: the owner).
 for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"], ["users", "admin", "INTEGER NOT NULL DEFAULT 0"], ["bots", "made_by", "TEXT"]] as const)
   if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${kind}`);
+
+// Koup's own colour was green and is blue now. Once, everyone who has the old one gets the new one. Nobody can tell who had chosen green, and they can choose it again.
+if ((db.query("PRAGMA user_version").get() as { user_version: number }).user_version < 1) db.exec("UPDATE users SET color = 'blue' WHERE color = 'green'; PRAGMA user_version = 1");
 
 export type User = {
   id: string; email: string; name: string; role: "owner" | "user"; password_hash: string; profile: string; mcp_token: string;

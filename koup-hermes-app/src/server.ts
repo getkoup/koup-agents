@@ -10,7 +10,7 @@ import { DEFAULT_MODEL, hasModel, keepModelsFresh, loginEnds, models, skillComma
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
 import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshChats, saveMemory, writeProfileConfig } from "./hermes.ts";
-import { listen, liveRuns, publish } from "./live.ts";
+import { listen, liveRuns, publish, tellEveryone } from "./live.ts";
 import { connect, finishSignIn, forgetTools } from "./outbound.ts";
 import { emailProblem } from "./email.ts";
 import { createUser, hashPassword } from "./people.ts";
@@ -119,6 +119,8 @@ async function login(req: Req) {
 
 /** Changes when the screens change, so a tab that is still open from before can load the new ones. */
 const LOOK = await (async () => { const folder = new URL("../web/", import.meta.url).pathname; let text = ""; for (const file of [...new Bun.Glob("*").scanSync(folder)].sort()) text += await Bun.file(folder + file).text(); return Bun.hash(text).toString(36); })();
+/** Changes with every start, so a tab can see that another Koup answers now. */
+const BOOT = newId();
 function events(req: Req, user: User) {
   const encoder = new TextEncoder();
   let stop = () => {};
@@ -129,7 +131,7 @@ function events(req: Req, user: User) {
       const timer = setInterval(() => send('data: {"type":"ping"}\n\n'), 20_000);
       stop = () => { unlisten(); clearInterval(timer); };
       req.signal.addEventListener("abort", () => { stop(); try { controller.close(); } catch { /* already closed */ } });
-      send(`data: ${JSON.stringify({ type: "hello", look: LOOK })}\n\n`);
+      send(`data: ${JSON.stringify({ type: "hello", look: LOOK, boot: BOOT })}\n\n`);
     },
     cancel() { stop(); },
   });
@@ -313,6 +315,8 @@ const server = Bun.serve({
     "/mcp": handleMcp,
     "/api/login": { POST: login },
     "/api/logout": { POST: guard((req) => { run("DELETE FROM logins WHERE token_hash = ?", hash(req.cookies.get("koup_login")!)); req.cookies.delete("koup_login"); }) },
+    // Says only that Koup runs. The updating screen and the server in front of Koup ask this.
+    "/api/health": { GET: () => json({ ok: true, boot: BOOT }) },
     "/api/me": {
       GET: guard((_req, user) => ({ ...showUser(user), models: models(), defaultModel: DEFAULT_MODEL, tools: TOOLS.map(({ id, label }) => ({ id, label })), ...(user.role === "owner" ? { loginEnds: loginEnds() } : {}) })),
       PATCH: guard(async (req, user) => {
@@ -658,4 +662,6 @@ void keepModelsFresh();
 const cleanUp = () => { for (const user of all<User>("SELECT * FROM users")) try { deleteOld(user, PHOTOS, 24 * 3_600_000); } catch (error) { console.error(`old pictures of ${user.profile}: ${(error as Error).message}`); } };
 cleanUp();
 setInterval(cleanUp, 3_600_000);
+// Open tabs are told, so they show the updating screen and not an error.
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { tellEveryone({ type: "updating" }); setTimeout(() => process.exit(0), 250); });
 console.log(`Koup is running at ${server.url}`);

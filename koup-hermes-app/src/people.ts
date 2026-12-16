@@ -16,7 +16,7 @@ export async function createBot(name: string, job: string, face: string) {
 }
 async function add(input: { name: string; email: string; password: string; role: "owner" | "user" }, job?: string, face = "") {
   const id = newId(), word = input.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "").slice(0, 16) || "user";
-  run("INSERT INTO users (id, email, name, role, password_hash, profile, mcp_token, created_at, face) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", id, input.email.trim().toLowerCase(), input.name.trim(), input.role,
+  run("INSERT INTO users (id, email, name, role, password_hash, profile, mcp_token, created_at, face, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'blue')", id, input.email.trim().toLowerCase(), input.name.trim(), input.role,
     await hashPassword(input.password), `koup-${word}-${id.slice(0, 6)}`, randomBytes(32).toString("base64url"), Date.now(), face);
   if (job !== undefined) run("INSERT INTO bots (user_id, job) VALUES (?, ?)", id, job);
   const user = one<User>("SELECT * FROM users WHERE id = ?", id)!;

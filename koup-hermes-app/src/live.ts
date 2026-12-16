@@ -26,6 +26,8 @@ export function listen(userId: string, listener: Listener) {
   listeners.set(userId, set.add(listener));
   return () => { set.delete(listener); };
 }
+/** Goes to every open tab. */
+export const tellEveryone = (event: Record<string, unknown>) => listeners.forEach((set) => set.forEach((listener) => listener(event)));
 /** What happens to a bot goes to the people who can use it, and what happens in a chat only to those who can open that chat. */
 export function publish(userId: string, event: Record<string, unknown>) {
   if (!getBot(userId)) return void listeners.get(userId)?.forEach((listener) => listener(event));

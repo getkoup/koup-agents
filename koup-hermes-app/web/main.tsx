@@ -6,26 +6,27 @@ import { Agents } from "./agents.tsx";
 import { Analytics } from "./analytics.tsx";
 import { Chat } from "./chat.tsx";
 import { fitPanels, Grip } from "./grip.tsx";
+import { Logo, tabIcon, Updating } from "./logo.tsx";
 import { Asking } from "./parts.tsx";
 import { Schedules, Settings } from "./settings.tsx";
 import { attempt, changed, day, finishRemoving, forgetAll, go, sawLook, Head, keepSame, Icon, More, pin, removeLater, Rename, UNDO_TIME, useGone, useLoad, usePath, type IconName } from "./ui.tsx";
 
 function Login({ onDone }: { onDone: () => void }) {
-  const [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [error, setError] = useState(""), [busy, setBusy] = useState(false), [seen, setSeen] = useState(false);
   return <form className="login" onSubmit={async (event) => {
     event.preventDefault(); setBusy(true); setError("");
     const form = new FormData(event.currentTarget);
     try { await api("/login", "POST", { email: form.get("email"), password: form.get("password") }); onDone(); } catch (problem) { setError((problem as Error).message); setBusy(false); }
-  }}><div className="dot" /><h1>Log in to Koup</h1>
-    <label htmlFor="email">Email</label><input className="inp" id="email" name="email" type="email" autoComplete="username" required autoFocus />
-    <label htmlFor="password">Password</label><input className="inp" id="password" name="password" type="password" autoComplete="current-password" required />
-    <button className="btn p" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>{error && <p className="err" role="alert" style={{ marginTop: 12 }}>{error}</p>}</form>;
+  }}><Logo /><h1>Welcome to Koup</h1><p className="small">Log in to chat with your agents.</p>
+    <label htmlFor="email">Email</label><input className="inp" id="email" name="email" type="email" autoComplete="username" placeholder="you@company.com" required autoFocus />
+    <label htmlFor="password">Password</label><span className="pw"><input className="inp" id="password" name="password" type={seen ? "text" : "password"} autoComplete="current-password" required /><button type="button" className="lk" aria-pressed={seen} aria-label={seen ? "Hide password" : "Show password"} onClick={() => setSeen(!seen)}>{seen ? "Hide" : "Show"}</button></span>
+    {error && <p className="err" role="alert">{error}</p>}<button className="btn p" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button><p className="small last">Forgot your password? Ask an admin.</p></form>;
 }
 
 
 type Look = Pick<Me, "color" | "dark" | "shade">;
 /** Remembered on this device, so the login page and the first moment already have the person's colours. */
-const savedLook = (): Look => { try { return { color: "green", dark: false, shade: "charcoal", ...JSON.parse(localStorage.getItem("koup-look") ?? "{}") }; } catch { return { color: "green", dark: false, shade: "charcoal" }; } };
+const savedLook = (): Look => { try { return { color: "blue", dark: false, shade: "charcoal", ...JSON.parse(localStorage.getItem("koup-look") ?? "{}") }; } catch { return { color: "blue", dark: false, shade: "charcoal" }; } };
 
 /** One pinned or recent thing in the menu on the left, with its own small menu. */
 function SideRow({ name, icon, on, note, pinned, max, onOpen, onPin, onRename, onDelete }: { name: string; icon?: IconName; on: boolean; note?: React.ReactNode; pinned: boolean; max?: number; onOpen: () => void; onPin: () => void; onRename?: (name: string) => void; onDelete?: () => void }) {
@@ -34,35 +35,35 @@ function SideRow({ name, icon, on, note, pinned, max, onOpen, onPin, onRename, o
 }
 
 function App() {
-  const app = useRef<HTMLDivElement>(null), [shown, setShown] = useState<Shown | null>(null), [vars, setVars] = useState("");
+  const [away, setAway] = useState<{ boot?: string } | null>(null), boot = useRef<string>(undefined), app = useRef<HTMLDivElement>(null), [shown, setShown] = useState<Shown | null>(null), [vars, setVars] = useState("");
   const [me, setMe] = useState<Me | null | undefined>(undefined), [rows, setRows] = useState<ChatRow[]>([]), [bots, setBots] = useState<{ unread: boolean }[]>([]), [query, setQuery] = useState(""), [side, setSide] = useState(false), [menu, setMenu] = useState(false), [note, setNote] = useState<{ text: string; undo?: () => void } | null>(null);
   const [pins, setPins] = useState<ArtifactRow[]>([]), gone = useGone(), before = useRef("/");
   const path = usePath(), chatId = path.match(/^\/chat\/([^/]+)$/)?.[1] ?? null;
-  const loadMe = useCallback(() => { api<Me>("/me").then(setMe, (problem) => { if (problem.status === 401) setMe(null); else { setNote({ text: problem.message }); setTimeout(loadMe, 3000); } }); }, []);
+  const loadMe = useCallback(() => { api<Me>("/me").then(setMe, (problem) => { if (problem.status === 401) setMe(null); else if (problem.status >= 502) setAway((now) => now ?? {}); else { setNote({ text: problem.message }); setTimeout(loadMe, 3000); } }); }, []);
   const loadRows = useCallback(() => { const same = <T,>(set: (change: (old: T) => T) => void) => (value: T) => set((old) => keepSame(old, value)); api<ChatRow[]>("/chats").then(same(setRows), () => {}); api<{ unread: boolean }[]>("/bots").then(same(setBots), () => {}); api<ArtifactRow[]>("/pins").then(same(setPins), () => {}); }, []);
   useEffect(loadMe, []);
   useEffect(() => { addEventListener("koup-rows", loadRows); return () => removeEventListener("koup-rows", loadRows); }, []);
   useEffect(() => {
     let timer: Timer;
     const show = (event: Event) => { const { detail } = event as CustomEvent; setNote(detail); clearTimeout(timer); timer = setTimeout(() => setNote(null), detail.undo ? UNDO_TIME : 4000); };
-    const out = () => { forgetAll(); setMe(null); };
-    addEventListener("koup-toast", show); addEventListener("koup-logged-out", out);
-    return () => { removeEventListener("koup-toast", show); removeEventListener("koup-logged-out", out); };
+    const out = () => { forgetAll(); setMe(null); }, leave = () => setAway((now) => now ?? { boot: boot.current });
+    addEventListener("koup-toast", show); addEventListener("koup-logged-out", out); addEventListener("koup-away", leave);
+    return () => { removeEventListener("koup-toast", show); removeEventListener("koup-logged-out", out); removeEventListener("koup-away", leave); };
   }, []);
   useEffect(() => {
     if (!me) return;
     loadRows();
     let source: EventSource | null = null, heard = 0, hiding: Timer;
     const close = () => { source?.close(); source = null; };
-    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (data.type === "hello") sawLook(data.look); if (["chats", "hello", "artifact-share"].includes(data.type)) loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
+    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (data.type === "updating") { close(); window.dispatchEvent(new Event("koup-away")); return; } if (data.type === "hello") { sawLook(data.look); boot.current = data.boot; } if (["chats", "hello", "artifact-share"].includes(data.type)) loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
     // A browser allows only six open connections for all tabs together, so only a tab that is being looked at keeps one. It catches up when it is shown again.
     const look = () => { clearTimeout(hiding); if (document.hidden) hiding = setTimeout(close, 2000); else if (!source) open(); };
     const again = () => { if (!document.hidden) open(); };
     const back = (event: PageTransitionEvent) => { if (event.persisted) again(); };
     // Koup says something every 20 seconds. Silence means the connection is dead, even when the browser has not noticed.
     const watch = setInterval(() => { if (source && Date.now() - heard > 45_000) open(); }, 5000);
-    look(); addEventListener("pagehide", close); addEventListener("pageshow", back); addEventListener("online", again); document.addEventListener("visibilitychange", look);
-    return () => { close(); clearTimeout(hiding); clearInterval(watch); removeEventListener("pagehide", close); removeEventListener("pageshow", back); removeEventListener("online", again); document.removeEventListener("visibilitychange", look); };
+    look(); addEventListener("pagehide", close); addEventListener("koup-back", again); addEventListener("pageshow", back); addEventListener("online", again); document.addEventListener("visibilitychange", look);
+    return () => { close(); clearTimeout(hiding); clearInterval(watch); removeEventListener("pagehide", close); removeEventListener("koup-back", again); removeEventListener("pageshow", back); removeEventListener("online", again); document.removeEventListener("visibilitychange", look); };
   }, [me?.id]);
   // A message lies over everything, also over an open window.
   const raise = useRef<HTMLDivElement>(null);
@@ -71,8 +72,8 @@ function App() {
   useEffect(() => { addEventListener("resize", fitPanels); return () => removeEventListener("resize", fitPanels); }, [me?.id]);
   useLayoutEffect(() => {
     setVars(readLook(app.current, theme.dark));
-    const accent = app.current && getComputedStyle(app.current).getPropertyValue("--acc").trim();
-    if (accent) document.getElementById("icon")?.setAttribute("href", `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4 0h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H0V4a4 4 0 0 1 4-4z' fill='${accent}'/></svg>`)}`);
+    const style = app.current && getComputedStyle(app.current), paint = (name: string) => style!.getPropertyValue(name).trim();
+    if (style) document.getElementById("icon")?.setAttribute("href", tabIcon(paint("--acc"), paint("--acc2"), paint("--accfg")));
     document.body.style.background = app.current ? getComputedStyle(app.current).backgroundColor : "";
     if (me) try { localStorage.setItem("koup-look", JSON.stringify({ color: me.color, dark: me.dark, shade: me.shade })); } catch { /* private window */ }
   }, [theme.color, theme.dark, theme.shade, me === undefined, me === null]);
@@ -82,9 +83,9 @@ function App() {
   useEffect(() => { if (!path.startsWith("/settings")) before.current = path; setShown(null); setSide(false); setMenu(false); setRows((all) => all.some((row) => row.id === chatId && row.unread) ? all.map((row) => row.id === chatId ? { ...row, unread: false } : row) : all); }, [path]);
   const viewing = useMemo(() => ({ shown, open: setShown, look: vars, pins }), [shown, vars, pins]);
   const skin = `app ${theme.dark ? "dark" : ""} ${shown ? "viewing" : ""}`, skinData = { "data-c": theme.color, "data-s": theme.shade, ref: app };
-  const toastBox = <><Asking />{note && <div className="toast" role="status" popover="manual" ref={raise}><span>{note.text}</span>{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>}</>;
+  const toastBox = <>{away && <Updating boot={away.boot} onBack={() => { setAway(null); loadMe(); window.dispatchEvent(new Event("koup-back")); }} />}<Asking />{note && <div className="toast" role="status" popover="manual" ref={raise}><span>{note.text}</span>{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>}</>;
   if (me === undefined) return <div className={skin} {...skinData}>{toastBox}</div>;
-  if (me === null) return <div className={skin} {...skinData}><Login onDone={loadMe} /></div>;
+  if (me === null) return <div className={skin} {...skinData}><Login onDone={loadMe} />{toastBox}</div>;
 
   const burger = <button className="ic burger" aria-label="Open menu" onClick={() => setSide(true)}><Icon name="menu" /></button>;
   const top = (title: React.ReactNode, extra?: React.ReactNode) => <div className="top">{burger}<span className="t">{title}</span>{extra}</div>;
@@ -97,7 +98,7 @@ function App() {
   const logout = () => void attempt(async () => { await finishRemoving(); await api("/logout", "POST", {}); forgetAll(); setRows([]); setBots([]); setPins([]); setMe(null); go("/"); });
   const look = (patch: Partial<Me>) => { setMe({ ...me, ...patch }); void attempt(() => api("/me", "PATCH", patch)); };
   return <Viewing.Provider value={viewing}><div className={skin} {...skinData} onClick={(event) => { if (side && !(event.target as Element).closest(".side,.burger")) setSide(false); if (menu && !(event.target as Element).closest(".me")) setMenu(false); }}>
-    {path.startsWith("/settings") ? <Settings me={me} path={path} look={look} back={() => go(before.current)} logout={logout} /> : <><aside className={`side ${side ? "open" : ""}`}><Grip panel="side" /><div className="brand"><span className="dot" />Koup</div>
+    {path.startsWith("/settings") ? <Settings me={me} path={path} look={look} back={() => go(before.current)} logout={logout} /> : <><aside className={`side ${side ? "open" : ""}`}><Grip panel="side" /><div className="brand"><Logo />Koup</div>
       <div className="nav"><button className="row" onClick={() => to("/")}><i className="plus"><Icon name="plus" /></i><span>New chat</span></button>
         <label className="find"><Icon name="search" /><input aria-label="Search" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <button className={`row ${at(path === "/artifacts")}`} onClick={() => to("/artifacts")}><Icon name="art" /><span>Artifacts</span></button>

@@ -67,7 +67,7 @@ export function AccountPage({ me, logout }: { me: Me; logout: () => void }) {
 }
 
 const SHADES = [["light", "Light", "#fff", "#f7f7f7", "#e6e6e6", "#cfcfcf"], ["grey", "Grey", "#2a2a2a", "#222", "#3d3d3d", "#6a6a6a"], ["charcoal", "Charcoal", "#191919", "#131313", "#2c2c2c", "#555"], ["black", "Black", "#000", "#000", "#2a2a2a", "#4a4a4a"]] as const;
-const COLORS = [["green", "Green", "#1c6b49"], ["blue", "Blue", "#2557c7"], ["plum", "Plum", "#7a3b7c"], ["orange", "Orange", "#a9481c"], ["mono", "Black & white", "linear-gradient(135deg,#111 50%,#fff 50%)"]] as const;
+const COLORS = [["blue", "Blue", "#2557c7"], ["green", "Green", "#1c6b49"], ["plum", "Plum", "#7a3b7c"], ["orange", "Orange", "#a9481c"], ["mono", "Black & white", "linear-gradient(135deg,#111 50%,#fff 50%)"]] as const;
 export function LookPage({ me, look }: { me: Me; look: (patch: Partial<Me>) => void }) {
   const now = me.dark ? me.shade : "light";
   return <><Title text="Only you see this. Try one, it changes at once.">Appearance</Title><div className="halves"><Box title="Background"><div className="opts">{SHADES.map(([key, name, page, side, line, text]) => <button key={key} className={`opt ${now === key ? "on" : ""}`} aria-pressed={now === key} onClick={() => look(key === "light" ? { dark: false } : { dark: true, shade: key })}>
