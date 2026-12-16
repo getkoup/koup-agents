@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import { api, type ApiError, type ArtifactRow, type ChatData, type ChatRow, type Item, type Live, type Me, type Step } from "./api.ts";
 import { ChatArtifacts, isImage, isVideo, Made, Viewing } from "./artifacts.tsx";
 import { Face, type Mood } from "./face.tsx";
-import { attempt, go, Icon, openChat, useClose } from "./ui.tsx";
+import { attempt, go, Icon, openChat, useClose, draft } from "./ui.tsx";
 
 const fileUrl = (path: string, person?: string) => `/api/files?path=${encodeURIComponent(path)}${person ? `&person=${person}` : ""}`;
 const fileName = (path: string) => path.split("/").at(-1)!;
@@ -26,7 +26,7 @@ function Files({ paths, person }: { paths: string[]; person?: string }) {
 /** Files the answer points to, so the person can open them. */
 export const filesIn = (text: string) => [...new Set(text.match(/\/workspace\/[^\s`"'<>()[\]*|]+\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9/])/g) ?? [])];
 
-function Text({ text, person }: { text: string; person?: string }) {
+export function Text({ text, person }: { text: string; person?: string }) {
   return <div className="md"><Markdown remarkPlugins={[remarkGfm]} components={{
     a: ({ href, children }) => <a href={href?.startsWith("/workspace/") ? fileUrl(decodeURI(href), person) : href} target="_blank" rel="noreferrer">{children}</a>,
     // Pictures from the web are shown as links, so a chat cannot quietly call other sites.
@@ -96,12 +96,13 @@ export function findSkills(skills: Skill[], typed: string) {
 }
 
 function Composer({ me, chat, busy, onSend, onStop, bot }: { me: Me; bot?: { id: string; name: string } | null; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string) => Promise<boolean>; onStop: () => void }) {
-  const [text, setText] = useState(""), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
+  const [text, setText] = useState(draft.text), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
   const [model, setModel] = useState(chat?.model ?? me.defaultModel), [effort, setEffort] = useState(chat?.effort ?? "medium");
   const picker = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), { open } = useContext(Viewing), loading = files.some((file) => !file.path);
   useEffect(() => { if (chat) { setModel(chat.model); setEffort(chat.effort); } }, [chat?.model, chat?.effort]);
   // "/" at the start of a message opens the skills. The + button opens them too, also when something is already written.
   const [skills, setSkills] = useState<Skill[] | null>(null), [spot, setSpot] = useState(0), [hidden, setHidden] = useState(false), [more, setMore] = useState(false), area = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { draft.text = ""; }, []);
   const typed = text.match(/^\/(\S*)$/)?.[1], choosing = menu === "skills" || (typed !== undefined && !hidden), found = choosing ? findSkills(skills ?? [], typed ?? "") : [];
   useEffect(() => { if (choosing) api<Skill[]>(`/commands${bot ? `?bot=${bot.id}` : ""}`).then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing, bot?.id]);
   useEffect(() => setSpot(0), [typed, choosing]);

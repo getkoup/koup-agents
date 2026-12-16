@@ -76,3 +76,12 @@ test("the day line shows the right runs of today", async () => {
   expect(runs({ kind: "cron", expr: "0 9 * * 1-5" })).toBe(1);
   expect(runs({ kind: "cron", expr: "strange" })).toBe(0);
 });
+
+test("editing a skill keeps the rest of its head, and the change view shows only what differs", async () => {
+  const { joinSkill, splitSkill } = await import("../src/skills.ts"), { changes } = await import("../web/skills.tsx");
+  const made = joinSkill("---\nname: a\ndescription: old\nmetadata:\n  tags: [x]\n---\n\nText", { description: 'New: "better"', body: "One\n---\nTwo" });
+  expect(splitSkill(made)).toMatchObject({ name: "a", description: 'New: "better"', body: "One\n---\nTwo" });
+  expect(made).toContain("tags: [ x ]");
+  expect(splitSkill("only text")).toMatchObject({ name: "", body: "only text" });
+  expect(changes("a\nb\nc\nd", "a\nb\nx\nd").map((line) => line.kind + line.text)).toEqual(["sameb", "outc", "inx", "samed"]);
+});

@@ -25,6 +25,8 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   useEffect(() => { let current = true; setData(null); load().then((value) => current && (setData(value), setError("")), (problem) => current && setError(problem.message)); return () => { current = false; }; }, deps);
   return { data, error, reload };
 }
+/** Text for the message box of the next new chat. */
+export const draft = { text: "" };
 export const toast = (text: string) => window.dispatchEvent(new CustomEvent("koup-toast", { detail: text }));
 /** Runs a change, shows the problem if there is one, and says whether it worked. */
 export async function attempt(work: () => Promise<unknown>) { try { await work(); return true; } catch (problem) { toast((problem as Error).message); return false; } }

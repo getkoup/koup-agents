@@ -88,7 +88,12 @@ export function startFake(root: string, port: number) {
       if (request.method === "DELETE") jobs.set(profile, mine.filter((item) => item !== job)); else job.enabled = part[4] === "resume";
       return Response.json({});
     }
-    if (rest === "/v1/skills") return Response.json({ data: [{ name: `skill-of-${profile}`, description: "A test skill" }] });
+    if (rest === "/v1/skills") {
+      // Like Hermes: own skills first, then the shared folders, without the ones that are off.
+      const { skills } = parse(readFileSync(join(profiles, profile, "config.yaml"), "utf8")), data = new Map([[`skill-of-${profile}`, { name: `skill-of-${profile}`, description: "A test skill" }]]);
+      for (const folder of [join(profiles, profile, "skills"), ...skills.external_dirs]) for (const file of new Bun.Glob("**/SKILL.md").scanSync(folder)) { const head = parse(readFileSync(join(folder, file), "utf8").split("---")[1]!); if (!data.has(head.name) && !skills.disabled.includes(head.name)) data.set(head.name, head); }
+      return Response.json({ data: [...data.values()] });
+    }
     return Response.json({ error: "not in the fake" }, { status: 404 });
   } });
   return { runJob, jobs, stop: () => { clearInterval(connect); void server.stop(true); } };

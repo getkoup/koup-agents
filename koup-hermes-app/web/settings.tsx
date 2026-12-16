@@ -3,6 +3,7 @@ import { api, type AppRow, type ArtifactRow, type ChatRow, type Item, type Job, 
 import { Library } from "./artifacts.tsx";
 import { Items } from "./chat.tsx";
 import { attempt, Empty, go, Head, Icon, Switch, Tile, toast, useLoad } from "./ui.tsx";
+import { SkillsPage } from "./skills.tsx";
 import { BehavePage, MemoryPage, ProfilePage } from "./you.tsx";
 
 type Memory = { kind: string; text: string }[];
@@ -43,7 +44,6 @@ export function AddApp({ path, reload, close }: { path: string; reload: () => vo
     <div><button className="btn p" disabled={busy}>{busy ? "Connecting…" : "Add app"}</button><button type="button" className="btn" onClick={close}>Cancel</button></div></form>;
 }
 
-function SkillsPage() { const { data, error } = useLoad(() => api<{ name: string; description: string }[]>("/skills"), []); return <><Head title="Skills">Saved ways of working. Your Hermes can add more by itself.</Head><Oops error={error} />{data && (data.length ? <Card>{data.map((skill) => <Line key={skill.name} tile={<Icon name="spark" />} name={skill.name} note={skill.description} />)}</Card> : <Empty>No skills yet.</Empty>)}</>; }
 function AppsPage() {
   const { data, error, reload } = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), []), [adding, setAdding] = useState(false);
   return <><Head title="My apps" action={<AddButton show={!adding} onClick={() => setAdding(true)}>Add app</AddButton>}>Only your own Hermes can use these. You can also ask for one in a chat.</Head>{adding && <AddApp path="/apps" reload={reload} close={() => setAdding(false)} />}<Oops error={error} />
@@ -126,8 +126,8 @@ export function Settings({ me, path, top, look }: { me: Me; path: string; top: (
   useEffect(() => { const on = nav.current?.querySelector<HTMLElement>(".on"); if (nav.current && on) nav.current.scrollLeft = on.offsetLeft - nav.current.clientWidth / 2 + on.offsetWidth / 2; }, [section]);
   const link = ([key, label, icon]: (typeof YOURS | typeof OWNER)[number]) => <button key={key} className={`row ${section === key ? "on" : ""}`} onClick={() => go(`/settings/${key}`)}><Icon name={icon} /><span>{label}</span></button>;
   const isOwner = me.role === "owner";
-  return <>{top("Settings")}<div className="set"><nav ref={nav} className="snav" aria-label="Settings"><h3>Yours</h3>{YOURS.map(link)}{isOwner && <><h3>Owner</h3>{OWNER.map(link)}</>}</nav><div className="page"><div className="col" style={{ margin: 0 }}>
-    {section === "profile" ? <ProfilePage me={me} look={look} /> : section === "behave" ? <BehavePage me={me} /> : section === "memory" ? <MemoryPage /> : section === "skills" ? <SkillsPage /> : section === "apps" ? <AppsPage /> : section === "look" ? <LookPage me={me} look={look} /> : section === "password" ? <PasswordPage />
+  return <>{top("Settings")}<div className="set"><nav ref={nav} className="snav" aria-label="Settings"><h3>Yours</h3>{YOURS.map(link)}{isOwner && <><h3>Owner</h3>{OWNER.map(link)}</>}</nav>{section === "skills" ? <SkillsPage me={me} name={id && decodeURIComponent(id)} /> : <div className="page"><div className="col" style={{ margin: 0 }}>
+    {section === "profile" ? <ProfilePage me={me} look={look} /> : section === "behave" ? <BehavePage me={me} /> : section === "memory" ? <MemoryPage /> : section === "apps" ? <AppsPage /> : section === "look" ? <LookPage me={me} look={look} /> : section === "password" ? <PasswordPage />
       : !isOwner ? <Empty>This page is not open to you.</Empty> : section === "people" ? id ? chat ? <PersonChat id={id} chat={chat} /> : <PersonPage key={id} id={id} /> : <PeoplePage /> : section === "company" ? <CompanyPage /> : section === "uploads" ? <UploadsPage /> : <Empty>Page not found.</Empty>}
-  </div></div></div></>;
+  </div></div>}</div></>;
 }

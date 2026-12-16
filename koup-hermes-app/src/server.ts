@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
+import { backTo, copySkill, deleteSkill, editSkill, newSkill, pushSkill, setSkill, shareChoices, shareSkill, skillFile, skillRows, skillView } from "./skills.ts";
 import { z } from "zod";
 import index from "../web/index.html";
 import { addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, PHOTOS, serveArtifact, setSaved } from "./artifacts.ts";
 import { COLOURS, faceOf, freeFace, LENGTHS, setStyle, SHAPES, soulText, styleOf, TONES } from "./behave.ts";
 import { appsForBots, artifactPerson, botAccess, botChats, botPeople, botsFor, canEditArtifact, canEditChat, canOpenArtifact, canOpenChat, canUseBot, getBot, LEVELS, levelOf, sawChat, setBotPerson, setLevel, type Bot } from "./bots.ts";
 import { config, EFFORTS, TOOLS } from "./config.ts";
-import { DEFAULT_MODEL, hasModel, keepModelsFresh, listSkills, models, skillCommands, skillNote } from "./models.ts";
+import { DEFAULT_MODEL, hasModel, keepModelsFresh, models, skillCommands, skillNote } from "./models.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
 import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshChats, saveMemory, writeProfileConfig } from "./hermes.ts";
@@ -254,6 +255,10 @@ const styleShape = z.object({ tone: z.enum(Object.keys(TONES) as [keyof typeof T
 /** Lists the tools built into Hermes and whether this person has them. */
 const builtIn = (user: User) => TOOLS.map((tool) => ({ id: tool.id, label: tool.label, on: !one("SELECT 1 AS found FROM tools_off WHERE user_id = ? AND tool = ?", user.id, tool.id) }));
 
+const skillBody = z.object({ description: z.string().trim().min(1, "Say in one line what it is for.").max(1024), body: z.string().trim().min(1, "Write something first.").max(100_000) });
+/** Tells Hermes about changed skills. It also counts in chats that are already open. */
+const tellSkills = (people: User[]) => { for (const target of people) { writeProfileConfig(target); refreshChats(target); } };
+
 const server = Bun.serve({
   hostname: config.host, port: config.port, idleTimeout: 0, maxRequestBodySize: config.maxUploadBytes + 1024 * 1024, development: process.env.NODE_ENV !== "production",
   routes: {
@@ -359,7 +364,28 @@ const server = Bun.serve({
       }),
     },
     "/api/tools": { GET: guard((_req, user) => builtIn(user)) },
-    "/api/skills": { GET: guard((_req, user) => listSkills(user)) },
+    "/api/skills": {
+      GET: guard((_req, user) => skillRows(user)),
+      POST: guard(async (req, user) => { const body = await read(req, skillBody.extend({ name: z.string().trim().min(1).max(60) })), name = newSkill(user, body.name, body.description, body.body); refreshChats(user); return { name }; }),
+    },
+    "/api/skills/:name": {
+      GET: guard((req, user) => skillView(user, req.params.name)),
+      PUT: guard(async (req, user) => { editSkill(user, req.params.name, await read(req, skillBody)); refreshChats(user); }),
+      PATCH: guard(async (req, user) => { setSkill(user, req.params.name, (await read(req, z.object({ on: z.boolean() }))).on); tellSkills([user]); }),
+      DELETE: guard((req, user) => { tellSkills([user, ...deleteSkill(user, req.params.name)]); audit(user.id, "skill_deleted", { name: req.params.name }); }),
+    },
+    "/api/skills/:name/file": { GET: guard((req, user) => { const query = new URL(req.url).searchParams; return skillFile(user, req.params.name, query.get("path") ?? "SKILL.md", Number(query.get("version")) || undefined); }) },
+    "/api/skills/:name/copy": { POST: guard((req, user) => { const name = copySkill(user, req.params.name); refreshChats(user); return { name }; }) },
+    "/api/skills/:name/back": { POST: guard(async (req, user) => { backTo(user, req.params.name, (await read(req, z.object({ version: z.number().int() }))).version); refreshChats(user); }) },
+    "/api/skills/:name/share": {
+      GET: owner((req, user) => shareChoices(user, req.params.name)),
+      PUT: owner(async (req, user) => {
+        const body = await read(req, z.object({ everyone: z.boolean(), people: z.array(z.string()) }));
+        tellSkills(shareSkill(user, req.params.name, body.everyone, body.people));
+        audit(user.id, "skill_shared", { name: req.params.name, ...body });
+      }),
+    },
+    "/api/skills/:name/push": { POST: owner((req, user) => { const people = pushSkill(user, req.params.name); tellSkills(people); audit(user.id, "skill_pushed", { name: req.params.name }); return { people: people.length }; }) },
     "/api/commands": { GET: guard((req, user) => { const bot = new URL(req.url).searchParams.get("bot"); return skillCommands(bot ? myBot(user, bot) : user); }) },
     "/api/apps": {
       GET: guard((_req, user) => ({ mine: all<Mcp>("SELECT * FROM mcps WHERE owner_id = ? ORDER BY name", user.id).map(showMcp), company: all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL ORDER BY name").filter((mcp) => accessFor(user, mcp).can_use).map((mcp) => ({ ...showMcp(mcp), can_change: accessFor(user, mcp).can_change })) })),

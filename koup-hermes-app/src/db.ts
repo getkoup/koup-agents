@@ -50,6 +50,13 @@ CREATE TABLE IF NOT EXISTS tools_off (user_id TEXT NOT NULL REFERENCES users(id)
 CREATE TABLE IF NOT EXISTS bots (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, job TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bot_people (bot_id TEXT NOT NULL REFERENCES bots(user_id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, at INTEGER NOT NULL, PRIMARY KEY (bot_id, user_id));
 CREATE TABLE IF NOT EXISTS chat_seen (chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, at INTEGER NOT NULL, PRIMARY KEY (chat_id, user_id));
+-- Every version of the skills people made. A shared skill points to the version the others have.
+CREATE TABLE IF NOT EXISTS skill_versions (
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, version INTEGER NOT NULL, files TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (owner_id, name, version));
+CREATE TABLE IF NOT EXISTS shared_skills (name TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, everyone INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS skill_people (name TEXT NOT NULL REFERENCES shared_skills(name) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (name, user_id));
+CREATE TABLE IF NOT EXISTS skills_off (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (user_id, name));
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 `);
 // Added later: which dark background a person picked.

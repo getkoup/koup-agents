@@ -205,3 +205,60 @@ test("memory can be added to, changed and deleted, within Hermes's limits", asyn
   expect(await texts()).toEqual(["Three"]);
   expect((await ok("maya", "/memory")).entries).toEqual([]);
 });
+test("a person can make, change, switch off and go back in their own skills", async () => {
+  const { name } = await ok("maya", "/skills", "POST", { name: "Client Report!", description: "Weekly: numbers first", body: "Version one" });
+  expect(name).toBe("client-report");
+  await ok("maya", `/skills/${name}`, "PUT", { description: "Weekly report", body: "Version two" });
+  expect(await ok("maya", `/skills/${name}`)).toMatchObject({ by: "you", body: "Version two", description: "Weekly report", version: 2 });
+  await ok("maya", `/skills/${name}/back`, "POST", { version: 1 });
+  expect(await ok("maya", `/skills/${name}`)).toMatchObject({ body: "Version one", description: "Weekly: numbers first", version: 3 });
+  const commands = async () => (await ok("maya", "/commands")).some((skill: any) => skill.name === name);
+  await ok("maya", `/skills/${name}`, "PATCH", { on: false });
+  expect([await commands(), (await ok("maya", "/skills")).find((skill: any) => skill.name === name).on]).toEqual([false, false]);
+  await ok("maya", `/skills/${name}`, "PATCH", { on: true });
+  expect(await commands()).toBe(true);
+  expect((await call("ben", `/skills/${name}`)).status).toBe(404);
+  expect((await call("maya", `/skills/${name}/share`, "PUT", { everyone: true, people: [] })).status).toBe(403);
+  expect((await call("maya", "/skills/koup-artifacts", "PUT", { description: "x", body: "x" })).status).toBe(403);
+  expect((await call("maya", `/skills/${name}/file?path=${encodeURIComponent("../../../config.yaml")}`)).status).toBe(404);
+  await ok("maya", `/skills/${name}`, "DELETE");
+  expect((await call("maya", `/skills/${name}`)).status).toBe(404);
+});
+test("a shared skill reaches the others, and they get a new version only after a push", async () => {
+  const { name } = await ok("olga", "/skills", "POST", { name: "Ad check", description: "Check the ads", body: "Step one" }), seen = async (who: string) => (await call(who, `/skills/${name}`)).data.body ?? null;
+  expect(await seen("maya")).toBeNull();
+  await ok("olga", `/skills/${name}/share`, "PUT", { everyone: false, people: [maya, bot] });
+  expect([await seen("maya"), await seen("ben")]).toEqual(["Step one", null]);
+  expect((await ok("maya", `/commands?bot=${bot}`)).some((skill: any) => skill.name === name)).toBe(true);
+  await ok("olga", `/skills/${name}`, "PUT", { description: "Check the ads", body: "Step two" });
+  expect(await seen("maya")).toBe("Step one");
+  expect((await ok("olga", "/skills")).find((skill: any) => skill.name === name)).toMatchObject({ shared: 2, changed: true });
+  // Choosing one more person does not push the change to the others.
+  await ok("olga", `/skills/${name}/share`, "PUT", { everyone: false, people: [maya, bot, ben] });
+  expect([await seen("maya"), await seen("ben")]).toEqual(["Step one", "Step one"]);
+  await ok("olga", `/skills/${name}/push`, "POST");
+  expect([await seen("maya"), await seen("ben")]).toEqual(["Step two", "Step two"]);
+  expect((await ok("olga", `/skills/${name}`)).pending).toBeNull();
+  expect((await call("maya", `/skills/${name}`, "PUT", { description: "x", body: "mine" })).status).toBe(403);
+  const copy = await ok("maya", `/skills/${name}/copy`, "POST");
+  await ok("maya", `/skills/${copy.name}`, "PUT", { description: "My way", body: "Mine" });
+  expect([await seen("maya"), (await ok("maya", `/skills/${copy.name}`)).body]).toEqual(["Step two", "Mine"]);
+  await ok("olga", `/skills/${name}/share`, "PUT", { everyone: false, people: [ben] });
+  expect([await seen("maya"), await seen("ben")]).toEqual([null, "Step two"]);
+  // Everyone also means people who come later.
+  await ok("olga", `/skills/${name}/share`, "PUT", { everyone: true, people: [] });
+  expect(await seen("maya")).toBe("Step two");
+  expect((await ok("olga", `/skills/${name}/share`)).people.length).toBeGreaterThan(2);
+  await ok("olga", `/skills/${name}`, "DELETE");
+  expect([await seen("maya"), await seen("ben")]).toEqual([null, null]);
+});
+test("a skill with the same name is named before sharing", async () => {
+  await ok("ben", "/skills", "POST", { name: "Same", description: "Ben's", body: "Ben's" });
+  await ok("olga", "/skills", "POST", { name: "Same", description: "Olga's", body: "Use $WINDSOR_API_KEY" });
+  const choices = await ok("olga", "/skills/same/share");
+  expect(choices.ownerLinks).toBe(true);
+  expect(choices.people.filter((person: any) => person.hidden).map((person: any) => person.name)).toEqual(["Ben"]);
+  await ok("olga", "/skills/same/share", "PUT", { everyone: true, people: [] });
+  expect((await ok("ben", "/skills/same")).body).toBe("Ben's");
+  expect((await ok("maya", "/skills/same")).body).toContain("Use");
+});

@@ -7,6 +7,7 @@ import { soulText, styleOf } from "./behave.ts";
 import { botSoul, getBot } from "./bots.ts";
 import { config, TOOLS } from "./config.ts";
 import { all, type User } from "./db.ts";
+import { sharedRoot, skillsOff, syncShared } from "./skills.ts";
 
 export const profileDir = (user: Pick<User, "profile">) => join(config.profilesDir, user.profile);
 export const filesDir = (user: Pick<User, "profile">) => join(profileDir(user), "files");
@@ -22,7 +23,7 @@ const HINT = [
 const BOT_HINT = HINT.replace("A schedule made in this chat posts its results back into this chat.", "Koup gives each schedule its own chat and posts the results there.");
 
 /** The owner's agent gets these directly. The values are in the owner's Hermes .env file. */
-const OWNER_LINKS = ["KOUP_LIVE_READONLY_DATABASE_URL", "GHL_API_BASE_URL", "GHL_CREDENTIALS_ENCRYPTION_KEY", "WINDSOR_API_KEY", "WINDSOR_DATA_BASE_URL", "WINDSOR_ONBOARD_BASE_URL"];
+export const OWNER_LINKS = ["KOUP_LIVE_READONLY_DATABASE_URL", "GHL_API_BASE_URL", "GHL_CREDENTIALS_ENCRYPTION_KEY", "WINDSOR_API_KEY", "WINDSOR_DATA_BASE_URL", "WINDSOR_ONBOARD_BASE_URL"];
 const OWNER_HINT = [
   "",
   "In the terminal you have direct links as environment variables. Live Koup database (read-only PostgreSQL): psql \"$KOUP_LIVE_READONLY_DATABASE_URL\".",
@@ -46,6 +47,7 @@ export function writeProfileConfig(user: User) {
   const skill = join(profileDir(user), "skills/koup/koup-artifacts");
   mkdirSync(skill, { recursive: true, mode: 0o700 });
   writePrivate(join(skill, "SKILL.md"), ARTIFACT_SKILL);
+  syncShared(user);
   // Someone who never changed how their agent talks keeps the file Hermes made.
   if (bot || user.style) writePrivate(join(profileDir(user), "SOUL.md"), bot ? botSoul(bot) : soulText(styleOf(user)));
   writePrivate(join(profileDir(user), "config.yaml"), stringify({
@@ -62,6 +64,7 @@ export function writeProfileConfig(user: User) {
       backend: "docker", docker_image: config.sandboxImage, docker_run_as_host_user: true, container_persistent: true,
       docker_volumes: [`${filesDir(user)}:/workspace`], container_cpu: 2, container_memory: 2048, ...(user.role === "owner" ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
     },
+    skills: { external_dirs: [sharedRoot(user)], disabled: skillsOff(user) },
     plugins: { enabled: [], disabled: [] },
     auxiliary: { title_generation: { enabled: false } },
     mcp_servers: {
