@@ -87,12 +87,14 @@ test("a new person gets exactly the apps that were ticked, for reading only", as
 }, 60_000);
 
 test("Windsor and GHL say what is wrong without a key, and never the key", async () => {
-  const { windsor, ghl } = await import("../src/windsor-ghl.ts");
+  const { windsor, ghl } = await import("../src/windsor-ghl.ts"), { config } = await import("../src/config.ts"), file = config.liveEnvFile;
+  config.liveEnvFile = "/nonexistent";
   for (const app of [windsor, ghl]) {
     expect(app.tools.every((tool) => !tool.changes)).toBe(true);
     const answer = await app.call("clients", {});
     expect(answer).toMatchObject({ isError: true }); expect(answer.content[0]!.text).toMatch(/could not be reached right now/);
   }
+  config.liveEnvFile = file;
 });
 
 test("trying many names from one place is stopped", async () => {
