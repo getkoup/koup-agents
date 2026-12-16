@@ -17,7 +17,7 @@ import { DATA_URL } from "./koup-data.ts";
 import { PRACTICE_URL } from "./practice-meta.ts";
 import { TEST_META_URL } from "./test-meta.ts";
 import { ACTIONS, forgetAccounts, isMeta, isMetaUrl, LATER, metaAccounts, metaApp, ruleFor, setRule, switchMeta } from "./meta.ts";
-import { attach, historyOf, itemsOf, setItem, share, sharedPeople, shareList } from "./shares.ts";
+import { attach, historyOf, itemsOf, setItem, share, sharedPeople, shareList, tellArtifact } from "./shares.ts";
 import { chatGptLimits, startCounting, tokenUse, uploads } from "./usage.ts";
 import { accessFor, answerConfirm, appsFor, giveLevel, handleMcp, makeBot, peopleForBots } from "./proxy.ts";
 import { artifactsFor, chatItems, getChat, getUser, lastRun, newChat, resumeRuns, retryRun, startRun, stopRun } from "./runs.ts";
@@ -105,6 +105,8 @@ async function login(req: Req) {
   } catch (error) { return failed(error); }
 }
 
+/** Changes when the screens change, so a tab that is still open from before can load the new ones. */
+const LOOK = await (async () => { const folder = new URL("../web/", import.meta.url).pathname; let text = ""; for (const file of [...new Bun.Glob("*").scanSync(folder)].sort()) text += await Bun.file(folder + file).text(); return Bun.hash(text).toString(36); })();
 function events(req: Req, user: User) {
   const encoder = new TextEncoder();
   let stop = () => {};
@@ -115,7 +117,7 @@ function events(req: Req, user: User) {
       const timer = setInterval(() => send('data: {"type":"ping"}\n\n'), 20_000);
       stop = () => { unlisten(); clearInterval(timer); };
       req.signal.addEventListener("abort", () => { stop(); try { controller.close(); } catch { /* already closed */ } });
-      send('data: {"type":"hello"}\n\n');
+      send(`data: ${JSON.stringify({ type: "hello", look: LOOK })}\n\n`);
     },
     cancel() { stop(); },
   });
@@ -367,7 +369,7 @@ const server = Bun.serve({
       }),
       PATCH: guard(async (req, user) => {
         const found = myArtifact(user, req.params.id), { title } = await read(req, z.object({ title: z.string().trim().min(1).max(100) }));
-        renameArtifact(found.id, title); publish(found.user_id, { type: "chats" });
+        renameArtifact(found.id, title, user.name); tellArtifact(found, { type: "artifact-changes" }); publish(found.user_id, { type: "chats" });
       }),
       DELETE: guard((req, user) => {
         const found = myArtifact(user, req.params.id);

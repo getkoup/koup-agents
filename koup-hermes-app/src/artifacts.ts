@@ -53,7 +53,9 @@ function assertFresh(user: User, artifact: Artifact, args: any) {
   if (newest.by_id === null || newest.by_id === user.id || (one<{ version: number }>("SELECT version FROM artifact_read WHERE artifact_id = ? AND user_id = ?", artifact.id, user.id)?.version ?? 0) >= newest.version) return;
   throw new Error(`Nothing was changed. ${newest.name ?? "Someone else"} changed this artifact meanwhile. Use action read first, then make your change in the newest version.`);
 }
-export const renameArtifact = (id: string, title: string) => run("UPDATE artifacts SET title = ? WHERE id = ?", title, id);
+export const renameArtifact = (id: string, title: string, person: string) => { run("UPDATE artifacts SET title = ? WHERE id = ?", title, id); run("INSERT INTO artifact_names (artifact_id, at, person, title) VALUES (?, ?, ?, ?)", id, Date.now(), person, title); };
+/** What an edit did, in the agent's few words or else by the part that changed. */
+const whatChanged = (args: any) => String(args.what ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || (args.rows !== undefined || args.data !== undefined ? "Changed the numbers" : args.html !== undefined || args.file !== undefined ? "Changed the page" : args.css !== undefined ? "Changed the design" : args.js !== undefined ? "Changed how it works" : "Changed a few words");
 export const deleteArtifact = (id: string) => { run("DELETE FROM artifacts WHERE id = ?", id); run("DELETE FROM pins WHERE item_id = ?", id); };
 /** What was made in this answer so far, for showing it before the answer is finished. */
 export const madeSince = (chatId: string, at: number): ArtifactRef[] =>
@@ -122,8 +124,8 @@ async function chatNow(user: User) {
   return { chatId: callingChat(user.id), sure: inTool() };
 }
 
-function addVersion(user: User, artifact: Artifact, version: number, chatId: string | null, body: Buffer) {
-  run("INSERT INTO artifact_versions (artifact_id, version, body, chat_id, created_at, by_id) VALUES (?, ?, ?, ?, ?, ?)", artifact.id, version, body, chatId, Date.now(), user.id);
+function addVersion(user: User, artifact: Artifact, version: number, chatId: string | null, body: Buffer, what: string | null = null) {
+  run("INSERT INTO artifact_versions (artifact_id, version, body, chat_id, created_at, by_id, what, asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", artifact.id, version, body, chatId, Date.now(), user.id, what, (chatId && liveRuns.get(chatId)?.input?.from) || null);
   readUpTo(user, artifact.id, version);
   tellArtifact(artifact, { type: "artifact", version }, user, chatId);
 }
@@ -155,7 +157,7 @@ export async function artifactTool(user: User, args: any): Promise<string> {
       const { mime, body } = edited(user, artifact, args);
       if ((mime === "text/html") !== (artifact.mime === "text/html")) throw new Error("A page stays a page and a picture stays a picture. Use action show for a new one.");
       const version = listVersions(artifact.id)[0]!.version + 1;
-      addVersion(user, artifact, version, chatId, body);
+      addVersion(user, artifact, version, chatId, body, whatChanged(args));
       run("UPDATE artifacts SET title = ?, mime = ?, updated_at = ? WHERE id = ?", String(args.title ?? "").trim().slice(0, 100) || artifact.title, mime, Date.now(), artifact.id);
       return shown({ id: artifact.id, version }, sure);
     }
@@ -319,6 +321,7 @@ export const ARTIFACT_TOOL = {
     data: { type: "object", description: "All numbers and rows of the page as JSON. An edit with data replaces all of it." },
     rows: { type: "array", description: "For edit: change only some rows or numbers of the data. All of them must fit, or nothing changes.", items: { type: "object", properties: { in: { type: "string", description: "Where in the data, such as ads or month.days. Leave out when the data itself is the list." }, where: { type: "object", description: "Which row of the list, such as {\"name\": \"Ad 3\"}." }, set: { type: "object", description: "The new values. Other values of the row stay." }, add: { type: "object", description: "A new row for the end of the list." }, remove: { type: "boolean" }, all: { type: "boolean", description: "Change every row that fits." } } } },
     size: { type: "string", enum: ["computer", "phone"], description: "For look. Leave out for both." },
+    what: { type: "string", description: "For edit: what you changed, in a few plain words, such as \"Changed the title\". Koup shows it with the person's name." },
     id: { type: "string" }, version: { type: "number" }, search: { type: "string" },
   }, required: ["action"] },
 };
@@ -387,6 +390,8 @@ For a report that tells people what to change, such as an ads report, give every
 - When you update the report, also in a schedule, call \`read\` first. It lists what was done, by whom and when. Then: show how the numbers look since a finished change, take away what no longer makes sense, keep open suggestions with the same id, and add new ones.
 
 ## Shared artifacts
+- With every \`edit\` give \`what\`: what you changed in a few plain words. Koup adds the name and the time itself, so never write names or times of changes into the page.
+- A change in an app that is about an artifact is written on that artifact too. Give its id as \`artifact\` in use_app.
 - \`list\` also shows what others shared with this person. With \`can_edit\` false you can read it and talk about it, but not change it.
 - If someone else changed it after you looked last, Koup refuses your edit. Use \`read\` and make the change in the newest version.
 
@@ -407,5 +412,6 @@ After a new page or a big change, use \`look\` once. Open the pictures with your
 ## Limits
 - The page cannot read Koup or the person's login, and its numbers stay as they are until you change them.
 - Links open in a normal tab: use \`<a href="https://..." target="_blank">\`.
+- confirm(), alert() and prompt() work and look like Koup. Call confirm() and prompt() directly in a click, before anything else changes.
 - localStorage does not work inside an artifact. Use \`koup.save\` instead.
 `;

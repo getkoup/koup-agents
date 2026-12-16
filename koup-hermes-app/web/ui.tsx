@@ -6,6 +6,15 @@ export type IconName = keyof typeof PATHS;
 export const Icon = ({ name }: { name: IconName }) => <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>;
 export const Switch = ({ on, label, onChange, disabled }: { on: boolean; label: string; onChange: (on: boolean) => void; disabled?: boolean }) =>
   <button type="button" className={`sw ${on ? "on" : ""}`} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}><i /></button>;
+/** What is missing in a form is said in Koup's own words, not in a bubble of the browser. */
+if (typeof window !== "undefined") window.addEventListener("invalid", (event) => {
+  event.preventDefault();
+  const field = event.target as HTMLInputElement, form = field.form;
+  if (form?.querySelector(":invalid") !== field) return;
+  const name = (field.getAttribute("aria-label") ?? field.labels?.[0]?.firstChild?.textContent ?? "").trim(), { validity } = field;
+  field.focus(); field.classList.add("miss"); field.addEventListener("input", () => field.classList.remove("miss"), { once: true });
+  toast(validity.valueMissing ? `Please fill in${name ? `: ${name}` : " this field"}` : validity.tooShort ? `${name || "This"} needs at least ${field.minLength} characters.` : validity.typeMismatch && field.type === "email" ? "Please write a full email address." : `Please check${name ? `: ${name}` : " this field"}`);
+}, true);
 /** Asks for a yes in a window of Koup's own. */
 export const ask = (text: string, yes = "Delete") => new Promise<boolean>((answer) => window.dispatchEvent(new CustomEvent("koup-ask", { detail: { text, yes, answer } })));
 
@@ -45,7 +54,10 @@ export const Head = ({ title, children, action }: { title: string; children: Rea
 export const Tile = ({ children }: { children: ReactNode }) => <span className="tile">{children}</span>;
 export const Empty = ({ children }: { children: ReactNode }) => <div className="panel"><p className="small" style={{ padding: "18px 16px" }}>{children}</p></div>;
 
-export function go(path: string) { history.pushState(null, "", path); window.dispatchEvent(new PopStateEvent("popstate")); }
+/** Set when Koup has newer screens than this tab. The next page is then loaded fresh, so nothing that is being written gets lost. */
+let old = false, look = "";
+export const sawLook = (now: string) => { if (look && now !== look) old = true; look = now; };
+export function go(path: string) { if (old) return location.assign(path); history.pushState(null, "", path); window.dispatchEvent(new PopStateEvent("popstate")); }
 /** Old links used /bots. */
 const here = () => location.pathname.replace(/^\/bots(?=\/|$)/, "/agents");
 /** The chat that is open now, a person's own or one with an agent. */

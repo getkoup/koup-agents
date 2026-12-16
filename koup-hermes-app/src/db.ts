@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS artifact_read (
 CREATE TABLE IF NOT EXISTS chat_artifacts (
   chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, item TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
   PRIMARY KEY (chat_id, artifact_id, item));
+-- New names of an artifact. Everything else that was done is in its versions and in "changes".
+CREATE TABLE IF NOT EXISTS artifact_names (artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, at INTEGER NOT NULL, person TEXT NOT NULL, title TEXT NOT NULL);
 -- How far each suggestion in an artifact is. Only Koup writes this, never an agent.
 CREATE TABLE IF NOT EXISTS artifact_items (
   artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, item TEXT NOT NULL, status TEXT NOT NULL, person TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', chat_id TEXT, at INTEGER NOT NULL,
@@ -106,7 +108,7 @@ for (const table of ["chats", "artifacts"]) if (!(db.query(`PRAGMA table_info(${
 if (!(db.query("PRAGMA table_info(runs)").all() as { name: string }[]).some((column) => column.name === "send")) db.exec("ALTER TABLE runs ADD COLUMN send TEXT");
 
 // Added later: who made each version of an artifact, the chat and the person a message from an artifact belongs to, and the main switch of Meta.
-for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"]] as const)
+for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"]] as const)
   if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${kind}`);
 
 export type User = {

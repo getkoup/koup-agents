@@ -30,6 +30,39 @@ function helper(saved: Record<string, unknown>, was: Record<string, unknown>, it
   // After the page's own scripts, so its first numbers are in place and its listeners hear the change.
   addEventListener("DOMContentLoaded", () => setTimeout(restore));
 
+  // confirm(), alert() and prompt() of the browser look strange inside Koup, so the page gets Koup's own window.
+  // These functions have to answer at once. So the click stops here, and it is done again with the answer.
+  const own = { confirm: window.confirm.bind(window), prompt: window.prompt.bind(window) }, stop = {};
+  type Click = { target: EventTarget; event: Event; answers: Map<string, unknown> };
+  let click: Click | null = null, again: Map<string, unknown> | null = null;
+  addEventListener("click", (event) => { const now = click = { target: event.target!, event, answers: again ?? new Map() }; setTimeout(() => { if (click === now) click = null; }); }, true);
+  for (const name of ["error", "unhandledrejection"]) addEventListener(name, (event: any) => { if ((event.error ?? event.reason) === stop) { event.preventDefault(); event.stopImmediatePropagation(); } }, true);
+  const ask = (text: string, field: string | null, sure: boolean, done: (answer: any) => void) => {
+    const host = document.createElement("div"), root = host.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>dialog{border:1px solid var(--line);border-radius:18px;background:var(--bg);color:var(--fg);padding:18px 22px 20px;width:min(430px,calc(100vw - 28px));box-sizing:border-box;box-shadow:0 10px 32px #0003;font:14.5px/1.5 Inter,ui-sans-serif,system-ui,"Segoe UI",sans-serif}dialog::backdrop{background:#0007}p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:500;font-size:15.5px}input{box-sizing:border-box;width:100%;height:40px;margin-top:12px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:inherit;font:inherit}div{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}button{height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--line);background:none;color:inherit;font:inherit;font-size:13.5px;font-weight:500;cursor:pointer}button:last-child{background:var(--acc);border-color:var(--acc);color:var(--accfg)}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}</style><dialog><form method="dialog"><p></p><input><div><button type="button">Cancel</button><button>OK</button></div></form></dialog>`;
+    const box = root.querySelector("dialog")!, input = root.querySelector("input")!, [no, yes] = root.querySelectorAll("button");
+    root.querySelector("p")!.textContent = text;
+    if (field === null) input.remove(); else input.value = field;
+    if (!sure) no!.remove();
+    let answer: unknown = field === null ? false : null;
+    host.addEventListener("click", (event) => event.stopPropagation());
+    no!.addEventListener("click", () => box.close());
+    root.querySelector("form")!.addEventListener("submit", () => { answer = field === null ? true : input.value; });
+    box.addEventListener("close", () => { host.remove(); setTimeout(() => done(answer)); });
+    document.body.append(host); box.showModal(); (field === null ? yes! : input).focus(); input.select();
+  };
+  const wait = (key: string, text: string, field: string | null, native: () => unknown) => {
+    if (!click) return native();
+    const { target, event, answers } = click;
+    if (answers.has(key)) return answers.get(key);
+    event.preventDefault(); event.stopImmediatePropagation();
+    ask(text, field, true, (answer) => { again = new Map(answers).set(key, answer); try { target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true })); } finally { again = null; } });
+    throw stop;
+  };
+  window.confirm = (text = "") => Boolean(wait(`confirm ${text}`, String(text), null, () => own.confirm(text)));
+  window.prompt = (text = "", field = "") => wait(`prompt ${text}`, String(text), String(field), () => own.prompt(text, field)) as string | null;
+  window.alert = (text = "") => ask(String(text), null, false, () => {});
+
   // How far each suggestion is. Koup knows it, so the page only says where it goes.
   const WORDS: Record<string, string> = { progress: "In progress", done: "Done", declined: "Declined", failed: "Did not work", unsure: "Please check" };
   const fill = () => { for (const box of document.querySelectorAll<HTMLElement>("[data-koup-status]")) {

@@ -1,5 +1,5 @@
 import { ARTIFACT_TOOL, artifactTool } from "./artifacts.ts";
-import { appsForBots, botAccess, botPeople, botsFor, getBot, LEVELS, levelOf, setBotPerson, setLevel, type Level } from "./bots.ts";
+import { appsForBots, botAccess, botPeople, artifactLevel, botsFor, getBot, LEVELS, levelOf, setBotPerson, setLevel, type Level } from "./bots.ts";
 import { all, audit, newId, one, run, type Mcp, type Note, type User } from "./db.ts";
 import { botCallingChat, callingChat, connectedProfiles, liveRuns, publish } from "./live.ts";
 import { DEFAULT_MODEL } from "./models.ts";
@@ -7,7 +7,7 @@ import { HermesError } from "./hermes.ts";
 import { callTool, listTools, type AppTool } from "./outbound.ts";
 import { freeFace } from "./behave.ts";
 import { checkMeta, isMetaUrl, hideAccounts, inTurn, isMeta, keepBudget, metaAccess, metaTools, ruleFor, setRule, type Check } from "./meta.ts";
-import { addChange, doneElsewhere, endChange, setItem, suggestionIn } from "./shares.ts";
+import { addChange, artifactIn, doneElsewhere, endChange, setItem, suggestionIn, tellArtifact } from "./shares.ts";
 import { createBot } from "./people.ts";
 import { chatItems, newChat, startRun } from "./runs.ts";
 
@@ -75,7 +75,7 @@ async function useApp(user: User, args: any): Promise<CallResult> {
   }
   if (!meta && tool.changes && bot && can_change >= 2) {
     audit(user.id, "app_change_by_bot", { app: mcp.name, tool: tool.name, args: input });
-    const { chatId } = await botCallingChat(user.id), id = addChange(user, { ...change, status: "working", chatId });
+    const { chatId } = await botCallingChat(user.id), id = addChange(user, { ...change, status: "working", chatId, artifactId: chatId ? artifactIn(chatId, args.artifact, (found) => artifactLevel(user, found) !== null) : null });
     try { const result = await callTool(mcp, tool.name, input) as CallResult; endChange(id, result.isError ? "failed" : "done", "By itself", textOf(result)); return result; }
     catch (error) { endChange(id, "unsure", "By itself", (error as Error).message); throw error; }
   }
@@ -88,10 +88,10 @@ async function useApp(user: User, args: any): Promise<CallResult> {
     const { chatId, unsure } = bot ? await botCallingChat(user.id) : { chatId: callingChat(user.id), unsure: false };
     if (unsure) return say(BUSY, true);
     if (!chatId) return say("Not done: changes need a person to confirm them in a chat, so a schedule cannot make them. Report what you would have changed.", true);
-    const from = suggestionIn(chatId, args.suggestion), other = from && doneElsewhere(from.artifact_id, from.item, chatId);
+    const from = suggestionIn(chatId, args.suggestion), about = from?.artifact_id ?? artifactIn(chatId, args.artifact, (found) => artifactLevel(user, found) !== null), other = from && doneElsewhere(from.artifact_id, from.item, chatId);
     if (other) return say(`Not done: ${other.person} already did this suggestion at ${new Date(other.at).toISOString()} (${other.text}). Tell the person.`, true);
-    const changeId = addChange(user, { ...change, ...(check ? { action: check.action, client: check.client, target: check.target, what: whatOf(tool.name, check) } : {}), status: "waiting", chatId, artifactId: from?.artifact_id, item: from?.item });
-    addNote(chatId, "confirm", { mcpId: mcp.id, app: mcp.name, tool: tool.name, args: input, status: "waiting", changeId, ...(check ? { say: check.say, title: labelOf(tool.name) } : {}), ...(from ? { artifactId: from.artifact_id, item: from.item } : {}) });
+    const changeId = addChange(user, { ...change, ...(check ? { action: check.action, client: check.client, target: check.target, what: whatOf(tool.name, check) } : {}), status: "waiting", chatId, artifactId: about, item: from?.item });
+    addNote(chatId, "confirm", { mcpId: mcp.id, app: mcp.name, tool: tool.name, args: input, status: "waiting", changeId, ...(check ? { say: check.say, title: labelOf(tool.name) } : {}), ...(about ? { artifactId: about } : {}), ...(from ? { item: from.item } : {}) });
     return say("Not done yet. Koup is now showing the person a confirm card with these exact details. Tell them to check the card, then end your turn. Koup will tell you the outcome with their next message. Do not call this again.");
   }
   audit(user.id, "app_call", { app: mcp.name, tool: tool.name });
@@ -116,7 +116,7 @@ async function addApp(user: User, args: any): Promise<CallResult> {
 
 const tools = [
   { name: "apps", description: "List the apps this person can use (company apps such as Koup Data with the real client numbers: ad spend, leads, bookings, revenue; plus their own). Pass app to see its tools and their input.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, search: { type: "string" } } }, annotations: { readOnlyHint: true } },
-  { name: "use_app", description: "Use one tool of an app. See apps first for the tool names and input. Tools that make changes show the person a confirm card.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" }, suggestion: { type: "string", description: "Only when this change comes from a suggestion in an artifact: its id. Koup then shows the result there." } }, required: ["app", "tool"] } },
+  { name: "use_app", description: "Use one tool of an app. See apps first for the tool names and input. Tools that make changes show the person a confirm card.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" }, suggestion: { type: "string", description: "Only when this change comes from a suggestion in an artifact: its id. Koup then shows the result there." }, artifact: { type: "string", description: "The id of the artifact this change is about, if any, so it is written there too. Give \"none\" when the chat is about an artifact but this change is not." } }, required: ["app", "tool"] } },
   { name: "add_app", description: "Add an app (MCP) for this person from its https link. Shows them a card to approve.", inputSchema: { type: "object", properties: { name: { type: "string" }, url: { type: "string" } }, required: ["name", "url"] } },
   ARTIFACT_TOOL,
 ];
@@ -245,7 +245,9 @@ export async function answerConfirm(user: User, note: Note, yes: boolean, by = u
   const end = (status: "done" | "declined" | "failed" | "unsure" | "blocked", result: string | null = null) => {
     endChange(data.changeId, status, by.name, result);
     const said = one<{ what: string }>("SELECT what FROM changes WHERE id = ?", data.changeId ?? "")?.what ?? data.tool;
-    if (data.artifactId && one("SELECT 1 AS found FROM artifacts WHERE id = ?", data.artifactId)) setItem(data.artifactId, data.item, status === "blocked" ? "failed" : status, by.name, said, note.chat_id);
+    const about = data.artifactId ? one<{ id: string; user_id: string }>("SELECT id, user_id FROM artifacts WHERE id = ?", data.artifactId) : null;
+    if (about && !data.item) tellArtifact(about, { type: "artifact-changes" });
+    if (about && data.item) setItem(data.artifactId, data.item, status === "blocked" ? "failed" : status, by.name, said, note.chat_id);
   };
   const what = `${data.app}: ${data.tool}`, who = by.id === user.id ? {} : { by: by.id };
   if (!yes) { audit(user.id, "app_change_declined", { what, ...who }); end("declined"); return save({ status: "declined" }, `The person said no to "${what}". It was not done.`); }
@@ -255,7 +257,7 @@ export async function answerConfirm(user: User, note: Note, yes: boolean, by = u
     audit(user.id, "app_change_blocked", { what }); end("blocked", "The owner turned it off.");
     return save({ status: "blocked" }, `"${what}" was blocked because the owner turned it off. It was not done.`);
   }
-  const other = data.artifactId ? doneElsewhere(data.artifactId, data.item, note.chat_id) : null;
+  const other = data.artifactId && data.item ? doneElsewhere(data.artifactId, data.item, note.chat_id) : null;
   if (other) {
     // The suggestion stays done by the other person.
     endChange(data.changeId, "blocked", by.name, `${other.person} already did it.`);

@@ -70,6 +70,22 @@ test("someone who can edit changes it for everyone, and nobody overwrites the ot
   // A small change fits into the newest version, so it needs no new look.
   expect(last(await say("maya", doing("artifact", { action: "edit", id, rows: [{ set: { n: 7 } }] })))).toContain("preview card");
   expect((await call("ben", `/artifacts/${id}`, "DELETE")).status).toBe(403);
+  // Every change has the name of the account, and the agent only says what it did.
+  await say("ben", doing("artifact", { action: "edit", id, changes: [{ find: "<h1>Costs</h1>", replace: "<h1>All costs</h1>" }], what: "Changed the title" }));
+  await ok("maya", `/artifacts/${id}`, "PATCH", { title: "Costs 2026" });
+  expect((await ok("maya", `/artifacts/${id}`)).history.map((one: any) => [one.person, one.what])).toEqual([["Maya", 'Renamed it to "Costs 2026"'], ["Ben", "Changed the title"], ["Maya", "Changed the numbers"], ["Ben", "Changed the numbers"], ["Maya", "Made it"]]);
+  expect(last(await say("maya", doing("artifact", { action: "read", id })))).toContain("Ben: Changed the title");
+}, 30_000);
+
+test("a change made by only talking about an artifact is written on it too", async () => {
+  const id = await make("maya", "Budget plan"); await share(id, "ben", "view", "maya");
+  await ok("olga", "/meta", "PATCH", { on: true }); await rule("ben", ["read", "edit"]);
+  const chat = await say("ben", "input", { about: id }), asked = await meta("ben", "ads_update_entity", { entity_id: "9001", name: "Spring offer" }, { chat: chat.id });
+  await yes("ben", asked);
+  expect((await ok("maya", `/artifacts/${id}`)).history[0]).toMatchObject({ person: "Ben", status: "done", item: null });
+  await yes("ben", await meta("ben", "ads_update_entity", { entity_id: "9001", name: "Spring offer" }, { chat: chat.id }, { artifact: "none" }));
+  expect((await ok("maya", `/artifacts/${id}`)).history.filter((one: any) => one.status === "done").length).toBe(1);
+  await ok("olga", "/meta", "PATCH", { on: false }); await rule("ben", []);
 }, 30_000);
 
 test("the owner shares what an agent made with someone who cannot use the agent", async () => {
@@ -163,7 +179,7 @@ test("a suggestion from a shared report becomes a change, and everyone sees who 
   const start = { entity_id: "9002" }, [mine, bens] = [await press("maya", id, { data: { suggestion: "s1" } }), await press("ben", id, { data: { suggestion: "s1" } })];
   const asked = await meta("maya", "ads_activate_entity", start, { chat: mine.id }, { suggestion: "s1" }), also = await meta("ben", "ads_activate_entity", start, { chat: bens.id });
   expect((await yes("maya", asked)).status).toBe("done");
-  expect(await ok("ben", `/artifacts/${id}`)).toMatchObject({ items: [{ item: "s1", status: "done", person: "Maya" }], history: [{ person: "Maya", status: "done", item: "s1" }] });
+  expect(await ok("ben", `/artifacts/${id}`)).toMatchObject({ items: [{ item: "s1", status: "done", person: "Maya" }], history: [{ person: "Maya", status: "done", item: "s1" }, { person: "Olga, through Sales", status: "edit", what: "Made it" }] });
   // Ben's card for the same suggestion came too late.
   expect((await yes("ben", also)).why).toContain("Maya already did this");
   expect((await ok("ben", `/artifacts/${id}`)).items[0]).toMatchObject({ status: "done", person: "Maya" });

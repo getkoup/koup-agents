@@ -8,7 +8,7 @@ import { Chat } from "./chat.tsx";
 import { fitPanels, Grip } from "./grip.tsx";
 import { Asking } from "./parts.tsx";
 import { Schedules, Settings } from "./settings.tsx";
-import { attempt, changed, day, finishRemoving, forgetAll, go, Head, keepSame, Icon, More, pin, removeLater, Rename, UNDO_TIME, useGone, useLoad, usePath, type IconName } from "./ui.tsx";
+import { attempt, changed, day, finishRemoving, forgetAll, go, sawLook, Head, keepSame, Icon, More, pin, removeLater, Rename, UNDO_TIME, useGone, useLoad, usePath, type IconName } from "./ui.tsx";
 
 function Login({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
@@ -54,7 +54,7 @@ function App() {
     loadRows();
     let source: EventSource | null = null, heard = 0, hiding: Timer;
     const close = () => { source?.close(); source = null; };
-    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (["chats", "hello", "artifact-share"].includes(data.type)) loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
+    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (data.type === "hello") sawLook(data.look); if (["chats", "hello", "artifact-share"].includes(data.type)) loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
     // A browser allows only six open connections for all tabs together, so only a tab that is being looked at keeps one. It catches up when it is shown again.
     const look = () => { clearTimeout(hiding); if (document.hidden) hiding = setTimeout(close, 2000); else if (!source) open(); };
     const again = () => { if (!document.hidden) open(); };
@@ -64,6 +64,9 @@ function App() {
     look(); addEventListener("pagehide", close); addEventListener("pageshow", back); addEventListener("online", again); document.addEventListener("visibilitychange", look);
     return () => { close(); clearTimeout(hiding); clearInterval(watch); removeEventListener("pagehide", close); removeEventListener("pageshow", back); removeEventListener("online", again); document.removeEventListener("visibilitychange", look); };
   }, [me?.id]);
+  // A message lies over everything, also over an open window.
+  const raise = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { const box = raise.current; if (!note || !box?.showPopover) return; if (box.matches(":popover-open")) box.hidePopover(); box.showPopover(); }, [note]);
   const theme: Look = me ?? savedLook();
   useEffect(() => { addEventListener("resize", fitPanels); return () => removeEventListener("resize", fitPanels); }, [me?.id]);
   useLayoutEffect(() => {
@@ -84,7 +87,7 @@ function App() {
   useEffect(() => { if (!path.startsWith("/settings")) before.current = path; setShown(null); setSide(false); setMenu(false); setRows((all) => all.some((row) => row.id === chatId && row.unread) ? all.map((row) => row.id === chatId ? { ...row, unread: false } : row) : all); }, [path]);
   const viewing = useMemo(() => ({ shown, open: setShown, look: vars, pins }), [shown, vars, pins]);
   const skin = `app ${theme.dark ? "dark" : ""} ${shown ? "viewing" : ""}`, skinData = { "data-c": theme.color, "data-s": theme.shade, ref: app };
-  const toastBox = <><Asking />{note && <div className="toast" role="status"><span>{note.text}</span>{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>}</>;
+  const toastBox = <><Asking />{note && <div className="toast" role="status" popover="manual" ref={raise}><span>{note.text}</span>{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>}</>;
   if (me === undefined) return <div className={skin} {...skinData}>{toastBox}</div>;
   if (me === null) return <div className={skin} {...skinData}><Login onDone={loadMe} /></div>;
 

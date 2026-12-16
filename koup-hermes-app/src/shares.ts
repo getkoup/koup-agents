@@ -46,6 +46,11 @@ export function suggestionIn(chatId: string, named: unknown) {
   const rows = all<{ artifact_id: string; item: string }>("SELECT artifact_id, item FROM chat_artifacts WHERE chat_id = ? AND item <> '' ORDER BY at DESC", chatId);
   return rows.find((row) => row.item === String(named ?? "")) ?? rows.slice(0, 1).find((row) => { const now = getItem(row.artifact_id, row.item); return now?.status !== "done" && now?.chat_id === chatId; }) ?? null;
 }
+/** The artifact a change in this chat is about, so it is written there too: the one the agent names, else the only one this chat was opened for. */
+export function artifactIn(chatId: string, named: unknown, may: (artifact: Artifact) => boolean) {
+  const here = attached(chatId), id = typeof named === "string" && named ? named : here.length === 1 ? here[0]! : "", found = one<Artifact>("SELECT * FROM artifacts WHERE id = ?", id);
+  return found && may(found) ? found.id : null;
+}
 /** Whether someone did it in another chat meanwhile. */
 export const doneElsewhere = (artifactId: string, item: string, chatId: string) => { const now = getItem(artifactId, item); return now?.status === "done" && now.chat_id !== chatId ? now : null; };
 
@@ -53,13 +58,18 @@ const PUBLIC = "SELECT item, status, person, text, at FROM artifact_items WHERE 
 /** What happened with the suggestions of an artifact, the newest first. */
 export const itemsOf = (artifactId: string) => all<{ item: string; status: ItemStatus; person: string; text: string; at: number }>(PUBLIC, artifactId);
 export type History = { at: number; item: string | null; status: string; person: string; what: string };
-export const historyOf = (artifactId: string) => all<History>("SELECT COALESCE(done_at, at) AS at, item, status, COALESCE(approved, asked) AS person, what FROM changes WHERE artifact_id = ? AND status NOT IN ('waiting', 'working') ORDER BY COALESCE(done_at, at) DESC LIMIT 100", artifactId);
+/** Everything that was done with an artifact, the newest first. The names come from the accounts, never from an agent. */
+export const historyOf = (artifactId: string) => all<History>(`SELECT * FROM (
+  SELECT COALESCE(done_at, at) AS at, item, status, COALESCE(approved, asked) AS person, what FROM changes WHERE artifact_id = ?1 AND status NOT IN ('waiting', 'working')
+  UNION ALL SELECT v.created_at, NULL, 'edit', CASE WHEN v.asked IS NULL OR v.asked = u.name THEN COALESCE(u.name, m.name) ELSE v.asked || ', through ' || u.name END, COALESCE(v.what, CASE v.version WHEN 1 THEN 'Made it' ELSE 'Changed it' END)
+    FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id JOIN users m ON m.id = a.user_id LEFT JOIN users u ON u.id = v.by_id WHERE v.artifact_id = ?1
+  UNION ALL SELECT at, NULL, 'edit', person, 'Renamed it to "' || title || '"' FROM artifact_names WHERE artifact_id = ?1) ORDER BY at DESC LIMIT 100`, artifactId);
 /** The same for an agent that opens the artifact. */
 export function aboutChanges(artifactId: string) {
   const items = itemsOf(artifactId), history = historyOf(artifactId);
-  if (!items.length && !history.length) return "";
-  const WORD: Record<string, string> = { progress: "in progress", unsure: "not known whether it worked" };
-  return `\nWhat people did with the suggestions, written by Koup. Never change or invent this:\n${items.map((row) => `- ${row.item}: ${WORD[row.status] ?? row.status}, ${row.person}, ${new Date(row.at).toISOString()}`).join("\n")}${history.length ? `\nChanges made from this artifact:\n${history.slice(0, 40).map((row) => `- ${new Date(row.at).toISOString()} ${row.person}${row.item ? ` (${row.item})` : ""}: ${row.what}: ${WORD[row.status] ?? row.status}`).join("\n")}` : ""}`;
+  if (!items.length && history.length < 2) return "";
+  const WORD: Record<string, string> = { progress: "in progress", edit: "done", unsure: "not known whether it worked" };
+  return `\nWhat people did with this artifact, written by Koup. Never change or invent this:\n${items.map((row) => `- ${row.item}: ${WORD[row.status] ?? row.status}, ${row.person}, ${new Date(row.at).toISOString()}`).join("\n")}${history.length ? `\nEverything that was changed, the newest first:\n${history.slice(0, 40).map((row) => `- ${new Date(row.at).toISOString()} ${row.person}${row.item ? ` (${row.item})` : ""}: ${row.what}: ${WORD[row.status] ?? row.status}`).join("\n")}` : ""}`;
 }
 
 export type ChangeRow = { id: string; at: number; done_at: number | null; user_id: string; agent: string; asked: string; approved: string | null; app: string; meta: number; tool: string; action: string; client: string | null; target: string | null; what: string; args: string; status: string; result: string | null; chat_id: string | null; artifact_id: string | null; item: string | null };
