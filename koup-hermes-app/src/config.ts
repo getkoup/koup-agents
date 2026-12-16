@@ -21,6 +21,8 @@ export const config = {
   timezone: "Asia/Kolkata",
   /** The container each person's agent works in. It is built from sandbox/Dockerfile. */
   sandboxImage: "koup-agents-sandbox:1",
+  /** On a server the terminals have a Docker network of their own, which the firewall keeps away from the server. */
+  terminalNetwork: process.env.KOUP_TERMINAL_NETWORK,
   /** The hidden browser that takes pictures of artifacts. It is built from browser/Dockerfile. */
   browserImage: "koup-browser:1",
   maxUploadBytes: 25 * 1024 * 1024,

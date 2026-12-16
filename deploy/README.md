@@ -32,7 +32,7 @@ A merge into `main` runs `.github/workflows/deploy.yml` when the repository vari
 `koup-agents.caddy` is added to the Caddyfile of Koup Platform, with `KOUP_HOST` replaced by the address. Run `caddy validate` before `caddy reload`. Never replace the whole file: on the server it also has the landing pages, which the copy in the platform's repository may not have.
 
 ## Before the first real start
-- Docker terminals can reach the address book of AWS (`169.254.169.254`) and the server's own network unless the firewall stops them. Check this first.
+- `firewall.sh` keeps the terminals and Hermes away from AWS's internal address, the server itself and its private network. `koup-agents-firewall.service` runs it at every start of Docker. Only the database port (5432) of the private network stays open.
 - The old Koup must be stopped before its data is used on the server. Two copies on one data folder, or two copies of the same schedules, must never run.
 - Apps that were joined through a login page are tied to the old address and need Connect again.
 - ChatGPT is connected in Koup, under Settings, ChatGPT. Do not copy the old sign-in.

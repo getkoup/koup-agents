@@ -15,6 +15,7 @@ services:
       KOUP_HERMES_URL: http://hermes:4520
       KOUP_MCP_URL: http://app:4500/mcp
       KOUP_HERMES_CONTAINER: ${KOUP_NAME:-koup-agents}-hermes
+      KOUP_TERMINAL_NETWORK: ${KOUP_TERMINAL_NETWORK:-koup-terminals}
       KOUP_LIVE_ENV: /run/koup/production-live.env
     volumes:
       # The same path inside and outside, because Docker mounts the folders of the terminals from outside.
@@ -48,6 +49,6 @@ services:
     healthcheck: { test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4520/health"], interval: 15s, timeout: 5s, start_period: 120s, retries: 4 }
     logging: *logging
 networks:
-  inside: {}
+  inside: { driver_opts: { com.docker.network.bridge.name: koup-in } }
   # The network of the front door (Caddy). It is there already.
   edge: { external: true, name: "${KOUP_EDGE_NETWORK:-koup-edge}" }
