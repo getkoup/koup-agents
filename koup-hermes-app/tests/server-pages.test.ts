@@ -17,7 +17,7 @@ const limits = (name: string) => { const { terminal } = parse(readFileSync(`${ko
 const hasImage = docker("image", "inspect", "koup-agents-sandbox:1").exitCode === 0;
 
 beforeAll(async () => {
-  koup = await startKoup(4840);
+  koup = await startKoup(4940);
   for (const who of ["olga", "maya"]) { const response = await fetch(`${koup.url}/api/login`, { method: "POST", body: JSON.stringify({ email: `${who}@koup.test`, password: "test-password" }) }); cookies[who] = response.headers.get("set-cookie")!.split(";")[0]!; ids[who] = (await response.json() as any).id; }
 }, 90_000);
 afterAll(() => { if (box) docker("rm", "-f", box); koup?.stop(); });
