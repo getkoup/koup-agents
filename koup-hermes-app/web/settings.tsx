@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { api, type AppRow, type Job, type Me } from "./api.ts";
+import { api, ROLES, type AppRow, type Job, type Me } from "./api.ts";
 import { Face } from "./face.tsx";
 import { Badge, LevelTag, levelFrom, Look, Pop, Title } from "./parts.tsx";
-import { AccessPage, PeoplePage, PersonChat, PersonPage } from "./people.tsx";
+import { AccessPage, PeoplePage, PersonChat, PersonPage, PersonShort } from "./people.tsx";
 import { ask, attempt, Empty, go, Icon, Switch, Tile, toast, useLoad, type IconName } from "./ui.tsx";
 import { MetaPage } from "./meta.tsx";
 import { SkillsPage } from "./skills.tsx";
@@ -45,7 +45,7 @@ export const signIn = (app: AppRow, reload: () => void) => void attempt(async ()
 const TOOL_ICONS: Record<string, IconName> = { terminal: "gear", file: "file", web: "search", images: "image", memory: "brain", skills: "spark", schedules: "clock", helpers: "bot" };
 function AppsPage({ owner }: { owner: boolean }) {
   const { data, error, reload } = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), [], "apps"), tools = useLoad(() => api<{ id: string; label: string; on: boolean }[]>("/tools"), [], "tools"), [adding, setAdding] = useState(false);
-  const card = (app: AppRow, own: boolean) => <div className="ac" key={app.id}><Badge name={app.name} big /><b>{app.name}</b><p className="small one" title={app.url}>{app.url}</p><div className="af">{app.status === "connected" ? <span className="ok">Connected</span> : own ? <button className="btn" onClick={() => signIn(app, reload)}>Sign in</button> : <span className="small">Needs a sign-in by the owner</span>}
+  const card = (app: AppRow, own: boolean) => <div className="ac" key={app.id}><Badge name={app.name} big /><b>{app.name}</b><p className="small one" title={app.url}>{app.url}</p><div className="af">{app.status === "connected" ? <span className="ok">Connected</span> : own ? <button className="btn" onClick={() => signIn(app, reload)}>Sign in</button> : <span className="small">Needs a sign-in by an admin</span>}
     {own ? <button className="lk" onClick={async () => { if (await ask(`Remove ${app.name}?`, "Remove")) void attempt(() => api(`/apps/${app.id}`, "DELETE")).then(reload); }}>Remove</button> : <LevelTag level={levelFrom({ can_use: 1, can_change: app.can_change })} />}</div></div>;
   return <><Title text="What your agent can look things up in, or work with. You can also ask for an app in a chat." action={<button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Add app</button>}>Apps</Title><Oops error={error || tools.error} />
     {data && <><h2 className="sec">From the company{owner && <button className="lk go-l" onClick={() => go("/settings/access")}>Choose who can use them</button>}</h2>{data.company.length ? <div className="cds">{data.company.map((app) => card(app, false))}</div> : <p className="small">No company app is open to you yet.</p>}
@@ -63,19 +63,19 @@ const OLD: Record<string, Page> = { profile: "home", behave: "agent", password: 
 
 /** Settings take the whole window. On a phone the menu is a page of its own. */
 export function Settings({ me, path, look, back, logout }: { me: Me; path: string; look: (patch: Partial<Me>) => void; back: () => void; logout: () => void }) {
-  const [, , name, id, part] = path.split("/"), [query, setQuery] = useState(""), owner = me.role === "owner";
-  const known = OLD[name ?? ""] ?? (name || "home"), page = known in PAGES && (owner || !["people", "access", "meta"].includes(known)) ? known as Page : null;
+  const [, , name, id, part] = path.split("/"), [query, setQuery] = useState(""), owner = me.role === "owner", closed = (key: string) => me.role === "user" ? ["people", "access", "meta"].includes(key) : !owner && ["access", "meta"].includes(key);
+  const known = OLD[name ?? ""] ?? (name || "home"), page = known in PAGES && !closed(known) ? known as Page : null;
   useEffect(() => {
     const query = new URLSearchParams(location.search), added = query.get("added"), failed = query.get("signin_failed");
     if (added) toast(`${added} is connected.`); if (failed) toast(`Signing in to ${failed} did not work. Try again.`);
     if (added || failed) history.replaceState(null, "", location.pathname);
   }, []);
-  const words = query.trim().toLowerCase(), groups = GROUPS.filter(([title]) => owner || title !== "Company").map(([title, pages]) => [title, pages.filter((key) => `${PAGES[key][0]} ${FIND[key]}`.toLowerCase().includes(words))] as const).filter(([, pages]) => pages.length);
+  const words = query.trim().toLowerCase(), groups = GROUPS.map(([title, pages]) => [title, pages.filter((key) => !closed(key) && `${PAGES[key][0]} ${FIND[key]}`.toLowerCase().includes(words))] as const).filter(([, pages]) => pages.length);
   return <div className={`frame ${name ? "" : "on-menu"}`}><nav className="smenu" aria-label="Settings"><button className="row bk" onClick={back}><Icon name="back" /><span>Back to chats</span></button><Look label="Search settings" value={query} onChange={setQuery} />
     <div className="ml">{groups.map(([title, pages]) => <div key={title}>{title && <h3>{title}</h3>}{pages.map((key) => <button key={key} className={`row ${page === key ? "on" : ""}`} aria-current={page === key ? "page" : undefined} onClick={() => { go(`/settings/${key}`); setQuery(""); }}><Icon name={PAGES[key][1]} /><span>{PAGES[key][0]}</span></button>)}</div>)}{!groups.length && <p className="none">Nothing found.</p>}</div>
-    <div className="who-b"><span className="fc"><Face face={me.face} /></span><div><b>{me.name}</b><span className="small">{owner ? "Owner" : "User"}</span></div></div></nav>
+    <div className="who-b"><span className="fc"><Face face={me.face} /></span><div><b>{me.name}</b><span className="small">{ROLES[me.role]}</span></div></div></nav>
     <main className="body" key={`${page}${page === "people" ? `${id}${part}` : ""}`}><button className="back mb" onClick={() => go("/settings")}>← Settings</button><div className="in-b">
       {page === "home" ? <HomePage me={me} /> : page === "agent" ? <AgentPage me={me} look={look} /> : page === "memory" ? <MemoryPage /> : page === "skills" ? <SkillsPage me={me} name={id && decodeURIComponent(id)} /> : page === "apps" ? <AppsPage owner={owner} /> : page === "account" ? <AccountPage me={me} logout={logout} /> : page === "look" ? <LookPage me={me} look={look} />
-        : page === "access" ? <AccessPage /> : page === "meta" ? <MetaPage /> : page === "people" ? !id ? <PeoplePage /> : part && !["artifacts", "schedules", "memory"].includes(part) ? <PersonChat id={id} chat={part} /> : <PersonPage id={id} part={part} /> : <p className="none">{known in PAGES ? "This page is not open to you." : "Page not found."}</p>}
+        : page === "access" ? <AccessPage /> : page === "meta" ? <MetaPage /> : page === "people" ? !id ? <PeoplePage me={me} /> : !owner ? <PersonShort me={me} id={id} /> : part && !["artifacts", "schedules", "memory"].includes(part) ? <PersonChat id={id} chat={part} /> : <PersonPage id={id} part={part} /> : <p className="none">{known in PAGES ? "This page is not open to you." : "Page not found."}</p>}
     </div></main></div>;
 }

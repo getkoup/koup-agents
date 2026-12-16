@@ -44,11 +44,11 @@ export function Rank({ rows, unit = "", onPick, picked }: { rows: { label: strin
 /** The choices of time, the same on every page that counts something. */
 export const TIMES = [["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last year"]] as const;
 /** `who` is chosen already when someone comes from that person's page. */
-export function Analytics({ part, who }: { part?: string; who?: string }) {
-  const tab = TABS.some(([key]) => key === part) ? part! : "uploads", [days, setDays] = useState(30);
-  return <div className="an"><div className="stay"><Head title="Analytics" action={tab !== "limits" && <Pick label="Time" value={String(days)} options={[...TIMES]} onChange={(next) => setDays(Number(next))} />}>Only you can see this page.</Head>
-    <div className="tabs">{TABS.map(([key, name]) => <button key={key} className={tab === key ? "on" : ""} aria-pressed={tab === key} onClick={() => go(`/analytics/${key}`)}>{name}</button>)}</div></div>
-    {tab === "uploads" ? <Uploads days={days} /> : tab === "limits" ? <LimitsTab /> : <TokensTab key={who} who={who} days={days} trend={tab === "trends"} />}</div>;
+export function Analytics({ part, who, owner }: { part?: string; who?: string; /** Admins only see how many tokens people use. */ owner: boolean }) {
+  const tabs = TABS.filter(([key]) => owner || key === "tokens" || key === "trends"), tab = tabs.some(([key]) => key === part) ? part! : tabs[0]![0], [days, setDays] = useState(30);
+  return <div className="an"><div className="stay"><Head title="Analytics" action={tab !== "limits" && <Pick label="Time" value={String(days)} options={[...TIMES]} onChange={(next) => setDays(Number(next))} />}>{owner ? "What was uploaded, and how much AI everyone uses." : "How much AI people and agents use."}</Head>
+    <div className="tabs">{tabs.map(([key, name]) => <button key={key} className={tab === key ? "on" : ""} aria-pressed={tab === key} onClick={() => go(`/analytics/${key}`)}>{name}</button>)}</div></div>
+    {tab === "uploads" ? <Uploads days={days} /> : tab === "limits" ? <LimitsTab /> : <TokensTab key={who} owner={owner} who={who} days={days} trend={tab === "trends"} />}</div>;
 }
 
 function Uploads({ days }: { days: number }) {
@@ -67,7 +67,7 @@ function Uploads({ days }: { days: number }) {
 }
 
 const KINDS: Record<string, string> = { chat: "Chats", schedule: "Schedules", helper: "Helper agents", other: "Other" };
-function TokensTab({ days, trend, who: first = "" }: { days: number; trend: boolean; who?: string }) {
+function TokensTab({ days, trend, owner, who: first = "" }: { days: number; trend: boolean; owner: boolean; who?: string }) {
   const { data, error } = useLoad(() => api<Tokens>(`/analytics/tokens?days=${days}`), [days], `tokens ${days}`), [picked, setPicked] = useState(first), [tests, setTests] = useState(false), [weekly, setWeekly] = useState(false);
   if (!data) return error ? <p className="err">{error}</p> : null;
   const people = data.who.filter((one) => tests || !one.test || one.id === first), has = new Set(people.map((one) => one.id)), who = picked && has.has(picked) ? picked : "", mine = people.filter((one) => !who || one.id === who), daily = data.daily.filter((row) => has.has(row.id) && (!who || row.id === who)), name = people.find((one) => one.id === who)?.name;
@@ -88,8 +88,8 @@ function TokensTab({ days, trend, who: first = "" }: { days: number; trend: bool
   const list = (found: Map<string, number>, names: Record<string, string> = {}) => [...found].map(([key, total]) => ({ label: names[key] ?? key, total })).sort((a, b) => b.total - a.total);
   const chats = data.chats.filter((chat) => has.has(chat.who) && (!who || chat.who === who)).slice(0, 60), nameOf = new Map(people.map((one) => [one.id, one.name]));
   return <>{filter}<div className="an-ts"><Tile name="Tokens used" value={short(sum(mine, (one) => one.used))} note="New text read and written" /><Tile name="Written by the AI" value={short(sum(mine, (one) => one.output))} /><Tile name="Read again" value={short(sum(mine, (one) => one.cached))} note="From memory, not counted above" /><Tile name="Requests to the AI" value={short(sum(mine, (one) => one.calls))} /></div>
-    <div className="an-2"><Panel title="People and agents" text="Click one to see only its chats"><Rank unit="tokens" picked={who} onPick={(id) => setPicked(who === id ? "" : id)} rows={people.map((one) => ({ id: one.id, label: one.name, note: one.agent ? "Agent" : undefined, total: one.used }))} /></Panel>
-      <Panel title={name ? `Chats of ${name}` : "Chats"} text="The ones that used the most"><Rank unit="tokens" rows={chats.map((chat) => ({ id: `${chat.who} ${chat.id}`, label: chat.title, note: who ? KINDS[chat.kind] : nameOf.get(chat.who), total: chat.used }))} /></Panel>
+    <div className="an-2"><Panel title="People and agents" text={owner ? "Click one to see only its chats" : "Click one to see only its numbers"}><Rank unit="tokens" picked={who} onPick={(id) => setPicked(who === id ? "" : id)} rows={people.map((one) => ({ id: one.id, label: one.name, note: one.agent ? "Agent" : undefined, total: one.used }))} /></Panel>
+      {owner && <Panel title={name ? `Chats of ${name}` : "Chats"} text="The ones that used the most"><Rank unit="tokens" rows={chats.map((chat) => ({ id: `${chat.who} ${chat.id}`, label: chat.title, note: who ? KINDS[chat.kind] : nameOf.get(chat.who), total: chat.used }))} /></Panel>}
       <Panel title="Kind of work"><Rank unit="tokens" rows={list(kinds, KINDS)} /></Panel><Panel title="Models"><Rank unit="tokens" rows={list(models)} /></Panel></div></>;
 }
 

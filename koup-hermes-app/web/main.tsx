@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { api, type ArtifactRow, type ChatRow, type Job, type Me } from "./api.ts";
+import { api, type ArtifactRow, ROLES, type ChatRow, type Job, type Me } from "./api.ts";
 import { Library, pinArtifact, readLook, removeArtifact, renameArtifact, Viewer, Viewing, type Shown } from "./artifacts.tsx";
 import { Agents } from "./agents.tsx";
 import { Analytics } from "./analytics.tsx";
@@ -101,15 +101,15 @@ function App() {
       <div className="nav"><button className="row" onClick={() => to("/")}><i className="plus"><Icon name="plus" /></i><span>New chat</span></button>
         <label className="find"><Icon name="search" /><input aria-label="Search" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <button className={`row ${at(path === "/artifacts")}`} onClick={() => to("/artifacts")}><Icon name="art" /><span>Artifacts</span></button>
-        {(me.role === "owner" || bots.length > 0) && <button className={`row ${at(path.startsWith("/agents"))}`} onClick={() => to("/agents")}><Icon name="bot" /><span>Agents</span>{bots.some((bot) => bot.unread) && <i className="un" aria-label="New" />}</button>}
+        {(me.role !== "user" || bots.length > 0) && <button className={`row ${at(path.startsWith("/agents"))}`} onClick={() => to("/agents")}><Icon name="bot" /><span>Agents</span>{bots.some((bot) => bot.unread) && <i className="un" aria-label="New" />}</button>}
         <button className={`row ${at(path === "/schedules")}`} onClick={() => to("/schedules")}><Icon name="clock" /><span>Schedules</span></button>
-        {me.role === "owner" && <button className={`row ${at(path.startsWith("/analytics"))}`} onClick={() => to("/analytics")}><Icon name="bars" /><span>Analytics</span></button>}</div>
+        {me.role !== "user" && <button className={`row ${at(path.startsWith("/analytics"))}`} onClick={() => to("/analytics")}><Icon name="bars" /><span>Analytics</span></button>}</div>
       {(kept.length > 0 || found.some((row) => row.pinned)) && <div className="pins"><h3>Pinned</h3><div>{found.filter((row) => row.pinned).map(chatRow)}{kept.map(artRow)}</div></div>}
       <div className="list">{["Today", "Yesterday", "Last 7 days", "Older"].map((when) => { const group = found.filter((row) => !row.pinned && day(row.at) === when); return group.length > 0 && <div key={when}><h3>{when}</h3>{group.map(chatRow)}</div>; })}
         {!found.length && !kept.length && <p className="small" style={{ padding: 9 }}>{query ? "Nothing found." : "Your chats will be here."}</p>}</div>
       <div className="me">{menu && <div className="menu" style={{ left: 8, right: 8, bottom: 60 }}><button className="row" onClick={() => go("/settings")}><Icon name="gear" /><span>Settings</span></button><button className="row" onClick={logout}><Icon name="out" /><span>Log out</span></button></div>}
-        <button className="row" style={{ minHeight: 40 }} aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}><span className="av">{me.name[0]}</span><span style={{ flex: 1, lineHeight: 1.25 }}>{me.name}<br /><small className="small">{me.role === "owner" ? "Owner" : "User"}</small></span></button></div></aside>
-    <main className="main">{path.startsWith("/agents") ? <Agents me={me} path={path} top={top} menu={burger} /> : path.startsWith("/analytics") ? <>{top("")}<div className="page"><div className="wide">{me.role === "owner" ? <Analytics part={path.split("/")[2]} who={path.split("/")[3]} /> : <p className="small">Only the owner can see this.</p>}</div></div></> : path === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : path === "/schedules" ? <>{top("")}<SchedulePage /></> : <Chat me={me} id={chatId} rows={rows} top={top} />}</main></>}{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={path} />}{toastBox}</div></Viewing.Provider>;
+        <button className="row" style={{ minHeight: 40 }} aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}><span className="av">{me.name[0]}</span><span style={{ flex: 1, lineHeight: 1.25 }}>{me.name}<br /><small className="small">{ROLES[me.role]}</small></span></button></div></aside>
+    <main className="main">{path.startsWith("/agents") ? <Agents me={me} path={path} top={top} menu={burger} /> : path.startsWith("/analytics") ? <>{top("")}<div className="page"><div className="wide">{me.role !== "user" ? <Analytics owner={me.role === "owner"} part={path.split("/")[2]} who={path.split("/")[3]} /> : <p className="small">This page is not open to you.</p>}</div></div></> : path === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : path === "/schedules" ? <>{top("")}<SchedulePage /></> : <Chat me={me} id={chatId} rows={rows} top={top} />}</main></>}{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={path} />}{toastBox}</div></Viewing.Provider>;
 }
 function SchedulePage() {
   const { data, error, reload } = useLoad(() => api<Job[]>("/schedules"), [], "schedules");

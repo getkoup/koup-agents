@@ -51,7 +51,7 @@ test("a bot knows its job and who writes", async () => {
   const chat = await say("maya", "input", { bot });
   expect(lastText(chat)).toContain("Message from Maya.");
   expect(chat.items[0]).toMatchObject({ text: "input", from: "Maya" });
-  expect(lastText(await say("olga", "input", { bot }))).toContain("Message from Olga (the owner).");
+  expect(lastText(await say("olga", "input", { bot }))).toContain("Message from Olga (manages you).");
 });
 test("private chats with a bot stay private, and the owner can read them", async () => {
   const chat = await say("maya", "hello", { bot });
@@ -134,7 +134,7 @@ test("only the owner can add an app to a bot from a chat", async () => {
   expect((await call("maya", `/notes/${card(chat, "add_app").id}`, "POST", { yes: true })).status).toBe(403);
 });
 test("the owner's own agent makes a bot with a card and passes work to it", async () => {
-  expect(lastText(await say("maya", 'do bots {"action":"list"}'))).toContain("Only the owner");
+  expect(lastText(await say("maya", 'do bots {"action":"list"}'))).toContain("cannot make or manage agents");
   const chat = await say("olga", `do bots ${JSON.stringify({ action: "create", name: "Second", job: "Answer people.", apps: [{ app: "My own app", changes: "auto" }], people: ["Ben"], first_message: "task Hourly" })}`);
   const note = card(chat, "new_bot");
   expect(note.data).toMatchObject({ status: "waiting", people: [{ name: "Ben" }], apps: [{ name: "My own app", level: "auto" }] });

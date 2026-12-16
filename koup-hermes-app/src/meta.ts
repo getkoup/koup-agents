@@ -106,13 +106,13 @@ export type Check = {
 export async function checkMeta(user: User, mcp: Mcp, tool: AppTool, input: Record<string, unknown>): Promise<Check> {
   const rule = ruleFor(user.id, mcp.id), all = pairs(input), check: Check = { action: "read", client: null, target: null, say: [], read: !isWrite(tool) };
   const no = (why: string): Check => ({ ...check, no: why }), may = (action: Action) => rule.actions.includes(action), label = (action: Action) => ACTIONS.find((item) => item.id === action)!.label.toLowerCase();
-  if (mcp.off) return no("The owner has switched Meta off.");
-  if (!rule.actions.length) return no("The owner has not given this person or agent any access to Meta.");
+  if (mcp.off) return no("Meta is switched off.");
+  if (!rule.actions.length) return no("This person or agent has no access to Meta.");
   const given = [...new Set(all.filter(([key]) => ACCOUNT.test(key)).flatMap(([, value]) => list(value)).map(bare))];
   const foreign = (id: string) => rule.accounts && !rule.accounts.includes(id);
   if (check.read) {
-    if (!may("read")) return no("The owner has not allowed reading in Meta.");
-    if (given.some(foreign)) return no("The owner has not opened this ad account to this person or agent.");
+    if (!may("read")) return no("This person or agent is not allowed to read in Meta.");
+    if (given.some(foreign)) return no("This person or agent may not use this ad account.");
     if (rule.accounts && !given.length && tool.name !== ACCOUNTS) return no(`Name the ad account. This person or agent may only use: ${rule.accounts.join(", ")}.`);
     return check;
   }
@@ -135,10 +135,10 @@ export async function checkMeta(user: User, mcp: Mcp, tool: AppTool, input: Reco
   if (!upload || rule.accounts) for (const id of ids.slice(0, 6)) {
     const entity = await readEntity(mcp, id, account).catch((error) => { console.warn(`meta read of ${id}: ${(error as Error).message}`); return null; });
     if (!upload) current = entity;
-    if (rule.accounts && (!entity?.account || foreign(entity.account))) return no(entity?.account ? "The owner has not opened this ad account to this person or agent." : "Koup could not read from Meta which ad account this belongs to, so it was blocked.");
+    if (rule.accounts && (!entity?.account || foreign(entity.account))) return no(entity?.account ? "This person or agent may not use this ad account." : "Koup could not read from Meta which ad account this belongs to, so it was blocked.");
     if (entity?.account) account = entity.account;
   }
-  if (given.some(foreign)) return no("The owner has not opened this ad account to this person or agent.");
+  if (given.some(foreign)) return no("This person or agent may not use this ad account.");
   const about = account ? (await metaAccounts(mcp).catch(() => [])).find((item) => item.id === account) : undefined, per = centsIn(tool, about?.currency ?? "");
   const show = (value: number) => `${(value / per).toLocaleString("en-US", { minimumFractionDigits: per === 1 ? 0 : 2, maximumFractionDigits: 2 })}${about?.currency ? ` ${about.currency}` : ""}`;
   check.client = about?.name ?? account;
@@ -154,8 +154,8 @@ export async function checkMeta(user: User, mcp: Mcp, tool: AppTool, input: Reco
     check.budget = { entity: upload ? null : ids[0]!, daily: next, raises: raises || upload };
     if (raises || upload) {
       const used = one<{ sum: number | null }>("SELECT SUM(daily) AS sum FROM meta_budgets WHERE mcp_id = ? AND user_id = ? AND entity_id <> ?", mcp.id, user.id, check.budget.entity ?? "")?.sum ?? 0;
-      if (rule.max === null) return no("The owner has not set a maximum budget for this person or agent yet.");
-      if ((used + next) / per > rule.max) return no(`This is over the maximum. Their daily budgets would be ${show(used + next)} together, and the owner allows ${rule.max.toLocaleString("en-US")} a day.`);
+      if (rule.max === null) return no("There is no maximum budget for this person or agent yet, so budgets are blocked.");
+      if ((used + next) / per > rule.max) return no(`This is over the maximum. Their daily budgets would be ${show(used + next)} together, and ${rule.max.toLocaleString("en-US")} a day is allowed.`);
       check.say.push(`All their daily budgets together: ${show(used + next)} of ${rule.max.toLocaleString("en-US")}`);
     }
     check.say.push(old === null ? `Daily budget: ${show(next)}` : `Daily budget: ${show(old)} → ${show(next)}`);
@@ -166,7 +166,7 @@ export async function checkMeta(user: User, mcp: Mcp, tool: AppTool, input: Reco
   const hidden = all.some(([key, value]) => key === "name" && typeof value === "string" && !/^(daily_budget|.*status)$/i.test(value)), paused = all.some(([key, value]) => /status$/.test(key) && !/^\s*active\s*$/i.test(String(value)));
   if (tool.name === UPDATE && (other.length || hidden || paused || !needs.size)) needs.add("edit");
   const missing = [...needs].filter((action) => !may(action));
-  if (missing.length) return no(`The owner has not allowed this in Meta: ${missing.map(label).join(", ")}.`);
+  if (missing.length) return no(`This person or agent is not allowed this in Meta: ${missing.map(label).join(", ")}.`);
   return check;
 }
 

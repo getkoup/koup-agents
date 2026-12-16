@@ -1,5 +1,5 @@
 import { ARTIFACT_TOOL, artifactTool } from "./artifacts.ts";
-import { appsForBots, botAccess, botPeople, artifactLevel, botsFor, getBot, LEVELS, levelOf, setBotPerson, setLevel, type Level } from "./bots.ts";
+import { botAccess, botPeople, artifactLevel, botsFor, getBot, isStaff, LEVELS, levelOf, setBotPerson, setLevel, type Level } from "./bots.ts";
 import { all, audit, newId, one, run, type Mcp, type Note, type User } from "./db.ts";
 import { botCallingChat, callingChat, connectedProfiles, liveRuns, publish } from "./live.ts";
 import { DEFAULT_MODEL } from "./models.ts";
@@ -26,12 +26,23 @@ export function accessFor(user: User, mcp: Mcp): Access {
 export const appsFor = (user: User) =>
   all<Mcp>("SELECT * FROM mcps WHERE status = 'connected' ORDER BY name").filter((mcp) => accessFor(user, mcp).can_use);
 
+/** The apps this person can give a bot, and how far. An admin can only pass on what they may do themselves, and never Meta. What the bot already has is listed too. */
+export function appChoices(user: User, botId = "") {
+  const levels = (mcp: Mcp): readonly Level[] => {
+    if (user.role === "owner" || mcp.owner_id === user.id || (botId && mcp.owner_id === botId)) return LEVELS;
+    const access = mcp.owner_id || isMeta(mcp) ? null : accessFor(user, mcp);
+    return !access?.can_use ? [] : access.can_change ? ["off", "read", "ask"] : ["off", "read"];
+  };
+  return all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL OR owner_id = ?1 OR owner_id = ?2 OR id IN (SELECT mcp_id FROM mcp_access WHERE user_id = ?2 AND can_use = 1) ORDER BY name", user.id, botId)
+    .map((mcp) => ({ mcp, levels: levels(mcp) })).filter(({ mcp, levels }) => levels.length || (botId && accessFor(getBot(botId)!, mcp).can_use));
+}
+
 /** Finds an app by name. A shorter name is fine when only one app starts with it. */
 function findApp(user: User, name: string) {
   const mine = appsFor(user), wanted = name.trim().toLowerCase(), close = wanted ? mine.filter((mcp) => mcp.name.toLowerCase().startsWith(wanted)) : [];
   return mine.find((mcp) => mcp.name.toLowerCase() === wanted) ?? (close.length === 1 ? close[0] : undefined);
 }
-const notFound = (user: User, name: unknown) => say(`This person has no app called "${name}". Their apps: ${appsFor(user).map((mcp) => mcp.name).join(", ") || "none"}. The owner turns company apps on in Koup settings.`, true);
+const notFound = (user: User, name: unknown) => say(`This person has no app called "${name}". Their apps: ${appsFor(user).map((mcp) => mcp.name).join(", ") || "none"}. An admin turns company apps on.`, true);
 
 export function addNote(chatId: string, kind: string, data: unknown, agentText: string | null = null, source: string | null = null, at = Date.now()) {
   const id = newId();
@@ -83,7 +94,7 @@ async function useApp(user: User, args: any): Promise<CallResult> {
     if (!can_change) {
       audit(user.id, "app_change_blocked", { app: mcp.name, tool: tool.name });
       addChange(user, { ...change, status: "blocked", result: "No right to make changes", chatId: bot ? null : callingChat(user.id) });
-      return say(`Not allowed: this person can read ${mcp.name} but not make changes or upload. The owner can allow it in Koup settings.`, true);
+      return say(`Not allowed: this person can read ${mcp.name} but not make changes or upload. An admin can allow it.`, true);
     }
     const { chatId, unsure } = bot ? await botCallingChat(user.id) : { chatId: callingChat(user.id), unsure: false };
     if (unsure) return say(BUSY, true);
@@ -109,7 +120,7 @@ async function addApp(user: User, args: any): Promise<CallResult> {
   let url: URL;
   try { url = new URL(String(args.url)); } catch { return say("That is not a valid link. Ask the person for the app's MCP link.", true); }
   if (url.protocol !== "https:") return say("The link must start with https://. Apps that run as a program cannot be added here.", true);
-  if (isMetaUrl(url.href)) return say("Meta can only be added once for the whole company, by the owner in Settings, Meta.", true);
+  if (isMetaUrl(url.href)) return say("Meta can only be added once, for the whole company.", true);
   addNote(chatId, "add_app", { name: String(args.name || url.hostname).slice(0, 60), url: url.href, ...(bot ? { bot: bot.name } : {}), status: "waiting" });
   return say("Koup is now showing the person a card to add this app. They sign in there. Never ask for a password or key in the chat. Tell them to use the card, then end your turn.");
 }
@@ -123,18 +134,19 @@ const tools = [
 
 const BOTS_TOOL = {
   name: "bots",
-  description: "Koup bots, which the app shows as Agents: agents with their own job, apps, schedules and memory that chosen people can chat with. Use this when the owner wants a new bot or wants to give a bot work. "
-    + "list = the bots, and the apps and people you can choose from. create = show the owner a card to make a new bot (name, job, apps, people, first_message). tell = send a message to a bot (bot, message) and get its answer, for example to give it a new daily task; the bot makes its own schedules.",
+  description: "Koup bots, which the app shows as Agents: agents with their own job, apps, schedules and memory that chosen people can chat with. Only for admins, others are refused. Use this when the person wants a new bot or wants to give a bot work. "
+    + "list = the bots, and the apps and people you can choose from. create = show the person a card to make a new bot (name, job, apps, people, first_message). tell = send a message to a bot (bot, message) and get its answer, for example to give it a new daily task; the bot makes its own schedules.",
   inputSchema: { type: "object", properties: {
     action: { type: "string", enum: ["list", "create", "tell"] }, name: { type: "string", description: "For create: a short name." },
     job: { type: "string", description: "For create: complete instructions in plain words: what it does, how it behaves, what it must not do." },
-    apps: { type: "array", description: "For create. changes: read = only read, ask = a person confirms each change on a card, auto = makes changes by itself, also in schedules. Use auto only when the owner clearly said so.", items: { type: "object", properties: { app: { type: "string" }, changes: { type: "string", enum: ["read", "ask", "auto"] } }, required: ["app"] } },
-    people: { type: "array", description: "For create: names of people who may chat with it. The owner always can.", items: { type: "string" } },
+    apps: { type: "array", description: "For create. changes: read = only read, ask = a person confirms each change on a card, auto = makes changes by itself, also in schedules. Use auto only when the person clearly said so.", items: { type: "object", properties: { app: { type: "string" }, changes: { type: "string", enum: ["read", "ask", "auto"] } }, required: ["app"] } },
+    people: { type: "array", description: "For create: names of people who may chat with it. The person who makes it always can.", items: { type: "string" } },
     first_message: { type: "string", description: "For create: what the bot is told as soon as it exists, for example which schedules to make and when." },
     bot: { type: "string", description: "For tell: the bot's name." }, message: { type: "string", description: "For tell." },
   }, required: ["action"] },
 };
-export const peopleForBots = () => all<User>("SELECT * FROM users WHERE role = 'user' AND active = 1 AND id NOT IN (SELECT user_id FROM bots) ORDER BY name");
+/** The people someone can give a bot to: all but themselves and whoever made it, who can use it anyway. */
+export const peopleForBots = (user: User, botId = "") => all<User>("SELECT * FROM users WHERE active = 1 AND id <> ?1 AND id NOT IN (SELECT user_id FROM bots) AND id NOT IN (SELECT made_by FROM bots WHERE user_id = ?2 AND made_by IS NOT NULL) ORDER BY name", user.id, botId);
 const pick = <T extends { name: string }>(list: T[], name: unknown, what: string) => {
   const wanted = String(name ?? "").trim().toLowerCase(), same = list.filter((item) => item.name.toLowerCase() === wanted), close = wanted ? list.filter((item) => item.name.toLowerCase().startsWith(wanted)) : [];
   const found = same.length === 1 ? same[0] : !same.length && close.length === 1 ? close[0] : undefined;
@@ -143,7 +155,7 @@ const pick = <T extends { name: string }>(list: T[], name: unknown, what: string
 };
 async function bots(user: User, args: any): Promise<CallResult> {
   try {
-    const mine = botsFor(user), apps = appsForBots(user).filter((mcp) => mcp.status === "connected"), people = peopleForBots();
+    const mine = botsFor(user), choices = appChoices(user).filter(({ mcp }) => mcp.status === "connected"), apps = choices.map(({ mcp }) => mcp), people = peopleForBots(user);
     if (args.action === "list") return say(JSON.stringify({
       bots: mine.map((bot) => ({ name: bot.name, job: bot.job, on: Boolean(bot.active), apps: appsFor(bot).map((mcp) => ({ app: mcp.name, changes: levelOf(accessFor(bot, mcp)) })), people: people.filter((person) => botPeople(bot.id).includes(person.id)).map((person) => person.name) })),
       apps_to_choose: apps.map((mcp) => mcp.name), people_to_choose: people.map((person) => person.name),
@@ -152,23 +164,24 @@ async function bots(user: User, args: any): Promise<CallResult> {
       const name = String(args.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60), job = String(args.job ?? "").trim().slice(0, 20_000), chatId = callingChat(user.id);
       if (!name || !job) throw new Error("Give the bot a name and a job.");
       if (!chatId) throw new Error("A bot can only be made from a chat.");
-      if (mine.some((bot) => bot.name.toLowerCase() === name.toLowerCase())) throw new Error("There is already a bot with that name.");
+      if (one("SELECT 1 AS found FROM users JOIN bots ON bots.user_id = users.id WHERE users.name = ? COLLATE NOCASE", name)) throw new Error("There is already a bot with that name.");
       const chosen = (Array.isArray(args.apps) ? args.apps : []).map((item: any) => { const mcp = pick(apps, item?.app ?? item, "app"); return { id: mcp.id, name: mcp.name, level: (["read", "ask", "auto"] as Level[]).find((level) => level === item?.changes) ?? "read" }; });
-      if (chosen.some((app: { id: string; level: Level }) => apps.some((mcp) => mcp.id === app.id && isMeta(mcp)) && app.level !== "read")) throw new Error("A new bot can only start with read for Meta. The owner gives it more in Settings, Meta.");
+      if (chosen.some((app: { id: string; level: Level }) => apps.some((mcp) => mcp.id === app.id && isMeta(mcp)) && app.level !== "read")) throw new Error("A new bot can only start with read for Meta. More is given in Settings, Meta.");
+      for (const app of chosen) { const may = choices.find(({ mcp }) => mcp.id === app.id)!.levels; if (!may.includes(app.level)) throw new Error(`This person can give ${app.name} only: ${may.filter((level) => level !== "off").join(", ")}.`); }
       const who = (Array.isArray(args.people) ? args.people : []).filter((item: unknown) => String(item).trim().toLowerCase() !== user.name.toLowerCase()).map((item: unknown) => { const person = pick(people, item, "person"); return { id: person.id, name: person.name }; });
       addNote(chatId, "new_bot", { face: freeFace(), name, job, apps: chosen, people: who, first: String(args.first_message ?? "").trim().slice(0, 20_000), status: "waiting" });
-      return say("Not made yet. Koup is now showing the owner a card with these exact details. Tell them to check the card, then end your turn. Koup will tell you the outcome with their next message. Do not call this again.");
+      return say("Not made yet. Koup is now showing the person a card with these exact details. Tell them to check the card, then end your turn. Koup will tell you the outcome with their next message. Do not call this again.");
     }
     if (args.action === "tell") {
       const bot = pick(mine, args.bot, "bot"), message = String(args.message ?? "").trim().slice(0, 50_000);
       if (!message) throw new Error("Write the message for the bot.");
       if (!bot.active) throw new Error(`${bot.name} is turned off.`);
       const chat = newChat(bot, message, DEFAULT_MODEL, "medium", user.id);
-      startRun(bot, chat, message, [], ["The owner's own agent passed this message on."], user);
+      startRun(bot, chat, message, [], [`${user.name}'s own agent passed this message on.`], user);
       audit(user.id, "bot_told", { bot: bot.name });
       // Hermes waits 180 seconds for a tool.
       for (let i = 0; i < 150 && liveRuns.has(chat.id); i++) await Bun.sleep(1000);
-      if (liveRuns.has(chat.id)) return say(`${bot.name} got the message and is still working on it. The owner can follow it under Agents, ${bot.name}.`);
+      if (liveRuns.has(chat.id)) return say(`${bot.name} got the message and is still working on it. They can follow it under Agents, ${bot.name}.`);
       const last = (await chatItems(bot, chat.id)).findLast((item) => item.type === "assistant");
       return say(last?.type === "assistant" && last.text ? `${bot.name} answered:\n${last.text}` : `${bot.name} got the message but gave no answer.`, !last);
     }
@@ -185,13 +198,14 @@ export function giveLevel(id: string, appId: string, level: Level) {
 }
 
 /** Makes a bot with its apps and people. If there is a first message, the bot starts on it at once. */
-export async function makeBot(owner: User, input: { face?: string; name: string; job: string; apps: { id: string; level: Level }[]; people: string[]; first?: string }) {
-  const bot = await createBot(input.name, input.job, input.face ?? freeFace()), allowed = new Set(appsForBots(owner).map((mcp) => mcp.id)), people = new Set(peopleForBots().map((person) => person.id));
-  for (const app of input.apps) if (allowed.has(app.id) && LEVELS.includes(app.level)) giveLevel(bot.id, app.id, app.level);
+export async function makeBot(maker: User, input: { face?: string; name: string; job: string; apps: { id: string; level: Level }[]; people: string[]; first?: string }) {
+  const bot = await createBot(input.name, input.job, input.face ?? freeFace()), may = appChoices(maker), people = new Set(peopleForBots(maker).map((person) => person.id));
+  run("UPDATE bots SET made_by = ? WHERE user_id = ?", maker.id, bot.id);
+  for (const app of input.apps) if (may.find(({ mcp }) => mcp.id === app.id)?.levels.includes(app.level)) giveLevel(bot.id, app.id, app.level);
   for (const id of input.people) if (people.has(id)) setBotPerson(bot.id, id, true);
-  audit(owner.id, "bot_added", { id: bot.id, name: bot.name });
+  audit(maker.id, "bot_added", { id: bot.id, name: bot.name });
   publish(bot.id, { type: "chats" });
-  if (input.first) startRun(bot, newChat(bot, input.first, DEFAULT_MODEL, "medium", owner.id), input.first, [], [], owner);
+  if (input.first) startRun(bot, newChat(bot, input.first, DEFAULT_MODEL, "medium", maker.id), input.first, [], [], maker);
   return bot;
 }
 
@@ -207,7 +221,8 @@ export async function handleMcp(request: Request): Promise<Response> {
   switch (message.method) {
     case "initialize": return answer({ protocolVersion: message.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "koup", version: "1.0.0" } });
     case "ping": return answer({});
-    case "tools/list": connectedProfiles.add(user.id); return answer({ tools: user.role === "owner" ? [...tools, BOTS_TOOL] : tools });
+    // Hermes asks for this list only once, and someone can become an admin later. So every person's agent has "bots", and Koup checks the right at each call.
+    case "tools/list": connectedProfiles.add(user.id); return answer({ tools: getBot(user.id) ? tools : [...tools, BOTS_TOOL] });
     case "tools/call": {
       const args = message.params?.arguments ?? {};
       // Refused here and not with a 401, because Hermes would then stay disconnected after the person is turned on again.
@@ -220,7 +235,7 @@ export async function handleMcp(request: Request): Promise<Response> {
           case "apps": return answer(await apps(user, args));
           case "use_app": return answer(await useApp(user, args));
           case "add_app": return answer(await addApp(user, args));
-          case "bots": return answer(user.role === "owner" ? await bots(user, args) : say("Only the owner can use this.", true));
+          case "bots": return answer(isStaff(user) ? await bots(user, args) : say("This person cannot make or manage agents. An admin can.", true));
           default: return answer(say("Unknown tool", true));
         }
       } catch (error) { return answer(say(`The app did not answer properly: ${(error as Error).message.slice(0, 300)}`, true)); }
@@ -231,7 +246,7 @@ export async function handleMcp(request: Request): Promise<Response> {
 
 const textOf = (result: CallResult) => result.content.map((part: any) => part?.text ?? "").join("\n").slice(0, 4000);
 
-/** The person pressed a button on a confirm card. Access is checked again because the owner may have changed it. `by` is the person when `user` is a bot. */
+/** The person pressed a button on a confirm card. Access is checked again because it may have changed. `by` is the person when `user` is a bot. */
 export async function answerConfirm(user: User, note: Note, yes: boolean, by = user) {
   const data = JSON.parse(note.data);
   const save = (patch: object, agentText: string | null) => {
@@ -254,8 +269,8 @@ export async function answerConfirm(user: User, note: Note, yes: boolean, by = u
   const mcp = one<Mcp>("SELECT * FROM mcps WHERE id = ?", data.mcpId);
   const access = mcp ? accessFor(user, mcp) : null;
   if (!mcp || !access?.can_use || !access.can_change) {
-    audit(user.id, "app_change_blocked", { what }); end("blocked", "The owner turned it off.");
-    return save({ status: "blocked" }, `"${what}" was blocked because the owner turned it off. It was not done.`);
+    audit(user.id, "app_change_blocked", { what }); end("blocked", "This app was turned off.");
+    return save({ status: "blocked" }, `"${what}" was blocked because this app was turned off. It was not done.`);
   }
   const other = data.artifactId && data.item ? doneElsewhere(data.artifactId, data.item, note.chat_id) : null;
   if (other) {

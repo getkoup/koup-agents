@@ -13,7 +13,7 @@ const KIND: Record<string, string> = { api_server: "chat", cron: "schedule", sub
 type Session = { id: string; source: string; model: string | null; input: number; output: number; cached: number; calls: number; at: number };
 
 /** Copies what Hermes counted into Koup's own list. Only what is new since the last look is added, on the day it happened. */
-function count(user: User) {
+export function count(user: User) {
   const file = join(profileDir(user), "state.db");
   if (!existsSync(file)) return;
   const hermes = new Database(file, { readonly: true });
@@ -40,16 +40,16 @@ export function startCounting() { countAll(); setInterval(countAll, 300_000); }
 const isTest = (name: string) => /^test \d+$/i.test(name);
 const since = (days: number) => Date.now() - (Math.min(Math.max(1, Math.round(days)), 365) - 1) * DAY;
 
-/** Tokens by person, agent, chat, kind, model and day. "used" is what was new; "cached" was only read again. */
-export function tokenUse(days: number, only?: User) {
+/** Tokens by person, agent, chat, kind, model and day. "used" is what was new; "cached" was only read again. Admins get no chats, because the titles are private. */
+export function tokenUse(days: number, withChats: boolean, only?: User) {
   if (only) try { count(only); } catch (error) { console.warn(`tokens of ${only.profile}: ${(error as Error).message}`); } else countAll();
-  const from = dayOf(since(days)), users = new Map(all<User>("SELECT * FROM users").map((user) => [user.id, user])), titles = new Map(all<{ id: string; title: string }>("SELECT id, title FROM chats").map((chat) => [chat.id, chat.title]));
+  const from = dayOf(since(days)), users = new Map(all<User>("SELECT * FROM users").map((user) => [user.id, user])), gone = new Map(all<{ id: string; name: string }>("SELECT * FROM gone").map((row) => [row.id, row.name])), titles = new Map(all<{ id: string; title: string }>("SELECT id, title FROM chats").map((chat) => [chat.id, chat.title]));
   const rows = all<{ day: string; user_id: string; session_id: string; kind: string; model: string; input: number; output: number; cached: number; calls: number }>("SELECT * FROM token_days WHERE day >= ?1 AND (?2 = '' OR user_id = ?2)", from, only?.id ?? "");
   const who = new Map<string, any>(), chats = new Map<string, any>();
   const daily = new Map<string, { day: string; id: string; used: number; cached: number; kinds: Record<string, number>; models: Record<string, number> }>();
   for (const row of rows) {
     const user = users.get(row.user_id), id = row.user_id, used = row.input + row.output;
-    const person = who.get(id) ?? { id, name: user?.name ?? "Removed", agent: Boolean(user && getBot(id)), test: isTest(user?.name ?? ""), used: 0, cached: 0, output: 0, calls: 0 };
+    const person = who.get(id) ?? { id, name: user?.name ?? (gone.has(id) ? `${gone.get(id)} (deleted)` : "Removed"), agent: Boolean(user && getBot(id)), test: isTest(user?.name ?? gone.get(id) ?? ""), used: 0, cached: 0, output: 0, calls: 0 };
     person.used += used; person.cached += row.cached; person.output += row.output; person.calls += row.calls; who.set(id, person);
     const session = `${id} ${row.session_id}`, chat = chats.get(session) ?? { id: row.session_id, who: id, title: titles.get(row.session_id) ?? (row.kind === "chat" ? "Deleted chat" : row.kind === "schedule" ? "Scheduled run" : row.kind === "helper" ? "Helper agent" : "Other"), kind: row.kind, used: 0, cached: 0, last: row.day };
     chat.used += used; chat.cached += row.cached; if (row.day > chat.last) chat.last = row.day; chats.set(session, chat);
@@ -58,7 +58,7 @@ export function tokenUse(days: number, only?: User) {
   }
   // The largest chats of everyone, so a choice of one person is complete enough to read.
   const perPerson = new Map<string, number>(), top = [...chats.values()].sort((a, b) => b.used - a.used).filter((chat) => { const n = (perPerson.get(chat.who) ?? 0) + 1; perPerson.set(chat.who, n); return n <= 30; });
-  return { days: daysFrom(days), who: [...who.values()].sort((a, b) => b.used - a.used), chats: top, daily: [...daily.values()] };
+  return { days: daysFrom(days), who: [...who.values()].sort((a, b) => b.used - a.used), chats: withChats ? top : [], daily: [...daily.values()] };
 }
 const daysFrom = (days: number) => [...new Set(Array.from({ length: Math.min(Math.max(1, Math.round(days)), 365) }, (_, i) => dayOf(since(days) + i * DAY)))];
 

@@ -46,7 +46,7 @@ function Steps({ steps, live }: { steps: Step[]; live?: boolean }) {
     {open && <div className="steps">{steps.map((step) => <div key={step.id} className={step.failed ? "bad" : ""}>{step.label}{step.failed ? " (did not work)" : ""}</div>)}</div>}</>;
 }
 
-const OUTCOME: Record<string, string> = { working: "Working on it…", done: "Done", declined: "You said no. Nothing was changed.", blocked: "Blocked. The owner turned this off for you.", failed: "It did not work.", unsure: "The app did not answer. Check it before you try again.", sign_in: "Finish signing in from Settings, Apps." };
+const OUTCOME: Record<string, string> = { working: "Working on it…", done: "Done", declined: "You said no. Nothing was changed.", blocked: "Blocked. This is turned off for you.", failed: "It did not work.", unsure: "The app did not answer. Check it before you try again.", sign_in: "Finish signing in from Settings, Apps." };
 const LONG = 400, TEXTS = ["text", "message", "body", "content", "caption"], TO = ["to", "recipient", "chat", "group", "phone", "number", "contact", "channel", "email"];
 /** One value of what an app is asked to do. Nothing is hidden: a long one only starts folded. */
 function Value({ value }: { value: unknown }) {
@@ -83,7 +83,7 @@ function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readO
       {open && <div className="q-in">{agent ? <><About data={data} />{full}</> : app ? <p className="small">{data.url}<br />{data.bot ? `For ${data.bot}` : "Only for your own agent"}</p> : <><p className="small">{data.why ?? OUTCOME[data.status]}</p><Say lines={data.say} /><Args args={data.args} /></>}</div>}</div>;
   }
   return <div className="q-ask"><p className="small">{agent ? "Make this agent?" : app ? "Add this app?" : `${what} in ${data.app}?`}</p>
-    {agent ? <About data={data} /> : app ? <div className="q-who"><span className="tile"><Icon name="plug" /></span><div><b>{data.name}</b><span>{data.url}<br />{data.bot ? `${data.bot} will be able to use it. Only the owner can add it.` : "Only you will be able to use it."}</span></div></div> : <><Say lines={data.say} /><Args args={data.args} /></>}
+    {agent ? <About data={data} /> : app ? <div className="q-who"><span className="tile"><Icon name="plug" /></span><div><b>{data.name}</b><span>{data.url}<br />{data.bot ? `${data.bot} will be able to use it. Only an admin who manages it can add this.` : "Only you will be able to use it."}</span></div></div> : <><Say lines={data.say} /><Args args={data.args} /></>}
     {app && !readOnly && <input className="inp" type="password" autoComplete="off" aria-label="Key" placeholder="Key, only if the app gave you one" value={key} onChange={(event) => setKey(event.target.value)} />}
     {open && full}<div className="q-btns">{readOnly ? <span className="small">Waiting for an answer.</span> : <><button className="btn p" disabled={busy} onClick={() => answer(true)}>{busy ? "Please wait…" : agent ? "Make agent" : app ? "Add" : "Yes, do it"}</button><button className="btn" disabled={busy} onClick={() => answer(false)}>No</button></>}
       <span className="q-gap" />{full && <button className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide details" : "Details"}</button>}</div></div>;

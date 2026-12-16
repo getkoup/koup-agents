@@ -44,12 +44,12 @@ export const listAllArtifacts = (user: User) => {
 /** Everything a chat made, plus artifacts from elsewhere that it shows. */
 export const chatArtifacts = (user: User, chatId: string, shown: string[]) => { const here = [...shown, ...attached(chatId)]; return (getBot(user.id) ? listArtifacts(user) : listAllArtifacts(user)).filter((item) => item.chatId === chatId || here.includes(item.id)); };
 export const getArtifact = (id: string) => one<Artifact>("SELECT * FROM artifacts WHERE id = ?", id);
-export const listVersions = (id: string) => all<{ version: number; at: number; by: string | null }>("SELECT version, v.created_at AS at, u.name AS by FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC", id);
+export const listVersions = (id: string) => all<{ version: number; at: number; by: string | null }>("SELECT version, v.created_at AS at, COALESCE(u.name, v.asked) AS by FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC", id);
 const readUpTo = (user: User, id: string, version: number) => run("INSERT INTO artifact_read (artifact_id, user_id, version) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET version = MAX(version, excluded.version)", id, user.id, version);
 /** Stops an agent from replacing a part that someone else changed after it looked last. */
 function assertFresh(user: User, artifact: Artifact, args: any) {
   if (!["html", "file", "data", "css", "js"].some((name) => args[name] !== undefined)) return;
-  const newest = one<{ version: number; by_id: string | null; name: string | null }>("SELECT version, by_id, u.name FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC LIMIT 1", artifact.id)!;
+  const newest = one<{ version: number; by_id: string | null; name: string | null }>("SELECT version, by_id, COALESCE(u.name, v.asked) AS name FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC LIMIT 1", artifact.id)!;
   if (newest.by_id === null || newest.by_id === user.id || (one<{ version: number }>("SELECT version FROM artifact_read WHERE artifact_id = ? AND user_id = ?", artifact.id, user.id)?.version ?? 0) >= newest.version) return;
   throw new Error(`Nothing was changed. ${newest.name ?? "Someone else"} changed this artifact meanwhile. Use action read first, then make your change in the newest version.`);
 }

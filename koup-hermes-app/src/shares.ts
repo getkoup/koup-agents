@@ -11,11 +11,11 @@ export function tellArtifact(artifact: Pick<Artifact, "id" | "user_id">, event: 
 
 export const sharedPeople = (artifactId: string) => all<{ user_id: string; can_edit: number }>("SELECT user_id, can_edit FROM artifact_people WHERE artifact_id = ?", artifactId);
 /** The people an artifact can be shared with, and what each of them may do now. */
-export function shareList(artifact: Artifact) {
-  const now = new Map(sharedPeople(artifact.id).map((row) => [row.user_id, row.can_edit ? "edit" : "view"] as const)), bot = getBot(artifact.user_id);
+export function shareList(user: User, artifact: Artifact) {
+  const now = new Map(sharedPeople(artifact.id).map((row) => [row.user_id, row.can_edit ? "edit" : "view"] as const)), bot = getBot(artifact.user_id), maker = bot && one<{ made_by: string | null }>("SELECT made_by FROM bots WHERE user_id = ?", bot.id)!.made_by;
   const uses = new Set(bot ? all<{ user_id: string }>("SELECT user_id FROM bot_people WHERE bot_id = ?", bot.id).map((row) => row.user_id) : []);
   return all<User>("SELECT * FROM users WHERE active = 1 AND id <> ? AND id NOT IN (SELECT user_id FROM bots) ORDER BY name", artifact.user_id)
-    .filter((person) => !(bot && person.role === "owner")).map((person) => ({ id: person.id, name: person.name, level: now.get(person.id) ?? "off", agent: uses.has(person.id) }));
+    .filter((person) => person.id !== user.id && !(bot && person.id === maker)).map((person) => ({ id: person.id, name: person.name, level: now.get(person.id) ?? "off", agent: uses.has(person.id) }));
 }
 export function share(artifact: Artifact, personId: string, level: ShareLevel | "off") {
   if (level === "off") run("DELETE FROM artifact_people WHERE artifact_id = ? AND user_id = ?", artifact.id, personId);
@@ -61,7 +61,7 @@ export type History = { at: number; /** Set when this made a new version. */ ver
 /** Everything that was done with an artifact, the newest first. The names come from the accounts, never from an agent. */
 export const historyOf = (artifactId: string) => all<History>(`SELECT * FROM (
   SELECT COALESCE(done_at, at) AS at, NULL AS version, item, status, COALESCE(approved, asked) AS person, what FROM changes WHERE artifact_id = ?1 AND status NOT IN ('waiting', 'working')
-  UNION ALL SELECT v.created_at, v.version, NULL, 'edit', CASE WHEN v.asked IS NULL OR v.asked = u.name THEN COALESCE(u.name, m.name) ELSE v.asked || ', through ' || u.name END, COALESCE(v.what, CASE v.version WHEN 1 THEN 'Made it' ELSE 'Changed it' END)
+  UNION ALL SELECT v.created_at, v.version, NULL, 'edit', CASE WHEN u.id IS NULL AND v.asked IS NOT NULL THEN v.asked WHEN v.asked IS NULL OR v.asked = u.name THEN COALESCE(u.name, m.name) ELSE v.asked || ', through ' || u.name END, COALESCE(v.what, CASE v.version WHEN 1 THEN 'Made it' ELSE 'Changed it' END)
     FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id JOIN users m ON m.id = a.user_id LEFT JOIN users u ON u.id = v.by_id WHERE v.artifact_id = ?1
   UNION ALL SELECT at, NULL, NULL, 'edit', person, 'Renamed it to "' || title || '"' FROM artifact_names WHERE artifact_id = ?1) ORDER BY at DESC, version DESC LIMIT 500`, artifactId);
 /** The same for an agent that opens the artifact. */

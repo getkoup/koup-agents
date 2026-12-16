@@ -261,6 +261,7 @@ height:100dvh;display:flex;position:relative;overflow:hidden;background:var(--bg
 .frame .item.slim{min-height:44px;padding:7px 0}
 .frame .item:last-child{border-bottom:0}
 .frame .item>span:not(.badge,.pic-w,.lvl){flex:1;min-width:0;overflow-wrap:anywhere}
+.frame .item>span:has(>.pick){flex:none}.frame .item:has(+dialog){border-bottom:0}
 .frame .item b{font-weight:600}
 .frame button.item>svg{color:var(--faint)}
 .frame button.item:hover{color:var(--acc)}

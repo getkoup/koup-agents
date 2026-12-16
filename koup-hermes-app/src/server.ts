@@ -4,7 +4,7 @@ import { z } from "zod";
 import index from "../web/index.html";
 import { type Artifact, addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, newData, PHOTOS, renameArtifact, serveArtifact, servePicture, setSaved } from "./artifacts.ts";
 import { COLOURS, faceOf, freeFace, LENGTHS, setStyle, SHAPES, soulText, styleOf, TONES } from "./behave.ts";
-import { appsForBots, artifactPerson, botAccess, botChats, botPeople, botsFor, artifactLevel, canEditArtifact, canEditChat, canOpenArtifact, canOpenChat, canShareArtifact, canUseBot, getBot, LEVELS, levelOf, sawChat, setBotPerson, type Bot } from "./bots.ts";
+import { artifactPerson, botAccess, botChats, botPeople, botsFor, artifactLevel, canEditArtifact, canEditChat, canManageBot, canOpenArtifact, canOpenChat, canShareArtifact, canUseBot, getBot, isStaff, LEVELS, levelOf, sawChat, setBotPerson, type Bot } from "./bots.ts";
 import { config, EFFORTS, TOOLS } from "./config.ts";
 import { DEFAULT_MODEL, hasModel, keepModelsFresh, loginEnds, models, skillCommands } from "./models.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
@@ -14,13 +14,14 @@ import { listen, liveRuns, publish } from "./live.ts";
 import { connect, finishSignIn, forgetTools } from "./outbound.ts";
 import { emailProblem } from "./email.ts";
 import { createUser, hashPassword } from "./people.ts";
+import { deletePerson } from "./remove.ts";
 import { DATA_URL } from "./koup-data.ts";
 import { PRACTICE_URL } from "./practice-meta.ts";
 import { TEST_META_URL } from "./test-meta.ts";
 import { ACTIONS, forgetAccounts, isMeta, isMetaUrl, LATER, metaAccounts, metaApp, ruleFor, setRule, switchMeta } from "./meta.ts";
 import { attach, historyOf, itemsOf, setItem, share, sharedPeople, shareList, tellArtifact } from "./shares.ts";
 import { chatGptLimits, startCounting, tokenUse, uploads } from "./usage.ts";
-import { accessFor, answerConfirm, appsFor, giveLevel, handleMcp, makeBot, peopleForBots } from "./proxy.ts";
+import { accessFor, answerConfirm, appChoices, appsFor, giveLevel, handleMcp, makeBot, peopleForBots } from "./proxy.ts";
 import { artifactsFor, chatItems, getChat, getUser, lastRun, newChat, resumeRuns, retryRun, startRun, stopRun } from "./runs.ts";
 import { listJobs, startScheduleDelivery } from "./schedules.ts";
 
@@ -53,8 +54,14 @@ const guard = (handler: Handler) => async (req: Req) => {
     return result instanceof Response ? result : json(result);
   } catch (error) { return failed(error); }
 };
+const NOT_YOU = "You cannot do this.";
 const owner = (handler: Handler) => guard((req, user) => {
-  if (user.role !== "owner") throw new Problem("Only the owner can do this.", 403);
+  if (user.role !== "owner") throw new Problem(NOT_YOU, 403);
+  return handler(req, user);
+});
+/** For the owner and the admins. */
+const staff = (handler: Handler) => guard((req, user) => {
+  if (!isStaff(user)) throw new Problem(NOT_YOU, 403);
   return handler(req, user);
 });
 async function read<T>(req: Req, shape: z.ZodType<T>) {
@@ -65,15 +72,19 @@ const myChat = (user: User, id: string) => { const chat = getChat(id); if (!chat
 const agentOf = (chat: Chat) => getUser(chat.user_id)!;
 /** The owner can look at everyone's artifacts, but only the person who has one can delete it. */
 const openArtifact = (user: User, id: string) => { const found = getArtifact(id); if (!found || !canOpenArtifact(user, found)) throw new Problem("This artifact was deleted.", 404); return found; };
-const myArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (!canEditArtifact(user, found)) throw new Problem(getBot(found.user_id) ? "Only the owner can do this." : "Only the person who made it can do this.", 403); return found; };
+const myArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (!canEditArtifact(user, found)) throw new Problem(getBot(found.user_id) ? NOT_YOU : "Only the person who made it can do this.", 403); return found; };
 const person = (id: string) => { const found = getUser(id); if (!found || getBot(id)) throw new Problem("Person not found.", 404); return found; };
 const myBot = (user: User, id: string) => { const bot = getBot(id); if (!bot || !canUseBot(user, id)) throw new Problem("Agent not found.", 404); return bot; };
-const showUser = (user: User) => ({ face: faceOf(user), id: user.id, name: user.name, email: user.email, role: user.role, color: user.color, dark: Boolean(user.dark), shade: user.shade, active: Boolean(user.active) });
+/** For changes: only who manages the agent. */
+const managedBot = (user: User, id: string) => { const bot = myBot(user, id); if (!canManageBot(user, id)) throw new Problem(NOT_YOU, 403); return bot; };
+/** An admin is not told who the owner is: to them the owner is one more admin. */
+const roleOf = (user: User, viewer: User) => user.role === "owner" && viewer.role === "owner" ? "owner" : isStaff(user) ? "admin" : "user";
+const showUser = (user: User, viewer = user) => ({ face: faceOf(user), id: user.id, name: user.name, email: user.email, role: roleOf(user, viewer), color: user.color, dark: Boolean(user.dark), shade: user.shade, active: Boolean(user.active) });
 /** Adds whether this person may rename and delete each artifact. */
 const withMine = <T extends { id: string }>(user: User, rows: T[]) => rows.map((row) => { const found = getArtifact(row.id)!; return { ...row, mine: canEditArtifact(user, found), canShare: canShareArtifact(user, found) }; });
 /** Typing into an artifact: whoever may change it. */
 const typeArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (artifactLevel(user, found) !== "edit") throw new Problem("You can only read this artifact.", 403); return found; };
-const shareArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (!canShareArtifact(user, found)) throw new Problem("Only the person who made it, or the owner for an agent, can share it.", 403); return found; };
+const shareArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (!canShareArtifact(user, found)) throw new Problem("Only the person who made it can share it.", 403); return found; };
 const chatList = (user: User) => all<Chat & { pinned: number }>("SELECT *, EXISTS (SELECT 1 FROM pins WHERE pins.user_id = chats.user_id AND item_id = chats.id) AS pinned FROM chats WHERE user_id = ? ORDER BY updated_at DESC", user.id)
   .map((chat) => ({ id: chat.id, pinned: Boolean(chat.pinned), title: chat.title, model: chat.model, effort: chat.effort, unread: Boolean(chat.unread), at: chat.updated_at, busy: liveRuns.has(chat.id) }));
 const showMcp = (mcp: Mcp) => ({ id: mcp.id, name: mcp.name, url: mcp.url === PRACTICE_URL || mcp.url === TEST_META_URL ? "Practice data inside Koup" : mcp.url === DATA_URL ? "Koup's own data, read-only" : mcp.url, status: mcp.status, practice: mcp.url === PRACTICE_URL, meta: isMeta(mcp) });
@@ -188,7 +199,7 @@ async function addMcp(ownerId: string | null, name: string, url: string, key: st
   let link: URL;
   try { link = new URL(url); } catch { throw new Problem("That link does not look right."); }
   if (!["https:", "http:"].includes(link.protocol) || link.username || link.password) throw new Problem("The link must start with https://");
-  if (isMetaUrl(link.href) && ownerId) throw new Problem("Meta can only be added once for the whole company, by the owner in Settings, Meta.");
+  if (isMetaUrl(link.href) && ownerId) throw new Problem("Meta can only be added once, for the whole company.");
   if (isMetaUrl(link.href) && metaApp()) throw new Problem("Meta is already connected. Remove it first to use another token.");
   if (one("SELECT 1 AS found FROM mcps WHERE name = ? COLLATE NOCASE AND (owner_id IS NULL OR owner_id = ?)", name, ownerId) || (ownerId && getBot(ownerId) && appsFor(getBot(ownerId)!).some((mcp) => mcp.name.toLowerCase() === name.toLowerCase()))) throw new Problem("You already have an app with that name.");
   const id = newId(), header = key?.trim() ? (/^\S+ \S/.test(key.trim()) ? key.trim() : `Bearer ${key.trim()}`) : undefined;
@@ -209,7 +220,7 @@ async function noteAnswer(req: Req, user: User) {
   if (note.kind === "confirm") { await answerConfirm(agent, note, body.yes, user); return; }
   if (note.kind === "new_bot") return answerNewBot(user, note, body.yes);
   if (note.kind !== "add_app") throw new Problem("This card has no buttons.");
-  if (bot && user.role !== "owner") throw new Problem("Only the owner can add apps to an agent.", 403);
+  if (bot && !canManageBot(user, bot.id)) throw new Problem("Only an admin who manages this agent can add apps to it.", 403);
   const data = JSON.parse(note.data);
   if (data.status !== "waiting") return;
   const save = (patch: object, agentText: string | null) => run("UPDATE notes SET data = ?, agent_text = ? WHERE id = ?", JSON.stringify({ ...data, ...patch }), agentText, note.id);
@@ -220,9 +231,9 @@ async function noteAnswer(req: Req, user: User) {
   return result;
 }
 
-/** The owner's yes or no to a bot their own agent prepared. */
+/** The yes or no to a bot their own agent prepared. */
 async function answerNewBot(user: User, note: Note, yes: boolean) {
-  if (user.role !== "owner") throw new Problem("Only the owner can add agents.", 403);
+  if (!isStaff(user)) throw new Problem("Only an admin can add agents.", 403);
   const data = JSON.parse(note.data);
   const save = (patch: object, agentText: string | null = null) => {
     run("UPDATE notes SET data = ?, agent_text = ?, told_agent = 0 WHERE id = ?", JSON.stringify({ ...data, ...patch }), agentText, note.id);
@@ -230,26 +241,27 @@ async function answerNewBot(user: User, note: Note, yes: boolean) {
   };
   // Only the first click gets past this line.
   if (!run("UPDATE notes SET data = json_set(data, '$.status', 'working') WHERE id = ? AND json_extract(data, '$.status') = 'waiting'", note.id).changes) return;
-  if (!yes) return save({ status: "declined" }, `The owner said no to the bot "${data.name}". It was not made.`);
+  if (!yes) return save({ status: "declined" }, `The person said no to the bot "${data.name}". It was not made.`);
   try {
     const bot = await makeBot(user, { face: data.face, name: data.name, job: data.job, apps: data.apps, people: data.people.map((item: { id: string }) => item.id), first: data.first });
-    save({ status: "done", botId: bot.id }, `The owner said yes. The bot "${bot.name}" exists now.${data.first ? " It got its first message and is working on it." : ""}`);
+    save({ status: "done", botId: bot.id }, `The person said yes. The bot "${bot.name}" exists now.${data.first ? " It got its first message and is working on it." : ""}`);
   } catch (error) { save({ status: "waiting" }); throw error; }
 }
 
 const showApp = (bot: Bot, mcp: Mcp) => ({ ...showMcp(mcp), level: levelOf(botAccess(bot.id, mcp)), own: mcp.owner_id === bot.id });
 /** The newest chat in which a card waits for a yes from this person. */
 const waitingChat = (user: User, bot: Bot) => one<{ chat_id: string }>(`SELECT chat_id FROM notes JOIN chats ON chats.id = notes.chat_id WHERE chats.user_id = ? AND (person_id IS NULL OR person_id = ?)
-  AND (kind = 'confirm' OR (kind = 'add_app' AND ? = 'owner')) AND json_extract(data, '$.status') = 'waiting' ORDER BY notes.created_at DESC`, bot.id, user.id, user.role)?.chat_id ?? null;
+  AND (kind = 'confirm' OR (kind = 'add_app' AND ? = 1)) AND json_extract(data, '$.status') = 'waiting' ORDER BY notes.created_at DESC`, bot.id, user.id, Number(canManageBot(user, bot.id)))?.chat_id ?? null;
 const stateOf = (bot: Bot, waiting: string | null) => !bot.active ? "off" : waiting ? "need" : [...liveRuns.values()].some((live) => live.userId === bot.id) ? "work" : "idle";
 const unseen = (user: User, bot: Bot) => botChats(user, bot.id).some((chat) => chat.unread && chat.updated_at > chat.seen && !liveRuns.has(chat.id));
 const botRow = (user: User, bot: Bot, waiting = waitingChat(user, bot)) => ({ face: faceOf(bot), state: stateOf(bot, waiting), waiting, id: bot.id, name: bot.name, job: bot.job, on: Boolean(bot.active), unread: unseen(user, bot), tasks: one<{ count: number }>("SELECT COUNT(*) AS count FROM chats WHERE user_id = ? AND person_id IS NULL", bot.id)!.count });
 const botView = (user: User, bot: Bot) => ({
   ...botRow(user, bot),
   chats: botChats(user, bot.id).map((chat) => ({ id: chat.id, title: chat.title, task: chat.person_id === null, unread: Boolean(chat.unread && chat.updated_at > chat.seen), at: chat.updated_at, busy: liveRuns.has(chat.id), canDelete: canEditChat(user, chat) })),
-  apps: (user.role === "owner" ? appsForBots(user, bot.id) : appsFor(bot)).map((mcp) => showApp(bot, mcp)),
+  manage: canManageBot(user, bot.id),
+  apps: canManageBot(user, bot.id) ? appChoices(user, bot.id).map(({ mcp, levels }) => ({ ...showApp(bot, mcp), levels })) : appsFor(bot).map((mcp) => showApp(bot, mcp)),
+  ...(!canManageBot(user, bot.id) ? {} : { people: peopleForBots(user, bot.id).map((item) => ({ id: item.id, name: item.name, on: botPeople(bot.id).includes(item.id) })) }),
   ...(user.role !== "owner" ? {} : {
-    people: peopleForBots().map((item) => ({ id: item.id, name: item.name, on: botPeople(bot.id).includes(item.id) })),
     others: all<Chat & { person: string | null }>("SELECT chats.*, users.name AS person FROM chats LEFT JOIN users ON users.id = chats.person_id WHERE user_id = ? AND person_id IS NOT NULL AND person_id <> ? ORDER BY updated_at DESC", bot.id, user.id).map((chat) => ({ id: chat.id, title: chat.title, person: chat.person ?? "", at: chat.updated_at })),
   }),
 });
@@ -268,8 +280,9 @@ const seenArtifacts = (user: User, agent: User, chatId: string, items: Awaited<R
   const found = artifactsFor(agent, chatId, items);
   return { ...found, artifacts: withMine(user, agent.id === user.id ? found.artifacts : found.artifacts.filter((item) => canOpenArtifact(user, getArtifact(item.id)!))) };
 };
-const ownChat = (user: User, id: string) => { const chat = myChat(user, id); if (!canEditChat(user, chat)) throw new Problem("Only the owner can do this.", 403); return chat; };
+const ownChat = (user: User, id: string) => { const chat = myChat(user, id); if (!canEditChat(user, chat)) throw new Problem(NOT_YOU, 403); return chat; };
 
+const ORDER = ["owner", "admin", "user"];
 const personView = (target: User) => ({
   ...showUser(target), profile: target.profile, chats: chatList(target), memory: listMemory(target),
   tools: builtIn(target),
@@ -343,7 +356,7 @@ const server = Bun.serve({
       GET: guard((req, user) => {
         const query = new URL(req.url).searchParams, target = query.get("person");
         const bot = target ? getBot(target) : null;
-        if (target && !bot && user.role !== "owner") throw new Problem("Only the owner can do this.", 403);
+        if (target && !bot && user.role !== "owner") throw new Problem(NOT_YOU, 403);
         return serveFile(bot ? myBot(user, bot.id) : target ? person(target) : user, query.get("path") ?? "", req.headers.get("range"));
       }),
       POST: guard(async (req, user) => {
@@ -393,7 +406,7 @@ const server = Bun.serve({
       DELETE: guard((req, user) => { setSaved(typeArtifact(user, req.params.id).id, { saved: {}, was: {} }); }),
     },
     "/api/artifacts/:id/share": {
-      GET: guard((req, user) => shareList(shareArtifact(user, req.params.id))),
+      GET: guard((req, user) => shareList(user, shareArtifact(user, req.params.id))),
       PUT: guard(async (req, user) => {
         const found = shareArtifact(user, req.params.id), body = await read(req, z.object({ person: z.string(), level: z.enum(["off", "view", "edit"]) })), target = person(body.person);
         if (target.id === found.user_id) throw new Problem("This person made it.");
@@ -453,13 +466,13 @@ const server = Bun.serve({
       POST: guard(async (req, user) => { const body = await read(req, mcpShape); const result = await addMcp(user.id, body.name, body.url, body.key); audit(user.id, "app_added", { name: body.name, url: body.url }); return result; }),
     },
     "/api/apps/:id": {
-      POST: guard(async (req, user) => { const mcp = one<Mcp>("SELECT * FROM mcps WHERE id = ?", req.params.id); if (!mcp || (mcp.owner_id !== user.id && !(user.role === "owner" && (mcp.owner_id === null || getBot(mcp.owner_id))))) throw new Problem("App not found.", 404); return connect(mcp); }),
+      POST: guard(async (req, user) => { const mcp = one<Mcp>("SELECT * FROM mcps WHERE id = ?", req.params.id); if (!mcp || (mcp.owner_id !== user.id && !(mcp.owner_id === null ? user.role === "owner" : getBot(mcp.owner_id) && canManageBot(user, mcp.owner_id)))) throw new Problem("App not found.", 404); return connect(mcp); }),
       DELETE: guard((req, user) => { if (!run("DELETE FROM mcps WHERE id = ? AND owner_id = ?", req.params.id, user.id).changes) throw new Problem("App not found.", 404); forgetTools(req.params.id); audit(user.id, "app_removed", { id: req.params.id }); }),
     },
     "/oauth/callback": { GET: guard(async (req, user) => {
       const query = new URL(req.url).searchParams, state = query.get("state") ?? "", mcp = one<Mcp>("SELECT * FROM mcps WHERE id = ?", state.split(".")[0]);
       const bot = mcp?.owner_id ? getBot(mcp.owner_id) : null;
-      if (!mcp || (bot || !mcp.owner_id ? user.role !== "owner" : mcp.owner_id !== user.id)) throw new Problem("This sign-in link is not yours.", 403);
+      if (!mcp || (bot ? !canManageBot(user, bot.id) : mcp.owner_id ? mcp.owner_id !== user.id : user.role !== "owner")) throw new Problem("This sign-in link is not yours.", 403);
       const back = (result: string) => Response.redirect(`${bot ? `/agents/${bot.id}/tools` : `/settings/${mcp.owner_id ? "apps" : "company"}`}?${result}=${encodeURIComponent(mcp.name)}`, 303);
       const code = query.get("code");
       if (!code) return back("signin_failed");
@@ -474,17 +487,17 @@ const server = Bun.serve({
         // When Hermes is restarting, the page still opens, only without the next times.
         return Promise.all(rows.map(async (row) => ({ ...row, next: (await listJobs(getUser(row.id)!).catch(() => [])).flatMap((job) => job.on && job.next ? [job.next] : []).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null })));
       }),
-      POST: owner(async (req, user) => {
+      POST: staff(async (req, user) => {
         const body = await read(req, botShape.extend({ apps: z.array(z.object({ id: z.string(), level: levelShape })).default([]), people: z.array(z.string()).default([]), first: z.string().trim().max(20_000).optional() }));
         freeName(body.name);
         return { id: (await makeBot(user, body)).id };
       }),
     },
-    "/api/bot-choices": { GET: owner((_req, user) => ({ face: freeFace(), apps: appsForBots(user).map(showMcp), people: peopleForBots().map(({ id, name }) => ({ id, name })) })) },
+    "/api/bot-choices": { GET: staff((_req, user) => ({ face: freeFace(), apps: appChoices(user).map(({ mcp, levels }) => ({ ...showMcp(mcp), levels })), people: peopleForBots(user).map(({ id, name }) => ({ id, name })) })) },
     "/api/bots/:id": {
       GET: guard((req, user) => botView(user, myBot(user, req.params.id))),
-      PATCH: owner(async (req, user) => {
-        const bot = myBot(user, req.params.id), body = await read(req, botShape.extend({ on: z.boolean() }).partial());
+      PATCH: guard(async (req, user) => {
+        const bot = managedBot(user, req.params.id), body = await read(req, botShape.extend({ on: z.boolean() }).partial());
         if (body.name) { freeName(body.name, bot.id); run("UPDATE users SET name = ? WHERE id = ?", body.name, bot.id); }
         if (body.face) run("UPDATE users SET face = ? WHERE id = ?", body.face, bot.id);
         if (body.job) run("UPDATE bots SET job = ? WHERE user_id = ?", body.job, bot.id);
@@ -494,33 +507,35 @@ const server = Bun.serve({
         publish(bot.id, { type: "chats" });
       }),
     },
-    "/api/bots/:id/people": { PATCH: owner(async (req, user) => {
-      const bot = myBot(user, req.params.id), body = await read(req, z.object({ person: z.string(), on: z.boolean() }));
+    "/api/bots/:id/people": { PATCH: guard(async (req, user) => {
+      const bot = managedBot(user, req.params.id), body = await read(req, z.object({ person: z.string(), on: z.boolean() }));
       setBotPerson(bot.id, person(body.person).id, body.on);
       audit(user.id, "bot_person_changed", { bot: bot.id, ...body });
       publish(bot.id, { type: "chats" });
     }) },
     "/api/bots/:id/apps": {
-      PATCH: owner(async (req, user) => {
-        const bot = myBot(user, req.params.id), body = await read(req, z.object({ app: z.string(), level: levelShape }));
-        if (!appsForBots(user, bot.id).some((mcp) => mcp.id === body.app)) throw new Problem("App not found.", 404);
+      PATCH: guard(async (req, user) => {
+        const bot = managedBot(user, req.params.id), body = await read(req, z.object({ app: z.string(), level: levelShape }));
+        const choice = appChoices(user, bot.id).find(({ mcp }) => mcp.id === body.app);
+        if (!choice) throw new Problem("App not found.", 404);
+        if (!choice.levels.includes(body.level)) throw new Problem("You can only give an agent what you may do yourself.", 403);
         giveLevel(bot.id, body.app, body.level);
         audit(user.id, "access_changed", { bot: bot.id, ...body });
       }),
-      POST: owner(async (req, user) => {
-        const bot = myBot(user, req.params.id), body = await read(req, mcpShape), result = await addMcp(bot.id, body.name, body.url, body.key);
+      POST: guard(async (req, user) => {
+        const bot = managedBot(user, req.params.id), body = await read(req, mcpShape), result = await addMcp(bot.id, body.name, body.url, body.key);
         audit(user.id, "app_added", { bot: bot.name, name: body.name, url: body.url });
         return result;
       }),
     },
-    "/api/bots/:id/apps/:app": { DELETE: owner((req, user) => {
-      const bot = myBot(user, req.params.id);
+    "/api/bots/:id/apps/:app": { DELETE: guard((req, user) => {
+      const bot = managedBot(user, req.params.id);
       if (!run("DELETE FROM mcps WHERE id = ? AND owner_id = ?", req.params.app, bot.id).changes) throw new Problem("App not found.", 404);
       forgetTools(req.params.app); audit(user.id, "app_removed", { bot: bot.name, id: req.params.app });
     }) },
     "/api/bots/:id/artifacts": { GET: guard((req, user) => withMine(user, listBotArtifacts(user, myBot(user, req.params.id)))) },
     "/api/bots/:id/schedules": { GET: guard((req, user) => listJobs(myBot(user, req.params.id))) },
-    "/api/bots/:id/schedules/:job": { PATCH: owner((req, user) => changeJob(req, myBot(user, req.params.id))), DELETE: owner((req, user) => changeJob(req, myBot(user, req.params.id))) },
+    "/api/bots/:id/schedules/:job": { PATCH: guard((req, user) => changeJob(req, managedBot(user, req.params.id))), DELETE: guard((req, user) => changeJob(req, managedBot(user, req.params.id))) },
     // Someone else's private chat with a bot, to read only.
     "/api/bots/:id/chats/:chat": { GET: owner(async (req, user) => {
       const bot = myBot(user, req.params.id), chat = getChat(req.params.chat);
@@ -531,29 +546,40 @@ const server = Bun.serve({
     }) },
 
     "/api/people": {
-      GET: owner(() => all<User>("SELECT * FROM users WHERE id NOT IN (SELECT user_id FROM bots) ORDER BY role, name").map((item) => ({ ...showUser(item), apps: Object.fromEntries(all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL").map((mcp) => [mcp.id, accessFor(item, mcp)])) }))),
-      POST: owner(async (req, user) => {
+      GET: staff((_req, user) => all<User>("SELECT * FROM users WHERE id NOT IN (SELECT user_id FROM bots) ORDER BY name").map((item) => ({ ...showUser(item, user), ...(user.role === "owner" ? { apps: Object.fromEntries(all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL").map((mcp) => [mcp.id, accessFor(item, mcp)])) } : {}) }))
+        .sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role))),
+      POST: staff(async (req, user) => {
         const body = await read(req, z.object({ name: z.string().trim().min(1, "Add a name.").max(60), email: z.email("Add a real email address.").max(200), password }));
         if (one("SELECT 1 AS found FROM users WHERE email = ?", body.email.toLowerCase())) throw new Problem("Someone already uses that email.");
         const wrong = await emailProblem(body.email);
         if (wrong) throw new Problem(wrong);
         const added = await createUser({ ...body, role: "user" });
         audit(user.id, "person_added", { id: added.id, name: added.name });
-        return showUser(added);
+        return showUser(added, user);
       }),
     },
     "/api/people/:id": {
-      GET: owner((req) => personView(person(req.params.id))),
+      // An admin sees who it is and, in a box of its own, the token use. Chats, memory and rights are for the owner.
+      GET: staff((req, user) => { const target = person(req.params.id); return user.role === "owner" ? personView(target) : showUser(target, user); }),
+      DELETE: staff(async (req, user) => {
+        const target = person(req.params.id), { name } = await read(req, z.object({ name: z.string().max(200) }));
+        // Nobody learns here that this account is the owner's.
+        if (target.role === "owner") throw new Problem("Something went wrong. Please try again.", 500);
+        if (target.id === user.id) throw new Problem("You cannot delete your own account.");
+        if (name.trim().toLowerCase() !== target.name.trim().toLowerCase()) throw new Problem("The name is not the same. Nothing was deleted.");
+        await deletePerson(user, target);
+      }),
       PATCH: owner(async (req, user) => {
-        const target = person(req.params.id), body = await read(req, z.object({ active: z.boolean(), password }).partial());
+        const target = person(req.params.id), body = await read(req, z.object({ active: z.boolean(), password, admin: z.boolean() }).partial());
         if (body.active !== undefined) {
           if (target.role === "owner") throw new Problem("The owner cannot be turned off.");
           run("UPDATE users SET active = ? WHERE id = ?", Number(body.active), target.id);
           if (!body.active) await quiet(target);
         }
+        if (body.admin !== undefined && target.role !== "owner") run("UPDATE users SET admin = ? WHERE id = ?", Number(body.admin), target.id);
         if (body.password) run("UPDATE users SET password_hash = ? WHERE id = ?", await hashPassword(body.password), target.id);
         if (body.password || body.active === false) run("DELETE FROM logins WHERE user_id = ? AND user_id <> ?", target.id, user.id);
-        audit(user.id, "person_changed", { id: target.id, active: body.active, password: Boolean(body.password) });
+        audit(user.id, "person_changed", { id: target.id, active: body.active, admin: body.admin, password: Boolean(body.password) });
       }),
     },
     "/api/people/:id/chats/:chat": { GET: owner(async (req, user) => {
@@ -564,7 +590,7 @@ const server = Bun.serve({
       return { title: chat.title, items, ...artifactsFor(target, chat.id, items) };
     }) },
     "/api/people/:id/artifacts": { GET: owner((req) => listArtifacts(person(req.params.id))) },
-    "/api/people/:id/tokens": { GET: owner((req) => tokenUse(Number(new URL(req.url).searchParams.get("days")) || 30, person(req.params.id))) },
+    "/api/people/:id/tokens": { GET: staff((req, user) => tokenUse(Number(new URL(req.url).searchParams.get("days")) || 30, user.role === "owner", person(req.params.id))) },
     "/api/people/:id/memory": { DELETE: owner(async (req, user) => { const target = person(req.params.id), body = await read(req, memoryShape); deleteMemory(target, body.kind, body.text); audit(user.id, "memory_deleted", { person: target.id }); }) },
     "/api/people/:id/schedules": { GET: owner((req) => listJobs(person(req.params.id))) },
     "/api/people/:id/schedules/:job": { PATCH: owner((req) => changeJob(req, person(req.params.id))), DELETE: owner((req) => changeJob(req, person(req.params.id))) },
@@ -616,7 +642,7 @@ const server = Bun.serve({
       audit(user.id, "meta_rule_changed", { person: target.id, ...body });
     }) },
     "/api/analytics/uploads": { GET: owner((req) => uploads(Number(new URL(req.url).searchParams.get("days")) || 30)) },
-    "/api/analytics/tokens": { GET: owner((req) => tokenUse(Number(new URL(req.url).searchParams.get("days")) || 30)) },
+    "/api/analytics/tokens": { GET: staff((req, user) => tokenUse(Number(new URL(req.url).searchParams.get("days")) || 30, user.role === "owner")) },
     "/api/analytics/limits": { GET: owner(() => chatGptLimits()) },
     "/api/company/:id": { DELETE: owner((req, user) => { run("DELETE FROM mcps WHERE id = ? AND owner_id IS NULL", req.params.id); forgetTools(req.params.id); forgetAccounts(req.params.id); audit(user.id, "company_app_removed", { id: req.params.id }); }) },
     "/api/*": () => Response.json({ error: "Not found" }, { status: 404 }),

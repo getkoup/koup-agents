@@ -1,4 +1,7 @@
-export type Me = { id: string; face: string; name: string; email: string; role: "owner" | "user"; color: string; dark: boolean; shade: string; defaultModel: string; loginEnds?: number | null; models: { id: string; label: string; long: boolean }[] };
+/** The owner sees everything. An admin adds and deletes people and makes agents. */
+export type Role = "owner" | "admin" | "user";
+export const ROLES: Record<Role, string> = { owner: "Owner", admin: "Admin", user: "User" };
+export type Me = { id: string; face: string; name: string; email: string; role: Role; color: string; dark: boolean; shade: string; defaultModel: string; loginEnds?: number | null; models: { id: string; label: string; long: boolean }[] };
 export type ChatRow = { id: string; title: string; model: string; effort: string; unread: boolean; pinned: boolean; at: number; busy: boolean };
 export type Step = { id: string; label: string; done: boolean; failed: boolean };
 export type ArtifactRef = { id: string; version: number };
@@ -13,7 +16,7 @@ export type ChatData = { id: string; title: string; mine: boolean; model: string
 /** What a bot may do with an app. */
 export type Level = "off" | "read" | "ask" | "auto";
 /** A person or an agent, and what it may do with each company app. */
-export type Who = { id: string; name: string; email: string; role: "owner" | "user"; active: boolean; face: string; levels: Record<string, Level> };
+export type Who = { id: string; name: string; email: string; role: Role; active: boolean; face: string; levels: Record<string, Level> };
 export type AppRow = { id: string; name: string; url: string; status: string; practice: boolean; meta?: boolean; can_use?: number; can_change?: number };
 export type Job = { id: string; name: string; prompt: string; when: string; on: boolean; next: string | null; last: string | null; lastStatus: string | null; today: number[]; chatId: string | null };
 

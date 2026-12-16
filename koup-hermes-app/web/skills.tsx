@@ -6,10 +6,10 @@ import { Card, Field, Oops, Remove } from "./settings.tsx";
 import { GROUPS, NAMES } from "./skill-names.ts";
 import { Pick, ask, attempt, draft, go, Icon, Switch, toast, useLoad, type IconName } from "./ui.tsx";
 
-type Row = { name: string; description: string; category: string; by: "you" | "owner" | "hermes" | "koup"; on: boolean; everyone: boolean; shared: number; changed: boolean };
+type Row = { name: string; description: string; category: string; by: "you" | "company" | "hermes" | "koup"; on: boolean; everyone: boolean; shared: number; changed: boolean };
 type Skill = Pick<Row, "name" | "description" | "by" | "on"> & { body: string; text: string; files: { path: string; size: number }[]; version: number | null; versions: { version: number; note: string; at: number }[]; shared: { version: number; everyone: boolean; people: { id: string; name: string; hidden: boolean }[] } | null; pending: { text: string; now: string; files: string[] } | null };
 type Choices = { everyone: boolean; files: number; ownerLinks: boolean; people: { id: string; name: string; agent: boolean; on: boolean; hidden: boolean }[] };
-const MADE = { you: "Made by you", owner: "Shared by the owner", hermes: "Built in", koup: "Built in" };
+const MADE = { you: "Made by you", company: "Shared by an admin", hermes: "Built in", koup: "Built in" };
 const at = (name = "") => `/settings/skills${name && `/${encodeURIComponent(name)}`}`, path = (name: string) => `/skills/${encodeURIComponent(name)}`;
 const title = (text: string) => (text[0]?.toUpperCase() ?? "") + text.slice(1).replaceAll("-", " ");
 const count = (number: number, word: string) => `${number} ${word}${number === 1 ? "" : "s"}`;
@@ -17,7 +17,7 @@ const count = (number: number, word: string) => `${number} ${word}${number === 1
 /** How a skill is called and where it stands. The ones that come with Hermes get a plain name and group. */
 function shown(skill: Pick<Row, "name" | "description" | "by"> & { category?: string }): { name: string; text: string; group: string; icon: IconName } {
   const known = skill.by === "hermes" || skill.by === "koup" ? NAMES.get(skill.name) : undefined;
-  return known ?? { name: title(skill.name), text: skill.description, group: skill.by === "you" ? "Made by you" : skill.by === "owner" ? "Shared with you" : title(skill.category ?? "") || "Other", icon: skill.by === "hermes" || skill.by === "koup" ? "file" : "spark" };
+  return known ?? { name: title(skill.name), text: skill.description, group: skill.by === "you" ? "Made by you" : skill.by === "company" ? "Shared with you" : title(skill.category ?? "") || "Other", icon: skill.by === "hermes" || skill.by === "koup" ? "file" : "spark" };
 }
 
 /** The lines that differ between two texts, with one line around them. */
@@ -41,7 +41,7 @@ export function SkillsPage({ me, name }: { me: Me; name?: string }) {
   const groups = [...new Set(all.map((skill) => skill.look.group))].sort((a, b) => place(a) - place(b) || a.localeCompare(b));
   const found = all.filter((skill) => `${skill.look.name} ${skill.look.text} ${skill.name} ${skill.description}`.toLowerCase().includes(words) && (tab === "all" || (tab === "off" ? !skill.on : skill.look.group === tab)));
   const chip = (key: string, label: string, number: number) => <button key={key} className={`ch ${tab === key ? "on" : ""}`} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}<em>{number}</em></button>;
-  const note = (skill: Row) => skill.by === "you" ? skill.everyone ? "Everyone has it" : skill.shared ? `Shared with ${skill.shared}` : "Only you" : skill.by === "owner" ? "From the owner" : "Built in";
+  const note = (skill: Row) => skill.by === "you" ? skill.everyone ? "Everyone has it" : skill.shared ? `Shared with ${skill.shared}` : "Only you" : skill.by === "company" ? "Shared with you" : "Built in";
   return <><Title text={`Ways of working your agent can follow.${data ? ` ${all.length} in all, ${all.filter((skill) => skill.on).length} on.` : ""}`} action={<button className="btn p" onClick={() => setMaking(true)}><Icon name="plus" />New skill</button>}>Skills</Title>
     <div className="bar"><Look label="Search skills" value={query} onChange={setQuery} /><div className="chs">{chip("all", "All", all.length)}{groups.map((group) => chip(group, group, all.filter((skill) => skill.look.group === group).length))}{chip("off", "Off", all.filter((skill) => !skill.on).length)}</div></div><Oops error={error} />
     {data && !found.length && <p className="none">{tab === "off" && !words ? "All skills are on." : "Nothing found."}</p>}
@@ -97,7 +97,7 @@ function Viewer({ me, name, reload: reloadList }: { me: Me; name: string; reload
       <div>{others > 0 && <button className="btn p" value="push">Save and push to {others}</button>}<button className={others ? "btn" : "btn p"} value="save">{others ? "Save for me only" : "Save"}</button><button type="button" className="btn" onClick={() => setEditing(false)}>Cancel</button></div></form>
       : tab === "read" ? <>{skill.pending && <div className="hintbox"><b>You changed this skill.</b> The others still have version {skill.shared!.version}. <div className="acts"><button className="btn" aria-expanded={seeing} onClick={() => setSeeing(!seeing)}>{seeing ? "Hide the change" : "See the change"}</button><button className="btn p" onClick={() => void push()}>Push to {others}</button></div></div>}
         {skill.pending && seeing && <><Change before={skill.pending.text} after={skill.pending.now} />{skill.pending.files.length > 0 && <p className="small">Files that changed: {skill.pending.files.join(", ")}</p>}</>}
-        {skill.by === "owner" && <div className="hintbox">The owner keeps this skill up to date. New versions arrive by themselves.</div>}<Text text={skill.body} /></>
+        {skill.by === "company" && <div className="hintbox">An admin keeps this skill up to date. New versions arrive by themselves.</div>}<Text text={skill.body} /></>
       : tab === "files" ? <Card>{skill.files.map((file) => <div key={file.path}><button className="li tap" aria-expanded={open?.key === file.path} onClick={() => void peek(file.path, `path=${encodeURIComponent(file.path)}`)}><span className="g"><b>{file.path}</b></span><span className="small">{file.size < 1000 ? `${file.size} B` : `${Math.round(file.size / 1000)} KB`}</span></button>{open?.key === file.path && <pre className="peek">{open.text ?? "This file is not text."}</pre>}</div>)}</Card>
       : tab === "versions" ? <Card>{skill.versions.map((item, i) => <div key={item.version}><div className="li"><div className="g"><b>Version {item.version}</b><div className="small">{item.note} · {new Date(item.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</div></div>{i === 0 ? <span className="tag">Now</span> : <><button className="lk" aria-expanded={open?.key === `v${item.version}`} onClick={() => void peek(`v${item.version}`, `path=SKILL.md&version=${item.version}`)}>Compare</button><button className="btn" onClick={() => void change(() => api(`${path(name)}/back`, "POST", { version: item.version }), others ? "Done for you. Push it to give it to the others." : `Version ${item.version} is back.`)}>Go back</button></>}</div>
         {open?.key === `v${item.version}` && <div className="peek"><p className="small">From version {item.version} to now:</p><Change before={open.text ?? ""} after={skill.text} /></div>}</div>)}</Card>

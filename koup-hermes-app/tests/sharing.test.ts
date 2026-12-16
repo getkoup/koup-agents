@@ -142,7 +142,7 @@ test("each right in Meta is checked by itself, and nothing happens without a yes
   expect(card(asked).data).toMatchObject({ status: "waiting", say: ["Ad account: Tint Lab"] });
   expect((await yes("maya", asked)).status).toBe("done");
   await no("ads_create_campaign", { ...NEW, status: "ACTIVE" }, "turn on");
-  await no("ads_create_campaign", { ...NEW, daily_budget: 1000 }, "not set a maximum budget");
+  await no("ads_create_campaign", { ...NEW, daily_budget: 1000 }, "no maximum budget");
   await no("ads_update_entity", { entity_id: "9001", name: "X" }, "edit");
   await no("ads_activate_entity", { entity_id: "9002" }, "turn on");
   await no("ads_create_custom_audience", { name: "x" }, "not switched on");

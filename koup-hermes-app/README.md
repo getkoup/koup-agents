@@ -44,13 +44,13 @@ docker build -t koup-browser:1 browser
 ## Agents
 - The screens say "Agents". In the code, the tables and the tool they are still called bots.
 - An agent is a Hermes profile without a login (`src/bots.ts`). Its name, job and rules are written to the profile's `SOUL.md`. Hermes itself is not changed.
-- Only the owner makes and changes agents, on the Agents page or by asking their own agent (tool `bots`), which needs a yes on a card. A person sees only the agents shared with them.
+- The owner and admins make agents, and an admin changes only their own (`canManageBot`), on the Agents page or by asking their own agent (tool `bots`), which needs a yes on a card. A person sees only the agents shared with them.
 - A chat with an agent is private to the person. The owner can read it but not write in it, and that is logged.
 - Each task (a Hermes schedule) has one chat that everyone with the agent sees and can write in. Results arrive there.
 - An agent has one memory and one set of files for all its people.
 - Artifacts from a task chat are shared with everyone who has the agent. Those from a private chat stay private.
 - Each company app has a level per agent: Off, Only read, Changes ask first, Changes by itself. "Ask first" needs a person in the chat, so a task that runs alone cannot make such a change.
-- The screens let only the owner change tasks. In a chat this is an instruction to the agent, not a lock.
+- The screens let only who manages the agent change tasks. In a chat this is an instruction to the agent, not a lock.
 - Turning an agent off pauses its tasks and keeps everything. There is no delete.
 - Each agent has a face (`web/face.tsx`): drawn in code, so there are no picture files.
 
