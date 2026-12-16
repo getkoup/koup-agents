@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS artifacts (
 CREATE TABLE IF NOT EXISTS artifact_versions (
   artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, version INTEGER NOT NULL, body BLOB NOT NULL, chat_id TEXT, created_at INTEGER NOT NULL,
   PRIMARY KEY (artifact_id, version));
+-- Small pictures of artifacts for the cards, one for each set of colours. They can always be made again.
+CREATE TABLE IF NOT EXISTS artifact_pictures (
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, version INTEGER NOT NULL, look TEXT NOT NULL, picture BLOB NOT NULL, made_at INTEGER NOT NULL,
+  PRIMARY KEY (artifact_id, version, look));
 -- What the person typed into an artifact. "was" is what the page itself had there.
 CREATE TABLE IF NOT EXISTS artifact_saved (
   artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE, saved TEXT NOT NULL, was TEXT NOT NULL, told_agent INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);

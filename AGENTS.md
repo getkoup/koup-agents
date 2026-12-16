@@ -16,6 +16,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - A model chooser with the real models of the ChatGPT login, and a thinking choice (low, medium, high).
 - `/` in the message box starts a skill from the person's Hermes.
 - Artifacts: pages, charts and pictures beside the chat, with versions, saved entries, and buttons that talk to the agent.
+- At most 3 working chats and 1 scheduled job at a time, per person and per agent. More messages wait and start by themselves.
 - Schedules, made by asking in a chat. Results arrive in that same chat.
 - Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
 - Agents: made by the owner and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
@@ -42,13 +43,13 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Models and `/` skills | `src/models.ts` |
 | Apps, access and confirm cards | `src/proxy.ts`, `src/outbound.ts` |
 | Koup's numbers, and a made-up Meta account | `src/koup-data.ts`, `data-guide/`, `src/practice-meta.ts` |
-| Artifacts | `src/artifacts.ts`, `src/page-helper.ts`, `src/photo.ts`, `web/artifacts.tsx` |
+| Artifacts | `src/artifacts.ts`, `src/parts.ts`, `src/page-helper.ts`, `src/photo.ts`, `web/artifacts.tsx` |
 | Agents (called bots in the code), who may open what | `src/bots.ts`, `web/agents.tsx`, `web/face.tsx` |
 | Profile, how it behaves, memory | `src/behave.ts`, `web/you.tsx` |
 | Skills, versions and sharing | `src/skills.ts`, `web/skills.tsx` |
 | Schedules, files | `src/schedules.ts`, `src/files.ts` |
 | Settings pages | `web/settings.tsx` (the frame and Apps), `web/you.tsx`, `web/skills.tsx`, `web/people.tsx`, `web/parts.tsx`, `web/skill-names.ts` |
-| Screens, pins, undo | `web/main.tsx`, `web/chat.tsx`, `web/ui.tsx`, `web/styles.css` |
+| Screens, pins, undo, panel widths | `web/main.tsx`, `web/chat.tsx`, `web/ui.tsx`, `web/grip.tsx`, `web/styles.css` |
 | Docker images | `sandbox/` (terminal), `browser/` (artifact pictures) |
 
 Messages are in each Hermes profile. People, the chat list, access, cards and artifacts are in `koup.db`. Both are under `~/.local/share/koup-hermes`, outside Git. There is no automatic backup.

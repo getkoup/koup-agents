@@ -41,7 +41,7 @@ export function Agents({ me, path, top, menu }: { me: Me; path: string; top: (ti
 }
 
 function Team({ me }: { me: Me }) {
-  const { data, error, reload } = useLoad(() => api<Row[]>("/bots?next=1"), []), owner = me.role === "owner";
+  const { data, error, reload } = useLoad(() => api<Row[]>("/bots?next=1"), [], "agents"), owner = me.role === "owner";
   useNews(reload);
   const count = (state: Mood) => data?.filter((agent) => agent.state === state).length ?? 0;
   const sum = [[count("need"), count("need") === 1 ? "needs your yes" : "need your yes"], [count("work"), "working now"], [count("idle"), "ready"]].filter(([number]) => number).map((part) => part.join(" ")).join(", ");
@@ -88,7 +88,7 @@ function Plan({ agent, owner, jobs, reload }: { agent: Agent; owner: boolean; jo
 
 const TABS = [["c", "Chat"], ["all", "All chats"], ["plan", "Schedule"], ["artifacts", "Artifacts"], ["tools", "Tools"]] as const;
 function AgentSpace({ me, id, part, chat, menu }: { me: Me; id: string; part?: string; chat?: string; menu: ReactNode }) {
-  const { data: agent, error, reload } = useLoad(() => api<Agent>(`/bots/${id}`), [id]), jobs = useLoad(() => api<Job[]>(`/bots/${id}/schedules`), [id]), [adding, setAdding] = useState(false), owner = me.role === "owner", base = `/agents/${id}`;
+  const { data: agent, error, reload } = useLoad(() => api<Agent>(`/bots/${id}`), [id], `agent ${id}`), jobs = useLoad(() => api<Job[]>(`/bots/${id}/schedules`), [id], `agent jobs ${id}`), [adding, setAdding] = useState(false), owner = me.role === "owner", base = `/agents/${id}`;
   useNews(reload); useNews(jobs.reload);
   const tab = !part || part === "new" ? "c" : part, mine = agent?.chats.filter((item) => !item.task) ?? [], tasks = agent?.chats.filter((item) => item.task) ?? [];
   // Without a chosen chat the most useful one opens: first the one that waits for a yes.
@@ -129,6 +129,6 @@ function AgentSpace({ me, id, part, chat, menu }: { me: Me; id: string; part?: s
 }
 
 function OtherChat({ id, chat }: { id: string; chat: string }) {
-  const { data, error } = useLoad(() => api<{ title: string; items: Item[]; artifacts: ArtifactRow[] }>(`/bots/${id}/chats/${chat}`), [id, chat]);
+  const { data, error } = useLoad(() => api<{ title: string; items: Item[]; artifacts: ArtifactRow[] }>(`/bots/${id}/chats/${chat}`), [id, chat], `agent chat ${id} ${chat}`);
   return <><Back to={`/agents/${id}/all`}>Back to the agent</Back><Oops error={error} />{data && <><h1 style={{ marginTop: 8 }}>{data.title}</h1><p className="small">Read only. This visit is logged.</p><Items items={data.items} artifacts={data.artifacts} readOnly person={id} /></>}</>;
 }

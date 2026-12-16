@@ -3,10 +3,18 @@ import { one, type Chat, type User } from "./db.ts";
 import type { Step } from "./transcript.ts";
 
 /** What is happening right now: one entry per chat that is answering. */
-export type LiveRun = { chatId: string; userId: string; runId: string; input: { text: string; files: string[]; from?: string } | null; text: string; steps: Step[]; startedAt: number; state?: LiveState };
-/** Before Hermes has said it started: "starting" while Koup sends the message, "waiting" while Hermes has no free place, "stopping" when the person pressed stop. */
-export type LiveState = "starting" | "waiting" | "stopping";
+export type LiveRun = { chatId: string; userId: string; runId: string; input: { text: string; files: string[]; from?: string } | null; text: string; steps: Step[]; startedAt: number; state?: LiveState; place?: boolean };
+/** Before Hermes has said it started: "queued" while the person's other chats use all places, "starting" while Koup sends the message, "waiting" while Hermes has no free place, "stopping" when the person pressed stop. */
+export type LiveState = "queued" | "starting" | "waiting" | "stopping";
 export const liveRuns = new Map<string, LiveRun>();
+
+/** How many chats of one person, or of one bot, work at the same time. The others wait for their turn. Schedules are separate, see `writeProfileConfig`. */
+export const PLACES = 3;
+/** Whether this message may start now. The map keeps the order in which the messages came. */
+export function mayStart(live: LiveRun) {
+  const mine = [...liveRuns.values()].filter((item) => item.userId === live.userId);
+  return mine.filter((item) => item.place).length < PLACES && mine.find((item) => !item.place && item.state !== "stopping") === live;
+}
 
 /** People whose Hermes profile has connected to Koup's app tools since Koup started. */
 export const connectedProfiles = new Set<string>();

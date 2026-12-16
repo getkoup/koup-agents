@@ -79,10 +79,24 @@ docker build -t koup-browser:1 browser
 - A page runs in a closed box: it cannot use the person's login or read Koup. It gets the person's colours as CSS variables.
 - The agent learns how to make them from the skill `koup-artifacts`, which Koup writes to each profile at start.
 - Videos can be attached and played, but the agent cannot watch them.
+- A page has parts: HTML, styles (`css`), script (`js`) and data (JSON). The agent sends only the part that changes (`src/parts.ts`). They are kept together in one file, so old artifacts work too.
+- `rows` changes, adds or removes single rows in the data.
+- When only the data changed, an open page gets the new numbers without loading again, if its script draws with `koup.onData`. Other pages load again and go back to the same place.
+- Links open as normal browser tabs, outside the closed box.
+- Cards show a saved picture (table `artifact_pictures`), made by the same hidden browser the first time someone sees the card. Without a picture the page itself is shown. The browser keeps a version it has loaded and only asks whether it is still right.
 - Small edits: the agent sends only the text to replace (`changes`) or new numbers for the page's data block (`data`). If a piece does not fit exactly, nothing changes. Each edit is still stored as a full version.
 - What a person types into a page is saved by itself (`src/page-helper.ts`, table `artifact_saved`) and shows in every version until they press Reset. If the agent later changes that same starting number, the agent's newer number shows. The agent is told about entries with the person's next message.
 - A button in a page can start the agent in the artifact's chat (`koup.ask`) or leave it a note (`koup.tell`). Both need a real click inside the page. Changes in company apps still need the confirm card.
 - Pictures: with the action `look` the agent photographs a page in a hidden browser inside Docker (`src/photo.ts`). Build it once: `docker build -t koup-browser:1 browser`. The pictures are in the person's `temp/artifact-pictures` and are deleted when they are older than 24 hours, checked every hour.
+
+## Panels and speed
+- The menu and the artifact panel can be dragged wider (`web/grip.tsx`). The widths are remembered per browser. A double click puts them back. The chat always keeps 360 pixels, and a phone shows one thing at a time.
+- A screen that was open before shows at once and is brought up to date behind it (`useLoad` in `web/ui.tsx`). Logging out empties this.
+- A long chat draws its newest 10 messages first and the rest just after. A live answer redraws only itself.
+
+## How much at once
+- Each person has 3 working chats, and so has each agent, for everyone who uses it together (`PLACES` in `src/live.ts`). A message over that is saved, says that it waits, and starts by itself.
+- Each person and each agent runs 1 scheduled job at a time (`cron.max_parallel_jobs` in the Hermes profile). Scheduled jobs do not use the 3 places.
 
 ## Connection
 - Each visible tab keeps one event stream. A hidden tab gives its stream back and catches up when it is shown, because a browser allows only six.

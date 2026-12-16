@@ -12,7 +12,7 @@ type PersonFull = Omit<Person, "apps"> & { profile: string; chats: ChatRow[]; me
 const giveApp = (person: string, app: string, level: Level) => api(`/people/${person}/access`, "PATCH", { app, can_use: level !== "off", can_change: level === "ask" });
 
 export function PeoplePage() {
-  const { data, error, reload } = useLoad(() => api<Person[]>("/people"), []), apps = useLoad(() => api<AppRow[]>("/company"), []), [busy, setBusy] = useState(false), [adding, setAdding] = useState(false);
+  const { data, error, reload } = useLoad(() => api<Person[]>("/people"), [], "people"), apps = useLoad(() => api<AppRow[]>("/company"), [], "company"), [busy, setBusy] = useState(false), [adding, setAdding] = useState(false);
   const add = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setBusy(true);
     const body = Object.fromEntries(new FormData(event.currentTarget));
@@ -29,7 +29,7 @@ export function PeoplePage() {
 
 /** One person. The fourth part of the address opens one of their chats, or a list. */
 export function PersonPage({ id, part }: { id: string; part?: string }) {
-  const { data, error, reload } = useLoad(() => api<PersonFull>(`/people/${id}`), [id]), jobs = useLoad(() => api<Job[]>(`/people/${id}/schedules`), [id]), [all, setAll] = useState(false), [locking, setLocking] = useState(false);
+  const { data, error, reload } = useLoad(() => api<PersonFull>(`/people/${id}`), [id], `person ${id}`), jobs = useLoad(() => api<Job[]>(`/people/${id}/schedules`), [id], `person jobs ${id}`), [all, setAll] = useState(false), [locking, setLocking] = useState(false);
   if (!data) return <><Back to="/settings/people">People</Back><Oops error={error} /></>;
   const base = `/settings/people/${id}`, change = (path: string, method: string, body?: unknown) => void attempt(() => api(`/people/${id}${path}`, method, body)).then(reload);
   const head = (title: string, text: string) => <><Back to={base}>{data.name}</Back><Title text={text}>{title}</Title></>;
@@ -54,7 +54,7 @@ export function PersonChat({ id, chat }: { id: string; chat: string }) {
 }
 
 export function AccessPage() {
-  const { data, error, reload } = useLoad(() => api<{ apps: AppRow[]; people: Who[]; agents: Who[] }>("/access"), []), [adding, setAdding] = useState(false);
+  const { data, error, reload } = useLoad(() => api<{ apps: AppRow[]; people: Who[]; agents: Who[] }>("/access"), [], "access"), [adding, setAdding] = useState(false);
   const set = (one: Who, agent: boolean, app: AppRow, level: Level) => void attempt(() => agent ? api(`/bots/${one.id}/apps`, "PATCH", { app: app.id, level }) : giveApp(one.id, app.id, level)).then((worked) => { if (worked) toast(`${one.name}: ${app.name} is now "${LEVELS[level][0]}".`); return reload(); });
   const rows = (title: string, list: Who[], agent = false) => list.length > 0 && <><tr className="grp"><th colSpan={data!.apps.length + 1}>{title}</th></tr>{list.map((one) => <tr key={one.id}><th scope="row"><span className="wn"><Pic name={one.name} face={agent ? one.face : undefined} />{one.name}{!one.active && <span className="tag">Turned off</span>}</span></th>
     {data!.apps.map((app) => <td key={app.id} data-app={app.name}><LevelPick label={`${app.name} for ${one.name}`} agent={agent} level={one.levels[app.id] ?? "off"} onChange={(level) => set(one, agent, app, level)} /></td>)}</tr>)}</>;

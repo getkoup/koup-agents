@@ -43,7 +43,7 @@ export const signIn = (app: AppRow, reload: () => void) => void attempt(async ()
 
 const TOOL_ICONS: Record<string, IconName> = { terminal: "gear", file: "file", web: "search", images: "image", memory: "brain", skills: "spark", schedules: "clock", helpers: "bot" };
 function AppsPage({ owner }: { owner: boolean }) {
-  const { data, error, reload } = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), []), tools = useLoad(() => api<{ id: string; label: string; on: boolean }[]>("/tools"), []), [adding, setAdding] = useState(false);
+  const { data, error, reload } = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), [], "apps"), tools = useLoad(() => api<{ id: string; label: string; on: boolean }[]>("/tools"), [], "tools"), [adding, setAdding] = useState(false);
   const card = (app: AppRow, own: boolean) => <div className="ac" key={app.id}><Badge name={app.name} big /><b>{app.name}</b><p className="small one" title={app.url}>{app.url}</p><div className="af">{app.status === "connected" ? <span className="ok">Connected</span> : own ? <button className="btn" onClick={() => signIn(app, reload)}>Sign in</button> : <span className="small">Needs a sign-in by the owner</span>}
     {own ? <button className="lk" onClick={() => { if (confirm(`Remove ${app.name}?`)) void attempt(() => api(`/apps/${app.id}`, "DELETE")).then(reload); }}>Remove</button> : <LevelTag level={levelFrom({ can_use: 1, can_change: app.can_change })} />}</div></div>;
   return <><Title text="What your agent can look things up in, or work with. You can also ask for an app in a chat." action={<button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Add app</button>}>Apps</Title><Oops error={error || tools.error} />

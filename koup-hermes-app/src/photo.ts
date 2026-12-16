@@ -1,16 +1,16 @@
 import { config } from "./config.ts";
 
 /** How an artifact is photographed. `max` is the most page height that is shown. */
-const SIZES = { computer: { width: 860, height: 640, scale: 1, max: 2600, mobile: false }, phone: { width: 390, height: 780, scale: 1.5, max: 2600, mobile: true } } as const;
+const SIZES = { computer: { width: 860, height: 640, scale: 1, max: 2600, mobile: false }, phone: { width: 390, height: 780, scale: 1.5, max: 2600, mobile: true }, card: { width: 860, height: 640, scale: 1, max: 600, mobile: false } } as const;
 export type Size = keyof typeof SIZES;
 export type Photo = { size: Size; picture: Buffer; cut: boolean };
 
 const PAGE = "http://artifact.invalid/";
-let last: Promise<unknown> = Promise.resolve();
-/** Opens a page in a hidden browser inside Docker and takes pictures of it, one page at a time. */
+const last: Record<string, Promise<unknown>> = {};
+/** Opens a page in a hidden browser inside Docker and takes pictures of it, one page at a time. Cards have their own line, so the agent never waits for them. */
 export function photograph(html: string, sizes: Size[]) {
-  const mine = last.then(() => take(html, sizes));
-  last = mine.catch(() => {});
+  const line = sizes.includes("card") ? "cards" : "agent", mine = (last[line] ?? Promise.resolve()).then(() => take(html, sizes));
+  last[line] = mine.catch(() => {});
   return mine;
 }
 
@@ -62,11 +62,11 @@ async function take(html: string, sizes: Size[]): Promise<{ photos: Photo[]; pro
       if (!await ready) problems.add("The page was still loading after 15 seconds.");
       // Gives charts and small movements time to finish.
       await Bun.sleep(900);
-      const found = await call("Runtime.evaluate", { returnByValue: true, expression: "[document.documentElement.scrollWidth, Math.max(document.body?.scrollHeight || 0, document.documentElement.scrollHeight)]" });
+      const found = await call("Runtime.evaluate", { returnByValue: true, expression: size === "card" ? "[0, Math.ceil(Math.max(document.body?.getBoundingClientRect().bottom || 0, document.body?.scrollHeight || 0))]" : "[document.documentElement.scrollWidth, Math.max(document.body?.scrollHeight || 0, document.documentElement.scrollHeight)]" });
       const [wide, high] = found.result.value as [number, number];
       if (size === "phone" && wide > width + 2) problems.add(`On a phone the page is ${wide} pixels wide, but the screen has ${width}.`);
       const shown = Math.min(Math.max(high, 100), max);
-      const { data } = await call("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: shown, scale: 1 } });
+      const { data } = await call("Page.captureScreenshot", { ...(size === "card" ? { format: "webp", quality: 82 } : { format: "png" }), captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: shown, scale: 1 } });
       photos.push({ size, picture: Buffer.from(data, "base64"), cut: high > max });
     }
     return { photos, problems: [...problems].slice(0, 8) };

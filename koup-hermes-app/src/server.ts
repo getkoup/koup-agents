@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { backTo, copySkill, deleteSkill, editSkill, newSkill, pushSkill, setSkill, shareChoices, shareSkill, skillFile, skillRows, skillView } from "./skills.ts";
 import { z } from "zod";
 import index from "../web/index.html";
-import { addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, PHOTOS, renameArtifact, serveArtifact, setSaved } from "./artifacts.ts";
+import { addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, newData, PHOTOS, renameArtifact, serveArtifact, servePicture, setSaved } from "./artifacts.ts";
 import { COLOURS, faceOf, freeFace, LENGTHS, setStyle, SHAPES, soulText, styleOf, TONES } from "./behave.ts";
 import { appsForBots, artifactPerson, botAccess, botChats, botPeople, botsFor, canEditArtifact, canEditChat, canOpenArtifact, canOpenChat, canUseBot, getBot, LEVELS, levelOf, sawChat, setBotPerson, setLevel, type Bot } from "./bots.ts";
 import { config, EFFORTS, TOOLS } from "./config.ts";
@@ -355,7 +355,9 @@ const server = Bun.serve({
       DELETE: guard((req, user) => { setSaved(myArtifact(user, req.params.id).id, { saved: {}, was: {} }); }),
     },
     "/api/artifacts/:id/say": { POST: guard(fromArtifact) },
-    "/api/artifacts/:id/:version": { GET: guard((req, user) => serveArtifact(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams)) },
+    "/api/artifacts/:id/:version": { GET: guard((req, user) => serveArtifact(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams, req.headers.get("if-none-match"))) },
+    "/api/artifacts/:id/:version/picture": { GET: guard((req, user) => servePicture(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams, req.headers.get("if-none-match"))) },
+    "/api/artifacts/:id/:version/data": { GET: guard((req, user) => newData(openArtifact(user, req.params.id), Number(req.params.version), Number(new URL(req.url).searchParams.get("from")))) },
     "/api/schedules": { GET: guard((_req, user) => listJobs(user)) },
     "/api/schedules/:job": { PATCH: guard(changeJob), DELETE: guard(changeJob) },
     "/api/memory": {

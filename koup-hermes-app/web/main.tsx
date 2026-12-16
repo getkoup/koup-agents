@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, type ArtifactRow, type ChatRow, type Job, type Me } from "./api.ts";
 import { Library, pinArtifact, readLook, removeArtifact, renameArtifact, Viewer, Viewing, type Shown } from "./artifacts.tsx";
 import { Agents } from "./agents.tsx";
 import { Chat } from "./chat.tsx";
+import { fitPanels, Grip } from "./grip.tsx";
 import { Schedules, Settings } from "./settings.tsx";
-import { attempt, changed, day, finishRemoving, go, Head, Icon, More, pin, removeLater, Rename, UNDO_TIME, useGone, useLoad, usePath, type IconName } from "./ui.tsx";
+import { attempt, changed, day, finishRemoving, forgetAll, go, Head, keepSame, Icon, More, pin, removeLater, Rename, UNDO_TIME, useGone, useLoad, usePath, type IconName } from "./ui.tsx";
 
 function Login({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
@@ -36,13 +37,13 @@ function App() {
   const [pins, setPins] = useState<ArtifactRow[]>([]), gone = useGone(), before = useRef("/");
   const path = usePath(), chatId = path.match(/^\/chat\/([^/]+)$/)?.[1] ?? null;
   const loadMe = useCallback(() => { api<Me>("/me").then(setMe, (problem) => { if (problem.status === 401) setMe(null); else { setNote({ text: problem.message }); setTimeout(loadMe, 3000); } }); }, []);
-  const loadRows = useCallback(() => { api<ChatRow[]>("/chats").then(setRows, () => {}); api<{ unread: boolean }[]>("/bots").then(setBots, () => {}); api<ArtifactRow[]>("/pins").then(setPins, () => {}); }, []);
+  const loadRows = useCallback(() => { const same = <T,>(set: (change: (old: T) => T) => void) => (value: T) => set((old) => keepSame(old, value)); api<ChatRow[]>("/chats").then(same(setRows), () => {}); api<{ unread: boolean }[]>("/bots").then(same(setBots), () => {}); api<ArtifactRow[]>("/pins").then(same(setPins), () => {}); }, []);
   useEffect(loadMe, []);
   useEffect(() => { addEventListener("koup-rows", loadRows); return () => removeEventListener("koup-rows", loadRows); }, []);
   useEffect(() => {
     let timer: Timer;
     const show = (event: Event) => { const { detail } = event as CustomEvent; setNote(detail); clearTimeout(timer); timer = setTimeout(() => setNote(null), detail.undo ? UNDO_TIME : 4000); };
-    const out = () => setMe(null);
+    const out = () => { forgetAll(); setMe(null); };
     addEventListener("koup-toast", show); addEventListener("koup-logged-out", out);
     return () => { removeEventListener("koup-toast", show); removeEventListener("koup-logged-out", out); };
   }, []);
@@ -62,6 +63,7 @@ function App() {
     return () => { close(); clearTimeout(hiding); clearInterval(watch); removeEventListener("pagehide", close); removeEventListener("pageshow", back); removeEventListener("online", again); document.removeEventListener("visibilitychange", look); };
   }, [me?.id]);
   const theme: Look = me ?? savedLook();
+  useEffect(() => { addEventListener("resize", fitPanels); return () => removeEventListener("resize", fitPanels); }, [me?.id]);
   useLayoutEffect(() => {
     setVars(readLook(app.current, theme.dark));
     const accent = app.current && getComputedStyle(app.current).getPropertyValue("--acc").trim();
@@ -77,7 +79,8 @@ function App() {
   // What was deleted closes: the artifact beside the page, and the chat that is open.
   useEffect(() => { const hear = () => { setShown((now) => now && "artifact" in now && gone(now.artifact.id) ? null : now); }; addEventListener("koup-gone", hear); return () => removeEventListener("koup-gone", hear); }, []);
   const closeViewer = useCallback(() => setShown(null), []);
-  useEffect(() => { if (!path.startsWith("/settings")) before.current = path; setShown(null); setSide(false); setMenu(false); setRows((all) => all.map((row) => row.id === chatId ? { ...row, unread: false } : row)); }, [path]);
+  useEffect(() => { if (!path.startsWith("/settings")) before.current = path; setShown(null); setSide(false); setMenu(false); setRows((all) => all.some((row) => row.id === chatId && row.unread) ? all.map((row) => row.id === chatId ? { ...row, unread: false } : row) : all); }, [path]);
+  const viewing = useMemo(() => ({ shown, open: setShown, look: vars, pins }), [shown, vars, pins]);
   const skin = `app ${theme.dark ? "dark" : ""} ${shown ? "viewing" : ""}`, skinData = { "data-c": theme.color, "data-s": theme.shade, ref: app };
   const toastBox = note && <div className="toast" role="status"><span>{note.text}</span>{note.undo && <button onClick={() => { note.undo!(); setNote(null); }}>Undo</button>}</div>;
   if (me === undefined) return <div className={skin} {...skinData}>{toastBox}</div>;
@@ -89,10 +92,10 @@ function App() {
   const chatRow = (row: ChatRow) => <SideRow key={row.id} name={row.title} icon={row.pinned ? "chat" : undefined} on={row.id === chatId} pinned={row.pinned} note={row.busy ? <i className="spin" /> : row.unread && row.id !== chatId && <i className="un" aria-label="New" />} onOpen={() => go(`/chat/${row.id}`)} onPin={() => void pin(row.id, !row.pinned)}
     onRename={(title) => { setRows((all) => all.map((one) => one.id === row.id ? { ...one, title } : one)); void attempt(() => api(`/chats/${row.id}`, "PATCH", { title })).then(changed); }} onDelete={row.busy ? undefined : () => { if (row.id === chatId) go("/"); removeLater(row.id, row.title, `/chats/${row.id}`); }} />;
   const artRow = (item: ArtifactRow) => <SideRow key={item.id} name={item.title} icon="art" max={100} on={Boolean(shown && "artifact" in shown && shown.artifact.id === item.id)} pinned onOpen={() => { setShown({ artifact: { id: item.id, version: item.versions } }); setSide(false); }} onPin={() => pinArtifact(item.id, false)} onRename={item.mine ? (title) => void renameArtifact(item.id, title) : undefined} onDelete={item.mine ? () => removeArtifact(item) : undefined} />;
-  const logout = () => void attempt(async () => { await finishRemoving(); await api("/logout", "POST", {}); setRows([]); setBots([]); setPins([]); setMe(null); go("/"); });
+  const logout = () => void attempt(async () => { await finishRemoving(); await api("/logout", "POST", {}); forgetAll(); setRows([]); setBots([]); setPins([]); setMe(null); go("/"); });
   const look = (patch: Partial<Me>) => { setMe({ ...me, ...patch }); void attempt(() => api("/me", "PATCH", patch)); };
-  return <Viewing.Provider value={{ shown, open: setShown, look: vars, pins }}><div className={skin} {...skinData} onClick={(event) => { if (side && !(event.target as Element).closest(".side,.burger")) setSide(false); if (menu && !(event.target as Element).closest(".me")) setMenu(false); }}>
-    {path.startsWith("/settings") ? <Settings me={me} path={path} look={look} back={() => go(before.current)} logout={logout} /> : <><aside className={`side ${side ? "open" : ""}`}><div className="brand"><span className="dot" />Koup</div>
+  return <Viewing.Provider value={viewing}><div className={skin} {...skinData} onClick={(event) => { if (side && !(event.target as Element).closest(".side,.burger")) setSide(false); if (menu && !(event.target as Element).closest(".me")) setMenu(false); }}>
+    {path.startsWith("/settings") ? <Settings me={me} path={path} look={look} back={() => go(before.current)} logout={logout} /> : <><aside className={`side ${side ? "open" : ""}`}><Grip panel="side" /><div className="brand"><span className="dot" />Koup</div>
       <div className="nav"><button className="row" onClick={() => go("/")}><i className="plus"><Icon name="plus" /></i><span>New chat</span></button>
         <label className="find"><Icon name="search" /><input aria-label="Search" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <button className={`row ${path === "/artifacts" ? "on" : ""}`} onClick={() => go("/artifacts")}><Icon name="art" /><span>Artifacts</span></button>
@@ -106,7 +109,7 @@ function App() {
     <main className="main">{path.startsWith("/agents") ? <Agents me={me} path={path} top={top} menu={burger} /> : path === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : path === "/schedules" ? <>{top("")}<SchedulePage /></> : <Chat me={me} id={chatId} rows={rows} top={top} />}</main></>}{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={path} />}{toastBox}</div></Viewing.Provider>;
 }
 function SchedulePage() {
-  const { data, error, reload } = useLoad(() => api<Job[]>("/schedules"), []);
+  const { data, error, reload } = useLoad(() => api<Job[]>("/schedules"), [], "schedules");
   return <div className="page"><div className="col"><Head title="Schedules">Work your Hermes does by itself. Ask for a new one in any chat, and the result comes back to that chat.</Head>{error && <p className="err">{error}</p>}{data && <Schedules jobs={data} base="/schedules" reload={reload} openChat />}</div></div>;
 }
 createRoot(document.getElementById("root")!).render(<App />);

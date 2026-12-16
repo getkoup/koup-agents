@@ -1,10 +1,10 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type ApiError, type ArtifactRow, type ChatData, type ChatRow, type Item, type Live, type Me, type Step } from "./api.ts";
 import { ChatArtifacts, isImage, isVideo, kindName, Made, Viewing } from "./artifacts.tsx";
 import { Face, type Mood } from "./face.tsx";
-import { attempt, changed, day, draft, go, Icon, More, openChat, pin, PinButton, removeLater, Rename, toast, useClose, useGone } from "./ui.tsx";
+import { attempt, changed, day, draft, go, Icon, keepSame, More, openChat, pin, PinButton, recall, remember, removeLater, Rename, toast, useClose, useGone } from "./ui.tsx";
 
 const fileUrl = (path: string, person?: string) => `/api/files?path=${encodeURIComponent(path)}${person ? `&person=${person}` : ""}`;
 const fileName = (path: string) => path.split("/").at(-1)!;
@@ -26,14 +26,17 @@ function Files({ paths, person }: { paths: string[]; person?: string }) {
 /** Files the answer points to, so the person can open them. */
 export const filesIn = (text: string) => [...new Set(text.match(/\/workspace\/[^\s`"'<>()[\]*|]+\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9/])/g) ?? [])];
 
-export function Text({ text, person }: { text: string; person?: string }) {
+/** Turning Markdown into a page is the slowest part of a chat, so it is done again only when the text is another one. */
+export const Text = memo(function Text({ text, person }: { text: string; person?: string }) {
   return <div className="md"><Markdown remarkPlugins={[remarkGfm]} components={{
     a: ({ href, children }) => <a href={href?.startsWith("/workspace/") ? fileUrl(decodeURI(href), person) : href} target="_blank" rel="noreferrer">{children}</a>,
     // Pictures from the web are shown as links, so a chat cannot quietly call other sites.
     img: ({ src, alt }) => <a href={typeof src === "string" && src.startsWith("/workspace/") ? fileUrl(src, person) : String(src ?? "")} target="_blank" rel="noreferrer">{alt || "Open image"}</a>,
     table: ({ children }) => <div className="tw"><table>{children}</table></div>,
   }}>{text}</Markdown></div>;
-}
+});
+/** The answer while it is being written. When the computer is busy, it skips a few steps instead of slowing down the page. */
+const LiveText = ({ text, person }: { text: string; person?: string }) => <Text text={useDeferredValue(text)} person={person} />;
 
 function Steps({ steps, live }: { steps: Step[]; live?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -107,10 +110,15 @@ function Tools({ item, again, edit }: { item: { text: string; at: number }; agai
 }
 const dayName = (at: number) => { const name = day(at); return name === "Today" || name === "Yesterday" ? name : new Date(at).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }); };
 
-export function Items({ items, artifacts, readOnly = false, person, face, onEdit, onAgain }: { items: Item[]; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string; face?: string; onEdit?: (text: string) => void; onAgain?: (text: string, files: string[]) => void }) {
+/** How many of the newest messages are on the screen at once. The older ones follow right behind, without blocking the page. */
+const FIRST = 10;
+export const Items = memo(function Items({ items, artifacts, readOnly = false, person, face, onEdit, onAgain }: { items: Item[]; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string; face?: string; onEdit?: (text: string) => void; onAgain?: (text: string, files: string[]) => void }) {
+  const [from, setFrom] = useState(() => Math.max(0, items.length - FIRST));
+  useEffect(() => { if (from) startTransition(() => setFrom(Math.max(0, from - 2 * FIRST))); }, [from]);
   let shown = "";
   return <>{items.map((item, i) => {
     const name = dayName(item.at), line = name !== shown && <div className="q-day" key={`day-${item.id}`}><span>{name}</span></div>; shown = name;
+    if (i < from) return null;
     if (item.type === "user") return [line, <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} />{item.text && <div className="say">{item.text}</div>}<Tools item={item} edit={onEdit && item.text ? () => onEdit(item.text) : undefined} /></div>];
     if (item.type === "assistant") {
       // Only the last answer to a question can be asked again.
@@ -122,7 +130,7 @@ export function Items({ items, artifacts, readOnly = false, person, face, onEdit
         {item.data.failed ? <p className="err">This schedule did not finish. {item.data.text}</p> : <><Text text={item.data.text} person={person} /><Made refs={item.data.artifacts} rows={artifacts} /><Files paths={filesIn(item.data.text)} person={person} /></>}</Result>
       : <Card key={item.id} item={item} readOnly={readOnly} />];
   })}</>;
-}
+});
 
 type Draft = { key: string; name: string; url: string; size: string; path: string | null };
 const sizeOf = (bytes: number) => bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -220,16 +228,20 @@ export function NewChat({ me, bot }: { me: Me; bot: { id: string; name: string }
 }
 
 /** What the person reads before the first words or steps of an answer. */
-function working(live: Live | null) {
+function working(live: Live | null, bot?: string) {
+  if (live?.state === "queued") return `Waiting. ${bot ? `3 chats with ${bot}` : "3 of your chats"} are working now. This one starts by itself.`;
   if (live?.state === "waiting") return "Waiting for a free place. Your message is saved.";
   if (live?.state === "stopping") return "Stopping…";
   return live?.state === "starting" ? "Starting. Your message is saved." : "Working…";
 }
 
 export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null; rows: ChatRow[]; inside?: boolean; top: (title: React.ReactNode, extra?: React.ReactNode) => React.ReactNode }) {
-  const [chat, setChat] = useState<ChatData | null>(null), [live, setLive] = useState<Live | null>(null), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
+  const before = () => id ? recall<ChatData>(`chat ${id}`) : null;
+  const [chat, setChat] = useState<ChatData | null>(before), [live, setLive] = useState<Live | null>(() => before()?.live ?? null), [at, setAt] = useState(id), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
   const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { pins, open } = useContext(Viewing), gone = useGone();
   const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
+  // Another chat: what it showed last time is there at once, and the newest comes a moment later.
+  if (at !== id) { const old = before(); setAt(id); setChat(old); setLive(old?.live ?? null); setError(""); setNaming(false); setLow(true); if (id !== sentTo.current) setPending(null); }
   const load = useCallback(async () => {
     if (!id) return;
     // Only the newest load counts, and only while its chat is still open.
@@ -237,14 +249,16 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
     try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== openChat()) return;
       // A chat with an agent belongs on that agent's page.
       if (data.bot && !inside) { history.replaceState(null, "", `/agents/${data.bot.id}/c/${data.id}`); return void window.dispatchEvent(new PopStateEvent("popstate")); }
-      setChat(data); setLive(data.live); setPending(null); setError(""); if (data.bot) window.dispatchEvent(new Event("koup-rows")); }
+      const now = keepSame(recall(`chat ${id}`), data); remember(`chat ${id}`, now);
+      setChat(now); setLive(now.live); setPending(null); setError(""); if (data.bot) window.dispatchEvent(new Event("koup-rows")); }
     catch (problem) {
       setError((problem as Error).message);
+      if ((problem as ApiError).status === 404) { remember(`chat ${id}`, null); setChat(null); setLive(null); }
       // Hermes or Koup is restarting, so look again soon.
       if ([0, 502, 503].includes((problem as ApiError).status) && id === openChat()) setTimeout(() => void load(), 3000);
     }
   }, [id]);
-  useEffect(() => { setChat(null); setLive(null); setError(""); setNaming(false); setLow(true); stick.current = true; void load(); if (id !== sentTo.current) setPending(null); }, [id]);
+  useLayoutEffect(() => { stick.current = true; void load(); }, [id]);
   useEffect(() => {
     const onEvent = (event: Event) => {
       const data = (event as CustomEvent).detail;
@@ -267,6 +281,8 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
   }, [id, Boolean(pending)]);
   useLayoutEffect(() => { if (stick.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [chat, live, pending]);
 
+  const acts = useRef<(text: string, files: string[]) => void>(() => {}), onAgain = useCallback((text: string, files: string[]) => acts.current(text, files), []);
+  const onEdit = useCallback((text: string) => { window.dispatchEvent(new CustomEvent("koup-write", { detail: text })); toast("Change it below and send it again."); }, []);
   const onSend = async (text: string, files: string[], model: string, effort: string) => {
     setPending({ text, files }); stick.current = true;
     const worked = await attempt(async () => {
@@ -286,6 +302,8 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
   const rename = (next: string | null) => { setNaming(false); if (next && chat) { setChat({ ...chat, title: next }); void attempt(() => api(`/chats/${id}`, "PATCH", { title: next })).then(changed); } };
   const name = !chat?.mine ? title : naming ? <Rename value={title} onDone={rename} /> : <button className="q-title" title="Click to rename" onClick={() => setNaming(true)}>{title}</button>;
   const resend = (text: string, files: string[]) => { if (idle && chat) void onSend(text, files, chat.model, chat.effort); };
+  // The list of messages gets the same two functions every time, so it is not drawn again while an answer is being written.
+  acts.current = resend;
   const again = () => {
     if (last?.unsent) return void attempt(async () => { await api(`/chats/${id}/retry`, "POST", {}); await load(); });
     const asked = chat?.items.findLast((item) => item.type === "user") as Extract<Item, { type: "user" }> | undefined;
@@ -295,10 +313,10 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
   return <>{top(name, chat && <><ChatArtifacts rows={chat.artifacts} />{row && <><PinButton name={title} on={row.pinned} onClick={keep} /><More name={title} pinned={row.pinned} onPin={keep} onRename={() => setNaming(true)} onDelete={live ? undefined : () => { go("/"); removeLater(id!, title, `/chats/${id}`); }} /></>}</>)}
   <div className="q-wrap"><div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget, left = box.scrollHeight - box.scrollTop - box.clientHeight; stick.current = left < 80; setLow(left < 240); }}><div className={`col ${bot ? "" : "own"}`}>
     {error && <p className="err">{error}</p>}
-    {chat && <Items items={chat.items} artifacts={chat.artifacts} person={person} face={face} onEdit={!bot || bot.on ? (text) => { window.dispatchEvent(new CustomEvent("koup-write", { detail: text })); toast("Change it below and send it again."); } : undefined} onAgain={idle ? resend : undefined} />}
+    {chat && <Items key={chat.id} items={chat.items} artifacts={chat.artifacts} person={person} face={face} onEdit={!bot || bot.on ? onEdit : undefined} onAgain={idle ? onAgain : undefined} />}
     {bot?.task && !chat!.items.length && !live && !pending && <p className="small">The results of this task come here. Everyone who can use {bot.name} sees this chat and can write in it.</p>}
     {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><Files paths={pending.files} person={person} />{pending.text && <div className="say">{pending.text}</div>}</div>}
-    {(live || pending) && <Answer face={face} mood={live?.text ? "talk" : live?.steps.length ? "work" : "think"} aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />{working(live)}</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</Answer>}
+    {(live || pending) && <Answer face={face} mood={live?.text ? "talk" : live?.steps.length ? "work" : "think"} aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <LiveText text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />{working(live, bot?.name)}</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</Answer>}
     {!live && !pending && last && last.status !== "completed" && last.status !== "running" && last.status !== "starting" && <><p className={last.status === "failed" ? "err" : "small"}>{last.unsent ? `Your message is saved, but the agent did not get it. ${last.error ?? ""}` : last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>
       {last.status === "failed" && idle && <button className="btn" onClick={again}><Icon name="again" />Try again</button>}</>}
   </div></div>{!low && <button className="q-down" onClick={down}><Icon name="down" />Newest</button>}</div>{composer}</>;

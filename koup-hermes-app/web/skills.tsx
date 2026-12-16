@@ -35,7 +35,7 @@ export function changes(before: string, after: string) {
 const Change = ({ before, after }: { before: string; after: string }) => { const lines = changes(before, after); return lines.some((line) => line.kind !== "same") ? <div className="diff">{lines.map((line, i) => <div key={i} className={line.kind}>{line.kind === "out" ? "− " : line.kind === "in" ? "+ " : "  "}{line.text}</div>)}</div> : <p className="small">The text is the same.</p>; };
 
 export function SkillsPage({ me, name }: { me: Me; name?: string }) {
-  const { data, error, reload } = useLoad(() => api<Row[]>("/skills"), []), [query, setQuery] = useState(""), [tab, setTab] = useState("all"), [making, setMaking] = useState(false);
+  const { data, error, reload } = useLoad(() => api<Row[]>("/skills"), [], "skills"), [query, setQuery] = useState(""), [tab, setTab] = useState("all"), [making, setMaking] = useState(false);
   const all = (data ?? []).map((skill) => ({ ...skill, look: shown(skill) })), words = query.trim().toLowerCase();
   const order = ["Made by you", "Shared with you", ...GROUPS.map((group) => group.name)], place = (name: string) => order.includes(name) ? order.indexOf(name) : order.length;
   const groups = [...new Set(all.map((skill) => skill.look.group))].sort((a, b) => place(a) - place(b) || a.localeCompare(b));
@@ -71,7 +71,7 @@ function NewSkill({ me, done }: { me: Me; done: (name: string) => void }) {
 }
 
 function Viewer({ me, name, reload: reloadList }: { me: Me; name: string; reload: () => Promise<void> | void }) {
-  const { data: skill, error, reload } = useLoad(() => api<Skill>(path(name)), [name]), [tab, setTab] = useState("read"), [editing, setEditing] = useState(false), [seeing, setSeeing] = useState(false), [sharing, setSharing] = useState(false);
+  const { data: skill, error, reload } = useLoad(() => api<Skill>(path(name)), [name], `skill ${name}`), [tab, setTab] = useState("read"), [editing, setEditing] = useState(false), [seeing, setSeeing] = useState(false), [sharing, setSharing] = useState(false);
   const [open, setOpen] = useState<{ key: string; text: string | null } | null>(null);
   const change = async (work: () => Promise<unknown>, said?: string) => { const worked = await attempt(work); if (worked && said) toast(said); await reload(); void reloadList(); return worked; };
   const leave = () => go(at()), [full, setFull] = useState(false);

@@ -3,7 +3,7 @@ import { getBot } from "./bots.ts";
 import { all, newId, one, run, type Chat, type Note, type User } from "./db.ts";
 import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
 import { chatMessages } from "./history.ts";
-import { liveRuns, publish, type LiveRun } from "./live.ts";
+import { liveRuns, mayStart, publish, type LiveRun } from "./live.ts";
 import { skillCommands, skillNote } from "./models.ts";
 import { buildInput, buildItems, readInput, stepLabel } from "./transcript.ts";
 
@@ -113,6 +113,14 @@ function begin(user: User, chat: Chat, id: string, send: Send, startedAt: number
 /** Brings the message to Hermes. Every try has the same key and the same body, so Hermes starts the work only once. */
 async function deliver(user: User, chat: Chat, live: LiveRun, id: string, send: Send) {
   let told = () => {}, unsure = Boolean(send.body);
+  // With a finished body it had a place before Koup restarted, and Hermes may already be working on it.
+  live.place = unsure;
+  while (!live.place) {
+    if (live.state === "stopping") return finish(user, live, "cancelled", null, id);
+    if (mayStart(live)) { live.place = true; if (live.state === "queued") { live.state = "starting"; show(user, live); } break; }
+    if (live.state !== "queued") { live.state = "queued"; show(user, live); }
+    await sleep(200);
+  }
   for (const began = Date.now(); ; await sleep(WAIT)) {
     if (live.state === "stopping" && !unsure) return finish(user, live, "cancelled", null, id);
     let problem: HermesError;
@@ -222,13 +230,13 @@ export async function stopRun(user: User, chatId: string) {
   else if (live) { live.state = "stopping"; show(user, live); }
 }
 
-/** Picks up messages and answers that were still going when Koup was restarted. */
+/** Picks up messages and answers that were still going when Koup was restarted. What was already working comes first, so it keeps its place. */
 export function resumeRuns() {
-  for (const row of all<{ id: string; chat_id: string; started_at: number; status: string; send: string | null }>("SELECT id, chat_id, started_at, status, send FROM runs WHERE status IN ('starting', 'running')")) {
+  for (const row of all<{ id: string; chat_id: string; started_at: number; status: string; send: string | null }>(`SELECT id, chat_id, started_at, status, send FROM runs WHERE status IN ('starting', 'running') ORDER BY status = 'running' DESC, send LIKE '%"body":%' DESC, started_at`)) {
     const chat = getChat(row.chat_id), user = chat && getUser(chat.user_id), send = readSend(row.send);
     if (!user) continue;
     if (row.status === "starting" && send) { begin(user, chat, row.id, send, row.started_at); continue; }
-    const live: LiveRun = { chatId: row.chat_id, userId: user.id, runId: row.id, input: send?.input ?? null, text: "", steps: [], startedAt: row.started_at };
+    const live: LiveRun = { chatId: row.chat_id, userId: user.id, runId: row.id, input: send?.input ?? null, text: "", steps: [], startedAt: row.started_at, place: true };
     liveRuns.set(row.chat_id, live);
     void follow(user, live);
   }
