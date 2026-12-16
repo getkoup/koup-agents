@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type ArtifactRef, type ArtifactRow } from "./api.ts";
+import { fitPanels, Grip } from "./grip.tsx";
 import { attempt, changed, day, go, Head, Icon, isGone, More, pin, PinButton, removeLater, Rename, toast, useClose, useGone, useLoad } from "./ui.tsx";
 
 export type Shown = { artifact: ArtifactRef } | { file: { url: string; name: string } };
@@ -22,18 +23,34 @@ export function readLook(app: Element | null, dark: boolean) {
   return new URLSearchParams([...["bg", "side", "fg", "mut", "line", "acc", "accfg"].map((name) => [name, style.getPropertyValue(`--${name}`).trim().replace("#", "")]), ...(dark ? [["dark", "1"]] : [])]).toString();
 }
 
-/** A small live picture of an artifact. `tall` is how much of the 860 pixel wide page is shown at most. */
+/** How tall each preview turned out, so a list that opens again does not jump. */
+const heights = new Map<string, number>();
+/** A small picture of an artifact. `tall` is how much of the 860 pixel wide page is shown at most. The page itself is loaded only when it is opened, or in a chat while its first picture is still being made. */
 export function Shot({ item, version, tall, fit, className = "" }: { item: ArtifactRow; version: number; tall: number; fit?: boolean; className?: string }) {
-  const box = useRef<HTMLSpanElement>(null), frame = useRef<HTMLIFrameElement>(null), [width, setWidth] = useState(0), [height, setHeight] = useState(tall), { look } = useContext(Viewing);
+  const name = `${item.id} ${version}`, box = useRef<HTMLSpanElement>(null), frame = useRef<HTMLIFrameElement>(null), [width, setWidth] = useState(0), { look } = useContext(Viewing), [height, setTall] = useState(() => fit ? Math.min(tall, heights.get(name) ?? tall) : tall);
+  // "shown": the saved picture. "making": Koup is still taking it. "page": there is no picture, so the page itself is drawn.
+  const [state, setState] = useState<"shown" | "making" | "page">("shown"), [tries, setTries] = useState(0);
+  const setHeight = (next: number) => { const now = Math.max(160, Math.min(tall, next)); heights.set(name, now); setTall(now); };
+  const page = item.mime === "text/html", picture = `${url({ id: item.id, version })}/picture?${look}`;
   useLayoutEffect(() => { const watch = new ResizeObserver(() => setWidth(box.current?.clientWidth ?? 0)); watch.observe(box.current!); return () => watch.disconnect(); }, []);
+  useEffect(() => { setState("shown"); setTries(0); }, [picture]);
   useEffect(() => {
-    if (!fit) return;
-    const hear = (event: MessageEvent) => { if (frame.current && event.source === frame.current.contentWindow && Number(event.data?.koupHeight) > 0) setHeight(Math.max(160, Math.min(tall, Number(event.data.koupHeight)))); };
+    if (!fit || state !== "page") return;
+    const hear = (event: MessageEvent) => { if (frame.current && event.source === frame.current.contentWindow && Number(event.data?.koupHeight) > 0) setHeight(Number(event.data.koupHeight)); };
     addEventListener("message", hear); return () => removeEventListener("message", hear);
-  }, [fit, tall]);
-  const scale = width / WIDTH, page = item.mime === "text/html";
+  }, [fit, tall, state]);
+  useEffect(() => {
+    if (state !== "making") return;
+    let on = true; const timer = setInterval(() => void ask(), 2500);
+    const ask = async () => { if (document.hidden) return; const { status } = await fetch(picture).catch(() => ({ status: 202 })); if (on && status !== 202) { setTries((now) => now + 1); setState(status === 200 ? "shown" : "page"); } };
+    return () => { on = false; clearInterval(timer); };
+  }, [state, picture]);
+  const missing = async () => { const { status } = await fetch(picture).catch(() => ({ status: 404 })); setState(status === 200 && tries < 3 ? "shown" : status === 202 && !fit ? "making" : "page"); if (status === 200) setTries((now) => now + 1); };
+  const scale = width / WIDTH;
   return <span ref={box} className={`shot ${className}`} style={page ? { height: height * scale } : fit ? { maxHeight: 360 } : { height: tall * scale }}>
-    {!page ? <img src={url({ id: item.id, version })} alt="" loading="lazy" style={fit ? { maxHeight: 360 } : undefined} />
+    {!page ? <img src={url({ id: item.id, version })} alt="" loading="lazy" decoding="async" style={fit ? { maxHeight: 360 } : undefined} />
+      : state === "making" ? <span className="shot-wait"><Icon name="art" /></span>
+      : state === "shown" ? look && <img key={tries} className="shot-pic" src={picture} alt="" loading="lazy" decoding="async" onError={() => void missing()} onLoad={(event) => { if (fit) setHeight(event.currentTarget.naturalHeight * WIDTH / event.currentTarget.naturalWidth); }} />
       : width > 0 && look && <iframe ref={frame} title={item.title} src={`${url({ id: item.id, version })}?${look}`} sandbox="allow-scripts" scrolling="no" loading="lazy" tabIndex={-1} aria-hidden="true" style={{ height: tall, transform: `scale(${scale})` }} />}</span>;
 }
 
@@ -68,7 +85,7 @@ export function ChatArtifacts({ rows: all }: { rows: ArtifactRow[] }) {
 }
 
 export function Library({ path, person }: { path: string; person?: string }) {
-  const { data, error, reload } = useLoad(() => api<ArtifactRow[]>(path), [path]), [query, setQuery] = useState(""), [kind, setKind] = useState(""), { pins } = useContext(Viewing);
+  const { data, error, reload } = useLoad(() => api<ArtifactRow[]>(path), [path], `library ${path}`), [query, setQuery] = useState(""), [kind, setKind] = useState(""), { pins } = useContext(Viewing);
   useGone();
   useEffect(() => {
     const hear = (event: Event) => { if (["artifact", "artifact-gone"].includes((event as CustomEvent).detail.type)) void reload(); };
@@ -85,28 +102,40 @@ export function Library({ path, person }: { path: string; person?: string }) {
     {data && !found.length && <p className="small" style={{ padding: "22px 0" }}>{query || kind ? "No artifacts found." : person ? "No artifacts yet." : "Nothing here yet. Ask in a chat, for example “show my ad spend as a chart”."}</p>}</>;
 }
 
-/** The line between the chat and the viewer. Drag it, or use the arrow keys. A double click puts it back. */
-function Grip({ width, onChange }: { width: number; onChange: (width: number) => void }) {
-  const real = (grip: Element) => Math.round(grip.parentElement!.getBoundingClientRect().width);
-  const keep = (next: number) => { onChange(next); try { localStorage.setItem("koup-view", String(next)); } catch { /* private window */ } };
-  return <div className="grip" role="separator" aria-orientation="vertical" aria-label="Change the width" aria-valuenow={width || undefined} title="Drag to change the width" tabIndex={0}
-    onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); }}
-    onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) onChange(Math.max(320, Math.round(event.currentTarget.parentElement!.getBoundingClientRect().right - event.clientX))); }}
-    onLostPointerCapture={(event) => keep(real(event.currentTarget))} onDoubleClick={() => keep(0)}
-    onKeyDown={(event) => { const step = event.key === "ArrowLeft" ? 40 : event.key === "ArrowRight" ? -40 : 0; if (step) { event.preventDefault(); keep(Math.max(320, real(event.currentTarget) + step)); } }} />;
-}
-
 type Detail = { id: string; title: string; kind: string; mime: string; chatId: string | null; mine: boolean; shared: boolean; changed: boolean; versions: { version: number; at: number }[] };
 export function Viewer({ shown, look, close, path }: { shown: Shown; look: string; close: () => void; path: string }) {
-  const [width, setWidth] = useState(() => { try { return Number(localStorage.getItem("koup-view")) || 0; } catch { return 0; } }), [full, setFull] = useState(false), [broken, setBroken] = useState(""), [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null), { open, pins } = useContext(Viewing), [naming, setNaming] = useState(false);
-  const ref = "artifact" in shown ? shown.artifact : null, { data, error, reload } = useLoad(async () => ref ? api<Detail>(`/artifacts/${ref.id}`) : null, [ref?.id, ref?.version]);
+  const [full, setFull] = useState(false), [broken, setBroken] = useState(""), [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null), { open, pins } = useContext(Viewing), [naming, setNaming] = useState(false);
+  const ref = "artifact" in shown ? shown.artifact : null, { data, error, reload } = useLoad(async () => ref ? api<Detail>(`/artifacts/${ref.id}`) : null, [ref?.id, ref?.version], ref ? `artifact ${ref.id}` : "");
   const [kept, setKept] = useState<Detail | null>(null);
   useEffect(() => { if (data) { setKept(data); setChanged(data.changed); } }, [data]);
   useEffect(() => { setNaming(false); addEventListener("koup-rows", reload); return () => removeEventListener("koup-rows", reload); }, [reload]);
   const frame = useRef<HTMLIFrameElement>(null), [changed, setChanged] = useState(false), [fresh, setFresh] = useState(0);
+  useLayoutEffect(() => { fitPanels(); return () => { requestAnimationFrame(fitPanels); }; }, [full]);
+  // The version the frame was loaded with, and the one it shows now. They differ after new numbers were put into the open page.
+  const skin = `${look} ${fresh}`, [page, setPage] = useState({ id: "", from: 0, now: 0, skin: "" }), spot = useRef({ x: 0, y: 0 }), shows = useRef<(() => void) | null>(null);
+  if (ref && (page.id !== ref.id || page.skin !== skin)) setPage({ id: ref.id, from: ref.version, now: ref.version, skin });
+  useEffect(() => { spot.current = { x: 0, y: 0 }; }, [ref?.id]);
+  useEffect(() => {
+    if (!ref || page.id !== ref.id || page.now === ref.version) return;
+    let on = true; const { id, version } = ref, load = () => { if (on) setPage((old) => ({ ...old, from: version, now: version })); };
+    void (async () => {
+      const next = await api<{ same: boolean; data?: unknown }>(`/artifacts/${id}/${version}/data?from=${page.now}`).catch(() => ({ same: false, data: undefined }));
+      if (!on) return;
+      // What the person typed a moment ago is saved first, so it is not lost when the page loads again.
+      await keep();
+      const worked = next.same && await new Promise<boolean>((done) => { shows.current = () => done(true); setTimeout(() => done(false), 700); frame.current?.contentWindow?.postMessage({ koup: "data", data: next.data }, "*"); });
+      if (!on) return;
+      if (worked) setPage((old) => ({ ...old, now: version })); else load();
+    })();
+    return () => { on = false; };
+  }, [ref?.id, ref?.version, page]);
   // What the page sends: the person's entries, and buttons that talk to the agent.
   const waiting = useRef<{ id: string; timer: Timer; body: object } | null>(null);
   const keep = async () => { const now = waiting.current; waiting.current = null; if (now) { clearTimeout(now.timer); await attempt(() => api(`/artifacts/${now.id}/saved`, "PUT", now.body)); } };
+  useEffect(() => {
+    const hear = ({ source, data: said }: MessageEvent) => { if (!frame.current || source !== frame.current.contentWindow || !said?.koup) return; if (said.koup === "shown") shows.current?.(); if (said.koup === "place") spot.current = { x: Number(said.x) || 0, y: Number(said.y) || 0 }; };
+    addEventListener("message", hear); return () => removeEventListener("message", hear);
+  }, []);
   useEffect(() => {
     if (!ref || !kept?.mine || kept.id !== ref.id) return;
     const hear = (event: MessageEvent) => {
@@ -140,7 +169,7 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
   useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector(".menu")) close(); }; addEventListener("keydown", key); return () => removeEventListener("keydown", key); }, [close]);
   const bar = (title: React.ReactNode, note: string, buttons?: React.ReactNode) => <div className="vh"><div className="n">{typeof title === "string" ? <b>{title}</b> : title}<span className="small">{note}</span></div>{buttons}
     <button className="ic full-b" aria-label={full ? "Smaller" : "Full screen"} title={full ? "Smaller" : "Full screen"} onClick={() => setFull(!full)}><Icon name="full" /></button><button className="ic" aria-label="Close" title="Close" onClick={close}><Icon name="x" /></button></div>;
-  const wrap = (label: string, inside: React.ReactNode) => <section className={`view ${full ? "full" : ""}`} style={width ? { "--w": `${width}px` } as CSSProperties : undefined} aria-label={label}><Grip width={width} onChange={setWidth} />{inside}</section>;
+  const wrap = (label: string, inside: React.ReactNode) => <section className={`view ${full ? "full" : ""}`} aria-label={label}><Grip panel="view" />{inside}</section>;
   if (!ref) {
     const { file } = shown as Extract<Shown, { file: unknown }>;
     return wrap("File", <>{bar(file.name, isVideo(file.name) ? "Video" : "Photo", <a className="ic" href={file.url} download={file.name} aria-label="Download" title="Download"><Icon name="get" /></a>)}<div className="vb">{broken === file.url ? <p className="small" style={{ padding: 24, textAlign: "center" }}>This browser cannot play this video. You can download it instead.</p> : isVideo(file.name) ? <video src={file.url} controls playsInline onError={() => setBroken(file.url)} /> : <img src={file.url} alt={file.name} />}</div></>);
@@ -158,5 +187,5 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
     {item.chatId && path !== `/chat/${item.chatId}` && <button className="ic" aria-label="Go to chat" title="Go to chat" onClick={() => go(`/chat/${item.chatId}`)}><Icon name="chat" /></button>}
     {seen && <PinButton name={item.title} on={pinned} onClick={keepIt} />}
     <More name={item.title} pinned={pinned} onPin={seen ? keepIt : undefined} onRename={item.mine ? () => setNaming(true) : undefined} onDelete={item.mine ? remove : undefined}><a className="row" href={`${url(ref)}?download=1`} download><Icon name="get" /><span>Download</span></a></More></>)}
-    <div className="vb">{item && (item.mime === "text/html" ? <iframe ref={frame} key={`${ref.id}${ref.version}${look}${fresh}`} title={item.title} src={`${url(ref)}?${look}`} sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads" /> : <img src={url(ref)} alt={item.title} />)}</div></>);
+    <div className="vb">{item && (item.mime === "text/html" ? <iframe ref={frame} key={`${page.id} ${page.from} ${page.skin}`} title={item.title} src={`${url({ id: page.id, version: page.from })}?${look}`} onLoad={() => { if (spot.current.y || spot.current.x) frame.current?.contentWindow?.postMessage({ koup: "place", ...spot.current }, "*"); }} sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads" /> : <img src={url(ref)} alt={item.title} />)}</div></>);
 }

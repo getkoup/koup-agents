@@ -50,8 +50,8 @@ function connection() {
   const line = readFileSync(config.liveEnvFile, "utf8").split(/\r?\n/).find((item) => item.startsWith("KOUP_LIVE_READONLY_DATABASE_URL="));
   const url = line?.slice(line.indexOf("=") + 1).trim().replace(/^(["'])(.*)\1$/, "$2");
   if (!url) throw new Error("no login");
-  // The login is shared with other tools, so Koup uses one connection and lets go of it when idle.
-  return db = new SQL(url, { max: 1, idleTimeout: 20, connectionTimeout: 15 });
+  // The login is shared with other tools, and it allows 10 connections. Koup opens up to 7 when it needs them and lets go of them when idle.
+  return db = new SQL(url, { max: 7, idleTimeout: 20, connectionTimeout: 15 });
 }
 
 async function query(input: string) {

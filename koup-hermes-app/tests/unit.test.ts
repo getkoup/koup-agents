@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { applyChanges, findArtifacts, replaceData, withoutMarks } from "../src/artifacts.ts";
+import { applyChanges, findArtifacts, withoutMarks } from "../src/artifacts.ts";
+import { carryParts, changeRows, readData, replaceData, setParts, withoutData } from "../src/parts.ts";
 import { filesIn, findSkills } from "../web/chat.tsx";
 import { parseOutput } from "../src/schedules.ts";
 import { buildInput, buildItems, readInput } from "../src/transcript.ts";
@@ -84,4 +85,30 @@ test("editing a skill keeps the rest of its head, and the change view shows only
   expect(made).toContain("tags: [ x ]");
   expect(splitSkill("only text")).toMatchObject({ name: "", body: "only text" });
   expect(changes("a\nb\nc\nd", "a\nb\nx\nd").map((line) => line.kind + line.text)).toEqual(["sameb", "outc", "inx", "samed"]);
+});
+
+test("a page is put together from its parts, and each part can be replaced alone", () => {
+  const page = setParts("<h1>Ads</h1>", { css: "h1{color:red}</style>", data: { a: "</script>" }, js: 'const x = "</script>";' });
+  expect(readData(page)).toEqual({ a: "</script>" });
+  expect(page.match(/<\/script>/g)!.length).toBe(2);
+  expect(page.match(/<\/style>/g)!.length).toBe(1);
+  const blue = setParts(page, { css: "h1{color:blue}" });
+  expect([blue.includes("color:blue"), blue.includes("color:red"), readData(blue)]).toEqual([true, false, { a: "</script>" }]);
+  expect(withoutData(setParts(page, { data: { a: 2 } }))).toBe(withoutData(page));
+  // A new page keeps what was given apart. A page that brings its own script does not get the old one.
+  expect(readData(setParts("<h2>New</h2>", carryParts(blue, "<h2>New</h2>", {})))).toEqual({ a: "</script>" });
+  expect(carryParts(blue, "<script>1</script>", {})).toEqual({ css: "h1{color:blue}", js: undefined, data: undefined });
+  // A page made in one piece works too, and the rest of it stays as it was.
+  const old = '<!doctype html><html><head><style>b{}</style></head><body><p>x</p><script src="https://a.b/c.js"></script><script>draw()</script></body></html>';
+  expect(setParts(old, { css: "i{}", js: "go()" })).toBe('<!doctype html><html><head><style>i{}</style></head><body><p>x</p><script src="https://a.b/c.js"></script><script>go()</script></body></html>');
+  expect(setParts(old, { data: { n: 1 } })).toContain('id="data">{"n":1}</script>\n</body></html>');
+});
+test("single rows and numbers of the data can change, or nothing does", () => {
+  const page = setParts("<p></p>", { data: { ads: [{ id: 1, name: "A", spend: 1 }, { id: 2, name: "B", spend: 2 }], totals: { spend: 3 } } });
+  const next = changeRows(page, [{ in: "ads", where: { id: "2" }, set: { spend: 5 } }, { in: "ads", add: { id: 3, name: "C", spend: 1 } }, { in: "ads", where: { name: "A" }, remove: true }, { in: "totals", set: { spend: 6 } }]);
+  expect(readData(next)).toEqual({ ads: [{ id: 2, name: "B", spend: 5 }, { id: 3, name: "C", spend: 1 }], totals: { spend: 6 } });
+  expect(() => changeRows(page, [{ in: "ads", where: { id: 9 }, set: { spend: 1 } }])).toThrow("no row fits");
+  expect(() => changeRows(page, [{ in: "nope", set: { a: 1 } }])).toThrow('has no "nope"');
+  expect(() => changeRows(page, [{ in: "ads", set: { a: 1 } }])).toThrow("give where");
+  expect(readData(changeRows(setParts("", { data: [{ a: 1 }] }), [{ where: { a: 1 }, set: { b: 2 } }]))).toEqual([{ a: 1, b: 2 }]);
 });

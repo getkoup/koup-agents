@@ -11,7 +11,7 @@ type Style = { tone: string | null; length: string | null; rules: string[]; text
 const count = (number: number | undefined, one: string, many = `${one}s`) => number === undefined ? "…" : `${number} ${number === 1 ? one : many}`;
 
 export function HomePage({ me }: { me: Me }) {
-  const owner = me.role === "owner", apps = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), []), skills = useLoad(() => api<{ on: boolean; by: string }[]>("/skills"), []), memory = useLoad(() => api<Memory>("/memory"), []), style = useLoad(() => api<Style>("/style"), []);
+  const owner = me.role === "owner", apps = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), [], "apps"), skills = useLoad(() => api<{ on: boolean; by: string }[]>("/skills"), [], "skills"), memory = useLoad(() => api<Memory>("/memory"), [], "memory"), style = useLoad(() => api<Style>("/style"), [], "style");
   const people = useLoad(async () => owner ? await api<{ name: string }[]>("/people") : [], []), company = useLoad(async () => owner ? await api<AppRow[]>("/company") : [], []);
   const card = (page: Page, value: string, text: string) => <button className="go" onClick={() => go(`/settings/${page}`)}><span className="gt"><Badge icon={PAGES[page][1]} /><b>{PAGES[page][0]}</b><Icon name="next" /></span><strong>{value}</strong><span className="small">{text || " "}</span></button>;
   const mine = apps.data && [...apps.data.company, ...apps.data.mine], made = skills.data?.filter((skill) => skill.by === "you").length ?? 0, shared = skills.data?.filter((skill) => skill.by === "owner").length ?? 0;
@@ -31,7 +31,7 @@ const SAY: Record<string, Record<string, string>> = {
   Formal: { Short: "Leads have increased by 12%. A budget increase for the gym is recommended.", Detailed: "Leads have increased by 12% compared with the previous week, mainly from the gym. Its budget is used up by noon. A budget increase, or a move to evening hours, is recommended." },
 };
 export function AgentPage({ me, look }: { me: Me; look: (patch: Partial<Me>) => void }) {
-  const { data, error, reload } = useLoad(() => api<Style>("/style"), []), [full, setFull] = useState(false);
+  const { data, error, reload } = useLoad(() => api<Style>("/style"), [], "style"), [full, setFull] = useState(false);
   const save = async (patch: Partial<Style>) => {
     if (!data) return false;
     if (data.text !== null && !("text" in patch) && !confirm("You wrote the full text yourself. This replaces it with the choices on this page. Go on?")) return false;
@@ -49,7 +49,7 @@ export function AgentPage({ me, look }: { me: Me; look: (patch: Partial<Me>) => 
 
 const KINDS = [["user", "About you", "Who you are and what you like.", "For example: I am away on Fridays"], ["memory", "Notes for work", "Facts it should not forget.", "For example: the gym pays in euros"]] as const;
 export function MemoryPage() {
-  const { data, error, reload } = useLoad(() => api<Memory>("/memory"), []), [editing, setEditing] = useState(""), [query, setQuery] = useState("");
+  const { data, error, reload } = useLoad(() => api<Memory>("/memory"), [], "memory"), [editing, setEditing] = useState(""), [query, setQuery] = useState("");
   const save = async (kind: Entry["kind"], text: string, old?: string) => { const worked = await attempt(() => api("/memory", "PUT", { kind, text, old })); if (worked) { setEditing(""); toast("Your agent knows this from the next message."); } await reload(); return worked; };
   const forget = (entry: Entry) => void attempt(() => api("/memory", "DELETE", entry)).then((worked) => { if (worked) toast("Forgotten.", () => void save(entry.kind, entry.text)); return reload(); });
   return <><Title text="What your agent knows in every chat. It adds things by itself, and you can change them here." action={<Look label="Search memory" value={query} onChange={setQuery} />}>Memory</Title><Oops error={error} />

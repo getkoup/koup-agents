@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS artifacts (
 CREATE TABLE IF NOT EXISTS artifact_versions (
   artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, version INTEGER NOT NULL, body BLOB NOT NULL, chat_id TEXT, created_at INTEGER NOT NULL,
   PRIMARY KEY (artifact_id, version));
+-- Small pictures of artifacts for the cards, one for each set of colours. They can always be made again.
+CREATE TABLE IF NOT EXISTS artifact_pictures (
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, version INTEGER NOT NULL, look TEXT NOT NULL, picture BLOB NOT NULL, made_at INTEGER NOT NULL,
+  PRIMARY KEY (artifact_id, version, look));
 -- What the person typed into an artifact. "was" is what the page itself had there.
 CREATE TABLE IF NOT EXISTS artifact_saved (
   artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE, saved TEXT NOT NULL, was TEXT NOT NULL, told_agent INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
@@ -67,6 +71,9 @@ if (!(db.query("PRAGMA table_info(users)").all() as { name: string }[]).some((co
 for (const column of ["face", "style"]) if (!(db.query("PRAGMA table_info(users)").all() as { name: string }[]).some((item) => item.name === column)) db.exec(`ALTER TABLE users ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
 // Added later: whose chat with a bot this is. Empty for a person's own chats and for a bot's task chats.
 for (const table of ["chats", "artifacts"]) if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((column) => column.name === "person_id")) db.exec(`ALTER TABLE ${table} ADD COLUMN person_id TEXT`);
+
+// Added later: the message a run was started with, kept until it is answered, so it can be sent again and is never lost.
+if (!(db.query("PRAGMA table_info(runs)").all() as { name: string }[]).some((column) => column.name === "send")) db.exec("ALTER TABLE runs ADD COLUMN send TEXT");
 
 export type User = {
   id: string; email: string; name: string; role: "owner" | "user"; password_hash: string; profile: string; mcp_token: string;

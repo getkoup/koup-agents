@@ -2,11 +2,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { backTo, copySkill, deleteSkill, editSkill, newSkill, pushSkill, setSkill, shareChoices, shareSkill, skillFile, skillRows, skillView } from "./skills.ts";
 import { z } from "zod";
 import index from "../web/index.html";
-import { addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, PHOTOS, renameArtifact, serveArtifact, setSaved } from "./artifacts.ts";
+import { addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, newData, PHOTOS, renameArtifact, serveArtifact, servePicture, setSaved } from "./artifacts.ts";
 import { COLOURS, faceOf, freeFace, LENGTHS, setStyle, SHAPES, soulText, styleOf, TONES } from "./behave.ts";
 import { appsForBots, artifactPerson, botAccess, botChats, botPeople, botsFor, canEditArtifact, canEditChat, canOpenArtifact, canOpenChat, canUseBot, getBot, LEVELS, levelOf, sawChat, setBotPerson, setLevel, type Bot } from "./bots.ts";
 import { config, EFFORTS, TOOLS } from "./config.ts";
-import { DEFAULT_MODEL, hasModel, keepModelsFresh, loginEnds, models, skillCommands, skillNote } from "./models.ts";
+import { DEFAULT_MODEL, hasModel, keepModelsFresh, loginEnds, models, skillCommands } from "./models.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
 import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshChats, saveMemory, writeProfileConfig } from "./hermes.ts";
@@ -16,7 +16,7 @@ import { createUser, hashPassword } from "./people.ts";
 import { DATA_URL } from "./koup-data.ts";
 import { PRACTICE_URL } from "./practice-meta.ts";
 import { accessFor, answerConfirm, appsFor, handleMcp, makeBot, peopleForBots } from "./proxy.ts";
-import { artifactsFor, chatItems, getChat, getUser, newChat, resumeRuns, startRun, stopRun } from "./runs.ts";
+import { artifactsFor, chatItems, getChat, getUser, lastRun, newChat, resumeRuns, retryRun, startRun, stopRun } from "./runs.ts";
 import { listJobs, startScheduleDelivery } from "./schedules.ts";
 
 class Problem extends Error { constructor(message: string, readonly status = 400) { super(message); } }
@@ -120,18 +120,15 @@ const messageShape = z.object({
   model: modelShape, effort: effortShape, bot: z.string().max(100).optional(),
 }).refine((body) => body.text || body.files.length, "Write a message first.");
 
+/** The chat and the message are saved before Hermes is asked, so a busy Hermes cannot lose them. */
 async function send(req: Req, user: User) {
   const body = await read(req, messageShape);
   let chat = req.params.id ? myChat(user, req.params.id) : null;
   const agent = chat ? agentOf(chat) : body.bot ? myBot(user, body.bot) : user, withBot = agent.id !== user.id;
   if (!agent.active) throw new Problem(`${agent.name} is turned off.`);
-  // Without the list of skills the message still goes out, as normal text.
-  const skill = body.text.startsWith("/") ? skillNote(body.text, await skillCommands(agent).catch(() => [])) : null;
-  const created = !chat;
   chat ??= newChat(agent, body.text || "Files", body.model, body.effort, withBot ? user.id : null);
   run("UPDATE chats SET model = ?, effort = ? WHERE id = ?", body.model, body.effort, chat.id);
-  try { await startRun(agent, getChat(chat.id)!, body.text || "Please look at the attached files.", body.files, skill ? [skill] : [], withBot ? user : undefined); }
-  catch (error) { if (created) run("DELETE FROM chats WHERE id = ?", chat.id); throw error; }
+  startRun(agent, getChat(chat.id)!, body.text || "Please look at the attached files.", body.files, [], withBot ? user : undefined);
   return { id: chat.id };
 }
 
@@ -143,14 +140,12 @@ async function fromArtifact(req: Req, user: User) {
   if (JSON.stringify(body.data ?? null).length > 50_000) throw new Problem("This is too much to send from an artifact.");
   let chat = found.chat_id ? getChat(found.chat_id) : null;
   if (body.kind === "ask" && chat && liveRuns.has(chat.id)) throw new Problem("The agent is still answering. Try again when it is done.", 409);
-  const created = !chat;
   if (!chat) {
     chat = newChat(agent, found.title, DEFAULT_MODEL, "medium", artifactPerson(found));
     run("UPDATE artifacts SET chat_id = ? WHERE id = ?", chat.id, found.id);
   }
-  const message = addMessage(found.id, body.kind, body.text, body.data);
-  if (body.kind === "ask") try { await startRun(agent, chat, body.text, [], [], withBot ? user : undefined); }
-    catch (error) { run("DELETE FROM artifact_messages WHERE id = ?", message); if (created) run("DELETE FROM chats WHERE id = ?", chat.id); throw error; }
+  addMessage(found.id, body.kind, body.text, body.data);
+  if (body.kind === "ask") startRun(agent, chat, body.text, [], [], withBot ? user : undefined);
   else publish(agent.id, { type: "chats" });
   return { chatId: chat.id };
 }
@@ -200,8 +195,8 @@ async function answerNewBot(user: User, note: Note, yes: boolean) {
   if (!run("UPDATE notes SET data = json_set(data, '$.status', 'working') WHERE id = ? AND json_extract(data, '$.status') = 'waiting'", note.id).changes) return;
   if (!yes) return save({ status: "declined" }, `The owner said no to the bot "${data.name}". It was not made.`);
   try {
-    const { bot, started } = await makeBot(user, { face: data.face, name: data.name, job: data.job, apps: data.apps, people: data.people.map((item: { id: string }) => item.id), first: data.first });
-    save({ status: "done", botId: bot.id, started }, `The owner said yes. The bot "${bot.name}" exists now.${!data.first ? "" : started ? " It got its first message and is working on it." : " Its first message could not be sent, so send it again with the action tell."}`);
+    const bot = await makeBot(user, { face: data.face, name: data.name, job: data.job, apps: data.apps, people: data.people.map((item: { id: string }) => item.id), first: data.first });
+    save({ status: "done", botId: bot.id }, `The owner said yes. The bot "${bot.name}" exists now.${data.first ? " It got its first message and is working on it." : ""}`);
   } catch (error) { save({ status: "waiting" }); throw error; }
 }
 
@@ -288,9 +283,8 @@ const server = Bun.serve({
         const chat = myChat(user, req.params.id), agent = agentOf(chat), bot = getBot(agent.id);
         if (bot) sawChat(user, chat.id); else run("UPDATE chats SET unread = 0 WHERE id = ?", chat.id);
         // Read after the history, so an answer that finished meanwhile is not shown twice.
-        const items = await chatItems(agent, chat.id), live = liveRuns.get(chat.id);
-        const last = one<{ status: string; error: string | null }>("SELECT status, error FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1", chat.id);
-        return { id: chat.id, title: chat.title, mine: canEditChat(user, chat), model: chat.model, effort: chat.effort, items, ...seenArtifacts(user, agent, chat.id, items), bot: bot && { id: bot.id, name: bot.name, face: faceOf(bot), on: Boolean(bot.active), task: chat.person_id === null }, live: live ? { text: live.text, steps: live.steps } : null, last };
+        const items = await chatItems(agent, chat.id), live = liveRuns.get(chat.id), ended = lastRun(chat.id), last = ended && { status: ended.status, error: ended.error, unsent: ended.unsent };
+        return { id: chat.id, title: chat.title, mine: canEditChat(user, chat), model: chat.model, effort: chat.effort, items, ...seenArtifacts(user, agent, chat.id, items), bot: bot && { id: bot.id, name: bot.name, face: faceOf(bot), on: Boolean(bot.active), task: chat.person_id === null }, live: live ? { text: live.text, steps: live.steps, state: live.state } : null, last };
       }),
       PATCH: guard(async (req, user) => { const chat = ownChat(user, req.params.id); run("UPDATE chats SET title = ? WHERE id = ?", (await read(req, z.object({ title: z.string().trim().min(1).max(60) }))).title, chat.id); publish(chat.user_id, { type: "chats" }); }),
       DELETE: guard(async (req, user) => {
@@ -305,6 +299,7 @@ const server = Bun.serve({
       }),
     },
     "/api/chats/:id/messages": { POST: guard(send) },
+    "/api/chats/:id/retry": { POST: guard((req, user) => { const chat = myChat(user, req.params.id), agent = agentOf(chat); if (!agent.active) throw new Problem(`${agent.name} is turned off.`); retryRun(agent, chat.id); }) },
     "/api/chats/:id/stop": { POST: guard((req, user) => { const chat = myChat(user, req.params.id); return stopRun(agentOf(chat), chat.id); }) },
     "/api/notes/:id": { POST: guard(noteAnswer) },
     "/api/files": {
@@ -360,7 +355,9 @@ const server = Bun.serve({
       DELETE: guard((req, user) => { setSaved(myArtifact(user, req.params.id).id, { saved: {}, was: {} }); }),
     },
     "/api/artifacts/:id/say": { POST: guard(fromArtifact) },
-    "/api/artifacts/:id/:version": { GET: guard((req, user) => serveArtifact(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams)) },
+    "/api/artifacts/:id/:version": { GET: guard((req, user) => serveArtifact(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams, req.headers.get("if-none-match"))) },
+    "/api/artifacts/:id/:version/picture": { GET: guard((req, user) => servePicture(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams, req.headers.get("if-none-match"))) },
+    "/api/artifacts/:id/:version/data": { GET: guard((req, user) => newData(openArtifact(user, req.params.id), Number(req.params.version), Number(new URL(req.url).searchParams.get("from")))) },
     "/api/schedules": { GET: guard((_req, user) => listJobs(user)) },
     "/api/schedules/:job": { PATCH: guard(changeJob), DELETE: guard(changeJob) },
     "/api/memory": {
@@ -433,8 +430,7 @@ const server = Bun.serve({
       POST: owner(async (req, user) => {
         const body = await read(req, botShape.extend({ apps: z.array(z.object({ id: z.string(), level: levelShape })).default([]), people: z.array(z.string()).default([]), first: z.string().trim().max(20_000).optional() }));
         freeName(body.name);
-        const { bot, started } = await makeBot(user, body);
-        return { id: bot.id, started };
+        return { id: (await makeBot(user, body)).id };
       }),
     },
     "/api/bot-choices": { GET: owner((_req, user) => ({ face: freeFace(), apps: appsForBots(user).map(showMcp), people: peopleForBots().map(({ id, name }) => ({ id, name })) })) },

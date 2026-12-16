@@ -56,6 +56,8 @@ export function writeProfileConfig(user: User) {
     timezone: config.timezone,
     // Helpers finish inside the same answer, so the person sees one complete result.
     delegation: { max_concurrent_children: 3, gateway_mode: "inline" },
+    // One schedule at a time for each person and each bot. The others wait. This is separate from the places for chats.
+    cron: { max_parallel_jobs: 1 },
     // Commands run inside the person's own container, so Hermes does not stop to ask about each one.
     approvals: { mode: "off", unattended_mode: "approve", cron_mode: "approve" },
     platform_hints: { api_server: { replace: user.role === "owner" ? HINT + OWNER_HINT : bot ? BOT_HINT : HINT } },

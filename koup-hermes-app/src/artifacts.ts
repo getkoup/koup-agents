@@ -4,6 +4,7 @@ import { all, newId, one, run, type User } from "./db.ts";
 import { readWorkspace, writeWorkspace } from "./files.ts";
 import { callingChat, liveRuns, publish } from "./live.ts";
 import { pageHelper } from "./page-helper.ts";
+import { aboutParts, carryParts, changeRows, readData, setParts, withoutData } from "./parts.ts";
 import { photograph, type Size } from "./photo.ts";
 
 export type Artifact = { id: string; user_id: string; chat_id: string | null; title: string; kind: string; mime: string; created_at: number; updated_at: number; person_id: string | null };
@@ -21,6 +22,8 @@ export function findArtifacts(text: string): ArtifactRef[] {
 export const withoutMarks = (text: string) => text.replace(/^[^\S\n]*`?koup_artifact:[0-9a-f-]{36}:v\d+`?[^\S\n]*\n?/gm, "").replace(MARK, "").trim();
 
 const KINDS = ["chart", "report", "dashboard", "page", "prototype", "diagram", "image", "other"];
+/** What an edit can change without sending the whole page again. */
+const PIECES = ["changes", "rows", "data", "css", "js"];
 const MIMES: Record<string, string> = { ".html": "text/html", ".htm": "text/html", ".svg": "text/html", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 
 const ROWS = `SELECT a.*, c.title AS chat_title, (SELECT MAX(version) FROM artifact_versions v WHERE v.artifact_id = a.id) AS versions
@@ -69,30 +72,32 @@ export function applyChanges(html: string, changes: unknown) {
   });
   return html;
 }
-const DATA = /(<script\b(?=[^>]*\bid=["']?data["'\s>])(?=[^>]*application\/json)[^>]*>)([\s\S]*?)(<\/script>)/i;
-/** Puts new numbers in the page's own data block and leaves the design alone. */
-export function replaceData(html: string, data: unknown) {
-  if (typeof data === "string") try { data = JSON.parse(data); } catch { throw new Error("Nothing was changed. data must be JSON."); }
-  if (!data || typeof data !== "object") throw new Error("Nothing was changed. data must be JSON.");
-  if (!DATA.test(html)) throw new Error('Nothing was changed. This page has no <script type="application/json" id="data"> block. Use changes instead.');
-  return html.replace(DATA, (_all, open: string, _old, close: string) => `${open}${JSON.stringify(data).replace(/</g, "\\u003c")}${close}`);
-}
 function edited(user: User, artifact: Artifact, args: any): { mime: string; body: Buffer } {
-  if (args.changes === undefined && args.data === undefined) return content(user, args);
-  if (artifact.mime !== "text/html") throw new Error("Small changes only work on a page. Give a new file for a picture.");
-  let html = getBody(artifact.id, listVersions(artifact.id)[0]!.version)!.toString("utf8");
+  const whole = args.html !== undefined || args.file !== undefined;
+  if (!whole && PIECES.every((name) => args[name] === undefined)) throw new Error("Nothing to change. Give changes, rows, data, css, js, html or file.");
+  if (artifact.mime !== "text/html") { if (!whole) throw new Error("Small changes only work on a page. Give a new file for a picture."); return content(user, args); }
+  const now = getBody(artifact.id, listVersions(artifact.id)[0]!.version)!.toString("utf8");
+  let html = now, { css, js, data } = args;
+  if (whole) {
+    const next = content(user, { html: args.html, file: args.file });
+    if (next.mime !== "text/html") return next;
+    html = next.body.toString("utf8");
+    ({ css, js, data } = carryParts(now, html, { css, js, data }));
+  }
   if (args.changes !== undefined) html = applyChanges(html, args.changes);
-  if (args.data !== undefined) html = replaceData(html, args.data);
+  html = setParts(html, { css, js, data });
+  if (args.rows !== undefined) html = changeRows(html, args.rows);
   return { mime: artifact.mime, body: Buffer.from(embedImages(user, html)) };
 }
 function content(user: User, args: any): { mime: string; body: Buffer } {
-  if (typeof args.html === "string" && args.html.trim()) return { mime: "text/html", body: Buffer.from(embedImages(user, args.html)) };
+  const page = (html: string) => Buffer.from(embedImages(user, setParts(html, args)));
+  if (typeof args.html === "string" && args.html.trim()) return { mime: "text/html", body: page(args.html) };
   if (typeof args.file !== "string" || !args.file) throw new Error("Give either file (a path in /workspace) or html.");
   const mime = MIMES[extname(args.file).toLowerCase()];
   if (!mime) throw new Error("An artifact is an .html file or a picture (.png, .jpg, .gif, .webp, .svg). Give other files to the person by writing their path.");
   const body = readWorkspace(user, args.file);
   if (!body.length) throw new Error("That file is empty.");
-  return { mime, body: mime === "text/html" ? Buffer.from(embedImages(user, body.toString("utf8"))) : body };
+  return { mime, body: mime === "text/html" ? page(body.toString("utf8")) : body };
 }
 
 /** Hermes does not say which chat a call is from. Its "tool started" event can arrive just after the call itself. */
@@ -139,7 +144,7 @@ export async function artifactTool(user: User, args: any): Promise<string> {
       if (!body) throw new Error("There is no such version.");
       const ext = Object.keys(MIMES).find((key) => MIMES[key] === artifact.mime)!;
       const path = writeWorkspace(user, "artifacts", `${artifact.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 50).toLowerCase() || "artifact"}-${artifact.id.slice(0, 6)}${ext}`, body);
-      return `Version ${version} of "${artifact.title}" is saved at ${path}. For a small change use action edit with id ${artifact.id} and changes. For a big one change that file and give it to edit.${aboutPerson(artifact)}`;
+      return `Version ${version} of "${artifact.title}" is saved at ${path}. For a small change use action edit with id ${artifact.id} and changes.${alone(artifact, body)} For a big one change that file and give it to edit.${aboutPerson(artifact)}`;
     }
     case "look": {
       const artifact = mine(), version = Number(args.version) || listVersions(artifact.id)[0]!.version, body = getBody(artifact.id, version);
@@ -155,6 +160,12 @@ export async function artifactTool(user: User, args: any): Promise<string> {
   }
 }
 
+function alone(artifact: Artifact, body: Buffer) {
+  if (artifact.mime !== "text/html") return "";
+  const { alone, data } = aboutParts(body.toString("utf8"));
+  return `${alone.length ? ` These parts can be replaced alone: ${alone.join(", ")}.` : ""}${data ? ` With rows you can change single numbers in its data, which is ${data}.` : ""}`;
+}
+
 /** Where pictures of artifacts wait for the agent, inside the person's own files. */
 export const PHOTOS = "temp/artifact-pictures";
 
@@ -162,8 +173,10 @@ type Saved = { saved: Record<string, unknown>; was: Record<string, unknown> };
 type SavedRow = { artifact_id: string; saved: string; was: string; told_agent: number; updated_at: number };
 const savedRow = (id: string) => one<SavedRow>("SELECT * FROM artifact_saved WHERE artifact_id = ?", id);
 export const getSaved = (id: string): Saved => { const row = savedRow(id); return row ? { saved: JSON.parse(row.saved), was: JSON.parse(row.was) } : { saved: {}, was: {} }; };
-export const setSaved = (id: string, { saved, was }: Saved) =>
+export const setSaved = (id: string, { saved, was }: Saved) => {
+  run("DELETE FROM artifact_pictures WHERE artifact_id = ?", id);
   run("INSERT INTO artifact_saved (artifact_id, saved, was, told_agent, updated_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT DO UPDATE SET saved = excluded.saved, was = excluded.was, told_agent = 0, updated_at = excluded.updated_at", id, JSON.stringify(saved), JSON.stringify(was), Date.now());
+};
 export function addMessage(id: string, kind: "ask" | "tell", text: string, data: unknown) {
   const message = newId();
   run("INSERT INTO artifact_messages (id, artifact_id, kind, text, data, created_at) VALUES (?, ?, ?, ?, ?, ?)", message, id, kind, text, data === undefined ? null : JSON.stringify(data), Date.now());
@@ -213,28 +226,64 @@ export function dress(html: string, look: URLSearchParams, saved: boolean, state
   const at = html.match(/<head[^>]*>/i) ?? html.match(/<html[^>]*>/i) ?? html.match(/^\s*<!doctype[^>]*>/i), end = at ? at.index! + at[0].length : 0;
   return `${at ? html.slice(0, end) : "<!doctype html>"}${meta}${style}${tell}${pageHelper(state.saved, state.was)}${html.slice(end)}`;
 }
-/** The page runs in a closed box: it has its own origin, so it cannot use the person's login or read Koup. */
-export function serveArtifact(artifact: Artifact, version: number, look: URLSearchParams) {
-  const body = getBody(artifact.id, version), saved = look.has("download");
+/** The page runs in a closed box: it has its own origin, so it cannot use the person's login or read Koup. A link opens outside the box, as a normal tab, because sites such as Frame.io do not work inside it. */
+const BOX = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads; frame-ancestors 'self'";
+/** Changes when Koup puts something else around a page, so browsers do not keep an old copy. */
+const DRESS = Bun.hash(dress("", new URLSearchParams(), false, { saved: {}, was: {} })).toString(36);
+export function serveArtifact(artifact: Artifact, version: number, look: URLSearchParams, has: string | null = null) {
+  const saved = look.has("download"), tag = `"${Bun.hash(`${DRESS} ${artifact.id} ${version} ${artifact.mime} ${look} ${savedRow(artifact.id)?.updated_at ?? 0}`).toString(36)}"`;
+  // The browser still has exactly this page, so it does not need to be sent again.
+  if (!saved && has === tag) return new Response(null, { status: 304, headers: { ETag: tag, "Cache-Control": "private, no-cache", "Content-Security-Policy": BOX } });
+  const body = getBody(artifact.id, version);
   if (!body) return new Response("Not found", { status: 404 });
   const page = artifact.mime === "text/html", ext = Object.keys(MIMES).find((key) => MIMES[key] === artifact.mime)!;
   return new Response(page ? dress(body.toString("utf8"), look, saved, getSaved(artifact.id)) : new Uint8Array(body), { headers: {
-    "Content-Type": page ? "text/html; charset=utf-8" : artifact.mime, "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'",
+    "Content-Type": page ? "text/html; charset=utf-8" : artifact.mime, "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", ETag: tag, "Content-Security-Policy": BOX,
     ...(saved ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${artifact.title.replace(/[/\\:*?"<>|]/g, " ").trim() || "artifact"}${ext}`)}` } : {}),
   } });
+}
+
+/** The numbers of a version, for showing them in a page that is already open. `same` says that nothing else is different from the version the page has. */
+export function newData(artifact: Artifact, version: number, from: number) {
+  const now = getBody(artifact.id, version)?.toString("utf8"), old = getBody(artifact.id, from)?.toString("utf8"), data = now === undefined ? undefined : readData(now);
+  return data !== undefined && old !== undefined && withoutData(now!) === withoutData(old) ? { same: true, data } : { same: false };
+}
+
+const making = new Set<string>(), failed = new Map<string, number>();
+/** The small picture on a card. 202 means it is being made, 404 that it cannot be made now and the card should show the page itself. */
+export function servePicture(artifact: Artifact, version: number, asked: URLSearchParams, has: string | null) {
+  const look = new URLSearchParams([...NAMES.flatMap((name) => /^[0-9a-f]{3,8}$/i.test(asked.get(name) ?? "") ? [[name, asked.get(name)!]] : []), ...(asked.get("dark") === "1" ? [["dark", "1"]] : [])] as [string, string][]).toString();
+  const row = one<{ picture: Uint8Array; made_at: number }>("SELECT picture, made_at FROM artifact_pictures WHERE artifact_id = ? AND version = ? AND look = ?", artifact.id, version, look);
+  if (row) {
+    const headers = { "Content-Type": "image/webp", "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", ETag: `"${row.made_at}"` };
+    return has === headers.ETag ? new Response(null, { status: 304, headers }) : new Response(new Uint8Array(row.picture), { headers });
+  }
+  const key = `${artifact.id} ${version} ${look}`, body = artifact.mime === "text/html" ? getBody(artifact.id, version) : null;
+  if (!body || Date.now() - (failed.get(key) ?? 0) < 600_000) return new Response(null, { status: 404 });
+  if (!making.has(key)) {
+    making.add(key);
+    const typed = savedRow(artifact.id)?.updated_at;
+    void photograph(dress(body.toString("utf8"), new URLSearchParams(look), false, getSaved(artifact.id)), ["card"]).then(({ photos }) => {
+      // It was deleted or the person typed something meanwhile, so this picture is already old.
+      if (!getArtifact(artifact.id) || savedRow(artifact.id)?.updated_at !== typed) return;
+      run("INSERT OR REPLACE INTO artifact_pictures (artifact_id, version, look, picture, made_at) VALUES (?, ?, ?, ?, ?)", artifact.id, version, look, photos[0]!.picture, Date.now());
+      run("DELETE FROM artifact_pictures WHERE artifact_id = ? AND version = ? AND look NOT IN (SELECT look FROM artifact_pictures WHERE artifact_id = ? AND version = ? ORDER BY made_at DESC LIMIT 4)", artifact.id, version, artifact.id, version);
+    }).catch((error) => { failed.set(key, Date.now()); console.warn(`picture of ${artifact.id}: ${(error as Error).message}`); }).finally(() => making.delete(key));
+  }
+  return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } });
 }
 
 export const ARTIFACT_TOOL = {
   name: "artifact",
   description: "Show the person something visual in the chat: a chart, report, dashboard, web page, prototype, diagram or picture. Use it whenever seeing is better than reading, or when they ask to see, show, draw, design or make a page. Not for short answers or plain text. "
-    + "show = new one (title, kind, and html or file). edit = new version of one you made before; always edit instead of making a second one. For a small edit give id and changes (exact text to find and its replacement), for new numbers give id and data, and only for a big redesign give html or file. list = find older ones. read = save one to /workspace and see what the person typed or sent in it. look = take pictures of one (id, size) so you can check your own work. "
+    + "show = new one (title, kind, and html or file). edit = new version of one you made before; always edit instead of making a second one, and send only what is different: rows for single numbers or rows of the data, data for all numbers, css for the design, js for the actions, changes for a few words, html or file for the page itself. list = find older ones. read = save one to /workspace and see what the person typed or sent in it. look = take pictures of one (id, size) so you can check your own work. "
     + "A page is one self-contained HTML document that works on a phone. Use the CSS variables Koup sets: --bg --side --fg --mut --line --acc --accfg --soft, so it matches the person's colours and dark mode. Pictures with src=\"/workspace/...\" are put inside the page for you. Fields the person changes are saved by themselves, and a button can call koup.ask(text) to message you. Read the skill koup-artifacts before you make one with fields, buttons or many numbers.",
   inputSchema: { type: "object", properties: {
     action: { type: "string", enum: ["show", "edit", "list", "read", "look"] }, title: { type: "string" }, kind: { type: "string", enum: KINDS },
-    html: { type: "string", description: "The full HTML. Good for small pages." }, file: { type: "string", description: "Path in /workspace of an .html file or picture. Good for big pages." },
+    html: { type: "string", description: "The page. Leave out css, js and data here when you give them apart." }, css: { type: "string", description: "The design of the page, without a style tag." }, js: { type: "string", description: "The actions of the page, without a script tag. It draws everything from the data with koup.onData(draw)." }, file: { type: "string", description: "Path in /workspace of an .html file or picture. Good for big pages." },
     changes: { type: "array", description: "For edit: small exact replacements in the newest version. All of them must fit, or nothing changes.", items: { type: "object", properties: { find: { type: "string", description: "Text exactly as it is in the page, long enough to fit one place only." }, replace: { type: "string" }, all: { type: "boolean", description: "Replace every place it fits." } }, required: ["find", "replace"] } },
-    data: { type: "object", description: "For edit: the complete new content of the page's <script type=\"application/json\" id=\"data\"> block." },
+    data: { type: "object", description: "All numbers and rows of the page as JSON. An edit with data replaces all of it." },
+    rows: { type: "array", description: "For edit: change only some rows or numbers of the data. All of them must fit, or nothing changes.", items: { type: "object", properties: { in: { type: "string", description: "Where in the data, such as ads or month.days. Leave out when the data itself is the list." }, where: { type: "object", description: "Which row of the list, such as {\"name\": \"Ad 3\"}." }, set: { type: "object", description: "The new values. Other values of the row stay." }, add: { type: "object", description: "A new row for the end of the list." }, remove: { type: "boolean" }, all: { type: "boolean", description: "Change every row that fits." } } } },
     size: { type: "string", enum: ["computer", "phone"], description: "For look. Leave out for both." },
     id: { type: "string" }, version: { type: "number" }, search: { type: "string" },
   }, required: ["action"] },
@@ -243,7 +292,7 @@ export const ARTIFACT_TOOL = {
 export const ARTIFACT_SKILL = `---
 name: koup-artifacts
 description: How to make good charts, reports, dashboards, pages and prototypes with the Koup artifact tool.
-version: 2.0.0
+version: 3.0.0
 ---
 # Artifacts in Koup
 
@@ -251,26 +300,34 @@ An artifact is a page or picture the person sees as a preview in your answer and
 
 ## Making one
 1. Get the real data first. Never invent numbers. If something is sample data, say so on the page.
-2. Write one self-contained HTML document. Small page: pass it as \`html\`. Big page: save it in /workspace and pass \`file\`.
-3. Call \`artifact\` with action \`show\`, a short clear title and a kind.
-4. Check it once with \`look\` (see below).
-5. In your answer, say in one or two sentences what it shows. Do not repeat it.
+2. Call \`artifact\` with action \`show\`, a short clear title, a kind and the page in parts:
+   - \`html\`: what is on the page, without style and script.
+   - \`css\`: the design.
+   - \`data\`: every number and row, as JSON.
+   - \`js\`: draws everything from the data.
+   The person sees one page. A very simple page can be only \`html\`. A very big one can be a file in /workspace, given as \`file\` instead of \`html\`.
+3. Check it once with \`look\` (see below).
+4. In your answer, say in one or two sentences what it shows. Do not repeat it.
+
+Example:
+\`\`\`json
+{"action": "show", "title": "Ad spend", "kind": "dashboard", "html": "<h1>Ad spend</h1><div id=\"ads\"></div>", "css": "#ads{display:grid;gap:8px}", "data": {"ads": [{"name": "Ad 1", "spend": 1200}]},
+ "js": "function draw(data) { const box = document.getElementById('ads'); box.replaceChildren(...data.ads.map(ad => { const row = document.createElement('div'); row.textContent = ad.name + ': $' + ad.spend; return row; })); }\\nkoup.onData(draw);"}
+\`\`\`
 
 ## Changing one
-Write only the part that changes. The person keeps the old versions.
-- Small change (a title, a colour, one row): \`edit\` with its id and \`changes\`, for example \`[{"find": "<h1>Spend</h1>", "replace": "<h1>Ad spend</h1>"}]\`.
-- New numbers, for example from a daily schedule: \`edit\` with its id and \`data\`. The design stays.
-- Big redesign: \`edit\` with the full \`html\` or \`file\`.
-- If you no longer know the exact text, use \`read\` first. It saves the page to /workspace.
-- If you do not know the id, use \`list\`.
+Send only the part that changes. The person keeps the old versions.
+- One row or a few numbers: \`edit\` with its id and \`rows\`, for example \`[{"in": "ads", "where": {"name": "Ad 1"}, "set": {"spend": 1350}}]\`. Use \`"add": {...}\` for a new row and \`"remove": true\` to take one away. A single value: \`[{"in": "totals", "set": {"spend": 9000}}]\`.
+- All new numbers, for example from a daily schedule: \`edit\` with its id and \`data\`.
+- Only the design: \`css\`. Only the actions: \`js\`. A few words on the page: \`changes\`, for example \`[{"find": "<h1>Spend</h1>", "replace": "<h1>Ad spend</h1>"}]\`.
+- The page itself: \`html\` or \`file\`. The css, js and data you gave apart stay, unless you send new ones.
+- If you no longer know what is in it, use \`read\` first. It saves the page to /workspace and says what its data looks like. If you do not know the id, use \`list\`.
+- An older page in one piece works the same: \`read\` says which parts you can change alone.
 
-## Keep numbers apart from the design
-When a page has more than a few numbers, put them in one block and let a script draw the page from it:
-\`\`\`html
-<script type="application/json" id="data">{"days":[{"day":"Mon","spend":1200}]}</script>
-<script>const data = JSON.parse(document.getElementById("data").textContent); /* draw everything from data */</script>
-\`\`\`
-Then new numbers need only \`edit\` with \`data\`.
+## New numbers show at once
+End your js with \`koup.onData(draw)\`. Koup calls \`draw(data)\` when the page starts, and again with the new data when you change \`rows\` or \`data\` while the person has the page open. The page does not load again, so they keep their place and their filter.
+- \`draw\` must be able to run many times: empty a box before you fill it, and never add to what is there.
+- Keep filters and tabs outside the part that \`draw\` replaces, and read their value inside \`draw\`. When one changes, call \`draw(koup.data)\`. \`koup.data\` is always the newest data.
 
 ## Let the person change numbers
 For estimators, calculators, plans and forecasts, make the important numbers real fields (\`input\`, \`select\`, \`textarea\`) and update all results straight away while they type.
@@ -303,6 +360,7 @@ After a new page or a big change, use \`look\` once. Open the pictures with your
 - Give it a title that says what it shows, the dates, the units and direct labels. One main colour; use others only when they mean something.
 
 ## Limits
-- The page cannot read Koup or the person's login, and its numbers stay as they were when you made it.
+- The page cannot read Koup or the person's login, and its numbers stay as they are until you change them.
+- Links open in a normal tab: use \`<a href="https://..." target="_blank">\`.
 - localStorage does not work inside an artifact. Use \`koup.save\` instead.
 `;

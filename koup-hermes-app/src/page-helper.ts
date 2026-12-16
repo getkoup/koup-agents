@@ -14,9 +14,9 @@ function helper(saved: Record<string, unknown>, was: Record<string, unknown>) {
     else if (item.multiple && item.options) for (const option of item.options) option.selected = value.includes?.(option.value);
     else item.value = value;
   };
-  // After the page's own scripts, so its first numbers are in place and its listeners hear the change.
-  addEventListener("DOMContentLoaded", () => setTimeout(() => {
-    const fields = [...document.querySelectorAll("input,select,textarea,[contenteditable]")].filter((item) => keyOf(item));
+  const allFields = () => [...document.querySelectorAll("input,select,textarea,[contenteditable]")].filter((item) => keyOf(item));
+  const restore = () => {
+    const fields = allFields();
     for (const item of fields) orig[keyOf(item)] = read(item);
     // When the agent has changed a number itself since then, the agent's newer number is the right one.
     for (const key of Object.keys(saved)) if (key in was && key in orig && !same(was[key], orig[key])) { delete saved[key]; delete was[key]; }
@@ -26,7 +26,28 @@ function helper(saved: Record<string, unknown>, was: Record<string, unknown>) {
       write(item, saved[key]);
       for (const name of ["input", "change"]) item.dispatchEvent(new Event(name, { bubbles: true }));
     }
-  }));
+  };
+  // After the page's own scripts, so its first numbers are in place and its listeners hear the change.
+  addEventListener("DOMContentLoaded", () => setTimeout(restore));
+
+  // New numbers arrive while the page is open. A page that gave Koup its draw function shows them without loading again.
+  const draws: ((data: unknown) => void)[] = [];
+  const block = () => document.querySelector('script#data[type="application/json"]');
+  const parsed = () => { try { return JSON.parse(block()?.textContent ?? "null"); } catch { return null; } };
+  addEventListener("message", ({ source, data: said }) => {
+    if (source !== parent || !said?.koup) return;
+    if (said.koup === "place") { const go = () => scrollTo(said.x, said.y); go(); setTimeout(go, 150); }
+    if (said.koup !== "data" || !block() || !draws.length) return;
+    const [x, y] = [scrollX, scrollY];
+    block()!.textContent = JSON.stringify(said.data); koup.data = said.data;
+    // As after a fresh load: the page starts from its own numbers, then what the person typed comes back.
+    for (const item of allFields()) { const key = keyOf(item); if (key in saved && key in orig) write(item, orig[key]); }
+    try { for (const draw of draws) draw(said.data); } catch (error) { console.error(error); return; }
+    restore(); scrollTo(x, y);
+    post({ koup: "shown", n: said.n });
+  });
+  let scrolling = 0;
+  addEventListener("scroll", () => { clearTimeout(scrolling); scrolling = setTimeout(() => post({ koup: "place", x: scrollX, y: scrollY }), 120) as unknown as number; }, { passive: true });
   addEventListener("focusin", ({ target }) => { const key = keyOf(target); if (key && !(key in orig)) orig[key] = read(target); }, true);
   const typed = (event: Event) => {
     const key = keyOf(event.target);
@@ -36,8 +57,10 @@ function helper(saved: Record<string, unknown>, was: Record<string, unknown>) {
     save();
   };
   addEventListener("input", typed, true); addEventListener("change", typed, true);
-  (window as any).koup = {
+  const koup = (window as any).koup = {
     saved,
+    data: null as unknown,
+    onData(draw: (data: unknown) => void) { const start = () => { draws.push(draw); draw(koup.data = parsed()); }; if (block() || document.readyState !== "loading") start(); else addEventListener("DOMContentLoaded", start, { once: true }); },
     save(values: Record<string, unknown>) { for (const [key, value] of Object.entries(values)) if (value == null) { delete saved[key]; delete was[key]; } else saved[key] = value; save(); },
     ask: (text: unknown, data?: unknown) => send("ask", text, data),
     tell: (text: unknown, data?: unknown) => send("tell", text, data),

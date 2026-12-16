@@ -10,15 +10,14 @@ A simple chat app for the agency. Each person has their own Hermes profile with 
 systemctl --user restart koup-app koup-app-hermes
 journalctl --user -u koup-app -f
 bun run typecheck
-KOUP_DATA_DIR=$(mktemp -d) bun test tests/unit.test.ts
-bun test tests/bots.test.ts
+bun test
 KOUP_PORT=4600 bun tests/fake-hermes.ts
 bun tests/live.ts <logins file> [together data search meta tools models helpers files stop people apps schedule artifacts restart skills behave share]
 ```
 
 `tests/live.ts` talks to the running app and real Hermes. It uses the ChatGPT login and adds chats, and `people` adds a person called Temp.
 
-`tests/bots.test.ts` starts its own Koup with empty data and a fake Hermes without AI (`tests/fake-hermes.ts`). Run directly, the fake gives a demo copy to click through, with the people olga, maya and ben (`@koup.test`, password `test-password`). Neither touches the real data.
+`tests/bots.test.ts` starts its own Koup with empty data and a fake Hermes without AI (`tests/fake-hermes.ts`). Run directly, the fake gives a demo copy to click through, with the people olga, maya and ben (`@koup.test`, password `test-password`). In the demo a message that starts with `slow` makes Hermes answer late, and one that starts with `refuse` fails the first time. `tests/messages.test.ts` checks the same with a busy, full and broken Hermes. `tests/setup.ts` gives every test an empty data folder, so none touches the real data.
 
 ## Docker images
 Koup needs two images. Build them once on a new computer, from this folder:
@@ -80,18 +79,38 @@ docker build -t koup-browser:1 browser
 - A page runs in a closed box: it cannot use the person's login or read Koup. It gets the person's colours as CSS variables.
 - The agent learns how to make them from the skill `koup-artifacts`, which Koup writes to each profile at start.
 - Videos can be attached and played, but the agent cannot watch them.
+- A page has parts: HTML, styles (`css`), script (`js`) and data (JSON). The agent sends only the part that changes (`src/parts.ts`). They are kept together in one file, so old artifacts work too.
+- `rows` changes, adds or removes single rows in the data.
+- When only the data changed, an open page gets the new numbers without loading again, if its script draws with `koup.onData`. Other pages load again and go back to the same place.
+- Links open as normal browser tabs, outside the closed box.
+- Cards show a saved picture (table `artifact_pictures`), made by the same hidden browser the first time someone sees the card. Without a picture the page itself is shown. The browser keeps a version it has loaded and only asks whether it is still right.
 - Small edits: the agent sends only the text to replace (`changes`) or new numbers for the page's data block (`data`). If a piece does not fit exactly, nothing changes. Each edit is still stored as a full version.
 - What a person types into a page is saved by itself (`src/page-helper.ts`, table `artifact_saved`) and shows in every version until they press Reset. If the agent later changes that same starting number, the agent's newer number shows. The agent is told about entries with the person's next message.
 - A button in a page can start the agent in the artifact's chat (`koup.ask`) or leave it a note (`koup.tell`). Both need a real click inside the page. Changes in company apps still need the confirm card.
 - Pictures: with the action `look` the agent photographs a page in a hidden browser inside Docker (`src/photo.ts`). Build it once: `docker build -t koup-browser:1 browser`. The pictures are in the person's `temp/artifact-pictures` and are deleted when they are older than 24 hours, checked every hour.
+
+## Panels and speed
+- The menu and the artifact panel can be dragged wider (`web/grip.tsx`). The widths are remembered per browser. A double click puts them back. The chat always keeps 360 pixels, and a phone shows one thing at a time.
+- A screen that was open before shows at once and is brought up to date behind it (`useLoad` in `web/ui.tsx`). Logging out empties this.
+- A long chat draws its newest 10 messages first and the rest just after. A live answer redraws only itself.
+
+## How much at once
+- Each person has 3 working chats, and so has each agent, for everyone who uses it together (`PLACES` in `src/live.ts`). A message over that is saved, says that it waits, and starts by itself.
+- Each person and each agent runs 1 scheduled job at a time (`cron.max_parallel_jobs` in the Hermes profile). Scheduled jobs do not use the 3 places.
 
 ## Connection
 - Each visible tab keeps one event stream. A hidden tab gives its stream back and catches up when it is shown, because a browser allows only six.
 - The server says something every 20 seconds. After 45 seconds of silence the page connects again.
 - After a Koup restart, running answers are picked up from Hermes's own event list, which holds the last 1000 events.
 
+## Messages are never lost
+- A message is saved in `koup.db` (table `runs`, status `starting`) before Hermes is asked. Koup then offers it to Hermes every 2 seconds, always with the same key, so the work is done only once. The key is kept by Hermes for 24 hours.
+- If Hermes has no free place, the message waits. If Hermes does not react for 30 minutes or refuses it, the message stays in the chat with "Try again".
+- Waiting messages are picked up again after a Koup restart.
+- Old chats are read straight from the profile's `state.db`, read-only (`src/history.ts`), so they open while Hermes is busy. If the tables look different than expected, Koup asks Hermes instead. After a Hermes update, compare both ways before trusting it.
+
 ## Koup Data
-- `src/koup-data.ts` answers read-only questions from the live Koup Platform database. `scripts/add-koup-data.ts` adds it, for the owner only.
+- `src/koup-data.ts` answers read-only questions from the live Koup Platform database. `scripts/add-koup-data.ts` adds it, for the owner only. It uses up to 7 connections at once; the login allows 10.
 - The login is read from `~/.config/koup-agents/production-live.env` and never reaches an agent or a container.
 - Only the tables in `data-guide/columns.json` can be used, without personal details. `data-guide/` also holds the rules agents read.
 - Check it against the live database: `KOUP_DATA_DIR=$(mktemp -d) LIVE=1 bun test tests/koup-data.test.ts`
