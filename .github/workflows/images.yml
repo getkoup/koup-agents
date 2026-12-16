@@ -1,0 +1,30 @@
+# Builds the container of the terminals and the hidden browser, and brings them to the server. Started by hand, because a new build has newer packages.
+name: Images
+on:
+  workflow_dispatch:
+    inputs:
+      image: { description: Which one, type: choice, options: [sandbox, browser], required: true }
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          NAME: ghcr.io/getkoup/koup-agents-${{ inputs.image }}:latest
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build --label org.opencontainers.image.source=https://github.com/getkoup/koup-agents -t "$NAME" "koup-hermes-app/${{ inputs.image }}"
+          docker push -q "$NAME"
+      - env:
+          KEY: ${{ secrets.KOUP_SSH_KEY }}
+          KNOWN: ${{ secrets.KOUP_SSH_KNOWN_HOSTS }}
+          SERVER: ${{ secrets.KOUP_SSH_SERVER }}
+          TOKEN: ${{ github.token }}
+        run: |
+          umask 077; mkdir -p ~/.ssh; printf '%s\n' "$KEY" > ~/.ssh/key; printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          printf '%s' "$TOKEN" | ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 "$SERVER" "image ${{ inputs.image }} ${{ github.actor }}"
