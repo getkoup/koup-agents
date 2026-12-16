@@ -57,13 +57,13 @@ export const doneElsewhere = (artifactId: string, item: string, chatId: string) 
 const PUBLIC = "SELECT item, status, person, text, at FROM artifact_items WHERE artifact_id = ? ORDER BY at DESC LIMIT 200";
 /** What happened with the suggestions of an artifact, the newest first. */
 export const itemsOf = (artifactId: string) => all<{ item: string; status: ItemStatus; person: string; text: string; at: number }>(PUBLIC, artifactId);
-export type History = { at: number; item: string | null; status: string; person: string; what: string };
+export type History = { at: number; /** Set when this made a new version. */ version: number | null; item: string | null; status: string; person: string; what: string };
 /** Everything that was done with an artifact, the newest first. The names come from the accounts, never from an agent. */
 export const historyOf = (artifactId: string) => all<History>(`SELECT * FROM (
-  SELECT COALESCE(done_at, at) AS at, item, status, COALESCE(approved, asked) AS person, what FROM changes WHERE artifact_id = ?1 AND status NOT IN ('waiting', 'working')
-  UNION ALL SELECT v.created_at, NULL, 'edit', CASE WHEN v.asked IS NULL OR v.asked = u.name THEN COALESCE(u.name, m.name) ELSE v.asked || ', through ' || u.name END, COALESCE(v.what, CASE v.version WHEN 1 THEN 'Made it' ELSE 'Changed it' END)
+  SELECT COALESCE(done_at, at) AS at, NULL AS version, item, status, COALESCE(approved, asked) AS person, what FROM changes WHERE artifact_id = ?1 AND status NOT IN ('waiting', 'working')
+  UNION ALL SELECT v.created_at, v.version, NULL, 'edit', CASE WHEN v.asked IS NULL OR v.asked = u.name THEN COALESCE(u.name, m.name) ELSE v.asked || ', through ' || u.name END, COALESCE(v.what, CASE v.version WHEN 1 THEN 'Made it' ELSE 'Changed it' END)
     FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id JOIN users m ON m.id = a.user_id LEFT JOIN users u ON u.id = v.by_id WHERE v.artifact_id = ?1
-  UNION ALL SELECT at, NULL, 'edit', person, 'Renamed it to "' || title || '"' FROM artifact_names WHERE artifact_id = ?1) ORDER BY at DESC LIMIT 100`, artifactId);
+  UNION ALL SELECT at, NULL, NULL, 'edit', person, 'Renamed it to "' || title || '"' FROM artifact_names WHERE artifact_id = ?1) ORDER BY at DESC, version DESC LIMIT 500`, artifactId);
 /** The same for an agent that opens the artifact. */
 export function aboutChanges(artifactId: string) {
   const items = itemsOf(artifactId), history = historyOf(artifactId);

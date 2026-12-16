@@ -370,7 +370,7 @@ End your js with \`koup.onData(draw)\`. Koup calls \`draw(data)\` when the page 
 For estimators, calculators, plans and forecasts, make the important numbers real fields (\`input\`, \`select\`, \`textarea\`) and update all results straight away while they type.
 - Give every field its own clear \`id\`, such as \`monthly_budget\`, and a visible label. Put your number in it as the starting value.
 - Draw the results from the fields with one function. Call it at the start and on the \`input\` event.
-- Koup saves what the person types and puts it back when the page opens again, with an \`input\` event. You write no code for that. Koup also has the Reset button, so do not make one.
+- Koup saves what the person types and puts it back when the page opens again, with an \`input\` event. You write no code for that. If people need a way back to your numbers, make a small button that puts your numbers into the fields again and calls \`koup.save({field_id: null})\` for each one.
 - For things without a field (a ticked card, a dragged order), call \`koup.save({name: value})\` and read \`koup.saved.name\` when the page starts. \`null\` removes a value.
 - You are told what they changed with their next message. Use their numbers, not your first ones. \`read\` also lists them.
 - If you change a field's starting value later, your new value shows instead of what they typed there. Do that only when they want it.
