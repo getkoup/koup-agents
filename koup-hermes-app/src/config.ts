@@ -16,6 +16,7 @@ export const config = {
   /** Holds the read-only login for the Koup Platform database. Only names may ever be printed. */
   liveEnvFile: process.env.KOUP_LIVE_ENV ?? join(homedir(), ".config/koup-agents/production-live.env"),
   timezone: "Asia/Kolkata",
+  /** The container each person's agent works in. It is built from sandbox/Dockerfile. */
   sandboxImage: "koup-agents-sandbox:1",
   /** The hidden browser that takes pictures of artifacts. It is built from browser/Dockerfile. */
   browserImage: "koup-browser:1",

@@ -16,6 +16,18 @@ bun tests/live.ts <logins file> [together data search meta tools models helpers 
 
 `tests/live.ts` talks to the running app and real Hermes. It uses the ChatGPT login and adds chats, and `people` adds a person called Temp.
 
+## Docker images
+Koup needs two images. Build them once on a new computer, from this folder:
+
+```
+docker build -t koup-agents-sandbox:1 sandbox
+docker build -t koup-browser:1 browser
+```
+
+- `koup-agents-sandbox:1` is the container each person's agent works in: Python with data tools, `psql`, `git` and `curl`.
+- `koup-browser:1` takes the pictures of artifacts (see Artifacts).
+- Package versions are not fixed, so a new build gets newer packages. Do not rebuild on a computer where Koup already runs unless you want that.
+
 ## Rules
 - All company apps go through `src/proxy.ts`. Access is checked on every call, and every change needs a yes from the person.
 - A tool that does not say it is read-only counts as a change.

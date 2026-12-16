@@ -1,4 +1,4 @@
-# Secrets: every env file except the committed example
+# Secrets: every env file except an example without values
 .env
 .env.*
 !.env.example
@@ -18,6 +18,3 @@ next-env.d.ts
 .run/
 *.log
 *.pid
-
-# Live-model eval transcripts (summaries go to apps/runtime/evals/baseline.json)
-apps/runtime/evals/results/
