@@ -54,12 +54,14 @@ CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, u
 `);
 // Added later: which dark background a person picked.
 if (!(db.query("PRAGMA table_info(users)").all() as { name: string }[]).some((column) => column.name === "shade")) db.exec("ALTER TABLE users ADD COLUMN shade TEXT NOT NULL DEFAULT 'charcoal'");
+// Added later: how a person's agent or a bot looks, and how someone's own agent talks.
+for (const column of ["face", "style"]) if (!(db.query("PRAGMA table_info(users)").all() as { name: string }[]).some((item) => item.name === column)) db.exec(`ALTER TABLE users ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
 // Added later: whose chat with a bot this is. Empty for a person's own chats and for a bot's task chats.
 for (const table of ["chats", "artifacts"]) if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((column) => column.name === "person_id")) db.exec(`ALTER TABLE ${table} ADD COLUMN person_id TEXT`);
 
 export type User = {
   id: string; email: string; name: string; role: "owner" | "user"; password_hash: string; profile: string; mcp_token: string;
-  active: number; color: string; dark: number; shade: string; created_at: number;
+  active: number; color: string; dark: number; shade: string; face: string; style: string; created_at: number;
 };
 export type Chat = { id: string; user_id: string; title: string; model: string; effort: string; unread: number; created_at: number; updated_at: number; person_id: string | null };
 export type Note = { id: string; chat_id: string; kind: string; data: string; agent_text: string | null; told_agent: number; source: string | null; created_at: number };

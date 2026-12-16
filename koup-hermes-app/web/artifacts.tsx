@@ -65,7 +65,7 @@ export function Library({ path, person }: { path: string; person?: string }) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (data ?? []).filter((item) => words.every((word) => `${item.title} ${item.kind} ${item.chatTitle ?? ""} ${item.bot ?? ""}`.toLowerCase().includes(word)));
   const key = (item: ArtifactRow) => group === "date" ? day(item.at) : item.chatId ?? "", name = (item: ArtifactRow) => group === "date" ? day(item.at) : item.chatTitle ?? "Chat was deleted";
   const groups = [...new Map(found.map((item) => [key(item), name(item)]))];
-  return <>{!person && <Head title="Artifacts">Charts, reports and pages your Hermes made, from all your chats and from the bots you use.</Head>}
+  return <>{!person && <Head title="Artifacts">Charts, reports and pages your Hermes made, from all your chats and from the agents you use.</Head>}
     <div className="tools"><label className="find"><Icon name="search" /><input aria-label="Search artifacts" placeholder="Search artifacts" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <div className="seg">{(["date", "chat"] as const).map((item) => <button key={item} className={group === item ? "on" : ""} aria-pressed={group === item} onClick={() => setGroup(item)}>By {item}</button>)}</div></div>
     {error && <p className="err">{error}</p>}

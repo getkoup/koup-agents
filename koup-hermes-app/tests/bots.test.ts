@@ -172,3 +172,36 @@ test("people's own chats work as before", async () => {
   expect((await ok("olga", `/people/${maya}/chats/${chat.id}`)).items.length).toBe(2);
   await ok("maya", `/chats/${chat.id}`, "DELETE");
 });
+test("the team page shows what each agent is doing", async () => {
+  const state = async () => { const { state, waiting } = (await ok("maya", "/bots")).find((row: any) => row.id === bot); return { state, waiting }; };
+  // Cards of other people's private chats must not show up here.
+  const asked = await say("maya", `do use_app ${JSON.stringify(UPLOAD)}`, { bot });
+  expect(await state()).toEqual({ state: "need", waiting: asked.id });
+  expect((await ok("olga", "/bots")).find((row: any) => row.id === bot).waiting).not.toBe(asked.id);
+  for (const { id } of (await ok("maya", `/bots/${bot}`)).chats) for (const item of (await ok("maya", `/chats/${id}`)).items) if (item.kind === "confirm" && item.data.status === "waiting") await ok("maya", `/notes/${item.id}`, "POST", { yes: false });
+  expect((await state()).state).toBe("idle");
+  await ok("olga", `/bots/${bot}`, "PATCH", { face: "bean-3" });
+  expect((await ok("maya", `/bots/${bot}`)).face).toBe("bean-3");
+  expect((await call("olga", `/bots/${bot}`, "PATCH", { face: "<b>" })).status).toBe(400);
+});
+test("a person chooses how their own agent behaves", async () => {
+  const now = await ok("ben", "/style", "PUT", { tone: "Formal", length: "Short", rules: ["Always name the client"], text: null });
+  expect(now.full).toContain("Always name the client");
+  expect(lastText(await say("ben", "instructions"))).toBe(now.full.trim());
+  const own = await ok("ben", "/style", "PUT", { ...now, full: undefined, text: "Talk like a pirate." });
+  expect(own.full).toContain("Talk like a pirate.");
+  expect((await ok("maya", "/style")).rules).toEqual([]);
+  await until(async () => (await Bun.file(`${koup.root}/refreshed`).text().catch(() => "")).includes("koup-ben"), "the open chats to be refreshed");
+  await ok("ben", "/style", "PUT", { tone: null, length: null, rules: [], text: null });
+});
+test("memory can be added to, changed and deleted, within Hermes's limits", async () => {
+  const texts = async () => (await ok("ben", "/memory")).entries.map((entry: any) => entry.text);
+  for (const text of ["One", "Two"]) await ok("ben", "/memory", "PUT", { kind: "memory", text });
+  await ok("ben", "/memory", "PUT", { kind: "memory", text: "Three", old: "One" });
+  expect(await texts()).toEqual(["Three", "Two"]);
+  expect((await call("ben", "/memory", "PUT", { kind: "memory", text: "Two" })).status).toBe(400);
+  expect((await call("ben", "/memory", "PUT", { kind: "user", text: "x".repeat(1400) })).status).toBe(400);
+  await ok("ben", "/memory", "DELETE", { kind: "memory", text: "Two" });
+  expect(await texts()).toEqual(["Three"]);
+  expect((await ok("maya", "/memory")).entries).toEqual([]);
+});

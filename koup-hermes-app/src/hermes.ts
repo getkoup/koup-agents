@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { ARTIFACT_SKILL } from "./artifacts.ts";
+import { soulText, styleOf } from "./behave.ts";
 import { botSoul, getBot } from "./bots.ts";
 import { config, TOOLS } from "./config.ts";
 import { all, type User } from "./db.ts";
@@ -45,7 +46,8 @@ export function writeProfileConfig(user: User) {
   const skill = join(profileDir(user), "skills/koup/koup-artifacts");
   mkdirSync(skill, { recursive: true, mode: 0o700 });
   writePrivate(join(skill, "SKILL.md"), ARTIFACT_SKILL);
-  if (bot) writePrivate(join(profileDir(user), "SOUL.md"), botSoul(bot));
+  // Someone who never changed how their agent talks keeps the file Hermes made.
+  if (bot || user.style) writePrivate(join(profileDir(user), "SOUL.md"), bot ? botSoul(bot) : soulText(styleOf(user)));
   writePrivate(join(profileDir(user), "config.yaml"), stringify({
     _config_version: 59,
     model: { default: "gpt-6.2-sol", provider: "openai-codex", base_url: "https://chatgpt.com/backend-api/codex" },
@@ -66,6 +68,19 @@ export function writeProfileConfig(user: User) {
       koup: { url: `http://127.0.0.1:${config.port}/mcp`, headers: { Authorization: `Bearer ${user.mcp_token}` }, timeout: 180 },
     },
   }));
+}
+
+/** Chats that are already open keep their old instructions. This asks Hermes to read them again at each chat's next message. */
+const refreshing = new Map<string, Timer>();
+export function refreshChats(user: User) {
+  clearTimeout(refreshing.get(user.id));
+  // Several changes in a row are told once.
+  refreshing.set(user.id, setTimeout(async () => {
+    refreshing.delete(user.id);
+    const child = Bun.spawn([config.hermesCommand, "-p", user.profile, "sessions", "refresh-prompts"], { stdout: "ignore", stderr: "pipe" });
+    const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (code) console.error(`refresh of ${user.profile}: ${error.slice(-300)}`);
+  }, 1000));
 }
 
 export async function createProfile(user: User) {
@@ -142,6 +157,19 @@ function readMemory(user: User, kind: MemoryKind) {
 }
 export const listMemory = (user: User) =>
   (Object.keys(MEMORY_FILES) as MemoryKind[]).flatMap((kind) => readMemory(user, kind).map((text) => ({ kind, text })));
+/** How many letters Hermes keeps in each file. What is over the limit is refused, as Hermes does itself. */
+export const MEMORY_LIMITS = { memory: 2200, user: 1375 } as const;
+/** Adds an entry, or changes `old` into `text`. Gives a problem in plain words when it does not work. */
+export function saveMemory(user: User, kind: MemoryKind, text: string, old?: string) {
+  const entries = readMemory(user, kind), index = old === undefined ? entries.length : entries.indexOf(old);
+  if (index < 0) return "This entry was changed in the meantime. Open the page again.";
+  if (entries.some((entry, i) => entry === text && i !== index)) return "This is already saved.";
+  entries[index] = text;
+  if (entries.join(DELIMITER).length > MEMORY_LIMITS[kind]) return "There is not enough space. Shorten it or delete something first.";
+  mkdirSync(join(profileDir(user), "memories"), { recursive: true, mode: 0o700 });
+  writePrivate(memoryPath(user, kind), entries.join(DELIMITER));
+  return null;
+}
 export function deleteMemory(user: User, kind: MemoryKind, text: string) {
   const entries = readMemory(user, kind);
   const index = entries.indexOf(text);

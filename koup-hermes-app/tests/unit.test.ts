@@ -66,3 +66,13 @@ test("a slash starts a skill only when that skill exists, and the person's text 
   for (const text of ["/workspace/a.csv is broken", "/pdfs", "use /pdf", "/"]) expect(skillNote(text, skills)).toBeNull();
   expect(findSkills(skills, "p").map((skill) => skill.name)).toEqual(["pdf", "maps"]);
 });
+
+test("the day line shows the right runs of today", async () => {
+  const { today } = await import("../src/schedules.ts"), now = new Date(2026, 11, 16, 12, 0).getTime(); // a Wednesday
+  const runs = (schedule: object, more = {}) => today({ schedule, next_run_at: null, created_at: new Date(2026, 0, 1).toISOString(), ...more } as any, now).length;
+  expect(runs({ kind: "cron", expr: "0 9-18 * * *" })).toBe(10);
+  expect(runs({ kind: "cron", expr: "*/30 * * * *" })).toBe(48);
+  expect(runs({ kind: "cron", expr: "0 9 * * 1" })).toBe(0);
+  expect(runs({ kind: "cron", expr: "0 9 * * 1-5" })).toBe(1);
+  expect(runs({ kind: "cron", expr: "strange" })).toBe(0);
+});

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createRoot } from "react-dom/client";
 import { api, type ChatRow, type Job, type Me } from "./api.ts";
 import { Library, readLook, Viewer, Viewing, type Shown } from "./artifacts.tsx";
-import { Bots } from "./bots.tsx";
+import { Agents } from "./agents.tsx";
 import { Chat } from "./chat.tsx";
 import { Schedules, Settings } from "./settings.tsx";
 import { attempt, day, go, Head, Icon, useLoad, usePath } from "./ui.tsx";
@@ -74,7 +74,8 @@ function App() {
   if (me === undefined) return <div className={skin} {...skinData}>{toastBox}</div>;
   if (me === null) return <div className={skin} {...skinData}><Login onDone={loadMe} /></div>;
 
-  const top = (title: string, extra?: React.ReactNode) => <div className="top"><button className="ic burger" aria-label="Open menu" onClick={() => setSide(true)}><Icon name="menu" /></button><span className="t">{title}</span>{extra}</div>;
+  const burger = <button className="ic burger" aria-label="Open menu" onClick={() => setSide(true)}><Icon name="menu" /></button>;
+  const top = (title: string, extra?: React.ReactNode) => <div className="top">{burger}<span className="t">{title}</span>{extra}</div>;
   const found = rows.filter((row) => row.title.toLowerCase().includes(query.trim().toLowerCase()));
   const remove = (row: ChatRow) => { if (confirm(`Delete "${row.title}"? This cannot be undone. Its artifacts stay in Artifacts.`)) void attempt(async () => { await api(`/chats/${row.id}`, "DELETE"); if (row.id === chatId) go("/"); loadRows(); }); };
   const look = (patch: Partial<Me>) => { setMe({ ...me, ...patch }); void attempt(() => api("/me", "PATCH", patch)); };
@@ -83,7 +84,7 @@ function App() {
       <div className="nav"><button className="row" onClick={() => go("/")}><i className="plus"><Icon name="plus" /></i><span>New chat</span></button>
         <label className="find"><Icon name="search" /><input aria-label="Search chats" placeholder="Search chats" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <button className={`row ${path === "/artifacts" ? "on" : ""}`} onClick={() => go("/artifacts")}><Icon name="art" /><span>Artifacts</span></button>
-        {(me.role === "owner" || bots.length > 0) && <button className={`row ${path.startsWith("/bots") ? "on" : ""}`} onClick={() => go("/bots")}><Icon name="bot" /><span>Bots</span>{bots.some((bot) => bot.unread) && <i className="un" aria-label="New" />}</button>}
+        {(me.role === "owner" || bots.length > 0) && <button className={`row ${path.startsWith("/agents") ? "on" : ""}`} onClick={() => go("/agents")}><Icon name="bot" /><span>Agents</span>{bots.some((bot) => bot.unread) && <i className="un" aria-label="New" />}</button>}
         <button className={`row ${path === "/schedules" ? "on" : ""}`} onClick={() => go("/schedules")}><Icon name="clock" /><span>Schedules</span></button></div>
       <div className="list">{["Today", "Yesterday", "Last 7 days", "Older"].map((when) => { const group = found.filter((row) => day(row.at) === when); return group.length > 0 && <div key={when}><h3>{when}</h3>{group.map((row) => <div className="chatrow" key={row.id}>
         <button className={`row ${row.id === chatId ? "on" : ""}`} onClick={() => go(`/chat/${row.id}`)}><span style={{ flex: 1 }}>{row.title}</span>{row.busy ? <i className="spin" /> : row.unread && row.id !== chatId && <i className="un" aria-label="New" />}</button>
@@ -91,7 +92,7 @@ function App() {
         {!found.length && <p className="small" style={{ padding: 9 }}>{query ? "No chats found." : "Your chats will be here."}</p>}</div>
       <div className="me">{menu && <div className="menu" style={{ left: 8, right: 8, bottom: 60 }}><button className="row" onClick={() => go("/settings")}><Icon name="gear" /><span>Settings</span></button><button className="row" onClick={() => void attempt(async () => { await api("/logout", "POST", {}); setRows([]); setBots([]); setMe(null); go("/"); })}><Icon name="out" /><span>Log out</span></button></div>}
         <button className="row" style={{ minHeight: 40 }} aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}><span className="av">{me.name[0]}</span><span style={{ flex: 1, lineHeight: 1.25 }}>{me.name}<br /><small className="small">{me.role === "owner" ? "Owner" : "User"}</small></span></button></div></aside>
-    <main className="main">{path.startsWith("/settings") ? <Settings me={me} path={path} top={top} look={look} /> : path.startsWith("/bots") ? <Bots me={me} path={path} top={top} /> : path === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : path === "/schedules" ? <>{top("")}<SchedulePage /></> : <Chat me={me} id={chatId} rows={rows} top={top} />}</main>{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={path} />}{toastBox}</div></Viewing.Provider>;
+    <main className="main">{path.startsWith("/settings") ? <Settings me={me} path={path} top={top} look={look} /> : path.startsWith("/agents") ? <Agents me={me} path={path} top={top} menu={burger} /> : path === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : path === "/schedules" ? <>{top("")}<SchedulePage /></> : <Chat me={me} id={chatId} rows={rows} top={top} />}</main>{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={path} />}{toastBox}</div></Viewing.Provider>;
 }
 function SchedulePage() {
   const { data, error, reload } = useLoad(() => api<Job[]>("/schedules"), []);

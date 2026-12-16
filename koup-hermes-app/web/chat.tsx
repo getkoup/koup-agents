@@ -3,7 +3,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type ApiError, type ArtifactRow, type ChatData, type ChatRow, type Item, type Live, type Me, type Step } from "./api.ts";
 import { ChatArtifacts, isImage, isVideo, Made, Viewing } from "./artifacts.tsx";
-import { attempt, go, Icon, useClose } from "./ui.tsx";
+import { Face, type Mood } from "./face.tsx";
+import { attempt, go, Icon, openChat, useClose } from "./ui.tsx";
 
 const fileUrl = (path: string, person?: string) => `/api/files?path=${encodeURIComponent(path)}${person ? `&person=${person}` : ""}`;
 const fileName = (path: string) => path.split("/").at(-1)!;
@@ -53,10 +54,10 @@ function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readO
   };
   const buttons = (yes: string, no: string) => readOnly ? <p className="small" style={{ marginTop: 9 }}>Waiting for an answer.</p>
     : <div className="b"><button className="btn p" disabled={busy} onClick={() => answer(true)}>{busy ? "Please wait…" : yes}</button><button className="btn" disabled={busy} onClick={() => answer(false)}>{no}</button></div>;
-  if (kind === "new_bot") return <div className="card"><h2>Make the bot “{data.name}”?</h2><dl><dt>Job</dt><dd>{data.job}</dd>
+  if (kind === "new_bot") return <div className="card"><h2>Make the agent “{data.name}”?</h2><dl><dt>Job</dt><dd>{data.job}</dd>
     <dt>Tools</dt><dd>{data.apps.map((app: { name: string; level: string }) => `${app.name} (${app.level === "auto" ? "changes by itself" : app.level === "ask" ? "changes, asks first" : "only reads"})`).join("\n") || "None"}</dd>
     <dt>People</dt><dd>{["You", ...data.people.map((person: { name: string }) => person.name)].join(", ")}</dd>{data.first && <><dt>Starts with</dt><dd>{data.first}</dd></>}</dl>
-    {data.status === "waiting" ? buttons("Create", "Cancel") : data.status === "done" ? <div className="b"><button className="btn" onClick={() => go(`/bots/${data.botId}`)}>Open {data.name}</button></div> : <p className="small" style={{ marginTop: 9 }}>{data.status === "declined" ? "Cancelled. No bot was made." : "Making the bot, up to a minute…"}</p>}</div>;
+    {data.status === "waiting" ? buttons("Create", "Cancel") : data.status === "done" ? <div className="b"><button className="btn" onClick={() => go(`/agents/${data.botId}`)}>Open {data.name}</button></div> : <p className="small" style={{ marginTop: 9 }}>{data.status === "declined" ? "Cancelled. No agent was made." : "Making the agent, up to a minute…"}</p>}</div>;
   if (kind === "add_app") return <div className="card"><h2>Add {data.name}?</h2><p className="small">{data.url}<br />{data.bot ? `${data.bot} will be able to use it. Only the owner can add it.` : "Only you will be able to use it."}</p>
     {data.status !== "waiting" ? <p className="small" style={{ marginTop: 9 }}>{data.status === "done" ? `${data.name} is added. ${data.bot ?? "You"} can use it now.` : data.status === "declined" ? "Cancelled. Nothing was added." : OUTCOME[data.status]}</p>
       : <>{!readOnly && <input className="inp" type="password" autoComplete="off" aria-label="Key" placeholder="Key, only if the app gave you one" value={key} onChange={(event) => setKey(event.target.value)} />}{buttons("Add", "Cancel")}</>}</div>;
@@ -65,14 +66,21 @@ function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readO
     {data.status === "waiting" ? buttons("Yes, do it", "No") : <p className="small" style={{ marginTop: 9 }}>{OUTCOME[data.status]}</p>}</div>;
 }
 
-export function Items({ items, artifacts, readOnly = false, person }: { items: Item[]; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string }) {
+/** An answer. In a chat with an agent its face is beside it. */
+const Answer = ({ face, mood = "idle", children, ...rest }: { face?: string; mood?: Mood; children: React.ReactNode } & React.HTMLAttributes<HTMLDivElement>) => face
+  ? <div className="a faced" {...rest}><Face face={face} mood={mood} /><div>{children}</div></div> : <div className="a" {...rest}>{children}</div>;
+
+/** What a schedule posted. */
+const Result = ({ face, children }: { face?: string; children: React.ReactNode }) => face ? <Answer face={face}>{children}</Answer> : <div className="note">{children}</div>;
+
+export function Items({ items, artifacts, readOnly = false, person, face }: { items: Item[]; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string; face?: string }) {
   return <>{items.map((item) => item.type === "user"
     ? <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} /><div className="say">{item.text}</div></div>
     : item.type === "assistant"
-      ? <div className="a" key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /></div>
+      ? <Answer face={face} key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /></Answer>
       : item.kind === "schedule"
-        ? <div className="note" key={item.id}><div className="small"><Icon name="clock" />{item.data.name} · {new Date(item.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
-          {item.data.failed ? <p className="err">This schedule did not finish. {item.data.text}</p> : <><Text text={item.data.text} person={person} /><Made refs={item.data.artifacts} rows={artifacts} /><Files paths={filesIn(item.data.text)} person={person} /></>}</div>
+        ? <Result face={face} key={item.id}><div className="small"><Icon name="clock" />{item.data.name} · {new Date(item.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
+          {item.data.failed ? <p className="err">This schedule did not finish. {item.data.text}</p> : <><Text text={item.data.text} person={person} /><Made refs={item.data.artifacts} rows={artifacts} /><Files paths={filesIn(item.data.text)} person={person} /></>}</Result>
         : <Card key={item.id} item={item} readOnly={readOnly} />)}</>;
 }
 
@@ -160,26 +168,30 @@ function Composer({ me, chat, busy, onSend, onStop, bot }: { me: Me; bot?: { id:
   </div></div>{dragging && <div className="drop" style={{ display: "grid" }}>Drop photos, videos or files here</div>}</div>;
 }
 
-/** The message box on a bot's page. It starts a new private chat with that bot. */
+/** The message box for a new chat with an agent. It starts a new private chat with it. */
 export function NewChat({ me, bot }: { me: Me; bot: { id: string; name: string } }) {
-  return <div className="newchat"><Composer me={me} bot={bot} chat={null} busy={false} onStop={() => {}} onSend={(text, files, model, effort) => attempt(async () => {
+  const at = location.pathname;
+  return <Composer me={me} bot={bot} chat={null} busy={false} onStop={() => {}} onSend={(text, files, model, effort) => attempt(async () => {
     const { id } = await api<{ id: string }>("/chats", "POST", { text, files, model, effort, bot: bot.id });
-    if (location.pathname === `/bots/${bot.id}`) go(`/chat/${id}`);
-  })} /></div>;
+    if (location.pathname === at) go(`/agents/${bot.id}/c/${id}`);
+  })} />;
 }
 
-export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: ChatRow[]; top: (title: string, extra?: React.ReactNode) => React.ReactNode }) {
+export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null; rows: ChatRow[]; inside?: boolean; top: (title: string, extra?: React.ReactNode) => React.ReactNode }) {
   const [chat, setChat] = useState<ChatData | null>(null), [live, setLive] = useState<Live | null>(null), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
   const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
   const load = useCallback(async () => {
     if (!id) return;
     // Only the newest load counts, and only while its chat is still open.
     const mine = ++turn.current;
-    try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== location.pathname.split("/")[2]) return; setChat(data); setLive(data.live); setPending(null); setError(""); if (data.bot) window.dispatchEvent(new Event("koup-bot-seen")); }
+    try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== openChat()) return;
+      // A chat with an agent belongs on that agent's page.
+      if (data.bot && !inside) { history.replaceState(null, "", `/agents/${data.bot.id}/c/${data.id}`); return void window.dispatchEvent(new PopStateEvent("popstate")); }
+      setChat(data); setLive(data.live); setPending(null); setError(""); if (data.bot) window.dispatchEvent(new Event("koup-bot-seen")); }
     catch (problem) {
       setError((problem as Error).message);
       // Hermes or Koup is restarting, so look again soon.
-      if ([0, 502, 503].includes((problem as ApiError).status) && id === location.pathname.split("/")[2]) setTimeout(() => void load(), 3000);
+      if ([0, 502, 503].includes((problem as ApiError).status) && id === openChat()) setTimeout(() => void load(), 3000);
     }
   }, [id]);
   useEffect(() => { setChat(null); setLive(null); setError(""); stick.current = true; void load(); if (id !== sentTo.current) setPending(null); }, [id]);
@@ -216,12 +228,12 @@ export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: C
   if (!id && !pending) return <>{top("")}<div className="hello"><h1>Hi {me.name.split(" ")[0]}, what do you need?</h1>{composer}</div></>;
   const title = rows.find((row) => row.id === id)?.title ?? chat?.title ?? "";
   const last = chat?.last;
-  return <>{top(title, chat && <>{bot && <button className="pill" aria-label={`Open ${bot.name}`} onClick={() => go(`/bots/${bot.id}`)}><Icon name="bot" /><span className="w">{bot.name}</span></button>}<ChatArtifacts rows={chat.artifacts} /></>)}<div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div className="col">
+  return <>{top(title, chat && <><ChatArtifacts rows={chat.artifacts} /></>)}<div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div className="col">
     {error && <p className="err">{error}</p>}
-    {chat && <Items items={chat.items} artifacts={chat.artifacts} person={person} />}
+    {chat && <Items items={chat.items} artifacts={chat.artifacts} person={person} face={bot?.face} />}
     {bot?.task && !chat!.items.length && !live && !pending && <p className="small">The results of this task come here. Everyone who can use {bot.name} sees this chat and can write in it.</p>}
     {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><Files paths={pending.files} person={person} />{pending.text && <div className="say">{pending.text}</div>}</div>}
-    {(live || pending) && <div className="a" aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />Thinking…</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</div>}
+    {(live || pending) && <Answer face={bot?.face} mood={live?.text ? "talk" : live?.steps.length ? "work" : "think"} aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />Thinking…</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</Answer>}
     {!live && !pending && last && last.status !== "completed" && last.status !== "running" && <p className={last.status === "failed" ? "err" : "small"}>{last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>}
   </div></div>{composer}</>;
 }

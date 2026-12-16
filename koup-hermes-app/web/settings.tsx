@@ -3,6 +3,7 @@ import { api, type AppRow, type ArtifactRow, type ChatRow, type Item, type Job, 
 import { Library } from "./artifacts.tsx";
 import { Items } from "./chat.tsx";
 import { attempt, Empty, go, Head, Icon, Switch, Tile, toast, useLoad } from "./ui.tsx";
+import { BehavePage, MemoryPage, ProfilePage } from "./you.tsx";
 
 type Memory = { kind: string; text: string }[];
 type Person = { id: string; name: string; email: string; role: string; active: boolean; apps: Record<string, { can_use: number; can_change: number }> };
@@ -42,7 +43,6 @@ export function AddApp({ path, reload, close }: { path: string; reload: () => vo
     <div><button className="btn p" disabled={busy}>{busy ? "Connecting…" : "Add app"}</button><button type="button" className="btn" onClick={close}>Cancel</button></div></form>;
 }
 
-function MemoryPage() { const { data, error, reload } = useLoad(() => api<Memory>("/memory"), []); return <><Head title="Memory">What your Hermes remembers about you in every chat. To add something, just tell it in a chat.</Head><Oops error={error} />{data && <MemoryList memory={data} path="/memory" reload={reload} />}</>; }
 function SkillsPage() { const { data, error } = useLoad(() => api<{ name: string; description: string }[]>("/skills"), []); return <><Head title="Skills">Saved ways of working. Your Hermes can add more by itself.</Head><Oops error={error} />{data && (data.length ? <Card>{data.map((skill) => <Line key={skill.name} tile={<Icon name="spark" />} name={skill.name} note={skill.description} />)}</Card> : <Empty>No skills yet.</Empty>)}</>; }
 function AppsPage() {
   const { data, error, reload } = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), []), [adding, setAdding] = useState(false);
@@ -113,10 +113,10 @@ function UploadsPage() {
     {people.data && apps.data?.map((app) => <section key={app.id}><h2 className="lab">{app.name}</h2><Card>{people.data!.map((person) => { const access = person.apps[app.id]; return <Line key={person.id} tile={person.name[0]} name={person.name} note={!access?.can_use ? "This app is off for this person" : access.can_change ? "Can upload, with a yes each time" : "Can only read"}><Switch on={Boolean(access?.can_use && access.can_change)} disabled={!access?.can_use} label={`${app.name} uploads for ${person.name}`} onChange={(can_change) => void attempt(() => api(`/people/${person.id}/access`, "PATCH", { app: app.id, can_change })).then(people.reload)} /></Line>; })}</Card></section>)}{apps.data && !apps.data.length && <Empty>No company apps yet.</Empty>}</>;
 }
 
-const YOURS = [["memory", "Memory", "brain"], ["skills", "Skills", "spark"], ["apps", "My apps", "plug"], ["look", "Appearance", "half"], ["password", "Password", "lock"]] as const, OWNER = [["people", "People", "people"], ["company", "Company apps", "plug"], ["uploads", "Uploads", "up"]] as const;
+const YOURS = [["profile", "Profile", "me"], ["behave", "How it behaves", "face"], ["memory", "Memory", "brain"], ["skills", "Skills", "spark"], ["apps", "My apps", "plug"], ["look", "Appearance", "half"], ["password", "Password", "lock"]] as const, OWNER = [["people", "People", "people"], ["company", "Company apps", "plug"], ["uploads", "Uploads", "up"]] as const;
 export function Settings({ me, path, top, look }: { me: Me; path: string; top: (title: string) => ReactNode; look: (patch: Partial<Me>) => void }) {
   const nav = useRef<HTMLElement>(null);
-  const [, , section = "memory", id, chat] = path.split("/");
+  const [, , section = "profile", id, chat] = path.split("/");
   useEffect(() => {
     const query = new URLSearchParams(location.search), added = query.get("added"), failed = query.get("signin_failed");
     if (added) toast(`${added} is connected.`); if (failed) toast(`Signing in to ${failed} did not work. Try again.`);
@@ -127,7 +127,7 @@ export function Settings({ me, path, top, look }: { me: Me; path: string; top: (
   const link = ([key, label, icon]: (typeof YOURS | typeof OWNER)[number]) => <button key={key} className={`row ${section === key ? "on" : ""}`} onClick={() => go(`/settings/${key}`)}><Icon name={icon} /><span>{label}</span></button>;
   const isOwner = me.role === "owner";
   return <>{top("Settings")}<div className="set"><nav ref={nav} className="snav" aria-label="Settings"><h3>Yours</h3>{YOURS.map(link)}{isOwner && <><h3>Owner</h3>{OWNER.map(link)}</>}</nav><div className="page"><div className="col" style={{ margin: 0 }}>
-    {section === "memory" ? <MemoryPage /> : section === "skills" ? <SkillsPage /> : section === "apps" ? <AppsPage /> : section === "look" ? <LookPage me={me} look={look} /> : section === "password" ? <PasswordPage />
+    {section === "profile" ? <ProfilePage me={me} look={look} /> : section === "behave" ? <BehavePage me={me} /> : section === "memory" ? <MemoryPage /> : section === "skills" ? <SkillsPage /> : section === "apps" ? <AppsPage /> : section === "look" ? <LookPage me={me} look={look} /> : section === "password" ? <PasswordPage />
       : !isOwner ? <Empty>This page is not open to you.</Empty> : section === "people" ? id ? chat ? <PersonChat id={id} chat={chat} /> : <PersonPage key={id} id={id} /> : <PeoplePage /> : section === "company" ? <CompanyPage /> : section === "uploads" ? <UploadsPage /> : <Empty>Page not found.</Empty>}
   </div></div></div></>;
 }

@@ -4,6 +4,7 @@ import { all, audit, newId, one, run, type Mcp, type Note, type User } from "./d
 import { botCallingChat, callingChat, connectedProfiles, liveRuns, publish } from "./live.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { callTool, listTools, type AppTool } from "./outbound.ts";
+import { freeFace } from "./behave.ts";
 import { createBot } from "./people.ts";
 import { chatItems, newChat, startRun } from "./runs.ts";
 
@@ -93,7 +94,7 @@ const tools = [
 
 const BOTS_TOOL = {
   name: "bots",
-  description: "Koup bots: agents with their own job, apps, schedules and memory that chosen people can chat with. Use this when the owner wants a new bot or wants to give a bot work. "
+  description: "Koup bots, which the app shows as Agents: agents with their own job, apps, schedules and memory that chosen people can chat with. Use this when the owner wants a new bot or wants to give a bot work. "
     + "list = the bots, and the apps and people you can choose from. create = show the owner a card to make a new bot (name, job, apps, people, first_message). tell = send a message to a bot (bot, message) and get its answer, for example to give it a new daily task; the bot makes its own schedules.",
   inputSchema: { type: "object", properties: {
     action: { type: "string", enum: ["list", "create", "tell"] }, name: { type: "string", description: "For create: a short name." },
@@ -137,7 +138,7 @@ async function bots(user: User, args: any): Promise<CallResult> {
       audit(user.id, "bot_told", { bot: bot.name });
       // Hermes waits 180 seconds for a tool.
       for (let i = 0; i < 150 && liveRuns.has(chat.id); i++) await Bun.sleep(1000);
-      if (liveRuns.has(chat.id)) return say(`${bot.name} got the message and is still working on it. The owner can follow it under Bots, ${bot.name}.`);
+      if (liveRuns.has(chat.id)) return say(`${bot.name} got the message and is still working on it. The owner can follow it under Agents, ${bot.name}.`);
       const last = (await chatItems(bot, chat.id)).findLast((item) => item.type === "assistant");
       return say(last?.type === "assistant" && last.text ? `${bot.name} answered:\n${last.text}` : `${bot.name} got the message but gave no answer.`, !last);
     }
@@ -146,8 +147,8 @@ async function bots(user: User, args: any): Promise<CallResult> {
 }
 
 /** Makes a bot with its apps and people. If there is a first message, the bot starts on it at once. */
-export async function makeBot(owner: User, input: { name: string; job: string; apps: { id: string; level: Level }[]; people: string[]; first?: string }) {
-  const bot = await createBot(input.name, input.job), allowed = new Set(appsForBots(owner).map((mcp) => mcp.id)), people = new Set(peopleForBots().map((person) => person.id));
+export async function makeBot(owner: User, input: { face?: string; name: string; job: string; apps: { id: string; level: Level }[]; people: string[]; first?: string }) {
+  const bot = await createBot(input.name, input.job, input.face ?? freeFace()), allowed = new Set(appsForBots(owner).map((mcp) => mcp.id)), people = new Set(peopleForBots().map((person) => person.id));
   for (const app of input.apps) if (allowed.has(app.id) && LEVELS.includes(app.level)) setLevel(bot.id, app.id, app.level);
   for (const id of input.people) if (people.has(id)) setBotPerson(bot.id, id, true);
   audit(owner.id, "bot_added", { id: bot.id, name: bot.name });
