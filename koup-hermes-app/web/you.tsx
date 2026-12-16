@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { api, type AppRow, type Me } from "./api.ts";
+import { api, ROLES, type AppRow, type Me } from "./api.ts";
 import { Face, Hello, LookPick } from "./face.tsx";
 import { AddLine, Badge, Box, Look, Pic, Seg, Title } from "./parts.tsx";
 import { Field, Oops, PAGES, type Page } from "./settings.tsx";
-import { attempt, go, Icon, toast, useLoad } from "./ui.tsx";
+import { ask, attempt, go, Icon, toast, useLoad } from "./ui.tsx";
 
 type Entry = { kind: "memory" | "user"; text: string };
 type Memory = { entries: Entry[]; limits: Record<Entry["kind"], number> };
@@ -11,17 +11,17 @@ type Style = { tone: string | null; length: string | null; rules: string[]; text
 const count = (number: number | undefined, one: string, many = `${one}s`) => number === undefined ? "…" : `${number} ${number === 1 ? one : many}`;
 
 export function HomePage({ me }: { me: Me }) {
-  const owner = me.role === "owner", apps = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), [], "apps"), skills = useLoad(() => api<{ on: boolean; by: string }[]>("/skills"), [], "skills"), memory = useLoad(() => api<Memory>("/memory"), [], "memory"), style = useLoad(() => api<Style>("/style"), [], "style");
-  const people = useLoad(async () => owner ? await api<{ name: string }[]>("/people") : [], []), company = useLoad(async () => owner ? await api<AppRow[]>("/company") : [], []);
+  const owner = me.role === "owner", staff = me.role !== "user", apps = useLoad(() => api<{ mine: AppRow[]; company: AppRow[] }>("/apps"), [], "apps"), skills = useLoad(() => api<{ on: boolean; by: string }[]>("/skills"), [], "skills"), memory = useLoad(() => api<Memory>("/memory"), [], "memory"), style = useLoad(() => api<Style>("/style"), [], "style");
+  const people = useLoad(async () => staff ? await api<{ name: string }[]>("/people") : [], []), company = useLoad(async () => owner ? await api<AppRow[]>("/company") : [], []);
   const card = (page: Page, value: string, text: string) => <button className="go" onClick={() => go(`/settings/${page}`)}><span className="gt"><Badge icon={PAGES[page][1]} /><b>{PAGES[page][0]}</b><Icon name="next" /></span><strong>{value}</strong><span className="small">{text || " "}</span></button>;
-  const mine = apps.data && [...apps.data.company, ...apps.data.mine], made = skills.data?.filter((skill) => skill.by === "you").length ?? 0, shared = skills.data?.filter((skill) => skill.by === "owner").length ?? 0;
+  const mine = apps.data && [...apps.data.company, ...apps.data.mine], made = skills.data?.filter((skill) => skill.by === "you").length ?? 0, shared = skills.data?.filter((skill) => skill.by === "company").length ?? 0;
   const way = style.data && (style.data.text !== null ? "It follows the text you wrote yourself." : !style.data.tone && !style.data.length ? "It talks in its standard way. You can change that." : <>It {style.data.tone && <>talks <b>{style.data.tone.toLowerCase()}</b></>}{style.data.tone && style.data.length && " and "}{style.data.length && <>keeps answers <b>{style.data.length.toLowerCase()}</b></>}.</>);
   const ends = me.loginEnds, over = ends ? ends < Date.now() : false;
   return <><div className="greet"><Hello face={me.face} name="your agent" /><div><h1>Hi {me.name.split(" ")[0]}</h1><p>This is your agent. {way}</p><button className="btn" onClick={() => go("/settings/agent")}>Change it</button></div></div>
     {owner && ends && ends < Date.now() + 14 * 86_400_000 && <div className="todo"><Icon name="clock" /><div><b>The ChatGPT login {over ? "ended" : "ends"} on {new Date(ends).toLocaleDateString([], { day: "numeric", month: "long" })}</b><span className="small">{over ? "No agent can answer until it has a new sign-in." : "After that no agent can answer until it has a new sign-in."}</span></div></div>}
     <Oops error={apps.error || skills.error || memory.error || style.error || people.error || company.error} />
-    <h2 className="sec">Your agent</h2><div className="gos">{card("skills", skills.data ? `${skills.data.filter((skill) => skill.on).length} on` : "…", [made && `${made} made by you`, shared && `${shared} from the owner`].filter(Boolean).join(", "))}{card("memory", count(memory.data?.entries.length, "thing"), "it knows in every chat")}{card("apps", mine ? `${mine.filter((app) => app.status === "connected").length} connected` : "…", mine?.map((app) => app.name).join(", ") ?? "")}</div>
-    {owner && <><h2 className="sec">Company</h2><div className="gos">{card("people", count(people.data?.length, "person", "people"), people.data?.map((one) => one.name).join(", ") ?? "")}{card("access", count(company.data?.length, "app"), "Choose who can read or change")}</div></>}
+    <h2 className="sec">Your agent</h2><div className="gos">{card("skills", skills.data ? `${skills.data.filter((skill) => skill.on).length} on` : "…", [made && `${made} made by you`, shared && `${shared} shared with you`].filter(Boolean).join(", "))}{card("memory", count(memory.data?.entries.length, "thing"), "it knows in every chat")}{card("apps", mine ? `${mine.filter((app) => app.status === "connected").length} connected` : "…", mine?.map((app) => app.name).join(", ") ?? "")}</div>
+    {staff && <><h2 className="sec">Company</h2><div className="gos">{card("people", count(people.data?.length, "person", "people"), people.data?.map((one) => one.name).join(", ") ?? "")}{owner && card("access", count(company.data?.length, "app"), "Choose who can read or change")}</div></>}
     <h2 className="sec">You</h2><div className="gos">{card("account", me.name, me.email)}{card("look", "Your colours", "Only you see this")}</div></>;
 }
 
@@ -34,7 +34,7 @@ export function AgentPage({ me, look }: { me: Me; look: (patch: Partial<Me>) => 
   const { data, error, reload } = useLoad(() => api<Style>("/style"), [], "style"), [full, setFull] = useState(false);
   const save = async (patch: Partial<Style>) => {
     if (!data) return false;
-    if (data.text !== null && !("text" in patch) && !confirm("You wrote the full text yourself. This replaces it with the choices on this page. Go on?")) return false;
+    if (data.text !== null && !("text" in patch) && !await ask("You wrote the full text yourself. This replaces it with the choices on this page. Go on?", "Replace")) return false;
     const { full: _, ...now } = data, worked = await attempt(() => api("/style", "PUT", { ...now, text: null, ...patch }));
     await reload(); if (worked) toast("Saved. It counts from your next message."); return worked;
   };
@@ -61,7 +61,7 @@ export function MemoryPage() {
 }
 
 export function AccountPage({ me, logout }: { me: Me; logout: () => void }) {
-  return <><Title text="Your login for Koup.">Account</Title><div className="halves"><Box title="You"><div className="item"><Pic name={me.name} big /><span><b>{me.name}</b><br /><span className="small">{me.email} · {me.role === "owner" ? "Owner" : "User"}</span></span></div><div className="acts"><button className="btn" onClick={logout}><Icon name="out" />Log out</button></div></Box>
+  return <><Title text="Your login for Koup.">Account</Title><div className="halves"><Box title="You"><div className="item"><Pic name={me.name} big /><span><b>{me.name}</b><br /><span className="small">{me.email} · {ROLES[me.role]}</span></span></div><div className="acts"><button className="btn" onClick={logout}><Icon name="out" />Log out</button></div></Box>
     <Box title="Password" text="You stay logged in here. Other devices are logged out."><form className="frm plain" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; void attempt(() => api("/password", "POST", Object.fromEntries(new FormData(form)))).then((worked) => { if (worked) { form.reset(); toast("Your password is changed."); } }); }}>
       <Field label="Current password" name="current" type="password" autoComplete="current-password" /><Field label="New password" name="next" type="password" autoComplete="new-password" minLength={8} placeholder="8 letters or more" /><div><button className="btn p">Change password</button></div></form></Box></div></>;
 }

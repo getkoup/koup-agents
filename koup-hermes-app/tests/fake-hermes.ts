@@ -16,7 +16,7 @@ export function startFake(root: string, port: number) {
   const keys = new Map<string, string>(), tries: string[] = [], mode = { now: "normal" as "normal" | "busy" | "full" | "broken" };
   let count = 0;
   mkdirSync(profiles, { recursive: true });
-  writeFileSync(join(root, "h"), `#!/bin/sh\n[ "$1 $2" = "profile create" ] && mkdir -p "${profiles}/$3"\n[ "$4" = "refresh-prompts" ] && echo "$2" >> "${root}/refreshed"\nexit 0\n`, { mode: 0o700 });
+  writeFileSync(join(root, "h"), `#!/bin/sh\n[ "$1 $2" = "profile create" ] && mkdir -p "${profiles}/$3"\n[ "$1 $2" = "profile delete" ] && rm -rf "${profiles}/$3"\n[ "$4" = "refresh-prompts" ] && echo "$2" >> "${root}/refreshed"\nexit 0\n`, { mode: 0o700 });
 
   const koup = async (profile: string, method: string, params: object = {}) => {
     const { url, headers } = parse(readFileSync(join(profiles, profile, "config.yaml"), "utf8")).mcp_servers.koup;

@@ -46,7 +46,7 @@ function Steps({ steps, live }: { steps: Step[]; live?: boolean }) {
     {open && <div className="steps">{steps.map((step) => <div key={step.id} className={step.failed ? "bad" : ""}>{step.label}{step.failed ? " (did not work)" : ""}</div>)}</div>}</>;
 }
 
-const OUTCOME: Record<string, string> = { working: "Working on it…", done: "Done", declined: "You said no. Nothing was changed.", blocked: "Blocked. The owner turned this off for you.", failed: "It did not work.", unsure: "The app did not answer. Check it before you try again.", sign_in: "Finish signing in from Settings, Apps." };
+const OUTCOME: Record<string, string> = { working: "Working on it…", done: "Done", declined: "You said no. Nothing was changed.", blocked: "Blocked. This is turned off for you.", failed: "It did not work.", unsure: "The app did not answer. Check it before you try again.", sign_in: "Finish signing in from Settings, Apps." };
 const LONG = 400, TEXTS = ["text", "message", "body", "content", "caption"], TO = ["to", "recipient", "chat", "group", "phone", "number", "contact", "channel", "email"];
 /** One value of what an app is asked to do. Nothing is hidden: a long one only starts folded. */
 function Value({ value }: { value: unknown }) {
@@ -83,7 +83,7 @@ function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readO
       {open && <div className="q-in">{agent ? <><About data={data} />{full}</> : app ? <p className="small">{data.url}<br />{data.bot ? `For ${data.bot}` : "Only for your own agent"}</p> : <><p className="small">{data.why ?? OUTCOME[data.status]}</p><Say lines={data.say} /><Args args={data.args} /></>}</div>}</div>;
   }
   return <div className="q-ask"><p className="small">{agent ? "Make this agent?" : app ? "Add this app?" : `${what} in ${data.app}?`}</p>
-    {agent ? <About data={data} /> : app ? <div className="q-who"><span className="tile"><Icon name="plug" /></span><div><b>{data.name}</b><span>{data.url}<br />{data.bot ? `${data.bot} will be able to use it. Only the owner can add it.` : "Only you will be able to use it."}</span></div></div> : <><Say lines={data.say} /><Args args={data.args} /></>}
+    {agent ? <About data={data} /> : app ? <div className="q-who"><span className="tile"><Icon name="plug" /></span><div><b>{data.name}</b><span>{data.url}<br />{data.bot ? `${data.bot} will be able to use it. Only an admin who manages it can add this.` : "Only you will be able to use it."}</span></div></div> : <><Say lines={data.say} /><Args args={data.args} /></>}
     {app && !readOnly && <input className="inp" type="password" autoComplete="off" aria-label="Key" placeholder="Key, only if the app gave you one" value={key} onChange={(event) => setKey(event.target.value)} />}
     {open && full}<div className="q-btns">{readOnly ? <span className="small">Waiting for an answer.</span> : <><button className="btn p" disabled={busy} onClick={() => answer(true)}>{busy ? "Please wait…" : agent ? "Make agent" : app ? "Add" : "Yes, do it"}</button><button className="btn" disabled={busy} onClick={() => answer(false)}>No</button></>}
       <span className="q-gap" />{full && <button className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide details" : "Details"}</button>}</div></div>;
@@ -244,7 +244,7 @@ function working(live: Live | null, bot?: string) {
 export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null; rows: ChatRow[]; inside?: boolean; top: (title: React.ReactNode, extra?: React.ReactNode) => React.ReactNode }) {
   const before = () => id ? recall<ChatData>(`chat ${id}`) : null;
   const [chat, setChat] = useState<ChatData | null>(before), [live, setLive] = useState<Live | null>(() => before()?.live ?? null), [at, setAt] = useState(id), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
-  const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { pins, open } = useContext(Viewing), gone = useGone();
+  const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { pins, open, shown } = useContext(Viewing), gone = useGone();
   const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
   // Another chat: what it showed last time is there at once, and the newest comes a moment later.
   if (at !== id) { const old = before(); setAt(id); setChat(old); setLive(old?.live ?? null); setError(""); setNaming(false); setLow(true); if (id !== sentTo.current) setPending(null); }
@@ -293,7 +293,7 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
     setPending({ text, files }); stick.current = true;
     const worked = await attempt(async () => {
       const result = await api<{ id: string }>(id ? `/chats/${id}/messages` : "/chats", "POST", { text, files, model, effort, ...(about ? { about } : {}) });
-      if (!id) { if (location.pathname !== "/") return; sentTo.current = result.id; go(`/chat/${result.id}`); } else await load();
+      if (!id) { if (location.pathname !== "/") return; sentTo.current = result.id; go(`/chat/${result.id}`); if (about && shown && innerWidth > 900) setTimeout(() => open(shown), 60); } else await load();
     });
     if (!worked) setPending(null);
     return worked;

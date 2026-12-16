@@ -44,16 +44,18 @@ export const listAllArtifacts = (user: User) => {
 /** Everything a chat made, plus artifacts from elsewhere that it shows. */
 export const chatArtifacts = (user: User, chatId: string, shown: string[]) => { const here = [...shown, ...attached(chatId)]; return (getBot(user.id) ? listArtifacts(user) : listAllArtifacts(user)).filter((item) => item.chatId === chatId || here.includes(item.id)); };
 export const getArtifact = (id: string) => one<Artifact>("SELECT * FROM artifacts WHERE id = ?", id);
-export const listVersions = (id: string) => all<{ version: number; at: number; by: string | null }>("SELECT version, v.created_at AS at, u.name AS by FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC", id);
+export const listVersions = (id: string) => all<{ version: number; at: number; by: string | null }>("SELECT version, v.created_at AS at, COALESCE(u.name, v.asked) AS by FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC", id);
 const readUpTo = (user: User, id: string, version: number) => run("INSERT INTO artifact_read (artifact_id, user_id, version) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET version = MAX(version, excluded.version)", id, user.id, version);
 /** Stops an agent from replacing a part that someone else changed after it looked last. */
 function assertFresh(user: User, artifact: Artifact, args: any) {
   if (!["html", "file", "data", "css", "js"].some((name) => args[name] !== undefined)) return;
-  const newest = one<{ version: number; by_id: string | null; name: string | null }>("SELECT version, by_id, u.name FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC LIMIT 1", artifact.id)!;
+  const newest = one<{ version: number; by_id: string | null; name: string | null }>("SELECT version, by_id, COALESCE(u.name, v.asked) AS name FROM artifact_versions v LEFT JOIN users u ON u.id = v.by_id WHERE artifact_id = ? ORDER BY version DESC LIMIT 1", artifact.id)!;
   if (newest.by_id === null || newest.by_id === user.id || (one<{ version: number }>("SELECT version FROM artifact_read WHERE artifact_id = ? AND user_id = ?", artifact.id, user.id)?.version ?? 0) >= newest.version) return;
   throw new Error(`Nothing was changed. ${newest.name ?? "Someone else"} changed this artifact meanwhile. Use action read first, then make your change in the newest version.`);
 }
-export const renameArtifact = (id: string, title: string) => run("UPDATE artifacts SET title = ? WHERE id = ?", title, id);
+export const renameArtifact = (id: string, title: string, person: string) => { run("UPDATE artifacts SET title = ? WHERE id = ?", title, id); run("INSERT INTO artifact_names (artifact_id, at, person, title) VALUES (?, ?, ?, ?)", id, Date.now(), person, title); };
+/** What an edit did, in the agent's few words or else by the part that changed. */
+const whatChanged = (args: any) => String(args.what ?? "").replace(/\s+/g, " ").trim().slice(0, 120) || (args.rows !== undefined || args.data !== undefined ? "Changed the numbers" : args.html !== undefined || args.file !== undefined ? "Changed the page" : args.css !== undefined ? "Changed the design" : args.js !== undefined ? "Changed how it works" : "Changed a few words");
 export const deleteArtifact = (id: string) => { run("DELETE FROM artifacts WHERE id = ?", id); run("DELETE FROM pins WHERE item_id = ?", id); };
 /** What was made in this answer so far, for showing it before the answer is finished. */
 export const madeSince = (chatId: string, at: number): ArtifactRef[] =>
@@ -122,8 +124,8 @@ async function chatNow(user: User) {
   return { chatId: callingChat(user.id), sure: inTool() };
 }
 
-function addVersion(user: User, artifact: Artifact, version: number, chatId: string | null, body: Buffer) {
-  run("INSERT INTO artifact_versions (artifact_id, version, body, chat_id, created_at, by_id) VALUES (?, ?, ?, ?, ?, ?)", artifact.id, version, body, chatId, Date.now(), user.id);
+function addVersion(user: User, artifact: Artifact, version: number, chatId: string | null, body: Buffer, what: string | null = null) {
+  run("INSERT INTO artifact_versions (artifact_id, version, body, chat_id, created_at, by_id, what, asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", artifact.id, version, body, chatId, Date.now(), user.id, what, (chatId && liveRuns.get(chatId)?.input?.from) || null);
   readUpTo(user, artifact.id, version);
   tellArtifact(artifact, { type: "artifact", version }, user, chatId);
 }
@@ -155,7 +157,7 @@ export async function artifactTool(user: User, args: any): Promise<string> {
       const { mime, body } = edited(user, artifact, args);
       if ((mime === "text/html") !== (artifact.mime === "text/html")) throw new Error("A page stays a page and a picture stays a picture. Use action show for a new one.");
       const version = listVersions(artifact.id)[0]!.version + 1;
-      addVersion(user, artifact, version, chatId, body);
+      addVersion(user, artifact, version, chatId, body, whatChanged(args));
       run("UPDATE artifacts SET title = ?, mime = ?, updated_at = ? WHERE id = ?", String(args.title ?? "").trim().slice(0, 100) || artifact.title, mime, Date.now(), artifact.id);
       return shown({ id: artifact.id, version }, sure);
     }
@@ -254,7 +256,7 @@ export function dress(html: string, look: URLSearchParams, saved: boolean, state
   const colours = NAMES.map((name, i) => /^[0-9a-f]{3,8}$/i.test(look.get(name) ?? "") ? `#${look.get(name)}` : LIGHT[i]!);
   const block = (values: string[], scheme: string) => `:root{${NAMES.map((name, i) => `--${name}:${values[i]}`).join(";")};--soft:color-mix(in srgb,var(--acc) 13%,var(--bg));color-scheme:${scheme}}`;
   const themed = /var\(--(bg|side|fg|mut|line|acc|accfg|soft)\b/.test(html);
-  const style = `<style>${saved ? `${block(LIGHT, "light")}@media(prefers-color-scheme:dark){${block(DARK, "dark")}}` : block(colours, look.get("dark") === "1" && themed ? "dark" : "light")}html{${themed ? "background:var(--bg);color:var(--fg)" : "background:#fff;color:#1a1a1a"}}</style>`;
+  const style = `<style>${saved ? `${block(LIGHT, "light")}@media(prefers-color-scheme:dark){${block(DARK, "dark")}}` : block(colours, look.get("dark") === "1" && themed ? "dark" : "light")}html{${themed ? "background:var(--bg);color:var(--fg)" : "background:#fff;color:#1a1a1a"}}::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}::-webkit-scrollbar-thumb{background:#8885;border:3px solid transparent;border-radius:10px;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background-color:#888a}</style>`;
   const tell = saved ? "" : `<script>addEventListener("load",()=>{const tell=()=>parent.postMessage({koupHeight:Math.ceil(Math.max(document.body?.getBoundingClientRect().bottom||0,document.body?.scrollHeight||0))},"*");tell();setTimeout(tell,600)})</script>`;
   const meta = /<meta[^>]+charset/i.test(html) ? "" : '<meta charset="utf-8">';
   const at = html.match(/<head[^>]*>/i) ?? html.match(/<html[^>]*>/i) ?? html.match(/^\s*<!doctype[^>]*>/i), end = at ? at.index! + at[0].length : 0;
@@ -319,6 +321,7 @@ export const ARTIFACT_TOOL = {
     data: { type: "object", description: "All numbers and rows of the page as JSON. An edit with data replaces all of it." },
     rows: { type: "array", description: "For edit: change only some rows or numbers of the data. All of them must fit, or nothing changes.", items: { type: "object", properties: { in: { type: "string", description: "Where in the data, such as ads or month.days. Leave out when the data itself is the list." }, where: { type: "object", description: "Which row of the list, such as {\"name\": \"Ad 3\"}." }, set: { type: "object", description: "The new values. Other values of the row stay." }, add: { type: "object", description: "A new row for the end of the list." }, remove: { type: "boolean" }, all: { type: "boolean", description: "Change every row that fits." } } } },
     size: { type: "string", enum: ["computer", "phone"], description: "For look. Leave out for both." },
+    what: { type: "string", description: "For edit: what you changed, in a few plain words, such as \"Changed the title\". Koup shows it with the person's name." },
     id: { type: "string" }, version: { type: "number" }, search: { type: "string" },
   }, required: ["action"] },
 };
@@ -326,7 +329,7 @@ export const ARTIFACT_TOOL = {
 export const ARTIFACT_SKILL = `---
 name: koup-artifacts
 description: How to make good charts, reports, dashboards, pages and prototypes with the Koup artifact tool.
-version: 4.0.0
+version: 4.1.0
 ---
 # Artifacts in Koup
 
@@ -367,7 +370,7 @@ End your js with \`koup.onData(draw)\`. Koup calls \`draw(data)\` when the page 
 For estimators, calculators, plans and forecasts, make the important numbers real fields (\`input\`, \`select\`, \`textarea\`) and update all results straight away while they type.
 - Give every field its own clear \`id\`, such as \`monthly_budget\`, and a visible label. Put your number in it as the starting value.
 - Draw the results from the fields with one function. Call it at the start and on the \`input\` event.
-- Koup saves what the person types and puts it back when the page opens again, with an \`input\` event. You write no code for that. Koup also has the Reset button, so do not make one.
+- Koup saves what the person types and puts it back when the page opens again, with an \`input\` event. You write no code for that. If people need a way back to your numbers, make a small button that puts your numbers into the fields again and calls \`koup.save({field_id: null})\` for each one.
 - For things without a field (a ticked card, a dragged order), call \`koup.save({name: value})\` and read \`koup.saved.name\` when the page starts. \`null\` removes a value.
 - You are told what they changed with their next message. Use their numbers, not your first ones. \`read\` also lists them.
 - If you change a field's starting value later, your new value shows instead of what they typed there. Do that only when they want it.
@@ -379,6 +382,16 @@ For estimators, calculators, plans and forecasts, make the important numbers rea
 - Say on the button what happens. Use one or two such buttons, and only when they help.
 - A button never changes anything in a real app by itself. You do that afterwards, and the person confirms it as always.
 
+## When people work in it: make a small app
+For a board, tracker, queue, planner or gallery, do not make a long report. Think about who uses it every day and what they do there, then make that take one click.
+- Top: one line that says what it is, two to four big numbers, then search and filters. Show what is late or needs someone first.
+- Each thing is a card with a picture, its client, one clear name and one main button. A click on the card opens the details in a \`<dialog>\`. Choose the form that fits the work: columns to drag between, a gallery, a calendar, a checklist.
+- Everything that can be dragged also has a button, because dragging does not work on a phone.
+- Answer every click at once on the page. If the agent has to do something, say "Sent to the chat" and show the result through \`koup.onData\`.
+- Show 24 things and a "Show more" button. Load pictures and videos only when they come into view.
+- Play videos inside the page with \`<video controls playsinline preload="metadata">\` and a direct file link. Such links can expire, so keep the time it ends and offer a refresh after it. Without a file that plays, write only "No data".
+- Keep it calm: few borders, one main colour, short words, the same spacing everywhere.
+
 ## A report with suggestions
 For a report that tells people what to change, such as an ads report, give every suggestion its own short id that never changes and is never used again, for example \`tintlab-spring-budget-1216\`.
 - Say what is wrong, the numbers behind it, and the exact change: which app, which ad account, the exact id of the campaign, ad set or ad, the old and the new value.
@@ -387,6 +400,8 @@ For a report that tells people what to change, such as an ads report, give every
 - When you update the report, also in a schedule, call \`read\` first. It lists what was done, by whom and when. Then: show how the numbers look since a finished change, take away what no longer makes sense, keep open suggestions with the same id, and add new ones.
 
 ## Shared artifacts
+- With every \`edit\` give \`what\`: what you changed in a few plain words. Koup adds the name and the time itself, so never write names or times of changes into the page.
+- A change in an app that is about an artifact is written on that artifact too. Give its id as \`artifact\` in use_app.
 - \`list\` also shows what others shared with this person. With \`can_edit\` false you can read it and talk about it, but not change it.
 - If someone else changed it after you looked last, Koup refuses your edit. Use \`read\` and make the change in the newest version.
 
@@ -407,5 +422,6 @@ After a new page or a big change, use \`look\` once. Open the pictures with your
 ## Limits
 - The page cannot read Koup or the person's login, and its numbers stay as they are until you change them.
 - Links open in a normal tab: use \`<a href="https://..." target="_blank">\`.
+- confirm(), alert() and prompt() work and look like Koup. Call confirm() and prompt() directly in a click, before anything else changes.
 - localStorage does not work inside an artifact. Use \`koup.save\` instead.
 `;

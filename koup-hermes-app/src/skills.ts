@@ -5,8 +5,8 @@ import { all, db, one, run, type User } from "./db.ts";
 import { HermesError, OWNER_LINKS, profileDir } from "./hermes.ts";
 import { listSkills } from "./models.ts";
 
-/** Who a skill comes from: the person themselves, the owner who shared it, Hermes, or Koup. */
-export type By = "you" | "owner" | "hermes" | "koup";
+/** Who a skill comes from: the person themselves, the company, which shared it, Hermes, or Koup. */
+export type By = "you" | "company" | "hermes" | "koup";
 type Found = { name: string; description: string; category: string; dir: string; by: By };
 /** Path inside the skill, then its content in base64 and whether it can be started as a program. */
 type Files = Record<string, [string, 0 | 1]>;
@@ -41,7 +41,7 @@ function scan(root: string, dir = root): { dir: string; name: string; descriptio
 function onDisk(user: User): Found[] {
   const root = localRoot(user), list = join(root, ".bundled_manifest"), from = new Set(existsSync(list) ? readFileSync(list, "utf8").split("\n").map((line) => line.split(":")[0]!.trim()) : []);
   const mine = scan(root).map((skill): Found => ({ ...skill, category: relative(root, dirname(skill.dir)).split("/")[0] ?? "", by: skill.name === "koup-artifacts" ? "koup" : from.has(skill.name) || from.has(basename(skill.dir)) ? "hermes" : "you" }));
-  return [...mine, ...scan(sharedRoot(user)).filter((skill) => !mine.some((item) => item.name === skill.name)).map((skill): Found => ({ ...skill, category: "", by: "owner" }))];
+  return [...mine, ...scan(sharedRoot(user)).filter((skill) => !mine.some((item) => item.name === skill.name)).map((skill): Found => ({ ...skill, category: "", by: "company" }))];
 }
 const find = (user: User, name: string) => onDisk(user).find((skill) => skill.name === name);
 
@@ -117,7 +117,7 @@ export function skillView(user: User, name: string) {
   const before = mine && changed(mine, found.dir) ? JSON.parse(sharedFiles(mine)) as Files : null;
   return {
     name, description, body, text: textOf(files), by: found.by, on: !skillsOff(user).includes(name), files: showFiles(files),
-    version: found.by === "you" ? versions(user.id, name)[0]!.version : found.by === "owner" ? shared!.version : null,
+    version: found.by === "you" ? versions(user.id, name)[0]!.version : found.by === "company" ? shared!.version : null,
     versions: found.by === "you" ? versions(user.id, name).map(({ version, note, created_at }) => ({ version, note, at: created_at })) : [],
     shared: mine && { version: mine.version, everyone: Boolean(mine.everyone), people: receivers(mine).map((person) => ({ id: person.id, name: person.name, hidden: hides(person, name) })) },
     pending: before && { text: textOf(before), now: textOf(files), files: [...new Set([...Object.keys(before), ...Object.keys(files)])].filter((path) => path !== "SKILL.md" && before[path]?.[0] !== files[path]?.[0]) },

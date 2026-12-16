@@ -51,6 +51,10 @@ test("an artifact shared to read can be opened and talked about, but not changed
   expect(last(await say("ben", doing("artifact", { action: "read", id })))).toContain("read only");
   expect(last(await say("ben", doing("artifact", { action: "edit", id, data: { n: 2 } })))).toContain("read only");
   for (const [path, method, body] of [["", "PATCH", { title: "x" }], ["", "DELETE"], ["/saved", "PUT", { saved: {}, was: {} }], ["/share", "PUT", { person: ids.ben, level: "edit" }]] as const) expect((await call("ben", `/artifacts/${id}${path}`, method, body)).status).toBe(403);
+  // The artifact knows his chat, so he comes back to it. The chat of Maya is not his.
+  expect((await ok("ben", `/artifacts/${id}`)).chats).toContainEqual({ id: chat.id, bot: null });
+  expect((await ok("maya", `/artifacts/${id}`)).chats.some((one: any) => one.id === chat.id)).toBe(false);
+  expect((await press("ben", id, {})).id).toBe(chat.id);
   // The chat Ben has about it is his own.
   expect((await call("maya", `/chats/${chat.id}`)).status).toBe(404);
   await share(id, "ben", "off", "maya");
@@ -70,6 +74,22 @@ test("someone who can edit changes it for everyone, and nobody overwrites the ot
   // A small change fits into the newest version, so it needs no new look.
   expect(last(await say("maya", doing("artifact", { action: "edit", id, rows: [{ set: { n: 7 } }] })))).toContain("preview card");
   expect((await call("ben", `/artifacts/${id}`, "DELETE")).status).toBe(403);
+  // Every change has the name of the account, and the agent only says what it did.
+  await say("ben", doing("artifact", { action: "edit", id, changes: [{ find: "<h1>Costs</h1>", replace: "<h1>All costs</h1>" }], what: "Changed the title" }));
+  await ok("maya", `/artifacts/${id}`, "PATCH", { title: "Costs 2026" });
+  expect((await ok("maya", `/artifacts/${id}`)).history.map((one: any) => [one.person, one.what])).toEqual([["Maya", 'Renamed it to "Costs 2026"'], ["Ben", "Changed the title"], ["Maya", "Changed the numbers"], ["Ben", "Changed the numbers"], ["Maya", "Made it"]]);
+  expect(last(await say("maya", doing("artifact", { action: "read", id })))).toContain("Ben: Changed the title");
+}, 30_000);
+
+test("a change made by only talking about an artifact is written on it too", async () => {
+  const id = await make("maya", "Budget plan"); await share(id, "ben", "view", "maya");
+  await ok("olga", "/meta", "PATCH", { on: true }); await rule("ben", ["read", "edit"]);
+  const chat = await say("ben", "input", { about: id }), asked = await meta("ben", "ads_update_entity", { entity_id: "9001", name: "Spring offer" }, { chat: chat.id });
+  await yes("ben", asked);
+  expect((await ok("maya", `/artifacts/${id}`)).history[0]).toMatchObject({ person: "Ben", status: "done", item: null });
+  await yes("ben", await meta("ben", "ads_update_entity", { entity_id: "9001", name: "Spring offer" }, { chat: chat.id }, { artifact: "none" }));
+  expect((await ok("maya", `/artifacts/${id}`)).history.filter((one: any) => one.status === "done").length).toBe(1);
+  await ok("olga", "/meta", "PATCH", { on: false }); await rule("ben", []);
 }, 30_000);
 
 test("the owner shares what an agent made with someone who cannot use the agent", async () => {
@@ -122,7 +142,7 @@ test("each right in Meta is checked by itself, and nothing happens without a yes
   expect(card(asked).data).toMatchObject({ status: "waiting", say: ["Ad account: Tint Lab"] });
   expect((await yes("maya", asked)).status).toBe("done");
   await no("ads_create_campaign", { ...NEW, status: "ACTIVE" }, "turn on");
-  await no("ads_create_campaign", { ...NEW, daily_budget: 1000 }, "not set a maximum budget");
+  await no("ads_create_campaign", { ...NEW, daily_budget: 1000 }, "no maximum budget");
   await no("ads_update_entity", { entity_id: "9001", name: "X" }, "edit");
   await no("ads_activate_entity", { entity_id: "9002" }, "turn on");
   await no("ads_create_custom_audience", { name: "x" }, "not switched on");
@@ -163,7 +183,7 @@ test("a suggestion from a shared report becomes a change, and everyone sees who 
   const start = { entity_id: "9002" }, [mine, bens] = [await press("maya", id, { data: { suggestion: "s1" } }), await press("ben", id, { data: { suggestion: "s1" } })];
   const asked = await meta("maya", "ads_activate_entity", start, { chat: mine.id }, { suggestion: "s1" }), also = await meta("ben", "ads_activate_entity", start, { chat: bens.id });
   expect((await yes("maya", asked)).status).toBe("done");
-  expect(await ok("ben", `/artifacts/${id}`)).toMatchObject({ items: [{ item: "s1", status: "done", person: "Maya" }], history: [{ person: "Maya", status: "done", item: "s1" }] });
+  expect(await ok("ben", `/artifacts/${id}`)).toMatchObject({ items: [{ item: "s1", status: "done", person: "Maya" }], history: [{ person: "Maya", status: "done", item: "s1" }, { person: "Olga, through Sales", status: "edit", what: "Made it" }] });
   // Ben's card for the same suggestion came too late.
   expect((await yes("ben", also)).why).toContain("Maya already did this");
   expect((await ok("ben", `/artifacts/${id}`)).items[0]).toMatchObject({ status: "done", person: "Maya" });
@@ -188,7 +208,18 @@ test("tokens are counted for each person and chat, and stay after the chat is de
   const before = await of();
   expect(before.chat).toMatchObject({ title: "count me", used: 1000, cached: 4000 });
   expect(before.days).toBe(7);
+  expect((await call("maya", `/people/${ids.ben}/tokens`)).status).toBe(403);
+  expect((await ok("olga", `/people/${ids.ben}/tokens?days=7`)).who).toMatchObject([{ name: "Ben", used: before.ben.used }]);
   await ok("ben", `/chats/${chat.id}`, "DELETE");
   const after = await of();
   expect([after.ben.used, after.chat.title]).toEqual([before.ben.used, "Deleted chat"]);
 }, 30_000);
+
+test("the owner adds a person with an email address and a password, and they can log in", async () => {
+  const add = (email: string) => call("olga", "/people", "POST", { name: "Nina", email, password: "first-password" }), login = (password: string) => fetch(`${koup.url}/api/login`, { method: "POST", body: JSON.stringify({ email: "nina.koup@gmail.com", password }) }).then((response) => response.status);
+  expect((await add("nina.koup@gmial.com")).data.error).toBe("Did you mean nina.koup@gmail.com?");
+  expect((await add("nina")).data.error).toBe("Add a real email address.");
+  expect((await add("Nina.Koup@gmail.com")).status).toBe(200);
+  expect([await login("first-password"), await login("wrong-password")]).toEqual([200, 401]);
+  expect((await add("nina.koup@gmail.com")).data.error).toContain("already uses");
+}, 60_000);

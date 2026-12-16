@@ -18,7 +18,7 @@ export function buildInput(text: string, files: string[], notes: string[], from 
     + (files.length ? `\n\n<koup-files>\n${files.join("\n")}\n</koup-files>` : "");
 }
 export function readInput(input: string) {
-  const body = input.replace(NOTES, ""), from = input.match(/^<koup-notes>\nMessage from (.+?)(?: \(the owner\))?\.\n/)?.[1];
+  const body = input.replace(NOTES, ""), from = input.match(/^<koup-notes>\nMessage from (.+?)(?: \((?:manages you|the owner)\))?\.\n/)?.[1];
   const match = body.match(FILES);
   return { text: match ? body.slice(0, match.index) : body, files: match ? match[1].split("\n") : [], ...(from ? { from } : {}) };
 }

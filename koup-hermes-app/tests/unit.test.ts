@@ -112,3 +112,13 @@ test("single rows and numbers of the data can change, or nothing does", () => {
   expect(() => changeRows(page, [{ in: "ads", set: { a: 1 } }])).toThrow("give where");
   expect(readData(changeRows(setParts("", { data: [{ a: 1 }] }), [{ where: { a: 1 }, set: { b: 2 } }]))).toEqual([{ a: 1, b: 2 }]);
 });
+
+test("an email address is checked for typing mistakes and for a domain that gets mail", async () => {
+  const { emailProblem } = await import("../src/email.ts"), none = async () => { throw Object.assign(new Error(), { code: "ENOTFOUND" }); }, offline = async () => { throw Object.assign(new Error(), { code: "ETIMEOUT" }); }, mail = async () => [{ exchange: "mx.koup.com", priority: 1 }];
+  for (const good of ["a@gmail.com", "A@Outlook.com", "a@mail.com"]) expect(await emailProblem(good, none)).toBeNull();
+  for (const [typed, right] of [["maya@gmial.com", "maya@gmail.com"], ["maya@gmail.co", "maya@gmail.com"], ["maya@hotmial.com", "maya@hotmail.com"], ["maya@outlok.com", "maya@outlook.com"]]) expect(await emailProblem(typed!, mail)).toBe(`Did you mean ${right}?`);
+  expect(await emailProblem("a@ouragency.com", mail)).toBeNull();
+  expect(await emailProblem("a@nothing-here.com", none)).toContain("cannot receive emails");
+  expect(await emailProblem("a@no-mail.com", async () => [{ exchange: "", priority: 0 }])).toContain("cannot receive emails");
+  expect(await emailProblem("a@ouragency.com", offline)).toBeNull();
+});

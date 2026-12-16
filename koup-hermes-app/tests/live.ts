@@ -145,7 +145,7 @@ if (wants("stop")) {
   const b = await ask(ben, "Say hello.", r.data.id); check("Chat still works after stop", b.last?.status === "completed", b.text);
 }
 if (wants("people")) {
-  const email = `new${Date.now()}@koup.test`, password = crypto.randomUUID();
+  const email = `koup-test-${Date.now()}@gmail.com`, password = crypto.randomUUID();
   check("Users cannot add people", (await ben.call("/people", "POST", { name: "X", email, password })).status === 403);
   const began = Date.now(), added = await sachita.call("/people", "POST", { name: "Temp", email, password }); check("Owner adds a person", added.status === 200, `${Math.round((Date.now() - began) / 1000)}s`);
   logins.temp = { email, password }; const temp = await login("temp");

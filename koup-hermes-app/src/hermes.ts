@@ -64,7 +64,9 @@ export function writeProfileConfig(user: User) {
     platform_toolsets: { api_server: sets, cron: sets.filter((name) => name !== "cronjob") },
     terminal: {
       backend: "docker", docker_image: config.sandboxImage, docker_run_as_host_user: true, container_persistent: true,
-      docker_volumes: [`${filesDir(user)}:/workspace`], container_cpu: 2, container_memory: 2048, ...(user.role === "owner" ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
+      docker_volumes: [`${filesDir(user)}:/workspace`], container_cpu: 2, container_memory: 2048,
+      // Docker copies the address book of the Wi-Fi at the moment the container is made. After a change of Wi-Fi nothing could be found any more, so it gets fixed ones.
+      docker_extra_args: ["--dns", "1.1.1.1", "--dns", "8.8.8.8"], ...(user.role === "owner" ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
     },
     skills: { external_dirs: [sharedRoot(user)], disabled: skillsOff(user) },
     plugins: { enabled: [], disabled: [] },
@@ -101,6 +103,24 @@ export async function createProfile(user: User) {
     if (code !== 0 || !existsSync(profileDir(user))) throw new Error(`Hermes could not create the profile: ${error.slice(-300)}`);
   }
   writeSettings(user);
+}
+/** Deletes a profile with everything in it, and the container its terminal worked in. */
+export async function deleteProfile(user: User) {
+  if (!/^koup-[a-z0-9]+-[0-9a-f]{6}$/.test(user.profile)) throw new Error("This is not a profile that Koup made.");
+  clearTimeout(refreshing.get(user.id)); refreshing.delete(user.id);
+  const call = async (...command: string[]) => {
+    const child = Bun.spawn(command, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [code, out, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    return { code, out, said: (error || out).slice(-400) };
+  };
+  const boxes = await call("docker", "ps", "-aq", "--filter", `label=hermes-profile=${user.profile}`, "--filter", "label=koup-agents.image=sandbox");
+  if (boxes.code) throw new Error(`containers of ${user.profile}: ${boxes.said}`);
+  const ids = boxes.out.split("\n").filter(Boolean);
+  if (ids.length) { const gone = await call("docker", "rm", "-f", ...ids); if (gone.code) throw new Error(`containers of ${user.profile}: ${gone.said}`); }
+  if (!existsSync(profileDir(user))) return;
+  const { code, said } = await call(config.hermesCommand, "profile", "delete", user.profile, "-y");
+  if (code) console.warn(`delete of ${user.profile}: ${said}`);
+  if (existsSync(profileDir(user))) throw new HermesError("Hermes could not delete everything yet. This person is turned off now. Try to delete them again in a minute.", 503);
 }
 function writeSettings(user: User) {
   const env = join(profileDir(user), ".env");

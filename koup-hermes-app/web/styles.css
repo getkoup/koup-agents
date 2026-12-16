@@ -70,7 +70,7 @@ height:100dvh;display:flex;position:relative;overflow:hidden;background:var(--bg
 .tabs{display:flex;gap:4px;margin:16px 0;overflow-x:auto}.app .tabs button{height:32px;padding:0 13px;border-radius:9px;font-size:13.5px;color:var(--mut)}.tabs button:hover{background:var(--hover)}.app .tabs .on{background:var(--soft);color:var(--acc);font-weight:600}.tag{font-size:12px;color:var(--mut);border:1px solid var(--line2);border-radius:20px;padding:1px 9px;white-space:nowrap}
 /* bots */
 .un{width:7px;height:7px;border-radius:50%;background:var(--acc);flex:none}.one{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.li .one{font-weight:400}
-.app .pick{height:34px;max-width:180px;padding:0 8px;border:1px solid var(--line2);border-radius:9px;background:var(--bg);color:var(--fg);font:inherit;font-size:13.5px}
+.app .pick{display:flex;align-items:center;gap:8px;height:34px;max-width:210px;padding:0 9px 0 12px;white-space:nowrap;border:1px solid var(--line2);border-radius:9px;background:var(--bg);color:var(--fg);font:inherit;font-size:13.5px}
 .app .wide-f{max-width:none;gap:14px}.app .frm textarea{display:block;width:100%;margin-top:5px;border:1px solid var(--line2);border-radius:10px;padding:9px 12px;background:var(--bg);font-size:15px;font-weight:400;line-height:1.45;resize:vertical}.app .wide-f .lab{margin:8px 0 -4px}.app .wide-f .panel{margin:0!important}.wide-f>div.panel{display:block}
 .app .newchat .comp{padding:0 0 4px}.li.tap:hover{background:var(--hover)}.u>.small{margin-right:4px}
 /* faces */
@@ -261,6 +261,7 @@ height:100dvh;display:flex;position:relative;overflow:hidden;background:var(--bg
 .frame .item.slim{min-height:44px;padding:7px 0}
 .frame .item:last-child{border-bottom:0}
 .frame .item>span:not(.badge,.pic-w,.lvl){flex:1;min-width:0;overflow-wrap:anywhere}
+.frame .item>span:has(>.pick){flex:none}.frame .item:has(+dialog){border-bottom:0}
 .frame .item b{font-weight:600}
 .frame button.item>svg{color:var(--faint)}
 .frame button.item:hover{color:var(--acc)}
@@ -326,9 +327,7 @@ height:100dvh;display:flex;position:relative;overflow:hidden;background:var(--bg
 .frame .lvl.auto{--k:var(--warn)}
 .frame .lvl.off{background:var(--hover);color:var(--mut)}
 .frame .lvl.plain{padding:3px 10px}
-.app .frame .lvl select{appearance:none;border:0;background:none;height:34px;width:122px;padding:0 30px 0 12px;font:inherit;color:inherit;cursor:pointer;border-radius:9px}
-.frame .lvl option{background:var(--bg);color:var(--fg)}
-.frame .lvl svg{position:absolute;right:9px;pointer-events:none;width:14px!important}
+.app .frame .lvl .pick{border:0;background:none;width:122px;max-width:none;font:inherit;color:inherit;padding:0 9px 0 12px}
 .app .frame .pc{border:1px solid var(--line);border-radius:18px;padding:18px;display:block}
 .frame .ph{display:flex;gap:13px;align-items:center;margin-bottom:16px}
 .frame .ph>span:nth-child(2){flex:1;min-width:0}
@@ -427,7 +426,30 @@ height:100dvh;display:flex;position:relative;overflow:hidden;background:var(--bg
 @media(max-width:640px){.app .an-l>div>button{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}.an-w{grid-column:1/-1;grid-row:2}}
 /* Sharing, and a chat about an artifact */
 .sh-l{max-height:46vh;overflow:auto;margin:0 -4px}.sh-r{display:flex;align-items:center;gap:11px;padding:8px 4px;border-bottom:1px solid var(--line)}.sh-r>span:nth-child(2){flex:1;min-width:0;display:grid}.about{display:flex;align-items:center;gap:8px;margin:9px 10px 0;padding:4px 4px 4px 11px;border-radius:10px;background:var(--soft);font-size:13.5px;width:fit-content;max-width:calc(100% - 20px)}.about span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.app .about .ic{width:26px;height:26px}
-.past{width:330px;max-width:calc(100% - 28px);max-height:380px;overflow:auto}.past>div{padding:8px 9px;border-bottom:1px solid var(--line)}.past>div:last-child{border:0}.past b{font-weight:500;font-size:13.5px;overflow-wrap:anywhere}.q-say{margin:8px 0;padding:10px 12px 10px 28px;border-radius:10px;background:var(--soft)}.q-say li{margin:2px 0}
+.past{width:330px;max-width:calc(100% - 28px);max-height:380px;overflow:auto}.app .past .row{padding:7px 9px;min-height:0}.app .past .row>span{white-space:normal;overflow-wrap:anywhere;font-size:13.5px;line-height:1.4}.past div.row:hover{background:none}.q-say{margin:8px 0;padding:10px 12px 10px 28px;border-radius:10px;background:var(--soft)}.q-say li{margin:2px 0}
 /* Meta */
 .stack-m{display:grid;gap:14px}.rl-i{display:flex!important;flex-direction:row!important;align-items:center;gap:12px;padding:8px 2px;border-bottom:1px solid var(--line)}.rl-i:last-child{border:0}.rl-i>span:first-child{flex:1;min-width:0;display:grid}.rl-i b{font-weight:500}.rl.scroll{max-height:220px;overflow:auto;margin-top:8px}.rules .rl-i input{width:18px;height:18px;flex:none}.frame .is-off{opacity:.6}
 .app .frame .rules>.rl,.app .frame .rules>.who-a{display:block}.rules .rl-i,.app .frame .rules .rl-i{width:100%}.rules label .small{font-weight:400}.an .tabs button,.vh .n .small{white-space:nowrap}.app .an .tabs button{flex:none}.vh .n .small{overflow:hidden;text-overflow:ellipsis;display:block}
+
+/* Koup's own scroll bar, the same everywhere. Firefox has no parts to style, so it gets the colours only. */
+.app ::-webkit-scrollbar,.app::-webkit-scrollbar{width:10px;height:10px}.app ::-webkit-scrollbar-track,.app ::-webkit-scrollbar-corner{background:transparent}
+.app ::-webkit-scrollbar-thumb{background:var(--line2);border:3px solid transparent;border-radius:10px;background-clip:padding-box;min-height:36px}.app ::-webkit-scrollbar-thumb:hover,.app ::-webkit-scrollbar-thumb:active{background-color:var(--faint)}
+@supports not selector(::-webkit-scrollbar){.app,.app *{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}}
+.app .tabs{scrollbar-width:none}.app .tabs::-webkit-scrollbar,.app .chs::-webkit-scrollbar{display:none}
+/* Selectors */
+.pk{position:relative;display:inline-flex;min-width:0;flex:none}.pick:hover,.pick[aria-expanded=true]{background:var(--hover)}.pick>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.app .pick svg{width:13px;color:var(--mut);transition:transform .12s}.app .pick[aria-expanded=true] svg{transform:rotate(180deg)}.app .lvl .pick svg{color:inherit}
+.app .pk-m{position:fixed;display:block;z-index:30;overflow:auto;max-width:min(420px,calc(100vw - 16px));font-size:14px;font-weight:400;color:var(--fg);width:max-content;cursor:pointer}.app .pk-m .row{min-height:36px;width:auto;font-weight:400}.app .pk-m .row:hover{background:none}.app .pk-m .row.at{background:var(--hover)}.app .wide-k{display:flex;margin-top:5px}.app .wide-k .pick{width:100%;max-width:none;height:40px;border-radius:10px;font-size:15px;font-weight:400}
+.app input[type=checkbox]{appearance:none;width:18px;height:18px;margin:0;flex:none;border:1.5px solid var(--line2);border-radius:5px;background:var(--bg);display:grid;place-items:center;cursor:pointer;padding:0}.app input[type=checkbox]:checked{background:var(--acc);border-color:var(--acc)}.app input[type=checkbox]:checked:after{content:"";width:9px;height:5px;margin-top:-2px;border:solid var(--accfg);border-width:0 0 2px 2px;transform:rotate(-45deg)}.app input[type=number]{appearance:textfield}.app input[type=number]::-webkit-inner-spin-button{display:none}
+.ask-b{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+/* What is pinned stays. Only the chats under it move, and the name of the day stays on top of them. */
+.pins{flex:none;padding:8px 8px 6px;border-bottom:1px solid var(--line)}.pins h3{font-size:12.5px;font-weight:500;color:var(--faint);padding:4px 9px 3px;margin:0}.pins>div{max-height:34vh;overflow:auto;overscroll-behavior:contain}
+.side .list{padding-top:0;overscroll-behavior:contain}.side .list h3,.pers .roll h3,.frame .ml h3{position:sticky;top:0;z-index:2;background:var(--side)}.pers .roll h3{background:var(--bg)}.side .list,.pins>div,.pers .roll{scrollbar-gutter:stable;padding-right:0}.pins{padding-right:0}
+.app .pers{overflow:hidden;display:flex;flex-direction:column}.pers>*{flex:none}.pers .in{padding-bottom:6px}.app .pers .roll{flex:1;min-height:0;overflow:auto;padding-top:0;padding-bottom:14px}
+/* The heading of a page stays, and its content moves under it. */
+@media(min-width:641px){.page .sh,.an .stay,.frame .pt:not(:has(~.bar)){position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 0 12px;margin-bottom:8px}.page .sh,.an .stay{top:-6px}.page .an .sh{position:static;padding:0;margin:0}.page .an .stay .tabs{margin:12px 0 0}.page .stand{z-index:0}}
+@media(max-width:640px){.app .pers{display:none}}
+/* One person: two columns, each as long as its own content, so there is no empty space between the boxes */
+.frame .cols{align-items:start}.frame .cols>div{display:grid;gap:16px;min-width:0}.frame .box>.item:last-child,.app .frame .box>button.item:last-child{border-bottom:0}.app .frame .box .an-ts{grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-top:14px}.frame .box .an-t{padding:10px 12px}.frame .box .an-t b{font-size:21px}.frame .tk-h{font-size:13px;font-weight:500;color:var(--mut);margin:14px 0 0}.app .frame .tk-a:hover{color:var(--fg)}.frame .tk-a{margin:6px 0 0 -3px}
+.app .miss{border-color:var(--red)!important}
+.app .toast[popover]{position:fixed;inset:auto auto 18px 50%;margin:0;border:0;height:auto}
+.app .fresh,.app .fresh:hover{background:var(--soft);color:var(--acc);margin-right:2px}

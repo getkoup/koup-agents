@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api.ts";
 
 const PATHS = {bars:"M5 20V11M12 20V4M19 20v-6", pen:"M5 19l1-4L16 5l3 3L9 18zM14 7l3 3", again:"M19 12a7 7 0 1 1-2-5M17 3v4h-4", copy:"M9 9h11v11H9zM5 15H4V4h11v1", bot:"M5 8h14v11H5zM12 8V4M9 4h6M9 12.5v1.5M15 12.5v1.5M2.5 12v4M21.5 12v4", brain:"M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V6a3 3 0 0 0-3-2zM12 6a3 3 0 0 1 6 1 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1", spark:"M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z", plug:"M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4", half:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 8h7M12 13h8", lock:"M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3", people:"M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM3 19c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 0 1 0 6M18 14c2 1 3 3 3 5", next:"M9 6l6 6-6 6", plus:"M12 5v14M5 12h14", search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", clock:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2", gear:"M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", up:"M12 19V5M6 11l6-6 6 6", down:"M6 9l6 6 6-6", check:"M5 12l5 5 9-10", menu:"M4 7h16M4 12h16M4 17h16", x:"M6 6l12 12M18 6L6 18", art:"M4 4h7v9H4zM15 4h5v5h-5zM15 13h5v7h-5zM4 17h7v3H4z", image:"M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01", video:"M3 6h12v12H3zM15 10l6-3v10l-6-3", file:"M6 3h8l4 4v14H6zM14 3v4h4", play:"M8 5l11 7-11 7z", get:"M12 4v11M7 11l5 5 5-5M5 20h14", back:"M15 6l-6 6 6 6", me:"M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0", face:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 10v1M15 10v1M8 15c2 2 6 2 8 0", share:"M12 15V4M8 8l4-4 4 4M5 13v7h14v-7", full:"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", chat:"M4 5h16v11H10l-5 4v-4H4z", trash:"M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", out: "M14 4h5v16h-5M4 12h11M11 8l4 4-4 4", stop: "M7 7h10v10H7z" };
@@ -6,11 +6,58 @@ export type IconName = keyof typeof PATHS;
 export const Icon = ({ name }: { name: IconName }) => <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>;
 export const Switch = ({ on, label, onChange, disabled }: { on: boolean; label: string; onChange: (on: boolean) => void; disabled?: boolean }) =>
   <button type="button" className={`sw ${on ? "on" : ""}`} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}><i /></button>;
+/** What is missing in a form is said in Koup's own words, not in a bubble of the browser. */
+if (typeof window !== "undefined") window.addEventListener("invalid", (event) => {
+  event.preventDefault();
+  const field = event.target as HTMLInputElement, form = field.form;
+  if (form?.querySelector(":invalid") !== field) return;
+  const name = (field.getAttribute("aria-label") ?? field.labels?.[0]?.firstChild?.textContent ?? "").trim(), { validity } = field;
+  field.focus(); field.classList.add("miss"); field.addEventListener("input", () => field.classList.remove("miss"), { once: true });
+  toast(validity.valueMissing ? `Please fill in${name ? `: ${name}` : " this field"}` : validity.tooShort ? `${name || "This"} needs at least ${field.minLength} characters.` : validity.typeMismatch && field.type === "email" ? "Please write a full email address." : `Please check${name ? `: ${name}` : " this field"}`);
+}, true);
+/** Asks for a yes in a window of Koup's own. */
+export const ask = (text: string, yes = "Delete") => new Promise<boolean>((answer) => window.dispatchEvent(new CustomEvent("koup-ask", { detail: { text, yes, answer } })));
+
+/** Koup's own selector. It works with the mouse, a finger and the keyboard, like the one of the browser. With `name` it belongs to a form. */
+export function Pick({ label, value, options, onChange, name, className = "" }: { label: string; value: string; options: (readonly [string, string])[]; onChange: (value: string) => void; name?: string; className?: string }) {
+  const [spot, setSpot] = useState<{ left: number; width: number; top?: number; bottom?: number; max: number } | null>(null), [at, setAt] = useState(0), box = useRef<HTMLSpanElement>(null), list = useRef<HTMLSpanElement>(null), id = useId(), typed = useRef({ text: "", when: 0 });
+  const now = Math.max(0, options.findIndex(([key]) => key === value)), open = Boolean(spot), shut = () => setSpot(null);
+  const show = () => {
+    const place = box.current!.getBoundingClientRect(), below = innerHeight - place.bottom - 14, above = place.top - 14, up = below < Math.min(300, options.length * 36 + 14) && above > below, width = Math.max(place.width, 150);
+    setAt(now); setSpot({ left: Math.max(8, Math.min(place.left, innerWidth - width - 8)), width, max: Math.min(320, up ? above : below), ...(up ? { bottom: innerHeight - place.top + 5 } : { top: place.bottom + 5 }) });
+  };
+  const choose = (key: string) => { shut(); if (key !== value) onChange(key); };
+  useClose(open, box, shut);
+  useEffect(() => {
+    if (!open) return;
+    const moved = (event: Event) => { if (event.type === "resize" || !list.current?.contains(event.target as Node)) shut(); };
+    addEventListener("scroll", moved, true); addEventListener("resize", moved); return () => { removeEventListener("scroll", moved, true); removeEventListener("resize", moved); };
+  }, [open]);
+  useEffect(() => { if (open) list.current?.children[at]?.scrollIntoView({ block: "nearest" }); }, [open, at]);
+  const key = (event: React.KeyboardEvent) => {
+    const step = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: options.length - 1 }[event.key];
+    if (event.key === "Tab") return shut();
+    if (event.key === "Escape") { if (open) { event.preventDefault(); event.stopPropagation(); shut(); } return; }
+    if (step !== undefined) { event.preventDefault(); return open ? setAt(Math.max(0, Math.min(options.length - 1, step))) : show(); }
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); return open ? choose(options[at]![0]) : show(); }
+    if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
+    // Typing the first letters goes to the fitting line.
+    typed.current = { text: (Date.now() - typed.current.when < 700 ? typed.current.text : "") + event.key.toLowerCase(), when: Date.now() };
+    const found = options.findIndex(([, text]) => text.toLowerCase().startsWith(typed.current.text));
+    if (found >= 0) { if (!open) show(); setAt(found); }
+  };
+  return <span ref={box} className={`pk ${className}`}>{name && <input type="hidden" name={name} value={value} />}
+    <button type="button" className="pick" role="combobox" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open ? `${id}-${at}` : undefined} onClick={() => open ? shut() : show()} onKeyDown={key}><span>{options[now]?.[1] ?? ""}</span><Icon name="down" /></button>
+    {spot && <span ref={list} id={id} role="listbox" aria-label={label} className="menu pk-m" style={{ left: spot.left, top: spot.top, bottom: spot.bottom, minWidth: spot.width, maxHeight: spot.max }}>{options.map(([key, text], i) => <span key={key} id={`${id}-${i}`} role="option" aria-selected={key === value} className={`row ${i === at ? "at" : ""}`} onMouseEnter={() => setAt(i)} onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.preventDefault(); event.stopPropagation(); choose(key); }}><span>{text}</span>{key === value && <Icon name="check" />}</span>)}</span>}</span>;
+}
 export const Head = ({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) => <div className="sh"><div><h1>{title}</h1><p className="small">{children}</p></div>{action}</div>;
 export const Tile = ({ children }: { children: ReactNode }) => <span className="tile">{children}</span>;
 export const Empty = ({ children }: { children: ReactNode }) => <div className="panel"><p className="small" style={{ padding: "18px 16px" }}>{children}</p></div>;
 
-export function go(path: string) { history.pushState(null, "", path); window.dispatchEvent(new PopStateEvent("popstate")); }
+/** Set when Koup has newer screens than this tab. The next page is then loaded fresh, so nothing that is being written gets lost. */
+let old = false, look = "";
+export const sawLook = (now: string) => { if (look && now !== look) old = true; look = now; };
+export function go(path: string) { if (old) return location.assign(path); history.pushState(null, "", path); window.dispatchEvent(new PopStateEvent("popstate")); }
 /** Old links used /bots. */
 const here = () => location.pathname.replace(/^\/bots(?=\/|$)/, "/agents");
 /** The chat that is open now, a person's own or one with an agent. */

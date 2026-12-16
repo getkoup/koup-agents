@@ -8,7 +8,8 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 
 - Each person has their own Hermes profile: chats, memory, skills, schedules and files, plus a Docker container for the terminal.
 - Hermes itself is not changed. Everything Koup adds goes through its settings, its API, or Koup's own MCP server.
-- There are two roles. The one **Owner** adds people and can see everything. A **User** sees only their own things.
+- There are three roles. The one **Owner** sees and does everything, and alone makes someone an admin. An **Admin** adds and deletes people, makes agents and sees token use, but no chats, company apps or Meta. A **User** sees only their own things.
+- An admin must not learn who the owner is: they see the owner as "Admin", and deleting that account only says "Something went wrong". So never write "the owner" in a text that people or agents see.
 - It runs on one computer and its Wi-Fi network. It is being tested and is not ready for production.
 
 ## What works today
@@ -19,13 +20,14 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - At most 3 working chats and 1 scheduled job at a time, per person and per agent. More messages wait and start by themselves.
 - Schedules, made by asking in a chat. Results arrive in that same chat.
 - Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
-- Agents: made by the owner and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
+- Agents: made by the owner or an admin and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
 - Settings for how the agent behaves and what it remembers.
 - A Skills page: read, write, edit and switch off skills, with versions. The owner can share a skill with people and agents and push new versions.
 - Sharing: any artifact can be shared with single people to view or to edit, also without the agent that made it. They talk about it with their own agent in their own chat.
 - Suggestions in an artifact: a button prepares the change in the clicker's own chat, and Koup writes into the artifact who did it and when.
 - Meta: the owner connects it once, under Settings, Meta. Off by default. Rights for each person and agent (read, upload, edit, turn on, raise and lower budget), a maximum a day, and ad accounts. Every change needs a yes.
-- Analytics, for the owner only: every upload and change, tokens by person, agent and chat, trends, and the ChatGPT limits.
+- Deleting a person, after typing their name: chats, memory, files and schedules go for good. Artifacts and agents that others use go to the owner.
+- Analytics, for the owner (admins see only tokens by person and agent): every upload and change, tokens by person, agent and chat, trends, and the ChatGPT limits.
 - Settings: memory, skills, apps, look, password. For the owner also people, company apps and uploads.
 
 ## How a message travels
@@ -49,6 +51,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Koup's numbers, and a made-up Meta account | `src/koup-data.ts`, `data-guide/`, `src/practice-meta.ts` |
 | Artifacts | `src/artifacts.ts`, `src/parts.ts`, `src/page-helper.ts`, `src/photo.ts`, `web/artifacts.tsx` |
 | Agents (called bots in the code), who may open what | `src/bots.ts`, `web/agents.tsx`, `web/face.tsx` |
+| Deleting a person | `src/remove.ts`, `deleteProfile` in `src/hermes.ts` |
 | Profile, how it behaves, memory | `src/behave.ts`, `web/you.tsx` |
 | Skills, versions and sharing | `src/skills.ts`, `web/skills.tsx` |
 | Sharing, suggestions, list of changes | `src/shares.ts`, `artifactLevel` in `src/bots.ts`, `web/share.tsx` |
@@ -84,6 +87,7 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Changes in `web/` or `src/` need a restart of `koup-app`. If a Koup tool's description or input changes, restart `koup-app-hermes` afterwards too.
 - `tests/bots.test.ts` checks agents, skills and access against a fake Hermes, and `tests/messages.test.ts` checks that no message is lost when Hermes is busy, full or broken. `tests/fake-hermes.ts` also gives a demo copy (see the README).
 - `tests/sharing.test.ts` checks sharing between accounts, suggestions, every right in Meta and Analytics.
+- `tests/roles.test.ts` checks the owner, admin and user rights, and deleting a person.
 - `tests/live.ts` uses the real app and the real ChatGPT login. Run only the parts you need.
 - The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
 
@@ -92,11 +96,15 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Hermes's own browser and its MCP installer are off, because they run outside Docker.
 - Agents were not yet tested with a real scheduled run or real WhatsApp.
 - Not tested with the real AI: making a skill by describing it or from a chat, and a shared skill with scripts in the Docker container.
+- The founder's own skill `koup-analytics` (in their profile, not in Git) sends questions to the Koup analytics MCP first, and to the database, GHL and Windsor only to verify or when something is missing.
+- Terminal containers use fixed DNS servers (`docker_extra_args` in `src/hermes.ts`), because Docker keeps the ones of the Wi-Fi where a container was made.
 - Read `client-crm-reporting` with the founder before sharing it: it may hold things only they should see.
 - Never tried with the real Meta: whether it takes the token, how it gives the current budget, whether budgets are in cents, and image uploads. Koup blocks a change when it cannot read what it needs. Check the amounts on the card in the first tests.
 - The maximum budget counts only daily budgets set through Koup. Changes made in Meta itself are not seen.
 - "Meta Ads (practice)" is the old practice app and follows the normal app rules, not the Meta rights.
-- Not decided: a full access switch that skips the card, and an admin role.
+- Not decided: a full access switch that skips the card.
+- An admin knows the first password of people they add, until the person changes it. Only the owner can set a new password.
+- An admin decides only about agents they made, and can give them only apps they may use themselves, at most "ask first", and never Meta.
 - The agent cannot watch videos.
 - Not tested on a real phone: dragging the artifact panel (it is hidden there), the model chooser and the `/` menu.
 - In a page with a "done" button, a question can be marked done although the agent was still busy and refused it.

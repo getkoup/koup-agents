@@ -1,5 +1,5 @@
 import { artifactNews, chatArtifacts, madeSince, settleChat, type ArtifactRef } from "./artifacts.ts";
-import { getBot } from "./bots.ts";
+import { canManageBot, getBot } from "./bots.ts";
 import { all, newId, one, run, type Chat, type Note, type User } from "./db.ts";
 import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
 import { chatMessages } from "./history.ts";
@@ -77,7 +77,7 @@ const WAIT = 2000, GIVE_UP = 30 * 60_000;
 export function startRun(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User) {
   if (liveRuns.has(chat.id)) throw new HermesError("This chat is still answering.", 409);
   // Several people can write to a bot, so it is told who this is.
-  const name = from && `${from.name.replace(/\s+/g, " ")}${from.role === "owner" ? " (the owner)" : ""}`;
+  const name = from && `${from.name.replace(/\s+/g, " ")}${canManageBot(from, user.id) ? " (manages you)" : ""}`;
   const id = newId(), now = Date.now(), send: Send = { input: { text, files, ...(from ? { from: from.name } : {}) }, ...(name ? { name } : {}), extra };
   run("INSERT INTO runs (id, chat_id, status, started_at, send) VALUES (?, ?, 'starting', ?, ?)", id, chat.id, now, JSON.stringify(send));
   run("UPDATE chats SET updated_at = ? WHERE id = ?", now, chat.id);
