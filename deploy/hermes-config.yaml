@@ -1,0 +1,11 @@
+# The main settings of Hermes on a new server. Koup writes the settings of each person itself.
+_config_version: 59
+model: {default: "gpt-6.2-sol", provider: openai-codex, base_url: "https://chatgpt.com/backend-api/codex"}
+timezone: "Asia/Kolkata"
+gateway:
+  multiplex_profiles: true
+  # Only Koup's own container network can reach this. It is never published.
+  api_server: {enabled: true, host: 0.0.0.0, port: 4520, max_concurrent_runs: 0}
+updates: {check: false}
+# Only Koup talks to Hermes, but nothing may ever run outside a container.
+terminal: {backend: docker, docker_image: "koup-agents-sandbox:1", docker_run_as_host_user: true}

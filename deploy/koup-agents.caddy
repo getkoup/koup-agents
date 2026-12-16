@@ -1,0 +1,51 @@
+# Koup on the front door (Caddy) that Koup Platform already has. This block is added to its Caddyfile and changes nothing else there.
+# The page below is shown while a new version of Koup starts, to people who open Koup just then.
+https://KOUP_HOST {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+		-Server
+	}
+
+	# Only Hermes uses this, from inside the server.
+	@inside path /mcp /mcp/*
+	respond @inside 404
+
+	request_body {
+		max_size 300MB
+	}
+
+	reverse_proxy koup-agents-web:4500 {
+		# Answers of agents arrive word by word.
+		flush_interval -1
+	}
+
+	handle_errors 502 503 504 {
+		header Cache-Control "no-store"
+		header Content-Type "text/html; charset=utf-8"
+		respond <<HTML
+			<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Koup</title><style>
+			:root{--bg:#fff;--fg:#1a1a1a;--mut:#5c5c5c;--line:#e6e6e6;--a:#2557c7;--b:#6f9bf2;--e:#fff}
+			.dark{--bg:#191919;--fg:#ededed;--mut:#aaa;--line:#2c2c2c;--a:#8fb0ff;--b:#4d78dc;--e:#101010}
+			body{margin:0;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box;background:var(--bg);color:var(--fg);font:15.5px/1.5 Inter,system-ui,"Segoe UI",sans-serif}
+			svg{width:120px;height:120px;overflow:visible}.u{width:220px;max-width:80%;height:5px;border-radius:5px;background:var(--line);margin:34px 0 24px;overflow:hidden}.u i{display:block;height:100%;width:0;border-radius:5px;background:var(--a)}
+			h1{font-size:26px;font-weight:600;letter-spacing:-.01em;margin:0}p{margin:4px 0 0;color:var(--mut)}
+			.w{animation:b 2s ease-in-out infinite}.x{animation-delay:-1s}@keyframes b{50%{transform:translateY(-3px)}}@media(prefers-reduced-motion:reduce){.w{animation:none}}
+			</style></head><body><svg viewBox="0 0 64 64" aria-hidden="true"><mask id="c"><path d="M-9-9h82v82H-9z" fill="#fff"/><path d="M37 24h13a14 14 0 0 1 14 14v21a3 3 0 0 1-3 3h-24a14 14 0 0 1-14-14v-10a14 14 0 0 1 14-14z" stroke="#000" stroke-width="6"/></mask><g mask="url(#c)"><g class="w"><path d="M14 2h14a14 14 0 0 1 14 14v12a14 14 0 0 1-14 14h-25a3 3 0 0 1-3-3v-23a14 14 0 0 1 14-14z" fill="var(--b)"/><g fill="var(--e)"><rect x="8" y="8" width="6" height="12" rx="3"/><rect x="20" y="8" width="6" height="12" rx="3"/></g></g></g><g class="w x"><path d="M37 24h13a14 14 0 0 1 14 14v21a3 3 0 0 1-3 3h-24a14 14 0 0 1-14-14v-10a14 14 0 0 1 14-14z" fill="var(--a)"/><g fill="var(--e)"><rect x="33.75" y="35" width="6.5" height="14" rx="3.25"/><rect x="46.75" y="35" width="6.5" height="14" rx="3.25"/></g></g></svg>
+			<div class="u"><i></i></div><h1 role="status">Updating</h1><p>One minute, please.</p><script>
+			try{if(JSON.parse(localStorage.getItem("koup-look")).dark)document.documentElement.className="dark"}catch(e){}
+			var s=Date.now(),i=document.querySelector("i"),over=0;
+			(function draw(){if(over)return;var t=Date.now()-s;i.style.width=(t<1400?80*(1-Math.pow(1-t/1400,3)):80+16*(1-Math.exp((1400-t)/14000)))+"%";requestAnimationFrame(draw)})();
+			(function look(){fetch("/api/health",{cache:"no-store"}).then(function(r){if(!r.ok)throw 0;over=1;i.style.width="100%";document.querySelector("h1").textContent="Ready";document.querySelector("p").textContent="Welcome back.";setTimeout(function(){location.reload()},700)}).catch(function(){if(Date.now()-s>60000){document.querySelector("h1").textContent="This is taking longer than usual";document.querySelector("p").textContent="Koup opens by itself when it is ready."}setTimeout(look,1000)})})();
+			</script></body></html>
+			HTML
+	}
+}
+
+http://KOUP_HOST {
+	redir https://{host}{uri} permanent
+}

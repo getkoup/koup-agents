@@ -1,0 +1,54 @@
+# Koup on a server: the app, Hermes, and one more container for each terminal, which Hermes starts itself.
+# Values come from .env beside this file. See README.md.
+name: ${KOUP_NAME:-koup-agents}
+services:
+  app:
+    image: ${KOUP_APP_IMAGE:?}
+    container_name: ${KOUP_NAME:-koup-agents}-app
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    group_add: ["${DOCKER_GID:?}"]
+    environment:
+      KOUP_HERMES_ROOT: ${KOUP_DATA:?}
+      KOUP_PUBLIC_URL: ${KOUP_PUBLIC_URL:?}
+      KOUP_HERMES_URL: http://hermes:4520
+      KOUP_MCP_URL: http://app:4500/mcp
+      KOUP_HERMES_CONTAINER: ${KOUP_NAME:-koup-agents}-hermes
+      KOUP_TERMINAL_NETWORK: ${KOUP_TERMINAL_NETWORK:-koup-terminals}
+      KOUP_LIVE_ENV: /run/koup/production-live.env
+    volumes:
+      # The same path inside and outside, because Docker mounts the folders of the terminals from outside.
+      - ${KOUP_DATA}:${KOUP_DATA}
+      - ${KOUP_SECRETS:?}:/run/koup:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      inside: {}
+      edge: { aliases: ["${KOUP_NAME:-koup-agents}-web"] }
+    mem_limit: 2g
+    cpus: 2
+    logging: &logging { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+  hermes:
+    # Hermes 1.0.4 as its makers publish it. Nothing in it is changed.
+    image: nousresearch/hermes-agent@sha256:d4d5a7ccb8970eb225a094b96e310c3ab72f7ce271d79e9c54e91b5e7bf2bd7b
+    container_name: ${KOUP_NAME:-koup-agents}-hermes
+    restart: unless-stopped
+    stop_grace_period: 60s
+    command: ["gateway", "run"]
+    environment:
+      HERMES_UID: "1000"
+      HERMES_GID: "1000"
+      HERMES_HOME: ${KOUP_DATA}/data
+      HERMES_WRITE_SAFE_ROOT: ${KOUP_DATA}/data
+    volumes:
+      - ${KOUP_DATA}:${KOUP_DATA}
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [inside]
+    mem_limit: 4g
+    cpus: 2
+    healthcheck: { test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4520/health"], interval: 15s, timeout: 5s, start_period: 120s, retries: 4 }
+    logging: *logging
+networks:
+  inside: { driver_opts: { com.docker.network.bridge.name: koup-in } }
+  # The network of the front door (Caddy). It is there already.
+  edge: { external: true, name: "${KOUP_EDGE_NETWORK:-koup-edge}" }

@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { chatGptState } from "./chatgpt.ts";
 import { config } from "./config.ts";
 import { all, one, type User } from "./db.ts";
 import { hermes } from "./hermes.ts";
@@ -15,13 +16,8 @@ export function showModel(id: string) {
 
 let ids: string[] = [DEFAULT_MODEL, "gpt-6-luna"];
 try { const kept = JSON.parse(readFileSync(FILE, "utf8")); if (Array.isArray(kept) && kept.includes(DEFAULT_MODEL)) ids = kept; } catch { /* not asked yet */ }
-/** When the ChatGPT login ends, read from the date inside the login itself. The login never leaves this function. */
-export function loginEnds() {
-  try {
-    const { providers } = JSON.parse(readFileSync(join(config.root, "data/auth.json"), "utf8")), token: string = providers["openai-codex"].tokens.access_token;
-    return Number(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")).exp) * 1000 || null;
-  } catch { return null; }
-}
+/** When the ChatGPT login ends. Empty when it renews itself. */
+export const loginEnds = () => { const now = chatGptState(); return now.renews ? null : now.ends; };
 export const models = () => ids.map(showModel);
 export const hasModel = (id: string) => ids.includes(id);
 
@@ -37,9 +33,11 @@ async function refresh() {
   writeFileSync(FILE, JSON.stringify(ids));
   return true;
 }
+let again: Timer | undefined;
 export async function keepModelsFresh() {
+  clearTimeout(again);
   const worked = await refresh().catch((error) => { console.error(`model list: ${(error as Error).message}`); return false; });
-  setTimeout(keepModelsFresh, worked ? 3_600_000 : 300_000);
+  clearTimeout(again); again = setTimeout(keepModelsFresh, worked ? 3_600_000 : 300_000);
 }
 
 export type Skill = { name: string; description: string };

@@ -1,0 +1,7 @@
+*
+!deploy/hermes-command
+!koup-hermes-app
+koup-hermes-app/node_modules
+koup-hermes-app/tests
+**/.env*
+**/*.log

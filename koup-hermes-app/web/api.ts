@@ -27,7 +27,9 @@ export async function api<T = any>(path: string, method = "GET", body?: unknown)
   try {
     response = await fetch(`/api${path}`, { method, ...(method === "GET" ? { signal: AbortSignal.timeout(30_000) } : { keepalive: method === "DELETE" }), ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body), headers: form ? undefined : { "Content-Type": "application/json" } }) });
   } catch { throw new ApiError("Koup is not reachable. Check your connection.", 0); }
-  const data = await response.json().catch(() => ({}));
+  const said = await response.json().catch(() => null), data = said ?? {};
+  // Koup itself always answers with JSON. Anything else with these numbers is the server in front of it, while Koup starts again.
+  if (!said && [502, 503, 504].includes(response.status)) { window.dispatchEvent(new Event("koup-away")); throw new ApiError("Koup is starting again. Please wait a moment.", response.status); }
   if (!response.ok) {
     if (response.status === 401 && path !== "/login" && path !== "/me") window.dispatchEvent(new Event("koup-logged-out"));
     throw new ApiError(data.error ?? "Something went wrong.", response.status);

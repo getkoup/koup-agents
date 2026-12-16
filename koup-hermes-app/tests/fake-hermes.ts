@@ -10,13 +10,15 @@ type Message = { id: number; role: string; content: string; timestamp: number; t
 type Job = { id: string; name: string; prompt: string; schedule_display: string; enabled: boolean; next_run_at: string | null; last_run_at: string | null; last_status: string | null };
 const sleep = Bun.sleep;
 
+/** Says what Hermes says when someone connects ChatGPT. It waits for the file "allow" instead of a person, and saves what is in it. */
+const SIGN_IN = (root: string) => `if [ "$1 $2" = "auth add" ]; then printf 'To continue, follow these steps:\\n\\n  1. Open this URL in your browser:\\n     \\033[94mhttps://auth.openai.com/codex/device\\033[0m\\n\\n  2. Enter this code:\\n     \\033[94mTEST-12345\\033[0m\\n\\nWaiting for sign-in...\\n'\nwhile [ ! -f "${root}/allow" ]; do sleep 0.1; done\nmkdir -p "${root}/data"; cat "${root}/allow" > "${root}/data/auth.json"; rm "${root}/allow"; fi\n[ "$1 $2" = "auth remove" ] && echo "$4" >> "${root}/removed"\n`;
 export function startFake(root: string, port: number) {
   const profiles = join(root, "data/profiles"), chats = new Map<string, Message[]>(), jobs = new Map<string, Job[]>(), runs = new Map<string, { events: object[]; status: string }>();
   const key = (profile: string, id: string) => `${profile}/${id}`;
   const keys = new Map<string, string>(), tries: string[] = [], mode = { now: "normal" as "normal" | "busy" | "full" | "broken" };
   let count = 0;
   mkdirSync(profiles, { recursive: true });
-  writeFileSync(join(root, "h"), `#!/bin/sh\n[ "$1 $2" = "profile create" ] && mkdir -p "${profiles}/$3"\n[ "$1 $2" = "profile delete" ] && rm -rf "${profiles}/$3"\n[ "$4" = "refresh-prompts" ] && echo "$2" >> "${root}/refreshed"\nexit 0\n`, { mode: 0o700 });
+  writeFileSync(join(root, "h"), `#!/bin/sh\n[ "$1 $2" = "profile create" ] && mkdir -p "${profiles}/$3"\n[ "$1 $2" = "profile delete" ] && rm -rf "${profiles}/$3"\n[ "$4" = "refresh-prompts" ] && echo "$2" >> "${root}/refreshed"\n${SIGN_IN(root)}exit 0\n`, { mode: 0o700 });
 
   const koup = async (profile: string, method: string, params: object = {}) => {
     const { url, headers } = parse(readFileSync(join(profiles, profile, "config.yaml"), "utf8")).mcp_servers.koup;
@@ -152,7 +154,7 @@ export async function startKoup(port: number) {
     run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, 1, 1)", meta, ids[1]);`;
   const seeded = Bun.spawnSync(["bun", "-e", seed], { cwd: app, env });
   if (seeded.exitCode) throw new Error(seeded.stderr.toString());
-  return { root, fake, url: `http://127.0.0.1:${port}`, restart: async () => { server.kill(9); await server.exited; server = await open(); }, stop: () => { server.kill(); fake.stop(); } };
+  return { root, fake, url: `http://127.0.0.1:${port}`, restart: async () => { server.kill(9); await server.exited; server = await open(); }, signal: (name: NodeJS.Signals) => server.kill(name), stop: () => { server.kill(); fake.stop(); } };
 }
 
 if (import.meta.main) {

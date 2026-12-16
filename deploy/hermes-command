@@ -1,0 +1,9 @@
+#!/bin/sh
+# Koup runs commands of Hermes with this. They work inside the container of Hermes.
+: "${KOUP_HERMES_CONTAINER:=koup-hermes}"
+if [ "$1 $2" = "auth add" ]; then
+  # Stopping "docker exec" leaves the command running inside, so a cancelled sign-in is ended there too.
+  trap 'docker exec "$KOUP_HERMES_CONTAINER" pkill -f "auth add openai-codex"; exit 143' TERM INT
+  docker exec "$KOUP_HERMES_CONTAINER" hermes "$@" & wait $!; exit $?
+fi
+exec docker exec "$KOUP_HERMES_CONTAINER" hermes "$@"

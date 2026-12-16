@@ -125,14 +125,14 @@ async function addApp(user: User, args: any): Promise<CallResult> {
   return say("Koup is now showing the person a card to add this app. They sign in there. Never ask for a password or key in the chat. Tell them to use the card, then end your turn.");
 }
 
-const tools = [
+export const tools = [
   { name: "apps", description: "List the apps this person can use (company apps such as Koup Data with the real client numbers: ad spend, leads, bookings, revenue; plus their own). Pass app to see its tools and their input.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, search: { type: "string" } } }, annotations: { readOnlyHint: true } },
   { name: "use_app", description: "Use one tool of an app. See apps first for the tool names and input. Tools that make changes show the person a confirm card.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" }, suggestion: { type: "string", description: "Only when this change comes from a suggestion in an artifact: its id. Koup then shows the result there." }, artifact: { type: "string", description: "The id of the artifact this change is about, if any, so it is written there too. Give \"none\" when the chat is about an artifact but this change is not." } }, required: ["app", "tool"] } },
   { name: "add_app", description: "Add an app (MCP) for this person from its https link. Shows them a card to approve.", inputSchema: { type: "object", properties: { name: { type: "string" }, url: { type: "string" } }, required: ["name", "url"] } },
   ARTIFACT_TOOL,
 ];
 
-const BOTS_TOOL = {
+export const BOTS_TOOL = {
   name: "bots",
   description: "Koup bots, which the app shows as Agents: agents with their own job, apps, schedules and memory that chosen people can chat with. Only for admins, others are refused. Use this when the person wants a new bot or wants to give a bot work. "
     + "list = the bots, and the apps and people you can choose from. create = show the person a card to make a new bot (name, job, apps, people, first_message). tell = send a message to a bot (bot, message) and get its answer, for example to give it a new daily task; the bot makes its own schedules.",

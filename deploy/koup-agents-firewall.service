@@ -1,0 +1,10 @@
+[Unit]
+Description=Keeps the terminals of Koup Agents away from this server
+After=docker.service
+PartOf=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/koup-agents/firewall.sh
+[Install]
+WantedBy=docker.service
