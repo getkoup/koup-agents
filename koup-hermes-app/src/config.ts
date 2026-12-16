@@ -16,15 +16,13 @@ export const config = {
   /** Holds the read-only login for the Koup Platform database. Only names may ever be printed. */
   liveEnvFile: process.env.KOUP_LIVE_ENV ?? join(homedir(), ".config/koup-agents/production-live.env"),
   timezone: "Asia/Kolkata",
+  /** The container each person's agent works in. It is built from sandbox/Dockerfile. */
   sandboxImage: "koup-agents-sandbox:1",
+  /** The hidden browser that takes pictures of artifacts. It is built from browser/Dockerfile. */
+  browserImage: "koup-browser:1",
   maxUploadBytes: 25 * 1024 * 1024,
 };
 
-/** Models that were checked against the ChatGPT login. */
-export const MODELS = [
-  { id: "gpt-6.2-sol", label: "Strong", hint: "Best for hard work" },
-  { id: "gpt-6-luna", label: "Fast", hint: "Quick, short answers" },
-] as const;
 export const EFFORTS = ["low", "medium", "high"] as const;
 
 /** Hermes toolsets a person can have. Browser and Hermes's own MCP installer are left out: both run outside Docker. */

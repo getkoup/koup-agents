@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "yaml";
+import { ARTIFACT_SKILL } from "./artifacts.ts";
 import { config, TOOLS } from "./config.ts";
 import { all, type User } from "./db.ts";
 
@@ -11,6 +12,7 @@ export const filesDir = (user: Pick<User, "profile">) => join(profileDir(user), 
 const HINT = [
   "You are chatting in the Koup web app, which shows GitHub-flavoured Markdown. Use real Markdown tables for tables.",
   "Files in /workspace are kept. To give the user a file, save it in /workspace and write its full path.",
+  "To show a chart, report, dashboard, page, prototype, diagram or picture, use the koup tool artifact instead of giving a file. Change an earlier one with its edit action.",
   "A schedule made in this chat posts its results back into this chat.",
   "Company apps such as Meta Ads and any app the user added are reached with the koup tools: apps, use_app and add_app.",
 ].join(" ");
@@ -35,6 +37,9 @@ export function writeProfileConfig(user: User) {
   const off = new Set(all<{ tool: string }>("SELECT tool FROM tools_off WHERE user_id = ?", user.id).map((row) => row.tool));
   const sets = ["todo", "koup", ...TOOLS.filter((tool) => !off.has(tool.id)).flatMap((tool) => [...tool.sets])];
   mkdirSync(filesDir(user), { recursive: true, mode: 0o700 });
+  const skill = join(profileDir(user), "skills/koup/koup-artifacts");
+  mkdirSync(skill, { recursive: true, mode: 0o700 });
+  writePrivate(join(skill, "SKILL.md"), ARTIFACT_SKILL);
   writePrivate(join(profileDir(user), "config.yaml"), stringify({
     _config_version: 59,
     model: { default: "gpt-6.2-sol", provider: "openai-codex", base_url: "https://chatgpt.com/backend-api/codex" },

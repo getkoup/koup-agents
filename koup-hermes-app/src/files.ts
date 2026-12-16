@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, extname, join, sep } from "node:path";
 import { config } from "./config.ts";
 import type { User } from "./db.ts";
@@ -26,15 +26,49 @@ export async function saveUpload(user: User, file: File) {
   return `/workspace/uploads/${name}`;
 }
 
-const IMAGES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
-export function serveFile(user: User, path: string) {
-  if (!path.startsWith("/workspace/") || path.split("/").includes("..")) return new Response("File not found", { status: 404 });
+const inWorkspace = (path: string) => path.startsWith("/workspace/") && !path.split("/").includes("..");
+/** Reads a file the agent made. */
+export function readWorkspace(user: User, path: string) {
+  if (!inWorkspace(path)) throw new Error("The file must be in /workspace.");
+  let fd: number;
+  try { fd = openInside(user, join(filesDir(user), path.slice("/workspace/".length)), constants.O_RDONLY); } catch { throw new Error(`There is no file at ${path}.`); }
+  try { if (fstatSync(fd).size > config.maxUploadBytes) throw new Error("The file is over 25 MB."); return readFileSync(fd); } finally { closeSync(fd); }
+}
+/** Saves a file where the agent can change it. */
+export function writeWorkspace(user: User, folderName: string, name: string, body: Uint8Array) {
+  const folder = join(filesDir(user), folderName);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if (realpathSync(folder) !== join(realpathSync(filesDir(user)), folderName)) throw new Error(`The ${folderName} folder is not usable.`);
+  const fd = openInside(user, join(folder, name), constants.O_WRONLY | constants.O_CREAT);
+  try { ftruncateSync(fd, 0); writeSync(fd, body); } finally { closeSync(fd); }
+  return `/workspace/${folderName}/${name}`;
+}
+
+/** Deletes old pictures from one folder. It works on the opened folder, so a link made by an agent cannot lead it elsewhere. */
+export function deleteOld(user: User, folderName: string, age: number) {
+  let fd: number;
+  try { fd = openSync(join(filesDir(user), folderName), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); } catch { return; }
+  try {
+    const folder = `/proc/self/fd/${fd}`;
+    if (readlinkSync(folder) !== join(realpathSync(filesDir(user)), folderName)) return;
+    for (const name of readdirSync(folder)) if (name.endsWith(".png") && Date.now() - statSync(`${folder}/${name}`).mtimeMs > age) unlinkSync(`${folder}/${name}`);
+  } finally { closeSync(fd); }
+}
+
+const TYPES: Record<string, string> = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
+export function serveFile(user: User, path: string, range: string | null = null) {
+  if (!inWorkspace(path)) return new Response("File not found", { status: 404 });
   try {
     const fd = openInside(user, join(filesDir(user), path.slice("/workspace/".length)), constants.O_RDONLY);
     try {
-      const type = IMAGES[extname(path).toLowerCase()];
-      return new Response(readFileSync(fd), { headers: {
-        "Content-Type": type ?? "application/octet-stream", "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'",
+      const type = TYPES[extname(path).toLowerCase()];
+      const body = readFileSync(fd), asked = type?.startsWith("video/") ? range?.match(/^bytes=(\d+)-(\d*)$/) : null;
+      // Phones only play a video when they can ask for parts of it.
+      const from = asked ? Number(asked[1]) : 0, to = asked ? Math.min(asked[2] ? Number(asked[2]) : body.length - 1, body.length - 1) : body.length - 1;
+      if (asked && from > to) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${body.length}` } });
+      return new Response(asked ? body.subarray(from, to + 1) : body, { status: asked ? 206 : 200, headers: {
+        ...(type?.startsWith("video/") ? { "Accept-Ranges": "bytes" } : {}), ...(asked ? { "Content-Range": `bytes ${from}-${to}/${body.length}` } : {}),
+        "Content-Type": type ?? "application/octet-stream", "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'; media-src 'self'",
         "Content-Disposition": `${type ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(basename(path))}`,
       } });
     } finally { closeSync(fd); }

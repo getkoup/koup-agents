@@ -1,17 +1,26 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, type ApiError, type ChatData, type ChatRow, type Item, type Live, type Me, type Step } from "./api.ts";
-import { attempt, go, Icon } from "./ui.tsx";
+import { api, type ApiError, type ArtifactRow, type ChatData, type ChatRow, type Item, type Live, type Me, type Step } from "./api.ts";
+import { ChatArtifacts, isImage, isVideo, Made, Viewing } from "./artifacts.tsx";
+import { attempt, go, Icon, useClose } from "./ui.tsx";
 
 const fileUrl = (path: string, person?: string) => `/api/files?path=${encodeURIComponent(path)}${person ? `&person=${person}` : ""}`;
-const isImage = (path: string) => /\.(png|jpe?g|gif|webp)$/i.test(path);
 const fileName = (path: string) => path.split("/").at(-1)!;
 
+/** How a photo, video or other file looks, both in a chat and before sending. */
+function FileLook({ name, url, note }: { name: string; url: string; note?: string }) {
+  if (isImage(name)) return <span className="pic"><img src={url} alt={name} /></span>;
+  if (isVideo(name)) return <span className="pic"><video src={`${url}#t=0.1`} muted playsInline preload="metadata" /><span className="play"><i><Icon name="play" /></i></span></span>;
+  return <span className="doc"><span className="k">{(name.includes(".") ? name.split(".").at(-1)! : "file").slice(0, 4).toUpperCase()}</span><span><b>{name}</b>{note && <span className="small">{note}</span>}</span></span>;
+}
+/** Uploads get a short random ending, which people do not need to see. */
+const niceName = (path: string) => path.startsWith("/workspace/uploads/") ? fileName(path).replace(/-[0-9a-f]{6}(?=\.[^.]*$|$)/, "") : fileName(path);
 function Files({ paths, person }: { paths: string[]; person?: string }) {
+  const { open } = useContext(Viewing);
   if (!paths.length) return null;
-  return <div className="chips">{paths.map((path) => <a key={path} className={isImage(path) ? "pic" : ""} href={fileUrl(path, person)} target="_blank" rel="noreferrer">
-    {isImage(path) ? <img src={fileUrl(path, person)} alt={fileName(path)} /> : <><Icon name="file" />{fileName(path)}</>}</a>)}</div>;
+  return <div className="atts">{paths.map((path) => { const name = niceName(path), url = fileUrl(path, person); return <span className="att" key={path}>
+    <button aria-label={`Open ${name}`} onClick={() => { if (isImage(path) || isVideo(path)) open({ file: { url, name } }); else window.open(url, "_blank", "noreferrer"); }}><FileLook name={name} url={url} note="Download" /></button></span>; })}</div>;
 }
 /** Files the answer points to, so the person can open them. */
 export const filesIn = (text: string) => [...new Set(text.match(/\/workspace\/[^\s`"'<>()[\]*|]+\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9/])/g) ?? [])];
@@ -52,86 +61,140 @@ function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readO
     {data.status === "waiting" ? buttons("Yes, do it", "No") : <p className="small" style={{ marginTop: 9 }}>{OUTCOME[data.status]}</p>}</div>;
 }
 
-export function Items({ items, readOnly = false, person }: { items: Item[]; readOnly?: boolean; person?: string }) {
+export function Items({ items, artifacts, readOnly = false, person }: { items: Item[]; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string }) {
   return <>{items.map((item) => item.type === "user"
-    ? <div className="u" key={item.id}><div>{item.text}<Files paths={item.files} person={person} /></div></div>
+    ? <div className="u" key={item.id}><Files paths={item.files} person={person} /><div className="say">{item.text}</div></div>
     : item.type === "assistant"
-      ? <div className="a" key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Files paths={filesIn(item.text)} person={person} /></div>
+      ? <div className="a" key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /></div>
       : item.kind === "schedule"
         ? <div className="note" key={item.id}><div className="small"><Icon name="clock" />{item.data.name} · {new Date(item.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
-          {item.data.failed ? <p className="err">This schedule did not finish. {item.data.text}</p> : <><Text text={item.data.text} person={person} /><Files paths={filesIn(item.data.text)} person={person} /></>}</div>
+          {item.data.failed ? <p className="err">This schedule did not finish. {item.data.text}</p> : <><Text text={item.data.text} person={person} /><Made refs={item.data.artifacts} rows={artifacts} /><Files paths={filesIn(item.data.text)} person={person} /></>}</div>
         : <Card key={item.id} item={item} readOnly={readOnly} />)}</>;
 }
 
+type Draft = { key: string; name: string; url: string; size: string; path: string | null };
+const sizeOf = (bytes: number) => bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+const ADD = [["image", "Photos", "JPG, PNG, WebP", "image/*"], ["video", "Videos", "MP4, MOV", "video/*"], ["file", "Files", "CSV, PDF, Word, Excel", ""]] as const;
+
+type Skill = { name: string; description: string };
+/** Skills whose name starts with the typed word come first, then other matches. */
+export function findSkills(skills: Skill[], typed: string) {
+  const word = typed.toLowerCase(), rank = ({ name, description }: Skill) => name.toLowerCase().startsWith(word) ? 0 : name.toLowerCase().includes(word) ? 1 : (description ?? "").toLowerCase().includes(word) ? 2 : 3;
+  return skills.filter((skill) => rank(skill) < 3).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
 function Composer({ me, chat, busy, onSend, onStop }: { me: Me; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string) => Promise<boolean>; onStop: () => void }) {
-  const [text, setText] = useState(""), [files, setFiles] = useState<string[]>([]), [loading, setLoading] = useState(0), [menu, setMenu] = useState(false), [sending, setSending] = useState(false);
-  const [model, setModel] = useState(chat?.model ?? me.models[0].id), [effort, setEffort] = useState(chat?.effort ?? "medium");
-  const picker = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null);
+  const [text, setText] = useState(""), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
+  const [model, setModel] = useState(chat?.model ?? me.defaultModel), [effort, setEffort] = useState(chat?.effort ?? "medium");
+  const picker = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), { open } = useContext(Viewing), loading = files.some((file) => !file.path);
   useEffect(() => { if (chat) { setModel(chat.model); setEffort(chat.effort); } }, [chat?.model, chat?.effort]);
-  useEffect(() => {
-    if (!menu) return;
-    const close = (event: Event) => { if (event instanceof KeyboardEvent ? event.key === "Escape" : !box.current?.contains(event.target as Node)) setMenu(false); };
-    addEventListener("mousedown", close); addEventListener("keydown", close);
-    return () => { removeEventListener("mousedown", close); removeEventListener("keydown", close); };
-  }, [menu]);
-  const upload = async (list: Iterable<File>) => {
-    for (const file of list) {
-      setLoading((count) => count + 1);
-      await attempt(async () => { const form = new FormData(); form.set("file", file); const { path } = await api<{ path: string }>("/files", "POST", form); setFiles((all) => [...all, path]); });
-      setLoading((count) => count - 1);
-    }
+  // "/" at the start of a message opens the skills. The + button opens them too, also when something is already written.
+  const [skills, setSkills] = useState<Skill[] | null>(null), [spot, setSpot] = useState(0), [hidden, setHidden] = useState(false), [more, setMore] = useState(false), area = useRef<HTMLTextAreaElement>(null);
+  const typed = text.match(/^\/(\S*)$/)?.[1], choosing = menu === "skills" || (typed !== undefined && !hidden), found = choosing ? findSkills(skills ?? [], typed ?? "") : [];
+  useEffect(() => { if (choosing) api<Skill[]>("/commands").then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing]);
+  useEffect(() => setSpot(0), [typed, choosing]);
+  // The chosen model is in view when the menu opens.
+  const shown = useCallback((row: HTMLElement | null) => row?.scrollIntoView({ block: "nearest" }), []);
+  const choose = (skill: Skill) => { setText(`/${skill.name} ${typed === undefined ? text : ""}`); setMenu(""); area.current?.focus(); };
+  useClose(Boolean(menu) || choosing, bar, () => { setMenu(""); setHidden(true); });
+  const upload = async (list: File[]) => {
+    const added = list.map((file) => ({ file, draft: { key: crypto.randomUUID?.() ?? String(Math.random()), name: file.name || "file", url: URL.createObjectURL(file), size: sizeOf(file.size), path: null } as Draft }));
+    if (files.length + added.length > 10) return void attempt(async () => { throw new Error("You can send up to 10 files at once."); });
+    setFiles((all) => [...all, ...added.map((item) => item.draft)]);
+    await Promise.all(added.map(async ({ file, draft }) => {
+      const worked = await attempt(async () => {
+        if (file.size > 25 * 1_048_576) throw new Error(`${draft.name} is over 25 MB.`);
+        const form = new FormData(); form.set("file", file);
+        const { path } = await api<{ path: string }>("/files", "POST", form);
+        setFiles((all) => all.map((item) => item.key === draft.key ? { ...item, path } : item));
+      });
+      if (!worked) setFiles((all) => all.filter((item) => item.key !== draft.key));
+    }));
   };
+  // Files can be dropped anywhere on the chat.
+  const add = useRef(upload); add.current = upload;
+  useEffect(() => {
+    let timer: Timer;
+    const over = (event: DragEvent) => { if (!event.dataTransfer?.types.includes("Files")) return; event.preventDefault(); setDragging(true); clearTimeout(timer); timer = setTimeout(() => setDragging(false), 250); };
+    const drop = (event: DragEvent) => { if (!event.dataTransfer?.files.length) return; event.preventDefault(); setDragging(false); void add.current([...event.dataTransfer.files]); };
+    addEventListener("dragover", over); addEventListener("drop", drop);
+    return () => { clearTimeout(timer); removeEventListener("dragover", over); removeEventListener("drop", drop); };
+  }, []);
   const submit = async () => {
     if (busy || sending || loading || (!text.trim() && !files.length)) return;
     setSending(true);
-    if (await onSend(text, files, model, effort)) { setText(""); setFiles([]); }
+    if (await onSend(text, files.map((file) => file.path!), model, effort)) { setText(""); setFiles([]); }
     setSending(false);
   };
-  const label = me.models.find((item) => item.id === model)?.label ?? model;
-  return <div className="comp" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void upload(event.dataTransfer.files); }}><div className="col"><div className="box">
-    {(files.length > 0 || loading > 0) && <div className="files">{files.map((path) => <span className="file" key={path}>{fileName(path)} <button aria-label={`Remove ${fileName(path)}`} onClick={() => setFiles(files.filter((item) => item !== path))}>×</button></span>)}{loading > 0 && <span className="file"><i className="spin" />Adding file…</span>}</div>}
-    <textarea autoFocus aria-label="Message" placeholder="Ask anything" value={text} onChange={(event) => setText(event.target.value)} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload(event.clipboardData.files); } }}
-      onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
-    <div className="bar"><input ref={picker} className="hide" type="file" multiple onChange={(event) => { void upload([...event.target.files ?? []]); event.target.value = ""; }} />
-      <button className="ic" aria-label="Attach a file" title="Attach a file" onClick={() => picker.current?.click()}><Icon name="clip" /></button>
-      <div ref={box} style={{ marginLeft: "auto" }}><button className="model" aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}>{label} · {effort[0].toUpperCase() + effort.slice(1)} <Icon name="down" /></button>
-        {menu && <div className="menu" style={{ right: 40, bottom: 46, width: 230 }}>{me.models.map((item) => <button key={item.id} className="row" onClick={() => setModel(item.id)}><div style={{ flex: 1 }}>{item.label}<small>{item.hint}</small></div>{model === item.id && <Icon name="check" />}</button>)}<hr />
-          <div className="small" style={{ padding: "2px 9px" }}>Thinking</div><div className="seg">{["low", "medium", "high"].map((item) => <button key={item} className={effort === item ? "on" : ""} aria-pressed={effort === item} onClick={() => setEffort(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}</div></div>}</div>
-      {busy ? <button className="send" aria-label="Stop" onClick={onStop}><Icon name="stop" /></button> : <button className="send" aria-label="Send" disabled={sending || loading > 0 || (!text.trim() && !files.length)} onClick={submit}><Icon name="up" /></button>}</div>
-  </div></div></div>;
+  const current = me.models.find((item) => item.id === model), big = (word: string) => word[0]!.toUpperCase() + word.slice(1);
+  // Both menus open upwards, so they may only be as tall as the free space above.
+  const place = bar.current?.parentElement?.getBoundingClientRect();
+  const modelRow = (item: Me["models"][number]) => <button key={item.id} className="row" aria-pressed={model === item.id} ref={model === item.id ? shown : undefined} onClick={() => setModel(item.id)}><span>{item.label}{item.long ? " (long)" : ""}</span>{model === item.id && <Icon name="check" />}</button>;
+  return <div className="comp"><div className="col"><div className="box">
+    {files.length > 0 && <div className="atts">{files.map((file) => <span className={`att ${file.path ? "" : "wait"}`} key={file.key}>
+      <button aria-label={`Open ${file.name}`} onClick={() => { if (isImage(file.name) || isVideo(file.name)) open({ file: { url: file.url, name: file.name } }); }}><FileLook name={file.name} url={file.url} note={file.path ? file.size : "Adding…"} />{!file.path && <i className="spin" style={{ position: "absolute", inset: 0, margin: "auto", width: 20, height: 20 }} />}</button>
+      <button className="del" aria-label={`Remove ${file.name}`} onClick={() => setFiles((all) => all.filter((item) => item.key !== file.key))}><Icon name="x" /></button></span>)}</div>}
+    <textarea ref={area} autoFocus aria-label="Message" placeholder="Ask anything, or type / for skills" value={text} onChange={(event) => { setText(event.target.value); setHidden(false); }} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload([...event.clipboardData.files]); } }}
+      onKeyDown={(event) => {
+        if (choosing && found.length && !event.nativeEvent.isComposing) {
+          const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+          if (step) { event.preventDefault(); return setSpot((spot + step + found.length) % found.length); }
+          if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") { event.preventDefault(); return choose(found[spot] ?? found[0]!); }
+        }
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
+    <div className="bar" ref={bar}><input ref={picker} className="hide" type="file" multiple onChange={(event) => { void upload([...event.target.files ?? []]); event.target.value = ""; }} />
+      <button className="ic" aria-label="Add photos, videos or files" title="Add photos, videos or files" aria-haspopup="true" aria-expanded={menu === "add"} onClick={() => setMenu(menu === "add" ? "" : "add")}><Icon name="plus" /></button>
+      {menu === "add" && <div className="menu" style={{ left: 0, bottom: "calc(100% + 8px)", width: 230 }}>{ADD.map(([icon, name, hint, accept]) => <button key={name} className="row" onClick={() => { setMenu(""); picker.current!.accept = accept; picker.current!.click(); }}><Icon name={icon} /><span>{name}<small>{hint}</small></span></button>)}<button className="row" onClick={() => setMenu("skills")}><Icon name="spark" /><span>Skills<small>Or type / in an empty message</small></span></button></div>}
+      {choosing && <div className="menu cmds" style={{ maxHeight: Math.min(340, (place?.top ?? 340) - 16) }} role="listbox" aria-label="Skills">{found.map((skill, i) => <button key={skill.name} className={`row ${i === spot ? "on" : ""}`} role="option" aria-selected={i === spot} ref={i === spot ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined} onClick={() => choose(skill)}><span>/{skill.name}<small>{skill.description}</small></span></button>)}
+        {!found.length && <p className="small">{skills ? "No skills to use here." : "Loading skills…"}</p>}</div>}
+      <button className="model" aria-haspopup="true" aria-expanded={menu === "model"} onClick={() => { setMenu(menu === "model" ? "" : "model"); setMore(Boolean(current?.long)); }}><span>{current?.label ?? model}{current?.long ? " (long)" : ""} · {big(effort)}<i className="w"> thinking</i></span> <Icon name="down" /></button>
+      {menu === "model" && <div className="menu models" style={{ maxHeight: Math.min(560, (place?.bottom ?? 560) - 60) }}><div className="list"><div className="small" style={{ padding: "4px 9px" }}>Model</div>{me.models.filter((item) => !item.long).map(modelRow)}
+        {me.models.some((item) => item.long) && <button className="row" aria-expanded={more} onClick={() => setMore(!more)}><span style={{ color: "var(--mut)" }}>Versions for very long chats</span><Icon name="down" /></button>}{more && me.models.filter((item) => item.long).map(modelRow)}</div><hr />
+        <div className="small" style={{ padding: "2px 9px 6px" }}>Thinking</div><div className="seg">{["low", "medium", "high"].map((item) => <button key={item} className={effort === item ? "on" : ""} aria-pressed={effort === item} onClick={() => setEffort(item)}>{big(item)}</button>)}</div>
+        <div className="small" style={{ padding: "7px 9px 3px" }}>Low is quicker. High is slower, but better for hard questions.</div></div>}
+      {busy ? <button className="send" aria-label="Stop" onClick={onStop}><Icon name="stop" /></button> : <button className="send" aria-label="Send" disabled={sending || loading || (!text.trim() && !files.length)} onClick={submit}><Icon name="up" /></button>}</div>
+  </div></div>{dragging && <div className="drop" style={{ display: "grid" }}>Drop photos, videos or files here</div>}</div>;
 }
 
-export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: ChatRow[]; top: (title: string) => React.ReactNode }) {
+export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: ChatRow[]; top: (title: string, extra?: React.ReactNode) => React.ReactNode }) {
   const [chat, setChat] = useState<ChatData | null>(null), [live, setLive] = useState<Live | null>(null), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
-  const list = useRef<HTMLDivElement>(null), stick = useRef(true);
+  const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
   const load = useCallback(async () => {
     if (!id) return;
-    try { const data = await api<ChatData>(`/chats/${id}`); if (data.id !== location.pathname.split("/")[2]) return; setChat(data); setLive(data.live); setPending(null); setError(""); }
+    // Only the newest load counts, and only while its chat is still open.
+    const mine = ++turn.current;
+    try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== location.pathname.split("/")[2]) return; setChat(data); setLive(data.live); setPending(null); setError(""); }
     catch (problem) {
       setError((problem as Error).message);
       // Hermes or Koup is restarting, so look again soon.
       if ([0, 502, 503].includes((problem as ApiError).status) && id === location.pathname.split("/")[2]) setTimeout(() => void load(), 3000);
     }
   }, [id]);
-  useEffect(() => { setChat(null); setLive(null); setError(""); stick.current = true; void load(); if (!id) setPending(null); }, [id]);
+  useEffect(() => { setChat(null); setLive(null); setError(""); stick.current = true; void load(); if (id !== sentTo.current) setPending(null); }, [id]);
   useEffect(() => {
     const onEvent = (event: Event) => {
       const data = (event as CustomEvent).detail;
       if (data.type === "hello") return void load();
       if (data.chatId !== id) return;
       if (data.type === "live") setLive({ text: data.text, steps: data.steps });
-      if (data.type === "done" || data.type === "chat") void load();
+      if (data.type === "done" || data.type === "chat" || data.type === "artifact") void load();
     };
     addEventListener("koup-event", onEvent); addEventListener("koup-reload-chat", load);
     return () => { removeEventListener("koup-event", onEvent); removeEventListener("koup-reload-chat", load); };
   }, [id, load]);
+  useEffect(() => {
+    const inner = list.current?.firstElementChild;
+    if (!inner) return;
+    const watch = new ResizeObserver(() => { if (stick.current && list.current) list.current.scrollTop = list.current.scrollHeight; });
+    watch.observe(inner); return () => watch.disconnect();
+  }, [id, Boolean(pending)]);
   useLayoutEffect(() => { if (stick.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [chat, live, pending]);
 
   const onSend = async (text: string, files: string[], model: string, effort: string) => {
     setPending({ text, files }); stick.current = true;
     const worked = await attempt(async () => {
       const result = await api<{ id: string }>(id ? `/chats/${id}/messages` : "/chats", "POST", { text, files, model, effort });
-      if (!id) go(`/chat/${result.id}`); else await load();
+      if (!id) { if (location.pathname !== "/") return; sentTo.current = result.id; go(`/chat/${result.id}`); } else await load();
     });
     if (!worked) setPending(null);
     return worked;
@@ -140,11 +203,11 @@ export function Chat({ me, id, rows, top }: { me: Me; id: string | null; rows: C
   if (!id && !pending) return <>{top("")}<div className="hello"><h1>Hi {me.name.split(" ")[0]}, what do you need?</h1>{composer}</div></>;
   const title = rows.find((row) => row.id === id)?.title ?? chat?.title ?? "";
   const last = chat?.last;
-  return <>{top(title)}<div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div className="col">
+  return <>{top(title, chat && <ChatArtifacts rows={chat.artifacts} />)}<div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div className="col">
     {error && <p className="err">{error}</p>}
-    {chat && <Items items={chat.items} />}
-    {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><div>{pending.text}<Files paths={pending.files} /></div></div>}
-    {(live || pending) && <div className="a" aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />Thinking…</span>}</div>}
+    {chat && <Items items={chat.items} artifacts={chat.artifacts} />}
+    {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><Files paths={pending.files} />{pending.text && <div className="say">{pending.text}</div>}</div>}
+    {(live || pending) && <div className="a" aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <Text text={live.text} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />Thinking…</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</div>}
     {!live && !pending && last && last.status !== "completed" && last.status !== "running" && <p className={last.status === "failed" ? "err" : "small"}>{last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>}
   </div></div>{composer}</>;
 }

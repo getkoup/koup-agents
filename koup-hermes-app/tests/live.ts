@@ -23,6 +23,14 @@ async function ask(p: Person, text: string, id?: string, more: object = {}) {
 }
 const sachita = await login("sachita"), maya = await login("maya"), ben = await login("ben");
 
+if (wants("skills")) {
+  const list = (await ben.call("/commands")).data; check("The skills are listed", list.length > 10 && list.some((skill: any) => skill.name === "pdf"), list.length);
+  const a = await ask(ben, "/pdf What can you do with this? One short sentence."); check("A slash opens the skill", a.steps.some((step: string) => /skill: pdf/i.test(step)), a.steps);
+  check("The message is shown as typed", a.data.items[0].text === "/pdf What can you do with this? One short sentence.", a.data.items[0].text);
+  const b = await ask(ben, "Say OK.", undefined, { model: "gpt-6.3-astra" }); check("A model from the live list answers", b.text.includes("OK"), b.text);
+  check("An unknown model is refused", (await ben.call("/chats", "POST", { text: "hi", files: [], model: "gpt-nope", effort: "low" })).status === 400);
+}
+
 if (wants("together")) {
   const t = Date.now();
   const [a, b] = await Promise.all([
@@ -157,6 +165,44 @@ if (wants("apps")) {
   const b = await ask(sachita, "What is today's office word? Use the Office app."); check("The agent uses the new app", b.text.includes("PAPAYA") && seen === "office_word", b.text);
   const c = await ask(maya, "What is today's office word? Use the Office app."); check("Maya has no access until the owner turns it on", !c.text.includes("PAPAYA"), c.text);
   await sachita.call(`/company/${r.data.id}`, "DELETE"); fake.stop(true);
+}
+if (wants("artifacts")) {
+  const a = await ask(maya, "Show me a small bar chart as an artifact with this sample data: Red 5, Blue 9, Green 3. Label it as sample data."), made = a.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+  check("The agent makes an artifact", made?.version === 1, a.text);
+  if (made) {
+    const row = (await maya.call("/artifacts")).data.find((i: any) => i.id === made.id); check("It is in the library, under its chat", row?.chatId === a.id, row);
+    const page = await fetch(`${base}/api/artifacts/${made.id}/1`); check("It does not open without a login", page.status === 401, page.status);
+    check("Ben cannot open it", (await ben.call(`/artifacts/${made.id}`)).status === 404 && (await ben.call(`/artifacts/${made.id}/1`)).status === 404 && (await ben.call(`/artifacts/${made.id}`, "DELETE")).status === 404);
+    check("The owner can open it", (await sachita.call(`/artifacts/${made.id}/1`)).status === 200 && (await sachita.call(`/people/${maya.me.id}/artifacts`)).data.some((i: any) => i.id === made.id));
+    const b = await ask(maya, "Add a bar for Purple 4 to the chart.", a.id), again = b.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+    check("An edit is version 2 of the same artifact", again?.id === made.id && again.version === 2, [again, b.steps]);
+    const c = await ask(maya, "Find the bar chart with Red, Blue and Green you made in my other chat and add Yellow 7 to it."), far = c.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+    check("It can be changed from another chat", far?.id === made.id && far.version === 3, [far, c.steps]);
+    const d = await ask(maya, "Make a schedule that runs once, 1 minute from now: show an artifact, a page that says Hello from the schedule.");
+    let note: any; for (let i = 0; i < 40 && !note; i++) { await sleep(6000); note = (await maya.call(`/chats/${d.id}`)).data.items.find((i: any) => i.type === "note" && i.kind === "schedule"); }
+    check("An artifact from a schedule lands in its chat", note?.data.artifacts?.length === 1 && !/koup_artifact/.test(note.data.text), note?.data ?? d.text);
+    for (const id of [a.id, c.id, d.id]) await maya.call(`/chats/${id}`, "DELETE");
+    const left = (await maya.call("/artifacts")).data; check("It stays when its chat is deleted", left.some((i: any) => i.id === made.id && i.chatId === null), left);
+    for (const id of [made.id, ...(note?.data.artifacts ?? []).map((i: any) => i.id)]) await maya.call(`/artifacts/${id}`, "DELETE");
+    check("Deleting removes it", (await maya.call(`/artifacts/${made.id}/1`)).status === 404);
+  }
+}
+if (wants("estimator")) {
+  const lastMade = (data: any) => data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+  const a = await ask(maya, "Make me an ad budget estimator as an artifact: monthly budget 50000 rupees, cost per lead 250, 20% of leads book, average sale 8000. I want to change the numbers myself. Add a button that asks you to explain the result. These are sample numbers."), made = lastMade(a.data);
+  check("The agent makes an estimator", Boolean(made), a.text); console.log(a.steps);
+  check("It looked at its own work", a.steps.includes("Checked how it looks") && a.steps.includes("Looked at an image"), a.steps);
+  if (made) {
+    const html = String((await maya.call(`/artifacts/${made.id}/${made.version}`)).data), body = html.slice(html.lastIndexOf("</script><") > 0 ? html.indexOf("</script>", html.indexOf("koupHeight")) : 0);
+    const field = body.match(/<input[^>]*\bid="([^"]*budget[^"]*)"/i)?.[1]; check("The budget is a field with an id", Boolean(field), body.match(/<input[^>]*>/g)); check("It has an ask button", /koup\.ask\(/.test(body));
+    await maya.call(`/artifacts/${made.id}/saved`, "PUT", { saved: { [field ?? "budget"]: "80000" }, was: { [field ?? "budget"]: "50000" } });
+    const b = await ask(maya, "What monthly budget is in the estimator now, and how many leads does that give?", a.id); check("The agent knows 80,000 and 320 leads", /80,?000/.test(b.text) && /320/.test(b.text), b.text);
+    const c = await ask(maya, "Change only the main heading of the estimator to: Winter budget.", a.id), next = lastMade(c.data); check("A small edit is a new version", next?.id === made.id && next.version > made.version, c.steps);
+    check("The entry is still there", JSON.stringify((await maya.call(`/artifacts/${made.id}/${next?.version}`)).data).includes("80000"));
+    const said = await maya.call(`/artifacts/${made.id}/say`, "POST", { kind: "ask", text: "Explain the result in one sentence." }); const d = await finish(maya, a.id); check("A button starts the agent in the same chat", said.data.chatId === a.id && d.last.status === "completed" && d.items.some((i: any) => i.type === "user" && i.text === "Explain the result in one sentence."), said);
+    check("Ben cannot write to it", (await ben.call(`/artifacts/${made.id}/saved`, "PUT", { saved: {}, was: {} })).status === 404 && (await ben.call(`/artifacts/${made.id}/say`, "POST", { kind: "ask", text: "x" })).status === 404);
+    await maya.call(`/chats/${a.id}`, "DELETE"); await maya.call(`/artifacts/${made.id}`, "DELETE");
+  }
 }
 if (wants("restart")) {
   const restart = (name: string) => Bun.spawnSync(["systemctl", "--user", "restart", name]);

@@ -1,7 +1,0 @@
-_config_version: 49
-model: { default: "gpt-6-luna", provider: openai-codex, base_url: https://chatgpt.com/backend-api/codex }
-timezone: "{{timezone}}"
-agent: { max_turns: 1, reasoning_effort: "low" }
-memory: { memory_enabled: false, user_profile_enabled: false }
-tools: { tool_search: { enabled: "off" } }
-platform_toolsets: { cli: [] }

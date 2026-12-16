@@ -1,3 +1,4 @@
+import { ARTIFACT_TOOL, artifactTool } from "./artifacts.ts";
 import { all, audit, newId, one, run, type Mcp, type Note, type User } from "./db.ts";
 import { callingChat, connectedProfiles, publish } from "./live.ts";
 import { callTool, listTools, type AppTool } from "./outbound.ts";
@@ -77,6 +78,7 @@ const tools = [
   { name: "apps", description: "List the apps this person can use (company apps such as Koup Data with the real client numbers: ad spend, leads, bookings, revenue; plus their own). Pass app to see its tools and their input.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, search: { type: "string" } } }, annotations: { readOnlyHint: true } },
   { name: "use_app", description: "Use one tool of an app. See apps first for the tool names and input. Tools that make changes show the person a confirm card.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" } }, required: ["app", "tool"] } },
   { name: "add_app", description: "Add an app (MCP) for this person from its https link. Shows them a card to approve.", inputSchema: { type: "object", properties: { name: { type: "string" }, url: { type: "string" } }, required: ["name", "url"] } },
+  ARTIFACT_TOOL,
 ];
 
 /** The one MCP server every Hermes profile connects to. It speaks plain JSON over HTTP and keeps no session. */
@@ -96,6 +98,9 @@ export async function handleMcp(request: Request): Promise<Response> {
       const args = message.params?.arguments ?? {};
       // Refused here and not with a 401, because Hermes would then stay disconnected after the person is turned on again.
       if (!user.active) return answer(say("This person's account is turned off.", true));
+      if (message.params?.name === "artifact") {
+        try { return answer(say(await artifactTool(user, args))); } catch (error) { return answer(say((error as Error).message.slice(0, 300), true)); }
+      }
       try {
         switch (message.params?.name) {
           case "apps": return answer(await apps(user, args));

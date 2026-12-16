@@ -1,17 +1,19 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import index from "../web/index.html";
-import { config, EFFORTS, MODELS, TOOLS } from "./config.ts";
+import { addMessage, deleteArtifact, getArtifact, getSaved, listArtifacts, listVersions, PHOTOS, serveArtifact, setSaved } from "./artifacts.ts";
+import { config, EFFORTS, TOOLS } from "./config.ts";
+import { DEFAULT_MODEL, hasModel, keepModelsFresh, listSkills, models, skillCommands, skillNote } from "./models.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
-import { saveUpload, serveFile } from "./files.ts";
+import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, writeProfileConfig } from "./hermes.ts";
-import { listen, liveRuns } from "./live.ts";
+import { listen, liveRuns, publish } from "./live.ts";
 import { connect, finishSignIn, forgetTools } from "./outbound.ts";
 import { createUser, hashPassword } from "./people.ts";
 import { DATA_URL } from "./koup-data.ts";
 import { PRACTICE_URL } from "./practice-meta.ts";
 import { accessFor, answerConfirm, handleMcp } from "./proxy.ts";
-import { chatItems, getChat, getUser, newChat, resumeRuns, startRun, stopRun } from "./runs.ts";
+import { artifactsFor, chatItems, getChat, getUser, newChat, resumeRuns, startRun, stopRun } from "./runs.ts";
 import { listJobs, startScheduleDelivery } from "./schedules.ts";
 
 class Problem extends Error { constructor(message: string, readonly status = 400) { super(message); } }
@@ -51,13 +53,16 @@ async function read<T>(req: Req, shape: z.ZodType<T>) {
   try { return shape.parse(await req.json()); } catch (error) { if (error instanceof SyntaxError) throw new Problem("Bad request."); throw error; }
 }
 const myChat = (user: User, id: string) => { const chat = getChat(id); if (!chat || chat.user_id !== user.id) throw new Problem("Chat not found.", 404); return chat; };
+/** The owner can look at everyone's artifacts, but only the person who has one can delete it. */
+const openArtifact = (user: User, id: string) => { const found = getArtifact(id); if (!found || (found.user_id !== user.id && user.role !== "owner")) throw new Problem("This artifact was deleted.", 404); return found; };
+const myArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (found.user_id !== user.id) throw new Problem("Only the person who made it can do this.", 403); return found; };
 const person = (id: string) => { const found = getUser(id); if (!found) throw new Problem("Person not found.", 404); return found; };
-const showUser = (user: User) => ({ id: user.id, name: user.name, email: user.email, role: user.role, color: user.color, dark: Boolean(user.dark), active: Boolean(user.active) });
+const showUser = (user: User) => ({ id: user.id, name: user.name, email: user.email, role: user.role, color: user.color, dark: Boolean(user.dark), shade: user.shade, active: Boolean(user.active) });
 const chatList = (user: User) => all<Chat>("SELECT * FROM chats WHERE user_id = ? ORDER BY updated_at DESC", user.id)
   .map((chat) => ({ id: chat.id, title: chat.title, model: chat.model, effort: chat.effort, unread: Boolean(chat.unread), at: chat.updated_at, busy: liveRuns.has(chat.id) }));
 const showMcp = (mcp: Mcp) => ({ id: mcp.id, name: mcp.name, url: mcp.url === PRACTICE_URL ? "Practice data inside Koup" : mcp.url === DATA_URL ? "Koup's own data, read-only" : mcp.url, status: mcp.status, practice: mcp.url === PRACTICE_URL });
 
-const modelShape = z.enum(MODELS.map((model) => model.id) as [string, ...string[]]);
+const modelShape = z.string().max(100).refine(hasModel, "This model is not available any more. Choose another one.");
 const effortShape = z.enum(EFFORTS);
 const password = z.string().min(8, "Use at least 8 characters for the password.").max(200);
 const attempts = new Map<string, { count: number; until: number }>();
@@ -92,7 +97,7 @@ function events(req: Req, user: User) {
     start(controller) {
       const send = (text: string) => { try { controller.enqueue(encoder.encode(text)); } catch { stop(); } };
       const unlisten = listen(user.id, (event) => send(`data: ${JSON.stringify(event)}\n\n`));
-      const timer = setInterval(() => send(": still here\n\n"), 20_000);
+      const timer = setInterval(() => send('data: {"type":"ping"}\n\n'), 20_000);
       stop = () => { unlisten(); clearInterval(timer); };
       req.signal.addEventListener("abort", () => { stop(); try { controller.close(); } catch { /* already closed */ } });
       send('data: {"type":"hello"}\n\n');
@@ -109,13 +114,34 @@ const messageShape = z.object({
 
 async function send(req: Req, user: User) {
   const body = await read(req, messageShape);
+  // Without the list of skills the message still goes out, as normal text.
+  const skill = body.text.startsWith("/") ? skillNote(body.text, await skillCommands(user).catch(() => [])) : null;
   let chat = req.params.id ? myChat(user, req.params.id) : null;
   const created = !chat;
   chat ??= newChat(user, body.text || "Files", body.model, body.effort);
   run("UPDATE chats SET model = ?, effort = ? WHERE id = ?", body.model, body.effort, chat.id);
-  try { await startRun(user, getChat(chat.id)!, body.text || "Please look at the attached files.", body.files); }
+  try { await startRun(user, getChat(chat.id)!, body.text || "Please look at the attached files.", body.files, skill ? [skill] : []); }
   catch (error) { if (created) run("DELETE FROM chats WHERE id = ?", chat.id); throw error; }
   return { id: chat.id };
+}
+
+/** A button inside an artifact: "ask" starts the agent in the artifact's chat, "tell" waits for the person's next message. */
+async function fromArtifact(req: Req, user: User) {
+  const found = myArtifact(user, req.params.id);
+  const body = await read(req, z.object({ kind: z.enum(["ask", "tell"]), text: z.string().trim().min(1).max(4000), data: z.json().optional() }));
+  if (JSON.stringify(body.data ?? null).length > 50_000) throw new Problem("This is too much to send from an artifact.");
+  let chat = found.chat_id ? getChat(found.chat_id) : null;
+  if (body.kind === "ask" && chat && liveRuns.has(chat.id)) throw new Problem("The agent is still answering. Try again when it is done.", 409);
+  const created = !chat;
+  if (!chat) {
+    chat = newChat(user, found.title, DEFAULT_MODEL, "medium");
+    run("UPDATE artifacts SET chat_id = ? WHERE id = ?", chat.id, found.id);
+  }
+  const message = addMessage(found.id, body.kind, body.text, body.data);
+  if (body.kind === "ask") try { await startRun(user, chat, body.text, []); }
+    catch (error) { run("DELETE FROM artifact_messages WHERE id = ?", message); if (created) run("DELETE FROM chats WHERE id = ?", chat.id); throw error; }
+  else publish(user.id, { type: "chats" });
+  return { chatId: chat.id };
 }
 
 /** Adds an app and connects it. If it needs a sign-in, the person gets that app's own sign-in page. */
@@ -166,15 +192,15 @@ const memoryShape = z.object({ kind: z.enum(["memory", "user"]), text: z.string(
 const server = Bun.serve({
   hostname: config.host, port: config.port, idleTimeout: 0, maxRequestBodySize: config.maxUploadBytes + 1024 * 1024, development: process.env.NODE_ENV !== "production",
   routes: {
-    "/": index, "/chat/:id": index, "/schedules": index, "/settings": index, "/settings/*": index,
+    "/": index, "/chat/:id": index, "/schedules": index, "/artifacts": index, "/settings": index, "/settings/*": index,
     "/mcp": handleMcp,
     "/api/login": { POST: login },
     "/api/logout": { POST: guard((req) => { run("DELETE FROM logins WHERE token_hash = ?", hash(req.cookies.get("koup_login")!)); req.cookies.delete("koup_login"); }) },
     "/api/me": {
-      GET: guard((_req, user) => ({ ...showUser(user), models: MODELS, tools: TOOLS.map(({ id, label }) => ({ id, label })) })),
+      GET: guard((_req, user) => ({ ...showUser(user), models: models(), defaultModel: DEFAULT_MODEL, tools: TOOLS.map(({ id, label }) => ({ id, label })) })),
       PATCH: guard(async (req, user) => {
-        const body = await read(req, z.object({ color: z.enum(["green", "blue", "plum", "orange"]), dark: z.boolean() }).partial());
-        run("UPDATE users SET color = ?, dark = ? WHERE id = ?", body.color ?? user.color, Number(body.dark ?? user.dark), user.id);
+        const body = await read(req, z.object({ color: z.enum(["green", "blue", "plum", "orange", "mono"]), dark: z.boolean(), shade: z.enum(["grey", "charcoal", "black"]) }).partial());
+        run("UPDATE users SET color = ?, dark = ?, shade = ? WHERE id = ?", body.color ?? user.color, Number(body.dark ?? user.dark), body.shade ?? user.shade, user.id);
       }),
     },
     "/api/password": { POST: guard(async (req, user) => {
@@ -187,10 +213,12 @@ const server = Bun.serve({
     "/api/chats": { GET: guard((_req, user) => chatList(user)), POST: guard(send) },
     "/api/chats/:id": {
       GET: guard(async (req, user) => {
-        const chat = myChat(user, req.params.id), live = liveRuns.get(chat.id);
+        const chat = myChat(user, req.params.id);
         run("UPDATE chats SET unread = 0 WHERE id = ?", chat.id);
+        // Read after the history, so an answer that finished meanwhile is not shown twice.
+        const items = await chatItems(user, chat.id), live = liveRuns.get(chat.id);
         const last = one<{ status: string; error: string | null }>("SELECT status, error FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1", chat.id);
-        return { id: chat.id, title: chat.title, model: chat.model, effort: chat.effort, items: await chatItems(user, chat.id), live: live ? { text: live.text, steps: live.steps } : null, last };
+        return { id: chat.id, title: chat.title, model: chat.model, effort: chat.effort, items, ...artifactsFor(user, chat.id, items), live: live ? { text: live.text, steps: live.steps } : null, last };
       }),
       PATCH: guard(async (req, user) => { const chat = myChat(user, req.params.id); run("UPDATE chats SET title = ? WHERE id = ?", (await read(req, z.object({ title: z.string().trim().min(1).max(60) }))).title, chat.id); }),
       DELETE: guard(async (req, user) => {
@@ -209,7 +237,7 @@ const server = Bun.serve({
       GET: guard((req, user) => {
         const query = new URL(req.url).searchParams, target = query.get("person");
         if (target && user.role !== "owner") throw new Problem("Only the owner can do this.", 403);
-        return serveFile(target ? person(target) : user, query.get("path") ?? "");
+        return serveFile(target ? person(target) : user, query.get("path") ?? "", req.headers.get("range"));
       }),
       POST: guard(async (req, user) => {
         const file = (await req.formData()).get("file");
@@ -217,10 +245,36 @@ const server = Bun.serve({
         return { path: await saveUpload(user, file) };
       }),
     },
+    "/api/artifacts": { GET: guard((_req, user) => listArtifacts(user)) },
+    "/api/artifacts/:id": {
+      GET: guard((req, user) => {
+        const found = openArtifact(user, req.params.id);
+        if (found.user_id !== user.id) audit(user.id, "artifact_viewed", { person: found.user_id, artifact: found.id });
+        return { id: found.id, title: found.title, kind: found.kind, mime: found.mime, chatId: found.chat_id, mine: found.user_id === user.id, changed: Object.keys(getSaved(found.id).saved).length > 0, versions: listVersions(found.id) };
+      }),
+      DELETE: guard((req, user) => {
+        const found = myArtifact(user, req.params.id);
+        deleteArtifact(found.id);
+        audit(user.id, "artifact_deleted", { title: found.title });
+      }),
+    },
+    // What the person types into an artifact. It belongs to the artifact, so every version shows it.
+    "/api/artifacts/:id/saved": {
+      PUT: guard(async (req, user) => {
+        const found = myArtifact(user, req.params.id), shape = z.record(z.string().max(200), z.json());
+        const body = await read(req, z.object({ saved: shape, was: shape }));
+        if (JSON.stringify(body).length > 1_000_000) throw new Problem("This is too much to save inside an artifact.");
+        setSaved(found.id, body);
+      }),
+      DELETE: guard((req, user) => { setSaved(myArtifact(user, req.params.id).id, { saved: {}, was: {} }); }),
+    },
+    "/api/artifacts/:id/say": { POST: guard(fromArtifact) },
+    "/api/artifacts/:id/:version": { GET: guard((req, user) => serveArtifact(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams)) },
     "/api/schedules": { GET: guard((_req, user) => listJobs(user)) },
     "/api/schedules/:job": { PATCH: guard(changeJob), DELETE: guard(changeJob) },
     "/api/memory": { GET: guard((_req, user) => listMemory(user)), DELETE: guard(async (req, user) => { const body = await read(req, memoryShape); deleteMemory(user, body.kind, body.text); }) },
-    "/api/skills": { GET: guard(async (_req, user) => { const found = await hermes<any>(user, "/v1/skills"); return (Array.isArray(found) ? found : found.data ?? found.skills ?? []).map((skill: any) => ({ name: skill.name, description: skill.description })); }) },
+    "/api/skills": { GET: guard((_req, user) => listSkills(user)) },
+    "/api/commands": { GET: guard((_req, user) => skillCommands(user)) },
     "/api/apps": {
       GET: guard((_req, user) => ({ mine: all<Mcp>("SELECT * FROM mcps WHERE owner_id = ? ORDER BY name", user.id).map(showMcp), company: all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL ORDER BY name").filter((mcp) => accessFor(user, mcp).can_use).map((mcp) => ({ ...showMcp(mcp), can_change: accessFor(user, mcp).can_change })) })),
       POST: guard(async (req, user) => { const body = await read(req, mcpShape); const result = await addMcp(user.id, body.name, body.url, body.key); audit(user.id, "app_added", { name: body.name, url: body.url }); return result; }),
@@ -267,8 +321,10 @@ const server = Bun.serve({
     "/api/people/:id/chats/:chat": { GET: owner(async (req, user) => {
       const target = person(req.params.id), chat = myChat(target, req.params.chat);
       audit(user.id, "chat_viewed", { person: target.id, chat: chat.id });
-      return { title: chat.title, items: await chatItems(target, chat.id) };
+      const items = await chatItems(target, chat.id);
+      return { title: chat.title, items, ...artifactsFor(target, chat.id, items) };
     }) },
+    "/api/people/:id/artifacts": { GET: owner((req) => listArtifacts(person(req.params.id))) },
     "/api/people/:id/memory": { DELETE: owner(async (req, user) => { const target = person(req.params.id), body = await read(req, memoryShape); deleteMemory(target, body.kind, body.text); audit(user.id, "memory_deleted", { person: target.id }); }) },
     "/api/people/:id/schedules": { GET: owner((req) => listJobs(person(req.params.id))) },
     "/api/people/:id/schedules/:job": { PATCH: owner((req) => changeJob(req, person(req.params.id))), DELETE: owner((req) => changeJob(req, person(req.params.id))) },
@@ -305,4 +361,8 @@ const server = Bun.serve({
 for (const user of all<User>("SELECT * FROM users")) writeProfileConfig(user);
 resumeRuns();
 startScheduleDelivery();
+void keepModelsFresh();
+const cleanUp = () => { for (const user of all<User>("SELECT * FROM users")) try { deleteOld(user, PHOTOS, 24 * 3_600_000); } catch (error) { console.error(`old pictures of ${user.profile}: ${(error as Error).message}`); } };
+cleanUp();
+setInterval(cleanUp, 3_600_000);
 console.log(`Koup is running at ${server.url}`);
