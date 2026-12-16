@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { findArtifacts, settleChat, withoutMarks } from "./artifacts.ts";
 import { all, one, run, type User } from "./db.ts";
 import { hermes, profileDir } from "./hermes.ts";
 import { liveRuns, publish } from "./live.ts";
@@ -49,7 +50,10 @@ function deliver(user: User) {
         chat = newChat(user, result.name, "gpt-6.2-sol", "medium");
         run("INSERT INTO schedules (job_id, user_id, chat_id, name) VALUES (?, ?, ?, ?) ON CONFLICT(job_id) DO UPDATE SET chat_id = excluded.chat_id", jobId, user.id, chat.id, result.name);
       }
-      const added = addNote(chat.id, "schedule", { name: result.name, text: result.text, failed: result.failed },
+      const artifacts = findArtifacts(result.text);
+      settleChat(user, chat.id, artifacts);
+      result.text = withoutMarks(result.text);
+      const added = addNote(chat.id, "schedule", { name: result.name, text: result.text, failed: result.failed, artifacts },
         `Your schedule "${result.name}" ran at ${new Date(at).toISOString()} and posted this in the chat:\n${result.failed ? `It failed. ${result.text}` : result.text}`.slice(0, 20_000), source, Math.round(at));
       // Kept apart from the chat, so deleting the chat does not bring old results back.
       run("INSERT OR IGNORE INTO delivered (source) VALUES (?)", source);

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import index from "../web/index.html";
+import { deleteArtifact, getArtifact, listArtifacts, listVersions, serveArtifact } from "./artifacts.ts";
 import { config, EFFORTS, MODELS, TOOLS } from "./config.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
 import { saveUpload, serveFile } from "./files.ts";
@@ -11,7 +12,7 @@ import { createUser, hashPassword } from "./people.ts";
 import { DATA_URL } from "./koup-data.ts";
 import { PRACTICE_URL } from "./practice-meta.ts";
 import { accessFor, answerConfirm, handleMcp } from "./proxy.ts";
-import { chatItems, getChat, getUser, newChat, resumeRuns, startRun, stopRun } from "./runs.ts";
+import { artifactsFor, chatItems, getChat, getUser, newChat, resumeRuns, startRun, stopRun } from "./runs.ts";
 import { listJobs, startScheduleDelivery } from "./schedules.ts";
 
 class Problem extends Error { constructor(message: string, readonly status = 400) { super(message); } }
@@ -51,8 +52,10 @@ async function read<T>(req: Req, shape: z.ZodType<T>) {
   try { return shape.parse(await req.json()); } catch (error) { if (error instanceof SyntaxError) throw new Problem("Bad request."); throw error; }
 }
 const myChat = (user: User, id: string) => { const chat = getChat(id); if (!chat || chat.user_id !== user.id) throw new Problem("Chat not found.", 404); return chat; };
+/** The owner can look at everyone's artifacts, but only the person who has one can delete it. */
+const openArtifact = (user: User, id: string) => { const found = getArtifact(id); if (!found || (found.user_id !== user.id && user.role !== "owner")) throw new Problem("This artifact was deleted.", 404); return found; };
 const person = (id: string) => { const found = getUser(id); if (!found) throw new Problem("Person not found.", 404); return found; };
-const showUser = (user: User) => ({ id: user.id, name: user.name, email: user.email, role: user.role, color: user.color, dark: Boolean(user.dark), active: Boolean(user.active) });
+const showUser = (user: User) => ({ id: user.id, name: user.name, email: user.email, role: user.role, color: user.color, dark: Boolean(user.dark), shade: user.shade, active: Boolean(user.active) });
 const chatList = (user: User) => all<Chat>("SELECT * FROM chats WHERE user_id = ? ORDER BY updated_at DESC", user.id)
   .map((chat) => ({ id: chat.id, title: chat.title, model: chat.model, effort: chat.effort, unread: Boolean(chat.unread), at: chat.updated_at, busy: liveRuns.has(chat.id) }));
 const showMcp = (mcp: Mcp) => ({ id: mcp.id, name: mcp.name, url: mcp.url === PRACTICE_URL ? "Practice data inside Koup" : mcp.url === DATA_URL ? "Koup's own data, read-only" : mcp.url, status: mcp.status, practice: mcp.url === PRACTICE_URL });
@@ -166,15 +169,15 @@ const memoryShape = z.object({ kind: z.enum(["memory", "user"]), text: z.string(
 const server = Bun.serve({
   hostname: config.host, port: config.port, idleTimeout: 0, maxRequestBodySize: config.maxUploadBytes + 1024 * 1024, development: process.env.NODE_ENV !== "production",
   routes: {
-    "/": index, "/chat/:id": index, "/schedules": index, "/settings": index, "/settings/*": index,
+    "/": index, "/chat/:id": index, "/schedules": index, "/artifacts": index, "/settings": index, "/settings/*": index,
     "/mcp": handleMcp,
     "/api/login": { POST: login },
     "/api/logout": { POST: guard((req) => { run("DELETE FROM logins WHERE token_hash = ?", hash(req.cookies.get("koup_login")!)); req.cookies.delete("koup_login"); }) },
     "/api/me": {
       GET: guard((_req, user) => ({ ...showUser(user), models: MODELS, tools: TOOLS.map(({ id, label }) => ({ id, label })) })),
       PATCH: guard(async (req, user) => {
-        const body = await read(req, z.object({ color: z.enum(["green", "blue", "plum", "orange"]), dark: z.boolean() }).partial());
-        run("UPDATE users SET color = ?, dark = ? WHERE id = ?", body.color ?? user.color, Number(body.dark ?? user.dark), user.id);
+        const body = await read(req, z.object({ color: z.enum(["green", "blue", "plum", "orange", "mono"]), dark: z.boolean(), shade: z.enum(["grey", "charcoal", "black"]) }).partial());
+        run("UPDATE users SET color = ?, dark = ?, shade = ? WHERE id = ?", body.color ?? user.color, Number(body.dark ?? user.dark), body.shade ?? user.shade, user.id);
       }),
     },
     "/api/password": { POST: guard(async (req, user) => {
@@ -189,8 +192,9 @@ const server = Bun.serve({
       GET: guard(async (req, user) => {
         const chat = myChat(user, req.params.id), live = liveRuns.get(chat.id);
         run("UPDATE chats SET unread = 0 WHERE id = ?", chat.id);
+        const items = await chatItems(user, chat.id);
         const last = one<{ status: string; error: string | null }>("SELECT status, error FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1", chat.id);
-        return { id: chat.id, title: chat.title, model: chat.model, effort: chat.effort, items: await chatItems(user, chat.id), live: live ? { text: live.text, steps: live.steps } : null, last };
+        return { id: chat.id, title: chat.title, model: chat.model, effort: chat.effort, items, ...artifactsFor(user, chat.id, items), live: live ? { text: live.text, steps: live.steps } : null, last };
       }),
       PATCH: guard(async (req, user) => { const chat = myChat(user, req.params.id); run("UPDATE chats SET title = ? WHERE id = ?", (await read(req, z.object({ title: z.string().trim().min(1).max(60) }))).title, chat.id); }),
       DELETE: guard(async (req, user) => {
@@ -209,7 +213,7 @@ const server = Bun.serve({
       GET: guard((req, user) => {
         const query = new URL(req.url).searchParams, target = query.get("person");
         if (target && user.role !== "owner") throw new Problem("Only the owner can do this.", 403);
-        return serveFile(target ? person(target) : user, query.get("path") ?? "");
+        return serveFile(target ? person(target) : user, query.get("path") ?? "", req.headers.get("range"));
       }),
       POST: guard(async (req, user) => {
         const file = (await req.formData()).get("file");
@@ -217,6 +221,21 @@ const server = Bun.serve({
         return { path: await saveUpload(user, file) };
       }),
     },
+    "/api/artifacts": { GET: guard((_req, user) => listArtifacts(user)) },
+    "/api/artifacts/:id": {
+      GET: guard((req, user) => {
+        const found = openArtifact(user, req.params.id);
+        if (found.user_id !== user.id) audit(user.id, "artifact_viewed", { person: found.user_id, artifact: found.id });
+        return { id: found.id, title: found.title, kind: found.kind, mime: found.mime, chatId: found.chat_id, mine: found.user_id === user.id, versions: listVersions(found.id) };
+      }),
+      DELETE: guard((req, user) => {
+        const found = openArtifact(user, req.params.id);
+        if (found.user_id !== user.id) throw new Problem("Only the person who made it can delete it.", 403);
+        deleteArtifact(found.id);
+        audit(user.id, "artifact_deleted", { title: found.title });
+      }),
+    },
+    "/api/artifacts/:id/:version": { GET: guard((req, user) => serveArtifact(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams)) },
     "/api/schedules": { GET: guard((_req, user) => listJobs(user)) },
     "/api/schedules/:job": { PATCH: guard(changeJob), DELETE: guard(changeJob) },
     "/api/memory": { GET: guard((_req, user) => listMemory(user)), DELETE: guard(async (req, user) => { const body = await read(req, memoryShape); deleteMemory(user, body.kind, body.text); }) },
@@ -267,8 +286,10 @@ const server = Bun.serve({
     "/api/people/:id/chats/:chat": { GET: owner(async (req, user) => {
       const target = person(req.params.id), chat = myChat(target, req.params.chat);
       audit(user.id, "chat_viewed", { person: target.id, chat: chat.id });
-      return { title: chat.title, items: await chatItems(target, chat.id) };
+      const items = await chatItems(target, chat.id);
+      return { title: chat.title, items, ...artifactsFor(target, chat.id, items) };
     }) },
+    "/api/people/:id/artifacts": { GET: owner((req) => listArtifacts(person(req.params.id))) },
     "/api/people/:id/memory": { DELETE: owner(async (req, user) => { const target = person(req.params.id), body = await read(req, memoryShape); deleteMemory(target, body.kind, body.text); audit(user.id, "memory_deleted", { person: target.id }); }) },
     "/api/people/:id/schedules": { GET: owner((req) => listJobs(person(req.params.id))) },
     "/api/people/:id/schedules/:job": { PATCH: owner((req) => changeJob(req, person(req.params.id))), DELETE: owner((req) => changeJob(req, person(req.params.id))) },

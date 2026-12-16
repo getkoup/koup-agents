@@ -1,9 +1,10 @@
+import { findArtifacts, type ArtifactRef } from "./artifacts.ts";
 import type { Note } from "./db.ts";
 
 export type Step = { id: string; tool: string; label: string; done: boolean; failed: boolean };
 export type Item =
   | { id: string; type: "user"; text: string; files: string[]; at: number }
-  | { id: string; type: "assistant"; text: string; steps: Step[]; at: number }
+  | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
 
 const NOTES = /^<koup-notes>\n[\s\S]*?\n<\/koup-notes>\n\n/;
@@ -30,6 +31,7 @@ export function stepLabel(tool: string, args: any, preview = ""): string {
   const detail = short(preview);
   if (tool === "tool_call") return stepLabel(String(args?.name ?? args?.tool_name ?? "app"), args?.arguments ?? {}, preview);
   if (tool.endsWith("use_app")) return args?.app ? `${short(args.app, 30)}: ${short(args.tool, 40).replaceAll("_", " ")}` : "Used an app";
+  if (tool.endsWith("artifact")) return ({ show: `Made ${short(args?.title, 50) || "an artifact"}`, edit: "Changed an artifact", list: "Looked at your artifacts", read: "Opened an artifact" } as Record<string, string>)[args?.action] ?? "Worked on an artifact";
   if (tool.endsWith("add_app")) return "Asked to add an app";
   if (tool.includes("koup") && tool.endsWith("apps")) return "Looked at your apps";
   if (tool.startsWith("tool_")) return "Looked up a tool";
@@ -65,7 +67,7 @@ export function buildItems(messages: any[], notes: Note[]): Item[] {
       if (/^\[(ASYNC DELEGATION|IMPORTANT: Background process)/.test(content)) continue;
       items.push({ id: `m${message.id}`, type: "user", ...readInput(content), at });
     } else if (message.role === "assistant") {
-      if (!answer) items.push(answer = { id: `m${message.id}`, type: "assistant", text: "", steps: [], at });
+      if (!answer) items.push(answer = { id: `m${message.id}`, type: "assistant", text: "", steps: [], artifacts: [], at });
       if (content.trim()) answer.text = [answer.text, content.trim()].filter(Boolean).join("\n\n");
       for (const call of message.tool_calls ?? []) {
         const name = call.function?.name ?? "tool", args = parse(call.function?.arguments) as any;
@@ -76,6 +78,9 @@ export function buildItems(messages: any[], notes: Note[]): Item[] {
     } else if (message.role === "tool" && answer) {
       const step = answer.steps.find((item) => item.id === message.tool_call_id);
       if (step) step.failed = toolFailed(content);
+      // Only the artifact tool's own answers count, because a search in old chats can also contain the mark.
+      if (answer.steps.some((item) => (item.id === message.tool_call_id || item.id.startsWith(`${message.tool_call_id}.`)) && item.tool.endsWith("artifact")))
+        for (const ref of findArtifacts(content)) answer.artifacts = [...answer.artifacts.filter((item) => item.id !== ref.id), ref];
     }
   }
   for (const note of notes) {

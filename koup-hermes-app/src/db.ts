@@ -33,19 +33,27 @@ CREATE TABLE IF NOT EXISTS mcps (
 CREATE TABLE IF NOT EXISTS mcp_access (
   mcp_id TEXT NOT NULL REFERENCES mcps(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   can_use INTEGER NOT NULL DEFAULT 0, can_change INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (mcp_id, user_id));
+CREATE TABLE IF NOT EXISTS artifacts (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, chat_id TEXT REFERENCES chats(id) ON DELETE SET NULL,
+  title TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS artifact_versions (
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, version INTEGER NOT NULL, body BLOB NOT NULL, chat_id TEXT, created_at INTEGER NOT NULL,
+  PRIMARY KEY (artifact_id, version));
 CREATE TABLE IF NOT EXISTS tools_off (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, tool TEXT NOT NULL, PRIMARY KEY (user_id, tool));
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 `);
+// Added later: which dark background a person picked.
+if (!(db.query("PRAGMA table_info(users)").all() as { name: string }[]).some((column) => column.name === "shade")) db.exec("ALTER TABLE users ADD COLUMN shade TEXT NOT NULL DEFAULT 'charcoal'");
 
 export type User = {
   id: string; email: string; name: string; role: "owner" | "user"; password_hash: string; profile: string; mcp_token: string;
-  active: number; color: string; dark: number; created_at: number;
+  active: number; color: string; dark: number; shade: string; created_at: number;
 };
 export type Chat = { id: string; user_id: string; title: string; model: string; effort: string; unread: number; created_at: number; updated_at: number };
 export type Note = { id: string; chat_id: string; kind: string; data: string; agent_text: string | null; told_agent: number; source: string | null; created_at: number };
 export type Mcp = { id: string; owner_id: string | null; name: string; url: string; uploads: number; secret: string | null; status: string; created_at: number };
 
-type Value = string | number | null;
+type Value = string | number | null | Uint8Array;
 export const one = <T>(sql: string, ...values: Value[]) => db.query(sql).get(...values) as T | null;
 export const all = <T>(sql: string, ...values: Value[]) => db.query(sql).all(...values) as T[];
 export const run = (sql: string, ...values: Value[]) => db.query(sql).run(...values);

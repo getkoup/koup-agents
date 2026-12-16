@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { findArtifacts, withoutMarks } from "../src/artifacts.ts";
 import { filesIn } from "../web/chat.tsx";
 import { parseOutput } from "../src/schedules.ts";
 import { buildInput, buildItems, readInput } from "../src/transcript.ts";
@@ -26,3 +27,16 @@ test("several calls in one step are all listed", () => {
   expect((items[0] as any).steps.map((step: any) => step.label)).toEqual(["Looked at your apps", "Meta: list ads"]);
 });
 test("files in an answer are found", () => expect(filesIn("See [x](/workspace/a-b.png) and `/workspace/out/r.csv`.")).toEqual(["/workspace/a-b.png", "/workspace/out/r.csv"]));
+
+const artifact = "0b7f3a52-1c1d-4e6a-9f7e-2a5d1c9b8e11", mark = `koup_artifact:${artifact}:v`;
+test("only the newest version of an artifact counts in one answer", () => {
+  expect(findArtifacts(`${mark}1 then ${mark}3 then ${mark}2`)).toEqual([{ id: artifact, version: 3 }]);
+  expect(withoutMarks(`Done.
+${mark}1
+`)).toBe("Done.");
+});
+test("an artifact shows in the answer that made it, but not when another tool only mentions it", () => {
+  const answer = (tool: string) => buildItems([{ id: 1, role: "assistant", content: "", timestamp: 1, tool_calls: [{ id: "a", function: { name: tool, arguments: "{}" } }] }, { id: 2, role: "tool", tool_call_id: "a", content: `${mark}1`, timestamp: 2 }], [])[0];
+  expect(answer("mcp__koup__artifact")).toMatchObject({ artifacts: [{ id: artifact, version: 1 }] });
+  expect(answer("session_search")).toMatchObject({ artifacts: [] });
+});

@@ -1,3 +1,4 @@
+import { chatArtifacts, madeSince, settleChat, type ArtifactRef } from "./artifacts.ts";
 import { all, newId, one, run, type Chat, type Note, type User } from "./db.ts";
 import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
 import { liveRuns, publish, type LiveRun } from "./live.ts";
@@ -27,6 +28,13 @@ export async function chatItems(user: User, chatId: string) {
   return items;
 }
 
+/** The artifacts a chat shows, with their current title and newest version. */
+export function artifactsFor(user: User, chatId: string, items: Awaited<ReturnType<typeof chatItems>>) {
+  const live = liveRuns.get(chatId), liveArtifacts = live ? madeSince(chatId, live.startedAt) : [];
+  const shown = items.flatMap((item): ArtifactRef[] => item.type === "assistant" ? item.artifacts : item.type === "note" ? item.data.artifacts ?? [] : []);
+  return { artifacts: chatArtifacts(user, chatId, shown.map((ref) => ref.id)), liveArtifacts };
+}
+
 export function newChat(user: User, title: string, model: string, effort: string) {
   const id = `koup_${newId()}`, now = Date.now(), clean = title.replace(/\s+/g, " ").trim();
   const name = clean.length > 60 ? `${clean.slice(0, 58).replace(/\s+\S*$/, "")}…` : clean;
@@ -45,6 +53,10 @@ async function linkSchedules(user: User, chatId: string) {
         run("INSERT OR IGNORE INTO schedules (job_id, user_id, chat_id, name) VALUES (?, ?, ?, ?)", value.job_id ?? job.job_id, user.id, chatId, String(value.name ?? job.name ?? "Schedule"));
     } catch { /* not a schedule result */ }
   }
+}
+
+async function linkArtifacts(user: User, chatId: string) {
+  settleChat(user, chatId, buildItems(await chatMessages(user, chatId), []).flatMap((item) => item.type === "assistant" ? item.artifacts : []));
 }
 
 export async function startRun(user: User, chat: Chat, text: string, files: string[]) {
@@ -93,6 +105,7 @@ async function follow(user: User, live: LiveRun) {
   } catch (problem) { console.warn(`run ${live.runId}: event stream ended early: ${(problem as Error).message}`); }
   if (!status) ({ status, error } = await waitForEnd(user, live.runId));
   await linkSchedules(user, live.chatId).catch(() => {});
+  await linkArtifacts(user, live.chatId).catch(() => {});
   finish(user, live, status, error);
 }
 

@@ -158,6 +158,27 @@ if (wants("apps")) {
   const c = await ask(maya, "What is today's office word? Use the Office app."); check("Maya has no access until the owner turns it on", !c.text.includes("PAPAYA"), c.text);
   await sachita.call(`/company/${r.data.id}`, "DELETE"); fake.stop(true);
 }
+if (wants("artifacts")) {
+  const a = await ask(maya, "Show me a small bar chart as an artifact with this sample data: Red 5, Blue 9, Green 3. Label it as sample data."), made = a.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+  check("The agent makes an artifact", made?.version === 1, a.text);
+  if (made) {
+    const row = (await maya.call("/artifacts")).data.find((i: any) => i.id === made.id); check("It is in the library, under its chat", row?.chatId === a.id, row);
+    const page = await fetch(`${base}/api/artifacts/${made.id}/1`); check("It does not open without a login", page.status === 401, page.status);
+    check("Ben cannot open it", (await ben.call(`/artifacts/${made.id}`)).status === 404 && (await ben.call(`/artifacts/${made.id}/1`)).status === 404 && (await ben.call(`/artifacts/${made.id}`, "DELETE")).status === 404);
+    check("The owner can open it", (await sachita.call(`/artifacts/${made.id}/1`)).status === 200 && (await sachita.call(`/people/${maya.me.id}/artifacts`)).data.some((i: any) => i.id === made.id));
+    const b = await ask(maya, "Sort the bars from big to small.", a.id), again = b.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+    check("An edit is version 2 of the same artifact", again?.id === made.id && again.version === 2, [again, b.steps]);
+    const c = await ask(maya, "Find my bar chart with the colours from another chat and add Yellow 7 to it."), far = c.data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+    check("It can be changed from another chat", far?.id === made.id && far.version === 3, [far, c.steps]);
+    const d = await ask(maya, "Make a schedule that runs once, 1 minute from now: show an artifact, a page that says Hello from the schedule.");
+    let note: any; for (let i = 0; i < 40 && !note; i++) { await sleep(6000); note = (await maya.call(`/chats/${d.id}`)).data.items.find((i: any) => i.type === "note" && i.kind === "schedule"); }
+    check("An artifact from a schedule lands in its chat", note?.data.artifacts?.length === 1 && !/koup_artifact/.test(note.data.text), note?.data ?? d.text);
+    for (const id of [a.id, c.id, d.id]) await maya.call(`/chats/${id}`, "DELETE");
+    const left = (await maya.call("/artifacts")).data; check("It stays when its chat is deleted", left.some((i: any) => i.id === made.id && i.chatId === null), left);
+    for (const id of [made.id, ...(note?.data.artifacts ?? []).map((i: any) => i.id)]) await maya.call(`/artifacts/${id}`, "DELETE");
+    check("Deleting removes it", (await maya.call(`/artifacts/${made.id}/1`)).status === 404);
+  }
+}
 if (wants("restart")) {
   const restart = (name: string) => Bun.spawnSync(["systemctl", "--user", "restart", name]);
   const r = await maya.call("/chats", "POST", { text: "Run `sleep 25; echo SURVIVED-$((40+2))` in the terminal and reply with the output.", files: [], model: "gpt-6.2-sol", effort: "low" }); await sleep(10_000);

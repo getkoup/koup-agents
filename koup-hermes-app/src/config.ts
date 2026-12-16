@@ -22,8 +22,8 @@ export const config = {
 
 /** Models that were checked against the ChatGPT login. */
 export const MODELS = [
-  { id: "gpt-6.2-sol", label: "Strong", hint: "Best for hard work" },
-  { id: "gpt-6-luna", label: "Fast", hint: "Quick, short answers" },
+  { id: "gpt-6.2-sol", label: "Strong", hint: "GPT-6.2 Sol. Best for hard work" },
+  { id: "gpt-6-luna", label: "Fast", hint: "GPT-6 Luna. Quick, short answers" },
 ] as const;
 export const EFFORTS = ["low", "medium", "high"] as const;
 
