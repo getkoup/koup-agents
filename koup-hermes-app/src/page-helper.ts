@@ -1,0 +1,47 @@
+/** Runs inside every artifact page. It keeps what the person types and gives the page the small `koup` functions. */
+function helper(saved: Record<string, unknown>, was: Record<string, unknown>) {
+  const orig: Record<string, unknown> = {}, same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const post = (message: object) => { if (parent !== window) parent.postMessage(message, "*"); };
+  const save = () => post({ koup: "save", saved, was });
+  const send = (koup: string, text: unknown, data: unknown) => { if (navigator.userActivation?.isActive !== false) post({ koup, text: String(text), data }); };
+  const isField = (item: any) => item.matches?.("input,select,textarea");
+  const keyOf = (item: any): string => isField(item) ? /^(password|file|submit|button|hidden|reset|image)$/.test(item.type) ? "" : item.type === "radio" ? item.name : item.id || item.name : item.isContentEditable ? item.id : "";
+  const read = (item: any): unknown => !isField(item) ? item.textContent : item.type === "checkbox" ? item.checked : item.type === "radio" ? document.querySelector<HTMLInputElement>(`input[type=radio][name="${CSS.escape(item.name)}"]:checked`)?.value ?? "" : item.multiple && item.options ? [...item.selectedOptions].map((option: any) => option.value) : item.value;
+  const write = (item: any, value: any) => {
+    if (!isField(item)) item.textContent = value;
+    else if (item.type === "checkbox") item.checked = Boolean(value);
+    else if (item.type === "radio") item.checked = item.value === value;
+    else if (item.multiple && item.options) for (const option of item.options) option.selected = value.includes?.(option.value);
+    else item.value = value;
+  };
+  // After the page's own scripts, so its first numbers are in place and its listeners hear the change.
+  addEventListener("DOMContentLoaded", () => setTimeout(() => {
+    const fields = [...document.querySelectorAll("input,select,textarea,[contenteditable]")].filter((item) => keyOf(item));
+    for (const item of fields) orig[keyOf(item)] = read(item);
+    // When the agent has changed a number itself since then, the agent's newer number is the right one.
+    for (const key of Object.keys(saved)) if (key in was && key in orig && !same(was[key], orig[key])) { delete saved[key]; delete was[key]; }
+    for (const item of fields) {
+      const key = keyOf(item);
+      if (!(key in saved) || same(read(item), saved[key])) continue;
+      write(item, saved[key]);
+      for (const name of ["input", "change"]) item.dispatchEvent(new Event(name, { bubbles: true }));
+    }
+  }));
+  addEventListener("focusin", ({ target }) => { const key = keyOf(target); if (key && !(key in orig)) orig[key] = read(target); }, true);
+  const typed = (event: Event) => {
+    const key = keyOf(event.target);
+    if (!event.isTrusted || !key) return;
+    const value = read(event.target);
+    if (key in orig && same(value, orig[key])) { delete saved[key]; delete was[key]; } else { saved[key] = value; if (key in orig) was[key] = orig[key]; }
+    save();
+  };
+  addEventListener("input", typed, true); addEventListener("change", typed, true);
+  (window as any).koup = {
+    saved,
+    save(values: Record<string, unknown>) { for (const [key, value] of Object.entries(values)) if (value == null) { delete saved[key]; delete was[key]; } else saved[key] = value; save(); },
+    ask: (text: unknown, data?: unknown) => send("ask", text, data),
+    tell: (text: unknown, data?: unknown) => send("tell", text, data),
+  };
+}
+const inScript = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
+export const pageHelper = (saved: object, was: object) => `<script>(${helper.toString()})(${inScript(saved)},${inScript(was)})</script>`;

@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS artifacts (
 CREATE TABLE IF NOT EXISTS artifact_versions (
   artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, version INTEGER NOT NULL, body BLOB NOT NULL, chat_id TEXT, created_at INTEGER NOT NULL,
   PRIMARY KEY (artifact_id, version));
+-- What the person typed into an artifact. "was" is what the page itself had there.
+CREATE TABLE IF NOT EXISTS artifact_saved (
+  artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE, saved TEXT NOT NULL, was TEXT NOT NULL, told_agent INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+-- What a button inside an artifact sent to the agent.
+CREATE TABLE IF NOT EXISTS artifact_messages (
+  id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, kind TEXT NOT NULL, text TEXT NOT NULL, data TEXT, told_agent INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tools_off (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, tool TEXT NOT NULL, PRIMARY KEY (user_id, tool));
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 `);

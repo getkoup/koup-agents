@@ -17,6 +17,8 @@ export const config = {
   liveEnvFile: process.env.KOUP_LIVE_ENV ?? join(homedir(), ".config/koup-agents/production-live.env"),
   timezone: "Asia/Kolkata",
   sandboxImage: "koup-agents-sandbox:1",
+  /** The hidden browser that takes pictures of artifacts. It is built from browser/Dockerfile. */
+  browserImage: "koup-browser:1",
   maxUploadBytes: 25 * 1024 * 1024,
 };
 

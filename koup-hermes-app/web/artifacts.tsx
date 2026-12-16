@@ -73,12 +73,45 @@ export function Library({ path, person }: { path: string; person?: string }) {
     {data && !found.length && <p className="small" style={{ padding: "22px 0" }}>{query ? "No artifacts found." : person ? "No artifacts yet." : "Nothing here yet. Ask in a chat, for example “show my ad spend as a chart”."}</p>}</>;
 }
 
-type Detail = { id: string; title: string; kind: string; mime: string; chatId: string | null; mine: boolean; versions: { version: number; at: number }[] };
+type Detail = { id: string; title: string; kind: string; mime: string; chatId: string | null; mine: boolean; changed: boolean; versions: { version: number; at: number }[] };
 export function Viewer({ shown, look, close, path }: { shown: Shown; look: string; close: () => void; path: string }) {
   const [full, setFull] = useState(false), [broken, setBroken] = useState(""), [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null), { open } = useContext(Viewing);
   const ref = "artifact" in shown ? shown.artifact : null, { data, error } = useLoad(async () => ref ? api<Detail>(`/artifacts/${ref.id}`) : null, [ref?.id, ref?.version]);
   const [kept, setKept] = useState<Detail | null>(null);
-  useEffect(() => { if (data) setKept(data); }, [data]);
+  useEffect(() => { if (data) { setKept(data); setChanged(data.changed); } }, [data]);
+  const frame = useRef<HTMLIFrameElement>(null), [changed, setChanged] = useState(false), [fresh, setFresh] = useState(0);
+  // What the page sends: the person's entries, and buttons that talk to the agent.
+  const waiting = useRef<{ id: string; timer: Timer; body: object } | null>(null);
+  const keep = async () => { const now = waiting.current; waiting.current = null; if (now) { clearTimeout(now.timer); await attempt(() => api(`/artifacts/${now.id}/saved`, "PUT", now.body)); } };
+  useEffect(() => {
+    if (!ref || !kept?.mine || kept.id !== ref.id) return;
+    const hear = (event: MessageEvent) => {
+      const said = event.data;
+      if (!frame.current || event.source !== frame.current.contentWindow || !said?.koup) return;
+      if (said.koup === "save") {
+        clearTimeout(waiting.current?.timer);
+        waiting.current = { id: ref.id, timer: setTimeout(() => void keep(), 400), body: { saved: said.saved, was: said.was } };
+        setChanged(Object.keys(said.saved ?? {}).length > 0);
+      }
+      // A page cannot start the agent by itself: there must have been a real click a moment ago, inside the page and not on the card that opened it.
+      if ((said.koup === "ask" || said.koup === "tell") && navigator.userActivation?.isActive !== false && document.activeElement === frame.current) {
+        void attempt(async () => {
+          await keep();
+          const { chatId } = await api(`/artifacts/${ref.id}/say`, "POST", { kind: said.koup, text: said.text, data: said.data });
+          toast(said.koup === "tell" ? "Noted. The agent sees it with your next message." : path === `/chat/${chatId}` ? "Sent to the agent." : "Sent to the agent. The answer comes in this artifact's chat.");
+          setKept((now) => now && now.id === ref.id ? { ...now, chatId } : now);
+        });
+      }
+    };
+    addEventListener("message", hear); addEventListener("pagehide", keep);
+    return () => { removeEventListener("message", hear); removeEventListener("pagehide", keep); void keep(); };
+  }, [ref?.id, kept?.id, kept?.mine, path]);
+  // A tab that was hidden may have missed a new version.
+  useEffect(() => {
+    const hear = (event: Event) => { if ((event as CustomEvent).detail.type !== "hello" || !ref || kept?.id !== ref.id || kept.versions[0]?.version !== ref.version) return;
+      api<Detail>(`/artifacts/${ref.id}`).then((now) => { if (now.versions[0]!.version > ref.version) open({ artifact: { id: ref.id, version: now.versions[0]!.version } }); }, () => {}); };
+    addEventListener("koup-event", hear); return () => removeEventListener("koup-event", hear);
+  }, [ref?.id, ref?.version, kept, open]);
   useClose(menu, box, () => setMenu(false));
   useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector(".menu")) close(); }; addEventListener("keydown", key); return () => removeEventListener("keydown", key); }, [close]);
   const bar = (title: string, note: string, buttons?: React.ReactNode) => <div className="vh"><div className="n"><b>{title}</b><span className="small">{note}</span></div>{buttons}
@@ -91,11 +124,13 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
   const item = kept?.id === ref.id ? kept : null;
   if (error) return wrap("Artifact", <>{bar("Artifact", "")}<p className="err" style={{ padding: 18 }}>{error}</p></>);
   const remove = () => { if (confirm(`Delete "${item!.title}" and all its versions? This cannot be undone.`)) void attempt(() => api(`/artifacts/${ref.id}`, "DELETE")).then((worked) => { if (!worked) return; close(); toast("Artifact deleted."); window.dispatchEvent(new Event("koup-reload-chat")); window.dispatchEvent(new CustomEvent("koup-event", { detail: { type: "artifact-gone" } })); }); };
+  const reset = () => { if (!confirm("Put back the original numbers? What you typed in this artifact is removed.")) return; clearTimeout(waiting.current?.timer); waiting.current = null; void attempt(() => api(`/artifacts/${ref.id}/saved`, "DELETE")).then((worked) => { if (worked) { setChanged(false); setFresh((now) => now + 1); } }); };
   return wrap("Artifact", <>{bar(item?.title ?? "", item ? kindName(item.kind) : "", item && <>
     {item.versions.length > 1 && <div ref={box}><button className="ver" aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}>Version {ref.version}<Icon name="down" /></button>
       {menu && <div className="menu" style={{ right: 60, top: 46, width: 220, maxHeight: 360, overflow: "auto" }}>{item.versions.map(({ version, at }, i) => <button key={version} className="row" onClick={() => { setMenu(false); open({ artifact: { id: ref.id, version } }); }}><span>Version {version}<small>{i ? "" : "Newest · "}{new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></span>{version === ref.version && <Icon name="check" />}</button>)}</div>}</div>}
+    {item.mine && changed && <button className="ver" title="Put back the original numbers" onClick={reset}>Reset</button>}
     <a className="ic" href={`${url(ref)}?download=1`} download aria-label="Download" title="Download"><Icon name="get" /></a>
     {item.mine && item.chatId && path !== `/chat/${item.chatId}` && <button className="ic" aria-label="Go to chat" title="Go to chat" onClick={() => go(`/chat/${item.chatId}`)}><Icon name="chat" /></button>}
     {item.mine && <button className="ic" aria-label="Delete" title="Delete" onClick={remove}><Icon name="trash" /></button>}</>)}
-    <div className="vb">{item && (item.mime === "text/html" ? <iframe key={`${ref.id}${ref.version}${look}`} title={item.title} src={`${url(ref)}?${look}`} sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads" /> : <img src={url(ref)} alt={item.title} />)}</div></>);
+    <div className="vb">{item && (item.mime === "text/html" ? <iframe ref={frame} key={`${ref.id}${ref.version}${look}${fresh}`} title={item.title} src={`${url(ref)}?${look}`} sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads" /> : <img src={url(ref)} alt={item.title} />)}</div></>);
 }

@@ -28,6 +28,15 @@ bun tests/live.ts <logins file> [together data search meta tools models helpers 
 - A page runs in a closed box: it cannot use the person's login or read Koup. It gets the person's colours as CSS variables.
 - The agent learns how to make them from the skill `koup-artifacts`, which Koup writes to each profile at start.
 - Videos can be attached and played, but the agent cannot watch them.
+- Small edits: the agent sends only the text to replace (`changes`) or new numbers for the page's data block (`data`). If a piece does not fit exactly, nothing changes. Each edit is still stored as a full version.
+- What a person types into a page is saved by itself (`src/page-helper.ts`, table `artifact_saved`) and shows in every version until they press Reset. If the agent later changes that same starting number, the agent's newer number shows. The agent is told about entries with the person's next message.
+- A button in a page can start the agent in the artifact's chat (`koup.ask`) or leave it a note (`koup.tell`). Both need a real click inside the page. Changes in company apps still need the confirm card.
+- Pictures: with the action `look` the agent photographs a page in a hidden browser inside Docker (`src/photo.ts`). Build it once: `docker build -t koup-browser:1 browser`. The pictures are in the person's `temp/artifact-pictures` and are deleted when they are older than 24 hours, checked every hour.
+
+## Connection
+- Each visible tab keeps one event stream. A hidden tab gives its stream back and catches up when it is shown, because a browser allows only six.
+- The server says something every 20 seconds. After 45 seconds of silence the page connects again.
+- After a Koup restart, running answers are picked up from Hermes's own event list, which holds the last 1000 events.
 
 ## Koup Data
 - `src/koup-data.ts` answers read-only questions from the live Koup Platform database. `scripts/add-koup-data.ts` adds it, for the owner only.

@@ -31,7 +31,7 @@ export function stepLabel(tool: string, args: any, preview = ""): string {
   const detail = short(preview);
   if (tool === "tool_call") return stepLabel(String(args?.name ?? args?.tool_name ?? "app"), args?.arguments ?? {}, preview);
   if (tool.endsWith("use_app")) return args?.app ? `${short(args.app, 30)}: ${short(args.tool, 40).replaceAll("_", " ")}` : "Used an app";
-  if (tool.endsWith("artifact")) return ({ show: `Made ${short(args?.title, 50) || "an artifact"}`, edit: "Changed an artifact", list: "Looked at your artifacts", read: "Opened an artifact" } as Record<string, string>)[args?.action] ?? "Worked on an artifact";
+  if (tool.endsWith("artifact")) return ({ show: `Made ${short(args?.title, 50) || "an artifact"}`, edit: "Changed an artifact", list: "Looked at your artifacts", read: "Opened an artifact", look: "Checked how it looks" } as Record<string, string>)[args?.action] ?? "Worked on an artifact";
   if (tool.endsWith("add_app")) return "Asked to add an app";
   if (tool.includes("koup") && tool.endsWith("apps")) return "Looked at your apps";
   if (tool.startsWith("tool_")) return "Looked up a tool";

@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import index from "../web/index.html";
-import { deleteArtifact, getArtifact, listArtifacts, listVersions, serveArtifact } from "./artifacts.ts";
+import { addMessage, deleteArtifact, getArtifact, getSaved, listArtifacts, listVersions, PHOTOS, serveArtifact, setSaved } from "./artifacts.ts";
 import { config, EFFORTS, MODELS, TOOLS } from "./config.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
-import { saveUpload, serveFile } from "./files.ts";
+import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, writeProfileConfig } from "./hermes.ts";
-import { listen, liveRuns } from "./live.ts";
+import { listen, liveRuns, publish } from "./live.ts";
 import { connect, finishSignIn, forgetTools } from "./outbound.ts";
 import { createUser, hashPassword } from "./people.ts";
 import { DATA_URL } from "./koup-data.ts";
@@ -54,6 +54,7 @@ async function read<T>(req: Req, shape: z.ZodType<T>) {
 const myChat = (user: User, id: string) => { const chat = getChat(id); if (!chat || chat.user_id !== user.id) throw new Problem("Chat not found.", 404); return chat; };
 /** The owner can look at everyone's artifacts, but only the person who has one can delete it. */
 const openArtifact = (user: User, id: string) => { const found = getArtifact(id); if (!found || (found.user_id !== user.id && user.role !== "owner")) throw new Problem("This artifact was deleted.", 404); return found; };
+const myArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (found.user_id !== user.id) throw new Problem("Only the person who made it can do this.", 403); return found; };
 const person = (id: string) => { const found = getUser(id); if (!found) throw new Problem("Person not found.", 404); return found; };
 const showUser = (user: User) => ({ id: user.id, name: user.name, email: user.email, role: user.role, color: user.color, dark: Boolean(user.dark), shade: user.shade, active: Boolean(user.active) });
 const chatList = (user: User) => all<Chat>("SELECT * FROM chats WHERE user_id = ? ORDER BY updated_at DESC", user.id)
@@ -119,6 +120,25 @@ async function send(req: Req, user: User) {
   try { await startRun(user, getChat(chat.id)!, body.text || "Please look at the attached files.", body.files); }
   catch (error) { if (created) run("DELETE FROM chats WHERE id = ?", chat.id); throw error; }
   return { id: chat.id };
+}
+
+/** A button inside an artifact: "ask" starts the agent in the artifact's chat, "tell" waits for the person's next message. */
+async function fromArtifact(req: Req, user: User) {
+  const found = myArtifact(user, req.params.id);
+  const body = await read(req, z.object({ kind: z.enum(["ask", "tell"]), text: z.string().trim().min(1).max(4000), data: z.json().optional() }));
+  if (JSON.stringify(body.data ?? null).length > 50_000) throw new Problem("This is too much to send from an artifact.");
+  let chat = found.chat_id ? getChat(found.chat_id) : null;
+  if (body.kind === "ask" && chat && liveRuns.has(chat.id)) throw new Problem("The agent is still answering. Try again when it is done.", 409);
+  const created = !chat;
+  if (!chat) {
+    chat = newChat(user, found.title, MODELS[0].id, "medium");
+    run("UPDATE artifacts SET chat_id = ? WHERE id = ?", chat.id, found.id);
+  }
+  const message = addMessage(found.id, body.kind, body.text, body.data);
+  if (body.kind === "ask") try { await startRun(user, chat, body.text, []); }
+    catch (error) { run("DELETE FROM artifact_messages WHERE id = ?", message); if (created) run("DELETE FROM chats WHERE id = ?", chat.id); throw error; }
+  else publish(user.id, { type: "chats" });
+  return { chatId: chat.id };
 }
 
 /** Adds an app and connects it. If it needs a sign-in, the person gets that app's own sign-in page. */
@@ -227,15 +247,25 @@ const server = Bun.serve({
       GET: guard((req, user) => {
         const found = openArtifact(user, req.params.id);
         if (found.user_id !== user.id) audit(user.id, "artifact_viewed", { person: found.user_id, artifact: found.id });
-        return { id: found.id, title: found.title, kind: found.kind, mime: found.mime, chatId: found.chat_id, mine: found.user_id === user.id, versions: listVersions(found.id) };
+        return { id: found.id, title: found.title, kind: found.kind, mime: found.mime, chatId: found.chat_id, mine: found.user_id === user.id, changed: Object.keys(getSaved(found.id).saved).length > 0, versions: listVersions(found.id) };
       }),
       DELETE: guard((req, user) => {
-        const found = openArtifact(user, req.params.id);
-        if (found.user_id !== user.id) throw new Problem("Only the person who made it can delete it.", 403);
+        const found = myArtifact(user, req.params.id);
         deleteArtifact(found.id);
         audit(user.id, "artifact_deleted", { title: found.title });
       }),
     },
+    // What the person types into an artifact. It belongs to the artifact, so every version shows it.
+    "/api/artifacts/:id/saved": {
+      PUT: guard(async (req, user) => {
+        const found = myArtifact(user, req.params.id), shape = z.record(z.string().max(200), z.json());
+        const body = await read(req, z.object({ saved: shape, was: shape }));
+        if (JSON.stringify(body).length > 1_000_000) throw new Problem("This is too much to save inside an artifact.");
+        setSaved(found.id, body);
+      }),
+      DELETE: guard((req, user) => { setSaved(myArtifact(user, req.params.id).id, { saved: {}, was: {} }); }),
+    },
+    "/api/artifacts/:id/say": { POST: guard(fromArtifact) },
     "/api/artifacts/:id/:version": { GET: guard((req, user) => serveArtifact(openArtifact(user, req.params.id), Number(req.params.version), new URL(req.url).searchParams)) },
     "/api/schedules": { GET: guard((_req, user) => listJobs(user)) },
     "/api/schedules/:job": { PATCH: guard(changeJob), DELETE: guard(changeJob) },
@@ -327,4 +357,7 @@ const server = Bun.serve({
 for (const user of all<User>("SELECT * FROM users")) writeProfileConfig(user);
 resumeRuns();
 startScheduleDelivery();
+const cleanUp = () => { for (const user of all<User>("SELECT * FROM users")) try { deleteOld(user, PHOTOS, 24 * 3_600_000); } catch (error) { console.error(`old pictures of ${user.profile}: ${(error as Error).message}`); } };
+cleanUp();
+setInterval(cleanUp, 3_600_000);
 console.log(`Koup is running at ${server.url}`);

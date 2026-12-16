@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, extname, join, sep } from "node:path";
 import { config } from "./config.ts";
 import type { User } from "./db.ts";
@@ -42,6 +42,17 @@ export function writeWorkspace(user: User, folderName: string, name: string, bod
   const fd = openInside(user, join(folder, name), constants.O_WRONLY | constants.O_CREAT);
   try { ftruncateSync(fd, 0); writeSync(fd, body); } finally { closeSync(fd); }
   return `/workspace/${folderName}/${name}`;
+}
+
+/** Deletes old pictures from one folder. It works on the opened folder, so a link made by an agent cannot lead it elsewhere. */
+export function deleteOld(user: User, folderName: string, age: number) {
+  let fd: number;
+  try { fd = openSync(join(filesDir(user), folderName), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); } catch { return; }
+  try {
+    const folder = `/proc/self/fd/${fd}`;
+    if (readlinkSync(folder) !== join(realpathSync(filesDir(user)), folderName)) return;
+    for (const name of readdirSync(folder)) if (name.endsWith(".png") && Date.now() - statSync(`${folder}/${name}`).mtimeMs > age) unlinkSync(`${folder}/${name}`);
+  } finally { closeSync(fd); }
 }
 
 const TYPES: Record<string, string> = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };

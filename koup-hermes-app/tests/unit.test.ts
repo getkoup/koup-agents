@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findArtifacts, withoutMarks } from "../src/artifacts.ts";
+import { applyChanges, findArtifacts, replaceData, withoutMarks } from "../src/artifacts.ts";
 import { filesIn } from "../web/chat.tsx";
 import { parseOutput } from "../src/schedules.ts";
 import { buildInput, buildItems, readInput } from "../src/transcript.ts";
@@ -39,4 +39,16 @@ test("an artifact shows in the answer that made it, but not when another tool on
   const answer = (tool: string) => buildItems([{ id: 1, role: "assistant", content: "", timestamp: 1, tool_calls: [{ id: "a", function: { name: tool, arguments: "{}" } }] }, { id: 2, role: "tool", tool_call_id: "a", content: `${mark}1`, timestamp: 2 }], [])[0];
   expect(answer("mcp__koup__artifact")).toMatchObject({ artifacts: [{ id: artifact, version: 1 }] });
   expect(answer("session_search")).toMatchObject({ artifacts: [] });
+});
+test("small changes are exact, and nothing changes when one does not fit", () => {
+  expect(applyChanges("<h1>A</h1><p>$& x</p>", [{ find: "<h1>A", replace: "<h1>$1 B" }, { find: "x", replace: "y" }])).toBe("<h1>$1 B</h1><p>$& y</p>");
+  expect(() => applyChanges("<p>one</p>", [{ find: "one", replace: "two" }, { find: "gone", replace: "x" }])).toThrow("Change 2 was not found");
+  expect(() => applyChanges("a a", [{ find: "a", replace: "b" }])).toThrow("2 places");
+  expect(applyChanges("a a", [{ find: "a", replace: "b", all: true }])).toBe("b b");
+});
+test("new numbers leave the design alone and cannot end the script early", () => {
+  const page = '<h1>Hi</h1><script id="data" type="application/json">{"a":1}</script><script>draw()</script>';
+  const made = replaceData(page, { a: "</script>$&" });
+  expect(made).toBe('<h1>Hi</h1><script id="data" type="application/json">{"a":"\\u003c/script>$&"}</script><script>draw()</script>');
+  expect(() => replaceData("<p>x</p>", { a: 1 })).toThrow("no <script");
 });

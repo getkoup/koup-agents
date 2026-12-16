@@ -1,4 +1,4 @@
-import { chatArtifacts, madeSince, settleChat, type ArtifactRef } from "./artifacts.ts";
+import { artifactNews, chatArtifacts, madeSince, settleChat, type ArtifactRef } from "./artifacts.ts";
 import { all, newId, one, run, type Chat, type Note, type User } from "./db.ts";
 import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
 import { liveRuns, publish, type LiveRun } from "./live.ts";
@@ -63,12 +63,13 @@ export async function startRun(user: User, chat: Chat, text: string, files: stri
   const live: LiveRun = { chatId: chat.id, userId: user.id, runId: "", input: { text, files }, text: "", steps: [], startedAt: Date.now() };
   liveRuns.set(chat.id, live);
   try {
-    const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? AND told_agent = 0 AND agent_text IS NOT NULL ORDER BY created_at", chat.id);
-    const body = { session_id: chat.id, input: buildInput(text, files, notes.map((note) => note.agent_text!)), model: chat.model, provider: "openai-codex", model_options: { reasoning_effort: chat.effort } };
+    const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? AND told_agent = 0 AND agent_text IS NOT NULL ORDER BY created_at", chat.id), news = artifactNews(user, chat.id);
+    const body = { session_id: chat.id, input: buildInput(text, files, [...notes.map((note) => note.agent_text!), ...news.texts]), model: chat.model, provider: "openai-codex", model_options: { reasoning_effort: chat.effort } };
     const started = await hermes<{ run_id: string }>(user, "/v1/runs", { method: "POST", body: JSON.stringify(body), headers: { "Idempotency-Key": newId() } });
     live.runId = started.run_id;
     run("INSERT INTO runs (id, chat_id, status, started_at) VALUES (?, ?, 'running', ?)", started.run_id, chat.id, live.startedAt);
     for (const note of notes) run("UPDATE notes SET told_agent = 1 WHERE id = ? AND agent_text = ?", note.id, note.agent_text);
+    news.told();
     run("UPDATE chats SET updated_at = ? WHERE id = ?", Date.now(), chat.id);
   } catch (error) { liveRuns.delete(chat.id); throw error; }
   publish(user.id, { type: "chats" });

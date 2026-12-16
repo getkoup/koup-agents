@@ -179,6 +179,23 @@ if (wants("artifacts")) {
     check("Deleting removes it", (await maya.call(`/artifacts/${made.id}/1`)).status === 404);
   }
 }
+if (wants("estimator")) {
+  const lastMade = (data: any) => data.items.findLast((i: any) => i.type === "assistant")?.artifacts?.[0];
+  const a = await ask(maya, "Make me an ad budget estimator as an artifact: monthly budget 50000 rupees, cost per lead 250, 20% of leads book, average sale 8000. I want to change the numbers myself. Add a button that asks you to explain the result. These are sample numbers."), made = lastMade(a.data);
+  check("The agent makes an estimator", Boolean(made), a.text); console.log(a.steps);
+  check("It looked at its own work", a.steps.includes("Checked how it looks") && a.steps.includes("Looked at an image"), a.steps);
+  if (made) {
+    const html = String((await maya.call(`/artifacts/${made.id}/${made.version}`)).data), body = html.slice(html.lastIndexOf("</script><") > 0 ? html.indexOf("</script>", html.indexOf("koupHeight")) : 0);
+    const field = body.match(/<input[^>]*\bid="([^"]*budget[^"]*)"/i)?.[1]; check("The budget is a field with an id", Boolean(field), body.match(/<input[^>]*>/g)); check("It has an ask button", /koup\.ask\(/.test(body));
+    await maya.call(`/artifacts/${made.id}/saved`, "PUT", { saved: { [field ?? "budget"]: "80000" }, was: { [field ?? "budget"]: "50000" } });
+    const b = await ask(maya, "What monthly budget is in the estimator now, and how many leads does that give?", a.id); check("The agent knows 80,000 and 320 leads", /80,?000/.test(b.text) && /320/.test(b.text), b.text);
+    const c = await ask(maya, "Change only the main heading of the estimator to: Winter budget.", a.id), next = lastMade(c.data); check("A small edit is a new version", next?.id === made.id && next.version > made.version, c.steps);
+    check("The entry is still there", JSON.stringify((await maya.call(`/artifacts/${made.id}/${next?.version}`)).data).includes("80000"));
+    const said = await maya.call(`/artifacts/${made.id}/say`, "POST", { kind: "ask", text: "Explain the result in one sentence." }); const d = await finish(maya, a.id); check("A button starts the agent in the same chat", said.data.chatId === a.id && d.last.status === "completed" && d.items.some((i: any) => i.type === "user" && i.text === "Explain the result in one sentence."), said);
+    check("Ben cannot write to it", (await ben.call(`/artifacts/${made.id}/saved`, "PUT", { saved: {}, was: {} })).status === 404 && (await ben.call(`/artifacts/${made.id}/say`, "POST", { kind: "ask", text: "x" })).status === 404);
+    await maya.call(`/chats/${a.id}`, "DELETE"); await maya.call(`/artifacts/${made.id}`, "DELETE");
+  }
+}
 if (wants("restart")) {
   const restart = (name: string) => Bun.spawnSync(["systemctl", "--user", "restart", name]);
   const r = await maya.call("/chats", "POST", { text: "Run `sleep 25; echo SURVIVED-$((40+2))` in the terminal and reply with the output.", files: [], model: "gpt-6.2-sol", effort: "low" }); await sleep(10_000);
