@@ -91,6 +91,7 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Before restarting `koup-app`, check that nobody is waiting for an answer: no row in `runs` has the status `running` or `starting`.
 - Changes in `web/` or `src/` need a restart of `koup-app`. If a Koup tool's description or input changes, restart `koup-app-hermes` afterwards too.
 - `tests/bots.test.ts` checks agents, skills and access against a fake Hermes, and `tests/messages.test.ts` checks that no message is lost when Hermes is busy, full or broken. `tests/fake-hermes.ts` also gives a demo copy (see the README).
+- `tests/chat-screen.test.tsx` checks the chat page in a made-up browser (happy-dom).
 - `tests/server-pages.test.ts` checks the ChatGPT sign-in, the limits and what tabs hear when Koup stops.
 - Never run the installed Hermes with another `HERMES_HOME` for a test: it then starts to rebuild its own parts. Use the container `nousresearch/hermes-agent:v1.0.4`.
 - `tests/sharing.test.ts` checks sharing between accounts, suggestions, every right in Meta and Analytics.

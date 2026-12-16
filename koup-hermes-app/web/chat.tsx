@@ -243,9 +243,11 @@ function working(live: Live | null, bot?: string) {
 
 export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null; rows: ChatRow[]; inside?: boolean; top: (title: React.ReactNode, extra?: React.ReactNode) => React.ReactNode }) {
   const before = () => id ? recall<ChatData>(`chat ${id}`) : null;
-  const [chat, setChat] = useState<ChatData | null>(before), [live, setLive] = useState<Live | null>(() => before()?.live ?? null), [at, setAt] = useState(id), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
+  const [found, setChat] = useState<ChatData | null>(before), [now, setNow] = useState<{ id: string | null; live: Live | null }>(() => ({ id, live: before()?.live ?? null })), [at, setAt] = useState(id), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
   const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { pins, open, shown } = useContext(Viewing), gone = useGone();
   const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
+  // Both belong to one chat and count only on its own page. Without this, a late redraw could leave the Stop button of a working chat on a new one.
+  const chat = found?.id === id ? found : null, live = now.id === id ? now.live : null, setLive = (live: Live | null) => setNow({ id, live });
   // Another chat: what it showed last time is there at once, and the newest comes a moment later.
   if (at !== id) { const old = before(); setAt(id); setChat(old); setLive(old?.live ?? null); setError(""); setNaming(false); setLow(true); if (id !== sentTo.current) setPending(null); }
   const load = useCallback(async () => {
