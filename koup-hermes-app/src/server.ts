@@ -16,6 +16,7 @@ import { emailProblem } from "./email.ts";
 import { createUser, hashPassword } from "./people.ts";
 import { deletePerson } from "./remove.ts";
 import { DATA_URL } from "./koup-data.ts";
+import { GHL_URL, WINDSOR_URL } from "./windsor-ghl.ts";
 import { PRACTICE_URL } from "./practice-meta.ts";
 import { TEST_META_URL } from "./test-meta.ts";
 import { ACTIONS, forgetAccounts, isMeta, isMetaUrl, LATER, metaAccounts, metaApp, ruleFor, setRule, switchMeta } from "./meta.ts";
@@ -89,7 +90,7 @@ const typeArtifact = (user: User, id: string) => { const found = openArtifact(us
 const shareArtifact = (user: User, id: string) => { const found = openArtifact(user, id); if (!canShareArtifact(user, found)) throw new Problem("Only the person who made it can share it.", 403); return found; };
 const chatList = (user: User) => all<Chat & { pinned: number }>("SELECT *, EXISTS (SELECT 1 FROM pins WHERE pins.user_id = chats.user_id AND item_id = chats.id) AS pinned FROM chats WHERE user_id = ? ORDER BY updated_at DESC", user.id)
   .map((chat) => ({ id: chat.id, pinned: Boolean(chat.pinned), title: chat.title, model: chat.model, effort: chat.effort, unread: Boolean(chat.unread), at: chat.updated_at, busy: liveRuns.has(chat.id) }));
-const showMcp = (mcp: Mcp) => ({ id: mcp.id, name: mcp.name, url: mcp.url === PRACTICE_URL || mcp.url === TEST_META_URL ? "Practice data inside Koup" : mcp.url === DATA_URL ? "Koup's own data, read-only" : mcp.url, status: mcp.status, practice: mcp.url === PRACTICE_URL, meta: isMeta(mcp) });
+const showMcp = (mcp: Mcp) => ({ id: mcp.id, name: mcp.name, url: mcp.url === PRACTICE_URL || mcp.url === TEST_META_URL ? "Practice data inside Koup" : mcp.url === DATA_URL ? "Koup's own data, read-only" : mcp.url === WINDSOR_URL ? "Live ad numbers, read-only" : mcp.url === GHL_URL ? "Live leads, talks and bookings of all clients, read-only" : mcp.url, status: mcp.status, practice: mcp.url === PRACTICE_URL, meta: isMeta(mcp) });
 
 const modelShape = z.string().max(100).refine(hasModel, "This model is not available any more. Choose another one.");
 const effortShape = z.enum(EFFORTS);
@@ -566,12 +567,15 @@ const server = Bun.serve({
       GET: staff((_req, user) => all<User>("SELECT * FROM users WHERE id NOT IN (SELECT user_id FROM bots) ORDER BY name").map((item) => ({ ...showUser(item, user), ...(user.role === "owner" ? { apps: Object.fromEntries(all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL").map((mcp) => [mcp.id, accessFor(item, mcp)])) } : {}) }))
         .sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role))),
       POST: staff(async (req, user) => {
-        const body = await read(req, z.object({ name: z.string().trim().min(1, "Add a name.").max(60), email: z.email("Add a real email address.").max(200), password }));
+        const body = await read(req, z.object({ name: z.string().trim().min(1, "Add a name.").max(60), email: z.email("Add a real email address.").max(200), password, /** Company apps this person starts with. Only the owner chooses them. */ apps: z.array(z.string().max(100)).max(100).default([]) }));
+        if (body.apps.length && user.role !== "owner") throw new Problem(NOT_YOU, 403);
         if (one("SELECT 1 AS found FROM users WHERE email = ?", body.email.toLowerCase())) throw new Problem("Someone already uses that email.");
         const wrong = await emailProblem(body.email);
         if (wrong) throw new Problem(wrong);
-        const added = await createUser({ ...body, role: "user" });
-        audit(user.id, "person_added", { id: added.id, name: added.name });
+        const { apps, ...who } = body, added = await createUser({ ...who, role: "user" }), given = all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL").filter((mcp) => apps.includes(mcp.id));
+        // Everyone starts with reading only. More is chosen on the page of the person.
+        for (const mcp of given) if (isMeta(mcp)) giveLevel(added.id, mcp.id, "read"); else run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, 1, 0)", mcp.id, added.id);
+        audit(user.id, "person_added", { id: added.id, name: added.name, apps: given.map((mcp) => mcp.name) });
         return showUser(added, user);
       }),
     },

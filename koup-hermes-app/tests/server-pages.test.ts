@@ -70,6 +70,33 @@ test.skipIf(!hasImage)("a terminal that runs gets the new limit without a restar
   expect((await call("olga", "/power/now")).data.use[ids.maya!].ram).toBeGreaterThan(0);
 });
 
+test("a new person gets exactly the apps that were ticked, for reading only", async () => {
+  const apps = (await call("olga", "/company")).data as { id: string; name: string }[], id = (name: string) => apps.find((app) => app.name === name)!.id;
+  const person = { name: "Cleo", email: "cleo.koup.test@gmail.com", password: "test-password" };
+  const made = await call("olga", "/people", "POST", { ...person, apps: [id("Meta Ads (practice)"), id("Test Meta"), "not-an-app"] });
+  expect(made.status).toBe(200);
+  const rights = (await call("olga", "/people")).data.find((one: any) => one.id === made.data.id).apps;
+  expect(rights[id("Meta Ads (practice)")]).toMatchObject({ can_use: 1, can_change: 0 });
+  // Meta is switched off for everyone here, so its own list says what was given.
+  expect((await call("olga", "/meta")).data.people.find((one: any) => one.id === made.data.id).actions).toEqual(["read"]);
+  const none = await call("olga", "/people", "POST", { ...person, name: "Dan", email: "dan.koup.test@gmail.com" });
+  for (const right of Object.values((await call("olga", "/people")).data.find((one: any) => one.id === none.data.id).apps) as any[]) expect(right.can_use).toBeFalsy();
+  // An admin adds people, but does not choose their apps.
+  await call("olga", `/people/${ids.maya}`, "PATCH", { admin: true });
+  expect((await call("maya", "/people", "POST", { ...person, name: "Eva", email: "eva.koup.test@gmail.com", apps: [id("Test Meta")] })).status).toBe(403);
+}, 60_000);
+
+test("Windsor and GHL say what is wrong without a key, and never the key", async () => {
+  const { windsor, ghl } = await import("../src/windsor-ghl.ts"), { config } = await import("../src/config.ts"), file = config.liveEnvFile;
+  config.liveEnvFile = "/nonexistent";
+  for (const app of [windsor, ghl]) {
+    expect(app.tools.every((tool) => !tool.changes)).toBe(true);
+    const answer = await app.call("clients", {});
+    expect(answer).toMatchObject({ isError: true }); expect(answer.content[0]!.text).toMatch(/could not be reached right now/);
+  }
+  config.liveEnvFile = file;
+});
+
 test("trying many names from one place is stopped", async () => {
   const attempt = (i: number, from: string) => fetch(`${koup.url}/api/login`, { method: "POST", headers: { "x-forwarded-for": from }, body: JSON.stringify({ email: `nobody${i}@koup.test`, password: "wrong" }) }).then((response) => response.status);
   for (let i = 0; i < 50; i++) expect(await attempt(i, "203.0.113.9")).toBe(401);

@@ -32,6 +32,8 @@ const OWNER_HINT = [
   "Windsor: $WINDSOR_DATA_BASE_URL with api_key=$WINDSOR_API_KEY.",
 ].join(" ");
 
+/** On the server nobody has these links: Windsor and GHL are company apps there (`src/windsor-ghl.ts`). */
+const hasLinks = (user: User) => { try { return /^WINDSOR_API_KEY=./m.test(readFileSync(join(profileDir(user), ".env"), "utf8")); } catch { return false; } };
 function writePrivate(path: string, body: string) {
   const temp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
   writeFileSync(temp, body, { mode: 0o600 });
@@ -61,14 +63,14 @@ export function writeProfileConfig(user: User) {
     cron: { max_parallel_jobs: 1 },
     // Commands run inside the person's own container, so Hermes does not stop to ask about each one.
     approvals: { mode: "off", unattended_mode: "approve", cron_mode: "approve" },
-    platform_hints: { api_server: { replace: user.role === "owner" ? HINT + OWNER_HINT : bot ? BOT_HINT : HINT } },
+    platform_hints: { api_server: { replace: user.role === "owner" && hasLinks(user) ? HINT + OWNER_HINT : bot ? BOT_HINT : HINT } },
     platform_toolsets: { api_server: sets, cron: sets.filter((name) => name !== "cronjob") },
     terminal: {
       backend: "docker", docker_image: config.sandboxImage, docker_run_as_host_user: true, container_persistent: true,
       docker_volumes: [`${filesDir(user)}:/workspace`], container_cpu: powerOf(user).cpu, container_memory: Math.round(powerOf(user).ram * 1024),
       // Docker copies the address book of the Wi-Fi at the moment the container is made. After a change of Wi-Fi nothing could be found any more, so it gets fixed ones.
       // When the server is busy, everything else on it goes first. 1024 is the normal weight.
-      docker_extra_args: ["--cpu-shares", "256", "--dns", "1.1.1.1", "--dns", "8.8.8.8", ...(config.terminalNetwork ? ["--network", config.terminalNetwork] : [])], ...(user.role === "owner" ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
+      docker_extra_args: ["--cpu-shares", "256", "--dns", "1.1.1.1", "--dns", "8.8.8.8", ...(config.terminalNetwork ? ["--network", config.terminalNetwork] : [])], ...(user.role === "owner" && hasLinks(user) ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
     },
     skills: { external_dirs: [sharedRoot(user)], disabled: skillsOff(user) },
     plugins: { enabled: [], disabled: [] },

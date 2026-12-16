@@ -16,15 +16,16 @@ export function PeoplePage({ me }: { me: Me }) {
   const owner = me.role === "owner", { data, error, reload } = useLoad(() => api<Person[]>("/people"), [], "people"), apps = useLoad(async () => owner ? await api<AppRow[]>("/company") : [], [], "company"), [busy, setBusy] = useState(false), [adding, setAdding] = useState(false);
   const add = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setBusy(true);
-    const body = Object.fromEntries(new FormData(event.currentTarget));
+    const form = new FormData(event.currentTarget), body = { ...Object.fromEntries(form), apps: form.getAll("apps") } as Record<string, unknown>;
     let made = "";
-    if (await attempt(async () => { made = (await api<{ id: string }>("/people", "POST", body)).id; })) { toast(`${body.name} is added.${owner ? " Now choose their apps." : ""}`); go(`/settings/people/${made}`); } else void reload();
+    if (await attempt(async () => { made = (await api<{ id: string }>("/people", "POST", body)).id; })) { toast(`${body.name} is added.`); go(`/settings/people/${made}`); } else void reload();
     setBusy(false);
   };
   return <><Title text="Each person has their own agent, chats and memory." action={<button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Add person</button>}>People</Title><Oops error={error || apps.error} />
     <div className="cds big">{data?.map((person) => <button className={`pc ${person.active ? "" : "is-off"}`} key={person.id} onClick={() => go(`/settings/people/${person.id}`)}><span className="ph"><Pic name={person.name} big /><span><b>{person.name}</b><span className="small">{person.email}</span></span><span className="tag">{!person.active ? "Turned off" : ROLES[person.role]}</span></span>
       {owner && <span className="pa">{apps.data?.map((app) => <span key={app.id}><em>{app.name}</em><LevelTag level={levelFrom(person.apps?.[app.id])} /></span>)}</span>}</button>)}</div>
     {adding && <Pop title="Add a person" close={() => setAdding(false)}><form className="frm plain" onSubmit={add}><Field label="Name" name="name" autoFocus /><Field label="Email" name="email" type="email" autoComplete="off" /><Field label="First password" name="password" type="password" autoComplete="new-password" minLength={8} placeholder="8 letters or more" />
+      {owner && Boolean(apps.data?.length) && <fieldset className="ticks"><legend>Apps they can use</legend>{apps.data!.map((app) => <label key={app.id}><input type="checkbox" name="apps" value={app.id} /><span><b>{app.name}</b><span className="small">{app.meta ? "Reads your ad accounts" : app.url}</span></span></label>)}<p className="small">They can only read. You can change this later on their page.</p></fieldset>}
       <div><button className="btn p" disabled={busy}>{busy ? "Creating, up to a minute…" : "Add person"}</button></div></form></Pop>}</>;
 }
 

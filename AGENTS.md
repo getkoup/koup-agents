@@ -19,6 +19,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Artifacts: pages, charts and pictures beside the chat, with versions, saved entries, and buttons that talk to the agent.
 - At most 3 working chats and 1 scheduled job at a time, per person and per agent. More messages wait and start by themselves.
 - Schedules, made by asking in a chat. Results arrive in that same chat.
+- Windsor and GHL are company apps inside Koup (`src/windsor-ghl.ts`), read-only. Their keys are in `production-live.env` and reach no agent. The owner ticks the company apps of a new person in "Add person".
 - Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
 - Agents: made by the owner or an admin and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
 - Settings for how the agent behaves and what it remembers.
@@ -51,6 +52,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Models and `/` skills | `src/models.ts` |
 | Apps, access and confirm cards | `src/proxy.ts`, `src/outbound.ts` |
 | Koup's numbers, and a made-up Meta account | `src/koup-data.ts`, `data-guide/`, `src/practice-meta.ts` |
+| Windsor and GHL | `src/windsor-ghl.ts` |
 | Artifacts | `src/artifacts.ts`, `src/parts.ts`, `src/page-helper.ts`, `src/photo.ts`, `web/artifacts.tsx` |
 | Agents (called bots in the code), who may open what | `src/bots.ts`, `web/agents.tsx`, `web/face.tsx` |
 | Deleting a person | `src/remove.ts`, `deleteProfile` in `src/hermes.ts` |

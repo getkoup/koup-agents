@@ -44,11 +44,17 @@ export function tablesInPlan(plan: unknown, found = new Set<string>()) {
   return found;
 }
 
+/** One value from the file with the company's keys. It must never reach an agent, a log or an error message. */
+export function companyKey(name: string) {
+  try {
+    const line = readFileSync(config.liveEnvFile, "utf8").split(/\r?\n/).find((item) => item.startsWith(`${name}=`));
+    return line?.slice(line.indexOf("=") + 1).trim().replace(/^(["'])(.*)\1$/, "$2") || null;
+  } catch { return null; }
+}
 let db: SQL | null = null;
-function connection() {
+export function connection() {
   if (db) return db;
-  const line = readFileSync(config.liveEnvFile, "utf8").split(/\r?\n/).find((item) => item.startsWith("KOUP_LIVE_READONLY_DATABASE_URL="));
-  const url = line?.slice(line.indexOf("=") + 1).trim().replace(/^(["'])(.*)\1$/, "$2");
+  const url = companyKey("KOUP_LIVE_READONLY_DATABASE_URL");
   if (!url) throw new Error("no login");
   // The login is shared with other tools, and it allows 10 connections. Koup opens up to 7 when it needs them and lets go of them when idle.
   return db = new SQL(url, { max: 7, idleTimeout: 20, connectionTimeout: 15 });
@@ -71,8 +77,8 @@ async function query(input: string) {
 }
 
 const topics = { rules: "rules.md", definitions: "definitions.md", traps: "traps.md", queries: "queries.md", freshness: "freshness.md" } as const;
-const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required });
-const reply = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], isError });
+export const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required });
+export const reply = (text: string, isError = false) => ({ content: [{ type: "text" as const, text }], isError });
 
 const tools: AppTool[] = [
   { name: "guide", description: "Read this first. How clients, spend, leads, bookings and revenue are stored and counted so numbers match Koup Platform. Topics: rules (start here), definitions, traps, queries (ready-made SQL), freshness.", inputSchema: object({ topic: { type: "string", enum: Object.keys(topics) } }), changes: false },
