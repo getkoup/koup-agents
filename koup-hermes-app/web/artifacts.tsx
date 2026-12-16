@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { api, type ArtifactRef, type ArtifactRow } from "./api.ts";
 import { attempt, day, go, Head, Icon, toast, useClose, useLoad } from "./ui.tsx";
 
@@ -31,7 +31,7 @@ export function Shot({ item, version, tall, fit, className = "" }: { item: Artif
   const scale = width / WIDTH, page = item.mime === "text/html";
   return <span ref={box} className={`shot ${className}`} style={page ? { height: height * scale } : fit ? { maxHeight: 360 } : { height: tall * scale }}>
     {!page ? <img src={url({ id: item.id, version })} alt="" loading="lazy" style={fit ? { maxHeight: 360 } : undefined} />
-      : width > 0 && look && <iframe ref={frame} title={item.title} src={`${url({ id: item.id, version })}?${look}`} sandbox="allow-scripts" loading="lazy" tabIndex={-1} aria-hidden="true" style={{ height: tall, transform: `scale(${scale})` }} />}</span>;
+      : width > 0 && look && <iframe ref={frame} title={item.title} src={`${url({ id: item.id, version })}?${look}`} sandbox="allow-scripts" scrolling="no" loading="lazy" tabIndex={-1} aria-hidden="true" style={{ height: tall, transform: `scale(${scale})` }} />}</span>;
 }
 
 export function ArtifactCard({ item, version, small }: { item: ArtifactRow; version: number; small?: boolean }) {
@@ -73,9 +73,20 @@ export function Library({ path, person }: { path: string; person?: string }) {
     {data && !found.length && <p className="small" style={{ padding: "22px 0" }}>{query ? "No artifacts found." : person ? "No artifacts yet." : "Nothing here yet. Ask in a chat, for example “show my ad spend as a chart”."}</p>}</>;
 }
 
+/** The line between the chat and the viewer. Drag it, or use the arrow keys. A double click puts it back. */
+function Grip({ width, onChange }: { width: number; onChange: (width: number) => void }) {
+  const real = (grip: Element) => Math.round(grip.parentElement!.getBoundingClientRect().width);
+  const keep = (next: number) => { onChange(next); try { localStorage.setItem("koup-view", String(next)); } catch { /* private window */ } };
+  return <div className="grip" role="separator" aria-orientation="vertical" aria-label="Change the width" aria-valuenow={width || undefined} title="Drag to change the width" tabIndex={0}
+    onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); }}
+    onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) onChange(Math.max(320, Math.round(event.currentTarget.parentElement!.getBoundingClientRect().right - event.clientX))); }}
+    onLostPointerCapture={(event) => keep(real(event.currentTarget))} onDoubleClick={() => keep(0)}
+    onKeyDown={(event) => { const step = event.key === "ArrowLeft" ? 40 : event.key === "ArrowRight" ? -40 : 0; if (step) { event.preventDefault(); keep(Math.max(320, real(event.currentTarget) + step)); } }} />;
+}
+
 type Detail = { id: string; title: string; kind: string; mime: string; chatId: string | null; mine: boolean; changed: boolean; versions: { version: number; at: number }[] };
 export function Viewer({ shown, look, close, path }: { shown: Shown; look: string; close: () => void; path: string }) {
-  const [full, setFull] = useState(false), [broken, setBroken] = useState(""), [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null), { open } = useContext(Viewing);
+  const [width, setWidth] = useState(() => { try { return Number(localStorage.getItem("koup-view")) || 0; } catch { return 0; } }), [full, setFull] = useState(false), [broken, setBroken] = useState(""), [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null), { open } = useContext(Viewing);
   const ref = "artifact" in shown ? shown.artifact : null, { data, error } = useLoad(async () => ref ? api<Detail>(`/artifacts/${ref.id}`) : null, [ref?.id, ref?.version]);
   const [kept, setKept] = useState<Detail | null>(null);
   useEffect(() => { if (data) { setKept(data); setChanged(data.changed); } }, [data]);
@@ -116,7 +127,7 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
   useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector(".menu")) close(); }; addEventListener("keydown", key); return () => removeEventListener("keydown", key); }, [close]);
   const bar = (title: string, note: string, buttons?: React.ReactNode) => <div className="vh"><div className="n"><b>{title}</b><span className="small">{note}</span></div>{buttons}
     <button className="ic full-b" aria-label={full ? "Smaller" : "Full screen"} title={full ? "Smaller" : "Full screen"} onClick={() => setFull(!full)}><Icon name="full" /></button><button className="ic" aria-label="Close" title="Close" onClick={close}><Icon name="x" /></button></div>;
-  const wrap = (label: string, inside: React.ReactNode) => <section className={`view ${full ? "full" : ""}`} aria-label={label}>{inside}</section>;
+  const wrap = (label: string, inside: React.ReactNode) => <section className={`view ${full ? "full" : ""}`} style={width ? { "--w": `${width}px` } as CSSProperties : undefined} aria-label={label}><Grip width={width} onChange={setWidth} />{inside}</section>;
   if (!ref) {
     const { file } = shown as Extract<Shown, { file: unknown }>;
     return wrap("File", <>{bar(file.name, isVideo(file.name) ? "Video" : "Photo", <a className="ic" href={file.url} download={file.name} aria-label="Download" title="Download"><Icon name="get" /></a>)}<div className="vb">{broken === file.url ? <p className="small" style={{ padding: 24, textAlign: "center" }}>This browser cannot play this video. You can download it instead.</p> : isVideo(file.name) ? <video src={file.url} controls playsInline onError={() => setBroken(file.url)} /> : <img src={file.url} alt={file.name} />}</div></>);
