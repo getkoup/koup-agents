@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type ArtifactRef, type ArtifactRow } from "./api.ts";
 import { fitPanels, Grip } from "./grip.tsx";
-import { attempt, changed, day, go, Head, Icon, isGone, More, pin, PinButton, removeLater, Rename, toast, useClose, useGone, useLoad } from "./ui.tsx";
+import { Share } from "./share.tsx";
+import { attempt, changed, day, draft, go, Head, Icon, isGone, More, pin, PinButton, removeLater, Rename, toast, useClose, useGone, useLoad } from "./ui.tsx";
 
 export type Shown = { artifact: ArtifactRef } | { file: { url: string; name: string } };
 /** What is open beside the page, how to open something else, and what this person pinned. */
@@ -55,14 +56,14 @@ export function Shot({ item, version, tall, fit, className = "" }: { item: Artif
 }
 
 export function ArtifactCard({ item, version, small }: { item: ArtifactRow; version: number; small?: boolean }) {
-  const { shown, open, pins } = useContext(Viewing), [naming, setNaming] = useState(false), now = shown && "artifact" in shown && shown.artifact.id === item.id && shown.artifact.version === version;
+  const { shown, open, pins } = useContext(Viewing), [naming, setNaming] = useState(false), [sharing, setSharing] = useState(false), now = shown && "artifact" in shown && shown.artifact.id === item.id && shown.artifact.version === version;
   // Someone who only looks at another person's artifacts cannot pin or change them.
   const pinned = pins.some((one) => one.id === item.id), show = () => open({ artifact: { id: item.id, version } }), keep = () => pinArtifact(item.id, !pinned);
   return <article className={`art ${now ? "now" : ""}`}><button className="q-hit" aria-label={`Open ${item.title}`} onClick={show} /><Shot item={item} version={version} tall={small ? 520 : 470} fit={!small} />
-    <div className="foot"><Icon name="art" /><span>{naming ? <Rename value={item.title} max={100} onDone={(title) => { setNaming(false); void renameArtifact(item.id, title); }} /> : <strong>{item.title}</strong>}<em>{kindName(item.kind)}{small ? `${item.bot ? ` · ${item.bot}` : ""} · ${when(item.at)}` : item.versions > 1 ? ` · Version ${version}` : ""}</em></span>
+    <div className="foot"><Icon name="art" /><span>{naming ? <Rename value={item.title} max={100} onDone={(title) => { setNaming(false); void renameArtifact(item.id, title); }} /> : <strong>{item.title}</strong>}<em>{kindName(item.kind)}{small ? `${item.bot ? ` · ${item.bot}` : item.from ? ` · from ${item.from}` : ""} · ${when(item.at)}` : item.versions > 1 ? ` · Version ${version}` : ""}</em></span>
       {item.mine !== undefined && <><PinButton name={item.title} on={pinned} onClick={keep} /><More name={item.title} pinned={pinned} onPin={keep} onRename={item.mine ? () => setNaming(true) : undefined} onDelete={item.mine ? () => removeArtifact(item) : undefined}>
-        <a className="row" href={`${url({ id: item.id, version })}?download=1`} download><Icon name="get" /><span>Download</span></a>{small && item.chatId && <button className="row" onClick={() => go(`/chat/${item.chatId}`)}><Icon name="chat" /><span>Go to chat</span></button>}</More></>}
-      {!small && <button className="btn hide-p" onClick={show}>Open</button>}</div></article>;
+        {item.canShare && <button className="row" onClick={() => setSharing(true)}><Icon name="share" /><span>Share</span></button>}<a className="row" href={`${url({ id: item.id, version })}?download=1`} download><Icon name="get" /><span>Download</span></a>{small && item.chatId && <button className="row" onClick={() => go(`/chat/${item.chatId}`)}><Icon name="chat" /><span>Go to chat</span></button>}</More></>}
+      {!small && <button className="btn hide-p" onClick={show}>Open</button>}</div>{sharing && <Share id={item.id} title={item.title} close={() => setSharing(false)} />}</article>;
 }
 const when = (at: number) => new Date(at).toLocaleString([], day(at) === "Today" ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short" });
 
@@ -88,13 +89,13 @@ export function Library({ path, person }: { path: string; person?: string }) {
   const { data, error, reload } = useLoad(() => api<ArtifactRow[]>(path), [path], `library ${path}`), [query, setQuery] = useState(""), [kind, setKind] = useState(""), { pins } = useContext(Viewing);
   useGone();
   useEffect(() => {
-    const hear = (event: Event) => { if (["artifact", "artifact-gone"].includes((event as CustomEvent).detail.type)) void reload(); };
+    const hear = (event: Event) => { if (["artifact", "artifact-gone", "artifact-share"].includes((event as CustomEvent).detail.type)) void reload(); };
     addEventListener("koup-event", hear); return () => removeEventListener("koup-event", hear);
   }, [reload]);
   const all = (data ?? []).filter((item) => !isGone(item.id)), kinds = [...new Set(all.map((item) => item.kind))].sort();
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean), found = all.filter((item) => (!kind || item.kind === kind) && words.every((word) => `${item.title} ${item.kind} ${item.chatTitle ?? ""} ${item.bot ?? ""}`.toLowerCase().includes(word)));
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean), found = all.filter((item) => (!kind || item.kind === kind) && words.every((word) => `${item.title} ${item.kind} ${item.chatTitle ?? ""} ${item.bot ?? ""} ${item.from ?? ""}`.toLowerCase().includes(word)));
   const pinned = (item: ArtifactRow) => pins.some((one) => one.id === item.id), group = (item: ArtifactRow) => pinned(item) ? "Pinned" : day(item.at), groups = ["Pinned", "Today", "Yesterday", "Last 7 days", "Older"];
-  return <>{!person && <Head title="Artifacts">Charts, reports and pages your agent made, from all your chats and from the agents you use.</Head>}
+  return <>{!person && <Head title="Artifacts">Charts, reports and pages your agent made, from all your chats, from the agents you use, and what others shared with you.</Head>}
     <div className="tools"><label className="find"><Icon name="search" /><input aria-label="Search artifacts" placeholder="Search artifacts and chats" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       {kinds.length > 1 && <div className="chs">{["", ...kinds].map((item) => <button key={item} className={`ch ${kind === item ? "on" : ""}`} aria-pressed={kind === item} onClick={() => setKind(item)}>{item ? kindName(item) : "All"}<em>{item ? all.filter((one) => one.kind === item).length : all.length}</em></button>)}</div>}</div>
     {error && <p className="err">{error}</p>}
@@ -102,9 +103,10 @@ export function Library({ path, person }: { path: string; person?: string }) {
     {data && !found.length && <p className="small" style={{ padding: "22px 0" }}>{query || kind ? "No artifacts found." : person ? "No artifacts yet." : "Nothing here yet. Ask in a chat, for example “show my ad spend as a chart”."}</p>}</>;
 }
 
-type Detail = { id: string; title: string; kind: string; mime: string; chatId: string | null; mine: boolean; shared: boolean; changed: boolean; versions: { version: number; at: number }[] };
+type Detail = { id: string; title: string; kind: string; mime: string; chatId: string | null; mine: boolean; shared: boolean; changed: boolean; versions: { version: number; at: number; by: string | null }[]; level: "view" | "edit" | null; canShare: boolean; maker: string; sharedWith: number; items: object[]; history: { at: number; item: string | null; status: string; person: string; what: string }[] };
+const ENDED: Record<string, string> = { done: "Done", declined: "Said no", failed: "Did not work", blocked: "Blocked", unsure: "Please check" };
 export function Viewer({ shown, look, close, path }: { shown: Shown; look: string; close: () => void; path: string }) {
-  const [full, setFull] = useState(false), [broken, setBroken] = useState(""), [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null), { open, pins } = useContext(Viewing), [naming, setNaming] = useState(false);
+  const [full, setFull] = useState(false), [broken, setBroken] = useState(""), [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null), { open, pins } = useContext(Viewing), [naming, setNaming] = useState(false), [sharing, setSharing] = useState(false), [past, setPast] = useState(false), pastBox = useRef<HTMLDivElement>(null);
   const ref = "artifact" in shown ? shown.artifact : null, { data, error, reload } = useLoad(async () => ref ? api<Detail>(`/artifacts/${ref.id}`) : null, [ref?.id, ref?.version], ref ? `artifact ${ref.id}` : "");
   const [kept, setKept] = useState<Detail | null>(null);
   useEffect(() => { if (data) { setKept(data); setChanged(data.changed); } }, [data]);
@@ -137,11 +139,11 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
     addEventListener("message", hear); return () => removeEventListener("message", hear);
   }, []);
   useEffect(() => {
-    if (!ref || !kept?.mine || kept.id !== ref.id) return;
+    if (!ref || !kept?.level || kept.id !== ref.id) return;
     const hear = (event: MessageEvent) => {
       const said = event.data;
       if (!frame.current || event.source !== frame.current.contentWindow || !said?.koup) return;
-      if (said.koup === "save") {
+      if (said.koup === "save" && kept.level === "edit") {
         clearTimeout(waiting.current?.timer);
         waiting.current = { id: ref.id, timer: setTimeout(() => void keep(), 400), body: { saved: said.saved, was: said.was } };
         setChanged(Object.keys(said.saved ?? {}).length > 0);
@@ -150,23 +152,33 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
       if ((said.koup === "ask" || said.koup === "tell") && navigator.userActivation?.isActive !== false && document.activeElement === frame.current) {
         void attempt(async () => {
           await keep();
-          const { chatId } = await api(`/artifacts/${ref.id}/say`, "POST", { kind: said.koup, text: said.text, data: said.data });
-          toast(said.koup === "tell" ? "Noted. The agent sees it with your next message." : path === `/chat/${chatId}` ? "Sent to the agent." : "Sent to the agent. The answer comes in this artifact's chat.");
-          setKept((now) => now && now.id === ref.id ? { ...now, chatId } : now);
+          // The chat beside the artifact gets the message, not the one the artifact was first made in.
+          const beside = path.match(/^\/(?:chat|agents\/[^/]+\/c)\/([^/]+)$/)?.[1];
+          const { chatId, bot } = await api(`/artifacts/${ref.id}/say`, "POST", { kind: said.koup, text: said.text, data: said.data, ...(beside ? { chat: beside } : {}) });
+          toast(said.koup === "tell" ? "Noted. The agent sees it with your next message." : "Sent to the agent.");
+          if (said.koup === "ask" && chatId !== beside) beyond(bot ? `/agents/${bot}/c/${chatId}` : `/chat/${chatId}`);
         });
       }
     };
     addEventListener("message", hear); addEventListener("pagehide", keep);
     return () => { removeEventListener("message", hear); removeEventListener("pagehide", keep); void keep(); };
-  }, [ref?.id, kept?.id, kept?.mine, path]);
+  }, [ref?.id, kept?.id, kept?.level, path]);
+  /** Goes to another page and keeps the artifact open beside it. On a phone the artifact would cover the chat. */
+  const beyond = (to: string) => { go(to); if (innerWidth > 900 && ref) setTimeout(() => open({ artifact: ref }), 60); };
+  const chatAbout = () => { draft.about = { id: ref!.id, title: kept!.title }; beyond("/"); window.dispatchEvent(new Event("koup-about")); };
+  // Someone did something with a suggestion. The open page shows it without loading again.
+  useEffect(() => {
+    const hear = (event: Event) => { const news = (event as CustomEvent).detail; if (news.type === "artifact-changes" && ref && news.id === ref.id) api<Detail>(`/artifacts/${ref.id}`).then((now) => { setKept(now); frame.current?.contentWindow?.postMessage({ koup: "items", items: now.items }, "*"); }, () => {}); };
+    addEventListener("koup-event", hear); return () => removeEventListener("koup-event", hear);
+  }, [ref?.id]);
   // A tab that was hidden may have missed a new version.
   useEffect(() => {
     const hear = (event: Event) => { if ((event as CustomEvent).detail.type !== "hello" || !ref || kept?.id !== ref.id || kept.versions[0]?.version !== ref.version) return;
       api<Detail>(`/artifacts/${ref.id}`).then((now) => { if (now.versions[0]!.version > ref.version) open({ artifact: { id: ref.id, version: now.versions[0]!.version } }); }, () => {}); };
     addEventListener("koup-event", hear); return () => removeEventListener("koup-event", hear);
   }, [ref?.id, ref?.version, kept, open]);
-  useClose(menu, box, () => setMenu(false));
-  useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector(".menu")) close(); }; addEventListener("keydown", key); return () => removeEventListener("keydown", key); }, [close]);
+  useClose(menu, box, () => setMenu(false)); useClose(past, pastBox, () => setPast(false));
+  useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector(".menu,dialog[open]")) close(); }; addEventListener("keydown", key); return () => removeEventListener("keydown", key); }, [close]);
   const bar = (title: React.ReactNode, note: string, buttons?: React.ReactNode) => <div className="vh"><div className="n">{typeof title === "string" ? <b>{title}</b> : title}<span className="small">{note}</span></div>{buttons}
     <button className="ic full-b" aria-label={full ? "Smaller" : "Full screen"} title={full ? "Smaller" : "Full screen"} onClick={() => setFull(!full)}><Icon name="full" /></button><button className="ic" aria-label="Close" title="Close" onClick={close}><Icon name="x" /></button></div>;
   const wrap = (label: string, inside: React.ReactNode) => <section className={`view ${full ? "full" : ""}`} aria-label={label}><Grip panel="view" />{inside}</section>;
@@ -180,12 +192,16 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
   const remove = () => { close(); removeArtifact(item!, () => open({ artifact: ref })); };
   const reset = () => { if (!confirm("Put back the original numbers? What you typed in this artifact is removed.")) return; clearTimeout(waiting.current?.timer); waiting.current = null; void attempt(() => api(`/artifacts/${ref.id}/saved`, "DELETE")).then((worked) => { if (worked) { setChanged(false); setFresh((now) => now + 1); } }); };
   const name = !item ? "" : naming ? <Rename value={item.title} max={100} onDone={(title) => { setNaming(false); void renameArtifact(item.id, title); }} /> : item.mine ? <button className="q-title" title="Click to rename" onClick={() => setNaming(true)}>{item.title}</button> : item.title;
-  return wrap("Artifact", <>{bar(name, item ? kindName(item.kind) : "", item && <>
+  return wrap("Artifact", <>{bar(name, item ? `${kindName(item.kind)}${item.mine ? "" : ` · ${item.maker}${item.level === "view" ? " · You can view" : ""}`}` : "", item && <>
     {item.versions.length > 1 && <div ref={box}><button className="ver" aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}>Version {ref.version}<Icon name="down" /></button>
-      {menu && <div className="menu" style={{ right: 60, top: 46, width: 220, maxHeight: 360, overflow: "auto" }}>{item.versions.map(({ version, at }, i) => <button key={version} className="row" onClick={() => { setMenu(false); open({ artifact: { id: ref.id, version } }); }}><span>Version {version}<small>{i ? "" : "Newest · "}{new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></span>{version === ref.version && <Icon name="check" />}</button>)}</div>}</div>}
-    {item.mine && changed && <button className="ver" title="Put back the original numbers" onClick={reset}>Reset</button>}
-    {item.chatId && path !== `/chat/${item.chatId}` && <button className="ic" aria-label="Go to chat" title="Go to chat" onClick={() => go(`/chat/${item.chatId}`)}><Icon name="chat" /></button>}
+      {menu && <div className="menu" style={{ right: 60, top: 46, width: 220, maxHeight: 360, overflow: "auto" }}>{item.versions.map(({ version, at }, i) => <button key={version} className="row" onClick={() => { setMenu(false); open({ artifact: { id: ref.id, version } }); }}><span>Version {version}<small>{i ? "" : "Newest · "}{new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}{item.versions.some((one) => one.by && one.by !== item.maker) && ` · ${item.versions[i]!.by ?? item.maker}`}</small></span>{version === ref.version && <Icon name="check" />}</button>)}</div>}</div>}
+    {item.history.length > 0 && <div ref={pastBox}><button className="ver" aria-haspopup="true" aria-expanded={past} onClick={() => setPast(!past)}>{item.history.length} {item.history.length === 1 ? "change" : "changes"}<Icon name="down" /></button>
+      {past && <div className="menu past" style={{ right: 60, top: 46 }}>{item.history.map((one, i) => <div key={i}><b>{one.what}</b><small>{ENDED[one.status] ?? one.status} · {one.person} · {new Date(one.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></div>)}</div>}</div>}
+    {item.level === "edit" && changed && <button className="ver" title="Put back the original numbers" onClick={reset}>Reset</button>}
+    {item.chatId && path !== `/chat/${item.chatId}` && <button className="ic" aria-label="Go to chat" title="Go to the chat that made it" onClick={() => go(`/chat/${item.chatId}`)}><Icon name="back" /></button>}
+    {item.level && <button className="ver" title="Start a new chat about this with your own agent" onClick={chatAbout}><Icon name="chat" /><span className="hide-p">Chat about this</span></button>}
+    {item.canShare && <button className="ic" aria-label="Share" title={item.sharedWith ? `Shared with ${item.sharedWith}` : "Share"} onClick={() => setSharing(true)}><Icon name="share" /></button>}
     {seen && <PinButton name={item.title} on={pinned} onClick={keepIt} />}
-    <More name={item.title} pinned={pinned} onPin={seen ? keepIt : undefined} onRename={item.mine ? () => setNaming(true) : undefined} onDelete={item.mine ? remove : undefined}><a className="row" href={`${url(ref)}?download=1`} download><Icon name="get" /><span>Download</span></a></More></>)}
+    <More name={item.title} pinned={pinned} onPin={seen ? keepIt : undefined} onRename={item.mine ? () => setNaming(true) : undefined} onDelete={item.mine ? remove : undefined}><a className="row" href={`${url(ref)}?download=1`} download><Icon name="get" /><span>Download</span></a></More></>)}{sharing && item && <Share id={item.id} title={item.title} close={() => { setSharing(false); void reload(); }} />}
     <div className="vb">{item && (item.mime === "text/html" ? <iframe ref={frame} key={`${page.id} ${page.from} ${page.skin}`} title={item.title} src={`${url({ id: page.id, version: page.from })}?${look}`} onLoad={() => { if (spot.current.y || spot.current.x) frame.current?.contentWindow?.postMessage({ koup: "place", ...spot.current }, "*"); }} sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads" /> : <img src={url(ref)} alt={item.title} />)}</div></>);
 }

@@ -1,0 +1,194 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { startKoup } from "./fake-hermes.ts";
+
+// Sharing artifacts between accounts, suggestions, the rules for Meta and Analytics, on a fake Hermes and a made-up Meta.
+let koup: Awaited<ReturnType<typeof startKoup>>;
+const cookies: Record<string, string> = {}, ids: Record<string, string> = {};
+async function call(who: string, path: string, method = "GET", body?: unknown) {
+  const response = await fetch(`${koup.url}/api${path}`, { method, headers: { cookie: cookies[who] ?? "" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { status: response.status, data: await response.json().catch(() => null) as any };
+}
+const ok = async (...args: Parameters<typeof call>) => { const { status, data } = await call(...args); if (status !== 200) throw new Error(`${args.join(" ")}: ${status} ${JSON.stringify(data)}`); return data; };
+const settled = async (who: string, id: string) => { for (let i = 0; i < 100; i++) { const chat = await ok(who, `/chats/${id}`); if (!chat.live) return chat; await Bun.sleep(100); } throw new Error("no answer"); };
+const say = async (who: string, text: string, more: { bot?: string; chat?: string; about?: string } = {}) => {
+  const { chat, ...rest } = more, { id } = await ok(who, chat ? `/chats/${chat}/messages` : "/chats", "POST", { text, model: "gpt-6.2-sol", effort: "medium", ...rest });
+  return settled(who, id);
+};
+const last = (chat: any) => chat.items.findLast((item: any) => item.type === "assistant").text as string;
+const card = (chat: any) => chat.items.findLast((item: any) => item.type === "note" && item.kind === "confirm");
+const doing = (tool: string, args: object) => `do ${tool} ${JSON.stringify(args)}`;
+const make = async (who: string, title: string, more: { bot?: string } = {}) => (await say(who, doing("artifact", { action: "show", title, kind: "report", html: `<h1>${title}</h1><span data-koup-status="s1"></span>`, data: { n: 1 } }), more)).artifacts[0].id as string;
+const share = (id: string, person: string, level: string, who = "olga") => call(who, `/artifacts/${id}/share`, "PUT", { person: ids[person], level });
+const press = async (who: string, id: string, body: object) => { const { chatId } = await ok(who, `/artifacts/${id}/say`, "POST", { kind: "ask", text: "input", ...body }); return settled(who, chatId); };
+const meta = (who: string, tool: string, args: object, more: { bot?: string; chat?: string } = {}, extra = {}) => say(who, doing("use_app", { app: "Test Meta", tool, arguments: args, ...extra }), more);
+const rule = (person: string, actions: string[], max: number | null = null, accounts: string[] | null = null) => ok("olga", `/meta/rules/${ids[person]}`, "PUT", { actions, max, accounts });
+const yes = async (who: string, chat: any, answer = true) => { await ok(who, `/notes/${card(chat).id}`, "POST", { yes: answer }); return card(await ok(who, `/chats/${chat.id}`)).data; };
+let bot = "";
+
+beforeAll(async () => {
+  koup = await startKoup(4780);
+  for (const who of ["olga", "maya", "ben"]) {
+    const response = await fetch(`${koup.url}/api/login`, { method: "POST", body: JSON.stringify({ email: `${who}@koup.test`, password: "test-password" }) });
+    cookies[who] = response.headers.get("set-cookie")!.split(";")[0]!;
+    ids[who] = (await ok(who, "/me")).id;
+  }
+  bot = ids.bot = (await ok("olga", "/bots", "POST", { name: "Sales", job: "Look at the ads." })).id;
+}, 60_000);
+afterAll(() => koup?.stop());
+
+test("an artifact shared to read can be opened and talked about, but not changed", async () => {
+  const id = await make("maya", "Plan");
+  expect((await call("ben", `/artifacts/${id}`)).status).toBe(404);
+  expect(last(await say("ben", doing("artifact", { action: "read", id })))).toContain("no artifact with that id");
+  expect((await share(id, "ben", "view", "ben")).status).toBe(404);
+  expect((await share(id, "ben", "view", "maya")).status).toBe(200);
+  expect((await ok("ben", "/artifacts"))[0]).toMatchObject({ id, title: "Plan", from: "Maya", mine: false, canShare: false, chatId: null });
+  expect(await ok("ben", `/artifacts/${id}`)).toMatchObject({ level: "view", mine: false, canShare: false, chatId: null });
+  expect((await fetch(`${koup.url}/api/artifacts/${id}/1`, { headers: { cookie: cookies.ben! } })).status).toBe(200);
+  const chat = await say("ben", "input", { about: id });
+  expect(last(chat)).toContain(`"Plan" (id ${id})`); expect(last(chat)).toContain("not change it");
+  expect(chat.artifacts.map((item: any) => item.id)).toEqual([id]);
+  expect(last(await say("ben", doing("artifact", { action: "read", id })))).toContain("read only");
+  expect(last(await say("ben", doing("artifact", { action: "edit", id, data: { n: 2 } })))).toContain("read only");
+  for (const [path, method, body] of [["", "PATCH", { title: "x" }], ["", "DELETE"], ["/saved", "PUT", { saved: {}, was: {} }], ["/share", "PUT", { person: ids.ben, level: "edit" }]] as const) expect((await call("ben", `/artifacts/${id}${path}`, method, body)).status).toBe(403);
+  // The chat Ben has about it is his own.
+  expect((await call("maya", `/chats/${chat.id}`)).status).toBe(404);
+  await share(id, "ben", "off", "maya");
+  expect((await call("ben", `/artifacts/${id}`)).status).toBe(404);
+  expect(last(await say("ben", doing("artifact", { action: "read", id }), { chat: chat.id }))).toContain("no artifact with that id");
+  expect((await ok("ben", `/chats/${chat.id}`)).artifacts).toEqual([]);
+}, 30_000);
+
+test("someone who can edit changes it for everyone, and nobody overwrites the other", async () => {
+  const id = await make("maya", "Costs");
+  await share(id, "ben", "edit", "maya");
+  expect(last(await say("ben", doing("artifact", { action: "edit", id, data: { n: 5 } })))).toContain("Maya changed this artifact meanwhile");
+  await say("ben", doing("artifact", { action: "read", id }));
+  expect(last(await say("ben", doing("artifact", { action: "edit", id, data: { n: 5 } })))).toContain("preview card");
+  expect((await ok("maya", `/artifacts/${id}`)).versions.map((item: any) => item.by)).toEqual(["Ben", "Maya"]);
+  expect(last(await say("maya", doing("artifact", { action: "edit", id, data: { n: 6 } })))).toContain("Ben changed this artifact meanwhile");
+  // A small change fits into the newest version, so it needs no new look.
+  expect(last(await say("maya", doing("artifact", { action: "edit", id, rows: [{ set: { n: 7 } }] })))).toContain("preview card");
+  expect((await call("ben", `/artifacts/${id}`, "DELETE")).status).toBe(403);
+}, 30_000);
+
+test("the owner shares what an agent made with someone who cannot use the agent", async () => {
+  const id = await make("olga", "Ads report", { bot });
+  expect((await share(id, "maya", "view")).status).toBe(200);
+  expect((await ok("maya", `/artifacts/${id}`)).maker).toBe("Sales");
+  expect(await ok("maya", "/bots")).toEqual([]);
+  expect((await call("maya", `/bots/${bot}`)).status).toBe(404);
+  const chat = await press("maya", id, { data: { suggestion: "s1" } });
+  expect(chat.bot).toBeNull();
+  expect(last(chat)).toContain('clicked the suggestion "s1"');
+  expect((await ok("olga", `/artifacts/${id}`)).items).toMatchObject([{ item: "s1", status: "progress", person: "Maya" }]);
+  expect((await call("ben", `/artifacts/${id}/say`, "POST", { kind: "ask", text: "x" })).status).toBe(404);
+}, 30_000);
+
+test("a button writes into the chat beside the artifact, not into the one that made it first", async () => {
+  const id = await make("maya", "Uploads"), first = (await ok("maya", `/artifacts/${id}`)).chatId, other = await say("maya", "hello");
+  expect((await press("maya", id, { chat: other.id, text: "Upload these", data: { ads: 3 } })).id).toBe(other.id);
+  expect((await ok("maya", `/chats/${first}`)).items.some((item: any) => item.text === "Upload these")).toBe(false);
+  // Without an open chat it goes to the chat that changed it last.
+  await say("maya", doing("artifact", { action: "edit", id, data: { n: 2 } }), { chat: other.id });
+  expect((await press("maya", id, {})).id).toBe(other.id);
+  // What was sent with the button reaches the agent in that chat.
+  expect(last(await press("maya", id, { chat: other.id, data: { ads: 3 } }))).toContain('{"ads":3}');
+  // Somebody else's chat is never used.
+  const bens = await say("ben", "hello");
+  expect((await press("maya", id, { chat: bens.id })).id).toBe(other.id);
+}, 30_000);
+
+test("Meta is off for everyone until the owner allows it", async () => {
+  expect((await call("maya", "/meta")).status).toBe(403);
+  expect((await call("maya", `/meta/rules/${ids.maya}`, "PUT", { actions: ["read"], max: null, accounts: null })).status).toBe(403);
+  for (const who of ["olga", "maya"]) expect(last(await meta(who, "ads_get_ad_accounts", {}))).toContain("has no app");
+  await rule("maya", ["read"]);
+  expect(last(await meta("maya", "ads_get_ad_accounts", {}))).toContain("has no app");
+  await ok("olga", "/meta", "PATCH", { on: true });
+  expect(last(await meta("maya", "ads_get_ad_accounts", {}))).toContain("Tint Lab");
+  expect(last(await meta("ben", "ads_get_ad_accounts", {}))).toContain("has no app");
+  expect((await call("maya", "/apps", "POST", { name: "Mine", url: "https://mcp.facebook.com/ads" })).data.error).toContain("only be added once");
+  expect((await call("olga", `/bots/${bot}/apps`, "PATCH", { app: (await ok("olga", "/meta")).app.id, level: "auto" })).status).toBe(400);
+}, 30_000);
+
+test("each right in Meta is checked by itself, and nothing happens without a yes", async () => {
+  const no = async (tool: string, args: object, why: string) => { const chat = await meta("maya", tool, args); expect(last(chat)).toContain(why); expect(card(chat)).toBeUndefined(); };
+  const NEW = { ad_account_id: "act_101", name: "Summer" }, spring = async () => last(await meta("maya", "ads_get_ad_entities", { ad_account_id: "act_101", entity_ids: ["9001"] }));
+  await rule("maya", ["read"]);
+  await no("ads_create_campaign", NEW, "not allowed this in Meta: upload");
+  await rule("maya", ["read", "upload"]);
+  const asked = await meta("maya", "ads_create_campaign", NEW);
+  expect(card(asked).data).toMatchObject({ status: "waiting", say: ["Ad account: Tint Lab"] });
+  expect((await yes("maya", asked)).status).toBe("done");
+  await no("ads_create_campaign", { ...NEW, status: "ACTIVE" }, "turn on");
+  await no("ads_create_campaign", { ...NEW, daily_budget: 1000 }, "not set a maximum budget");
+  await no("ads_update_entity", { entity_id: "9001", name: "X" }, "edit");
+  await no("ads_activate_entity", { entity_id: "9002" }, "turn on");
+  await no("ads_create_custom_audience", { name: "x" }, "not switched on");
+  // Budgets: up and down are two rights, and the maximum counts everything together.
+  await rule("maya", ["read", "lower"], 100);
+  await no("ads_update_entity", { entity_id: "9001", daily_budget: 6000 }, "raise budget");
+  await rule("maya", ["read", "raise"], 100);
+  await no("ads_update_entity", { entity_id: "9001", daily_budget: 4000 }, "lower budget");
+  await no("ads_update_entity", { entity_id: "9001", daily_budget: 6000, name: "Other" }, "edit");
+  await no("ads_update_entity", { entity_id: "9001", daily_budget: 6000, status: "ACTIVE" }, "turn on");
+  await no("ads_update_entity", { entity_id: "9001", lifetime_budget: 6000 }, "Other kinds of budget");
+  await no("ads_update_entity", { entity_id: "9001", daily_budget: 20000 }, "over the maximum");
+  const raise = await meta("maya", "ads_update_entity", { entity_id: "9001", daily_budget: 8000 });
+  expect(card(raise).data.say).toEqual(["Ad account: Tint Lab", "For: Spring offer", "All their daily budgets together: 80.00 USD of 100", "Daily budget: 50.00 USD → 80.00 USD"]);
+  expect(await spring()).toContain('"daily_budget":"5000"');
+  expect((await yes("maya", raise)).status).toBe("done");
+  expect(await spring()).toContain('"daily_budget":"8000"');
+  await no("ads_update_entity", { entity_id: "9002", daily_budget: 4000 }, "over the maximum");
+  // The rules count again at the moment of the yes.
+  const late = await meta("maya", "ads_update_entity", { entity_id: "9001", daily_budget: 9000 });
+  await rule("maya", ["read"]);
+  expect((await yes("maya", late)).status).toBe("blocked");
+  await rule("maya", ["read", "raise"], 100);
+  const two = [await meta("maya", "ads_update_entity", { entity_id: "9001", daily_budget: 9000 }), await meta("maya", "ads_update_entity", { entity_id: "9001", daily_budget: 9500 })];
+  expect([(await yes("maya", two[0])).status, (await yes("maya", two[1])).why]).toEqual(["done", expect.stringContaining("changed in Meta")]);
+}, 60_000);
+
+test("someone with only some ad accounts cannot reach the others", async () => {
+  await rule("maya", ["read", "edit", "upload", "on"], 100, ["101"]);
+  expect(last(await meta("maya", "ads_get_ad_accounts", {}))).not.toContain("Glow");
+  for (const [tool, args] of [["ads_get_ad_entities", {}], ["ads_get_ad_entities", { ad_account_id: "act_202" }], ["ads_update_entity", { entity_id: "9002", name: "x" }], ["ads_activate_entity", { entity_id: "9002" }], ["ads_create_ad", { ad_account_id: "act_101", name: "x", campaign_id: "9002" }]] as const) { const chat = await meta("maya", tool, args); expect(last(chat)).toContain("Not allowed"); expect(card(chat)).toBeUndefined(); }
+  expect(card(await meta("maya", "ads_update_entity", { entity_id: "9001", name: "Spring" })).data.status).toBe("waiting");
+}, 30_000);
+
+test("a suggestion from a shared report becomes a change, and everyone sees who did it", async () => {
+  const id = await make("olga", "Weekly ads", { bot });
+  await share(id, "maya", "view"); await share(id, "ben", "view"); await rule("maya", ["read", "on"]); await rule("ben", ["read", "on"]);
+  const start = { entity_id: "9002" }, [mine, bens] = [await press("maya", id, { data: { suggestion: "s1" } }), await press("ben", id, { data: { suggestion: "s1" } })];
+  const asked = await meta("maya", "ads_activate_entity", start, { chat: mine.id }, { suggestion: "s1" }), also = await meta("ben", "ads_activate_entity", start, { chat: bens.id });
+  expect((await yes("maya", asked)).status).toBe("done");
+  expect(await ok("ben", `/artifacts/${id}`)).toMatchObject({ items: [{ item: "s1", status: "done", person: "Maya" }], history: [{ person: "Maya", status: "done", item: "s1" }] });
+  // Ben's card for the same suggestion came too late.
+  expect((await yes("ben", also)).why).toContain("Maya already did this");
+  expect((await ok("ben", `/artifacts/${id}`)).items[0]).toMatchObject({ status: "done", person: "Maya" });
+  // The agent that made the report reads who did it, and the page carries it too.
+  expect(last(await say("olga", doing("artifact", { action: "read", id }), { bot }))).toContain("- s1: done, Maya");
+  expect(await (await fetch(`${koup.url}/api/artifacts/${id}/1`, { headers: { cookie: cookies.ben! } })).text()).toContain('"status":"done","person":"Maya"');
+}, 40_000);
+
+test("an agent always needs a yes in Meta, and a person in its chat gives it", async () => {
+  await rule("bot", ["read", "upload"]);
+  const chat = await meta("olga", "ads_create_ad", { ad_account_id: "act_101", name: "New ad" }, { bot });
+  expect((await yes("olga", chat)).status).toBe("done");
+  const { rows } = await ok("olga", "/analytics/uploads");
+  expect(rows[0]).toMatchObject({ agent: "Sales", asked: "Olga", approved: "Olga", client: "Tint Lab", status: "done", action: "upload", meta: true });
+  expect(rows.some((row: any) => row.status === "blocked" && row.asked === "Maya")).toBe(true);
+  expect((await call("maya", "/analytics/uploads")).status).toBe(403);
+}, 30_000);
+
+test("tokens are counted for each person and chat, and stay after the chat is deleted", async () => {
+  expect((await call("maya", "/analytics/tokens")).status).toBe(403);
+  const chat = await say("ben", "count me"), of = async () => { const all = await ok("olga", "/analytics/tokens?days=7"); return { ben: all.who.find((one: any) => one.name === "Ben"), chat: all.chats.find((one: any) => one.id === chat.id), days: all.days.length }; };
+  const before = await of();
+  expect(before.chat).toMatchObject({ title: "count me", used: 1000, cached: 4000 });
+  expect(before.days).toBe(7);
+  await ok("ben", `/chats/${chat.id}`, "DELETE");
+  const after = await of();
+  expect([after.ben.used, after.chat.title]).toEqual([before.ben.used, "Deleted chat"]);
+}, 30_000);

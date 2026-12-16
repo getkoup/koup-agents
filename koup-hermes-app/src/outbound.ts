@@ -7,10 +7,11 @@ import { config } from "./config.ts";
 import { one, run, seal, unseal, type Mcp } from "./db.ts";
 import { koupData, DATA_URL } from "./koup-data.ts";
 import { practiceMeta, PRACTICE_URL } from "./practice-meta.ts";
+import { TEST_META_URL, testMeta } from "./test-meta.ts";
 
 export type AppTool = { name: string; description?: string; inputSchema: unknown; changes: boolean };
 /** Apps that live inside Koup instead of behind a link. */
-const builtIn: Record<string, { tools: AppTool[]; call(tool: string, args: Record<string, unknown>): Promise<unknown> }> = { [PRACTICE_URL]: practiceMeta, [DATA_URL]: koupData };
+const builtIn: Record<string, { tools: AppTool[]; call(tool: string, args: Record<string, unknown>): Promise<unknown> }> = { [PRACTICE_URL]: practiceMeta, [DATA_URL]: koupData, [TEST_META_URL]: testMeta };
 type Secret = { header?: string; client?: any; tokens?: any; verifier?: string; state?: string; discovery?: any };
 
 const blocked = new BlockList();

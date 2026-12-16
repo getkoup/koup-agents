@@ -32,7 +32,7 @@ export function startFake(root: string, port: number) {
     let db = stores.get(profile);
     if (!db) {
       stores.set(profile, db = new Database(join(profiles, profile, "state.db"), { create: true }));
-      db.exec(`PRAGMA journal_mode = WAL; CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, parent_session_id TEXT, end_reason TEXT);
+      db.exec(`PRAGMA journal_mode = WAL; CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, parent_session_id TEXT, end_reason TEXT, model TEXT, input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, cache_read_tokens INTEGER DEFAULT 0, cache_write_tokens INTEGER DEFAULT 0, api_call_count INTEGER DEFAULT 0, started_at REAL, ended_at REAL, last_activity_at REAL);
         CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_call_id TEXT, tool_calls TEXT, tool_name TEXT, timestamp REAL, finish_reason TEXT, display_order INTEGER, display_metadata TEXT, active INTEGER DEFAULT 1, compacted INTEGER DEFAULT 0, _compressed_summary INTEGER DEFAULT 0)`);
     }
     return db;
@@ -40,7 +40,8 @@ export function startFake(root: string, port: number) {
   const add = (id: string, message: Omit<Message, "id" | "timestamp">) => {
     const list = chats.get(id) ?? [], row = { id: ++count, timestamp: Date.now() / 1000, ...message }, [profile, chat] = id.split("/") as [string, string];
     chats.set(id, list); list.push(row);
-    store(profile).query("INSERT OR IGNORE INTO sessions (id, source) VALUES (?, 'api_server')").run(chat);
+    store(profile).query("INSERT OR IGNORE INTO sessions (id, source, model, started_at) VALUES (?, 'api_server', 'gpt-6.2-sol', ?)").run(chat, row.timestamp);
+    if (row.role === "assistant") store(profile).query("UPDATE sessions SET input_tokens = input_tokens + 900, output_tokens = output_tokens + 100, cache_read_tokens = cache_read_tokens + 4000, api_call_count = api_call_count + 1, last_activity_at = ? WHERE id = ?").run(row.timestamp, chat);
     store(profile).query("INSERT INTO messages (id, session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp, display_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(row.id, chat, row.role, row.content, row.tool_call_id ?? null, row.tool_calls ? JSON.stringify(row.tool_calls) : null, row.tool_name ?? null, row.timestamp, row.id);
   };
   async function answer(profile: string, chat: string, runId: string, input: string) {
@@ -140,13 +141,14 @@ export async function startKoup(port: number) {
     return child;
   };
   let server = await open();
-  const seed = `import { run, newId, seal } from "./src/db.ts"; import { createUser } from "./src/people.ts"; import { connectedProfiles } from "./src/live.ts"; import { PRACTICE_URL } from "./src/practice-meta.ts";
+  const seed = `import { run, newId, seal } from "./src/db.ts"; import { createUser } from "./src/people.ts"; import { connectedProfiles } from "./src/live.ts"; import { PRACTICE_URL } from "./src/practice-meta.ts"; import { TEST_META_URL } from "./src/test-meta.ts";
     // The running server sees the profiles connect, this small program does not, so it must not wait for that.
     connectedProfiles.has = () => true;
     const ids = []; for (const [name, role] of [["Olga","owner"],["Maya","user"],["Ben","user"]]) ids.push((await createUser({ name, email: name.toLowerCase() + "@koup.test", role, password: "test-password" })).id);
     const meta = newId(), own = newId();
     run("INSERT INTO mcps (id, owner_id, name, url, uploads, secret, status, created_at) VALUES (?, NULL, 'Meta Ads (practice)', ?, 1, ?, 'connected', ?)", meta, PRACTICE_URL, seal({}), Date.now());
     run("INSERT INTO mcps (id, owner_id, name, url, uploads, secret, status, created_at) VALUES (?, ?, 'My own app', ?, 1, ?, 'connected', ?)", own, ids[0], PRACTICE_URL, seal({}), Date.now());
+    run("INSERT INTO mcps (id, owner_id, name, url, uploads, secret, status, created_at, off) VALUES (?, NULL, 'Test Meta', ?, 1, ?, 'connected', ?, 1)", newId(), TEST_META_URL, seal({}), Date.now());
     run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, 1, 1)", meta, ids[1]);`;
   const seeded = Bun.spawnSync(["bun", "-e", seed], { cwd: app, env });
   if (seeded.exitCode) throw new Error(seeded.stderr.toString());

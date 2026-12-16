@@ -63,6 +63,36 @@ CREATE TABLE IF NOT EXISTS skill_people (name TEXT NOT NULL REFERENCES shared_sk
 CREATE TABLE IF NOT EXISTS skills_off (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (user_id, name));
 -- The chats and artifacts each person keeps at the top.
 CREATE TABLE IF NOT EXISTS pins (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, item_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, item_id));
+-- Artifacts shared with single people, also when they cannot use the agent that made them.
+CREATE TABLE IF NOT EXISTS artifact_people (
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, can_edit INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL,
+  PRIMARY KEY (artifact_id, user_id));
+-- The newest version each agent has read or made, so nobody overwrites what someone else changed.
+CREATE TABLE IF NOT EXISTS artifact_read (
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, version INTEGER NOT NULL, PRIMARY KEY (artifact_id, user_id));
+-- A chat that is about an artifact from elsewhere, and the suggestion that was clicked there.
+CREATE TABLE IF NOT EXISTS chat_artifacts (
+  chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, item TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, artifact_id, item));
+-- How far each suggestion in an artifact is. Only Koup writes this, never an agent.
+CREATE TABLE IF NOT EXISTS artifact_items (
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, item TEXT NOT NULL, status TEXT NOT NULL, person TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', chat_id TEXT, at INTEGER NOT NULL,
+  PRIMARY KEY (artifact_id, item));
+-- Every change in an app: who asked, which agent, who said yes and what came out. Names are kept as they were.
+CREATE TABLE IF NOT EXISTS changes (
+  id TEXT PRIMARY KEY, at INTEGER NOT NULL, done_at INTEGER, user_id TEXT NOT NULL, agent TEXT NOT NULL, asked TEXT NOT NULL, approved TEXT, mcp_id TEXT NOT NULL, app TEXT NOT NULL, meta INTEGER NOT NULL DEFAULT 0,
+  tool TEXT NOT NULL, action TEXT NOT NULL, client TEXT, target TEXT, what TEXT NOT NULL, args TEXT NOT NULL, status TEXT NOT NULL, result TEXT, chat_id TEXT, artifact_id TEXT, item TEXT);
+CREATE INDEX IF NOT EXISTS changes_at ON changes(at);
+-- What a person or an agent may do in Meta. Without a row: nothing.
+CREATE TABLE IF NOT EXISTS meta_rules (
+  mcp_id TEXT NOT NULL REFERENCES mcps(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, actions TEXT NOT NULL, max_budget REAL, accounts TEXT, PRIMARY KEY (mcp_id, user_id));
+-- The daily budgets set through Koup, in the units Meta uses. They count for whoever set them last.
+CREATE TABLE IF NOT EXISTS meta_budgets (
+  mcp_id TEXT NOT NULL REFERENCES mcps(id) ON DELETE CASCADE, entity_id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, daily REAL NOT NULL, PRIMARY KEY (mcp_id, entity_id));
+-- Tokens for each day and chat. Hermes forgets them with the chat, so Koup keeps its own copy.
+CREATE TABLE IF NOT EXISTS token_days (
+  day TEXT NOT NULL, user_id TEXT NOT NULL, session_id TEXT NOT NULL, kind TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cached INTEGER NOT NULL, calls INTEGER NOT NULL,
+  PRIMARY KEY (user_id, session_id, day, model));
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 `);
 // Added later: which dark background a person picked.
@@ -75,13 +105,17 @@ for (const table of ["chats", "artifacts"]) if (!(db.query(`PRAGMA table_info(${
 // Added later: the message a run was started with, kept until it is answered, so it can be sent again and is never lost.
 if (!(db.query("PRAGMA table_info(runs)").all() as { name: string }[]).some((column) => column.name === "send")) db.exec("ALTER TABLE runs ADD COLUMN send TEXT");
 
+// Added later: who made each version of an artifact, the chat and the person a message from an artifact belongs to, and the main switch of Meta.
+for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"]] as const)
+  if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${kind}`);
+
 export type User = {
   id: string; email: string; name: string; role: "owner" | "user"; password_hash: string; profile: string; mcp_token: string;
   active: number; color: string; dark: number; shade: string; face: string; style: string; created_at: number;
 };
 export type Chat = { id: string; user_id: string; title: string; model: string; effort: string; unread: number; created_at: number; updated_at: number; person_id: string | null };
 export type Note = { id: string; chat_id: string; kind: string; data: string; agent_text: string | null; told_agent: number; source: string | null; created_at: number };
-export type Mcp = { id: string; owner_id: string | null; name: string; url: string; uploads: number; secret: string | null; status: string; created_at: number };
+export type Mcp = { id: string; owner_id: string | null; name: string; url: string; uploads: number; secret: string | null; status: string; created_at: number; off: number };
 
 type Value = string | number | null | Uint8Array;
 export const one = <T>(sql: string, ...values: Value[]) => db.query(sql).get(...values) as T | null;
