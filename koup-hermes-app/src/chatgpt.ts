@@ -4,12 +4,13 @@ import { config } from "./config.ts";
 
 type Entry = { id?: string; access_token?: string; refresh_token?: string; priority?: number };
 const ends = (token: string) => { try { return (JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")).exp as number) * 1000; } catch { return 0; } };
-/** Every ChatGPT sign-in that Hermes keeps for all profiles together. The newest comes first. */
+/** A sign-in that was copied from elsewhere has the words "not-shared…" where the key for renewing would be. */
+// Every ChatGPT sign-in that Hermes keeps for all profiles together. The newest comes first.
 function signIns() {
   const file = join(config.root, "data/auth.json");
   if (!existsSync(file)) return [];
   const saved = JSON.parse(readFileSync(file, "utf8")), pool: Entry[] = saved.credential_pool?.["openai-codex"] ?? [], first: Entry | undefined = saved.providers?.["openai-codex"]?.tokens;
-  return [...pool, ...(first ? [first] : [])].flatMap((item) => item.access_token ? [{ id: item.id, token: item.access_token, ends: ends(item.access_token), renews: Boolean(item.refresh_token) }] : []).sort((a, b) => b.ends - a.ends);
+  return [...pool, ...(first ? [first] : [])].flatMap((item) => item.access_token ? [{ id: item.id, token: item.access_token, ends: ends(item.access_token), renews: Boolean(item.refresh_token && !item.refresh_token.startsWith("not-shared")) }] : []).sort((a, b) => b.ends - a.ends);
 }
 /** The token Koup asks ChatGPT for the limits and the models with. It never leaves the server. */
 export function chatGptToken() { try { return signIns()[0]?.token ?? null; } catch { return null; } }

@@ -23,7 +23,7 @@ const boxes = (user: Pick<User, "profile">) => docker("ps", "-aq", "--filter", `
 export async function applyPower(user: User) {
   const ids = await boxes(user), { cpu, ram } = powerOf(user);
   // Docker counts memory and swap together, so both are set.
-  if (ids.length) await docker("update", "--cpus", String(cpu), "--memory", `${Math.round(ram * 1024)}m`, "--memory-swap", `${Math.round(ram * 1024)}m`, ...ids);
+  if (ids.length) await docker("update", "--cpu-shares", "256", "--cpus", String(cpu), "--memory", `${Math.round(ram * 1024)}m`, "--memory-swap", `${Math.round(ram * 1024)}m`, ...ids);
 }
 export function saveDefault(power: Power) { run("INSERT INTO settings (name, value) VALUES ('power', ?) ON CONFLICT DO UPDATE SET value = excluded.value", JSON.stringify(power)); }
 

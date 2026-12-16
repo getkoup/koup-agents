@@ -35,7 +35,7 @@ docker build -t koup-browser:1 browser
 - All company apps go through `src/proxy.ts`. Access is checked on every call, and every change needs a yes from the person.
 - A tool that does not say it is read-only counts as a change.
 - Hermes's browser and its own MCP installer stay off because they run outside Docker.
-- The ChatGPT login is a copied access token without a refresh token. When it ends, this Hermes needs its own sign-in.
+- The ChatGPT login is a copied access token without a refresh token. When it ends, connect ChatGPT again under Settings, ChatGPT (`src/chatgpt.ts` runs Hermes's own sign-in).
 
 ## Models and skills
 - The model chooser shows what the ChatGPT login really has. `src/models.ts` asks Hermes every hour and keeps the last good list in `koup/models.json`. If Hermes only has its short built-in list, the last good one stays.

@@ -70,6 +70,13 @@ test.skipIf(!hasImage)("a terminal that runs gets the new limit without a restar
   expect((await call("olga", "/power/now")).data.use[ids.maya!].ram).toBeGreaterThan(0);
 });
 
+test("trying many names from one place is stopped", async () => {
+  const attempt = (i: number, from: string) => fetch(`${koup.url}/api/login`, { method: "POST", headers: { "x-forwarded-for": from }, body: JSON.stringify({ email: `nobody${i}@koup.test`, password: "wrong" }) }).then((response) => response.status);
+  for (let i = 0; i < 50; i++) expect(await attempt(i, "203.0.113.9")).toBe(401);
+  expect(await attempt(51, "203.0.113.9")).toBe(429);
+  expect(await attempt(51, "203.0.113.10")).toBe(401);
+}, 60_000);
+
 test("open tabs hear that Koup stops, and then see another one", async () => {
   const boot = async () => ((await (await fetch(`${koup.url}/api/health`)).json()) as any).boot, before = await boot();
   const events = await fetch(`${koup.url}/api/events`, { headers: { cookie: cookies.olga! } }), reader = events.body!.getReader();

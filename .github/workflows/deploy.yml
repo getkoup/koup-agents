@@ -1,0 +1,40 @@
+# Every merge into main is tested, packed and put live on the server. It only runs when the repository variable KOUP_DEPLOY is "on".
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency: { group: deploy, cancel-in-progress: false }
+permissions:
+  contents: read
+jobs:
+  test:
+    if: vars.KOUP_DEPLOY == 'on'
+    uses: ./.github/workflows/test.yml
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    permissions: { contents: read, packages: write }
+    env:
+      IMAGE: ghcr.io/getkoup/koup-agents-app:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack Koup and store it privately
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build --label org.opencontainers.image.source=https://github.com/getkoup/koup-agents -f deploy/Dockerfile -t "$IMAGE" .
+          docker push -q "$IMAGE"
+      - name: Put it live
+        env:
+          KEY: ${{ secrets.KOUP_SSH_KEY }}
+          KNOWN: ${{ secrets.KOUP_SSH_KNOWN_HOSTS }}
+          SERVER: ${{ secrets.KOUP_SSH_SERVER }}
+          TOKEN: ${{ github.token }}
+        run: |
+          umask 077; mkdir -p ~/.ssh; printf '%s\n' "$KEY" > ~/.ssh/key; printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          remote() { ssh -i ~/.ssh/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 "$SERVER" "$@"; }
+          tar -cf - -C deploy compose.yml update.sh backup.sh | remote 'cd /opt/koup-agents && mkdir -p .new && tar -xf - -C .new && mv .new/compose.yml compose.next.yml && mv .new/update.sh .new/backup.sh . && rmdir .new'
+          # The key for the private store is gone from the server again afterwards.
+          printf '%s' "$TOKEN" | remote "export DOCKER_CONFIG=\$(mktemp -d); trap 'rm -rf \$DOCKER_CONFIG' EXIT; docker login ghcr.io -u ${{ github.actor }} --password-stdin >/dev/null && docker pull -q $IMAGE && DOCKER_CONFIG= /opt/koup-agents/update.sh $IMAGE"

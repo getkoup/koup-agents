@@ -67,7 +67,8 @@ export function writeProfileConfig(user: User) {
       backend: "docker", docker_image: config.sandboxImage, docker_run_as_host_user: true, container_persistent: true,
       docker_volumes: [`${filesDir(user)}:/workspace`], container_cpu: powerOf(user).cpu, container_memory: Math.round(powerOf(user).ram * 1024),
       // Docker copies the address book of the Wi-Fi at the moment the container is made. After a change of Wi-Fi nothing could be found any more, so it gets fixed ones.
-      docker_extra_args: ["--dns", "1.1.1.1", "--dns", "8.8.8.8"], ...(user.role === "owner" ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
+      // When the server is busy, everything else on it goes first. 1024 is the normal weight.
+      docker_extra_args: ["--cpu-shares", "256", "--dns", "1.1.1.1", "--dns", "8.8.8.8"], ...(user.role === "owner" ? { docker_forward_env: OWNER_LINKS } : {}), cwd: "/workspace", timeout: 180,
     },
     skills: { external_dirs: [sharedRoot(user)], disabled: skillsOff(user) },
     plugins: { enabled: [], disabled: [] },

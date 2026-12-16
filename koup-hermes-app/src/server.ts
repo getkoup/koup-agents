@@ -103,19 +103,22 @@ async function newPower(people: User[]) {
   if (failed.length) throw new Problem("Saved, but some terminals that run now keep the old limit until they start again.", 502);
 }
 const attempts = new Map<string, { count: number; until: number }>();
+/** The address of the person. The front door writes it into the last part of this header, and nobody else can reach Koup on a server. */
+const cameFrom = (req: Req) => req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || server.requestIP(req)?.address || "somewhere";
 const wrongHash = await hashPassword(randomBytes(16).toString("hex"));
 
 async function login(req: Req) {
   try {
     checkOrigin(req);
     const body = await read(req, z.object({ email: z.string().max(200), password: z.string().max(200) }));
-    const key = body.email.trim().toLowerCase(), tries = attempts.get(key);
-    if (tries && tries.until > Date.now() && tries.count >= 8) throw new Problem("Too many tries. Wait 10 minutes.", 429);
+    const key = body.email.trim().toLowerCase(), tries = attempts.get(key), place = `from ${cameFrom(req)}`, many = attempts.get(place);
+    // Someone who tries many names from one place is stopped too. A whole office can share one address, so this allows more.
+    if ((tries && tries.until > Date.now() && tries.count >= 8) || (many && many.until > Date.now() && many.count >= 50)) throw new Problem("Too many tries. Wait 10 minutes.", 429);
     const user = one<User>("SELECT * FROM users WHERE email = ? AND active = 1 AND id NOT IN (SELECT user_id FROM bots)", key);
     const right = await Bun.password.verify(body.password, user?.password_hash ?? wrongHash);
     if (!user || !right) {
       if (attempts.size > 5000) attempts.clear();
-      attempts.set(key, { count: (tries && tries.until > Date.now() ? tries.count : 0) + 1, until: Date.now() + 600_000 });
+      for (const [name, old] of [[key, tries], [place, many]] as const) attempts.set(name, { count: (old && old.until > Date.now() ? old.count : 0) + 1, until: Date.now() + 600_000 });
       throw new Problem("That email or password is not right.", 401);
     }
     attempts.delete(key);
