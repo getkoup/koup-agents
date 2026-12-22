@@ -69,6 +69,12 @@ CREATE TABLE IF NOT EXISTS bot_messages (
   id TEXT PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('bot','person')), from_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, to_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   person_id TEXT REFERENCES users(id) ON DELETE CASCADE, from_chat TEXT REFERENCES chats(id) ON DELETE SET NULL, to_chat TEXT REFERENCES chats(id) ON DELETE SET NULL,
   text TEXT NOT NULL, wants INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'sent', reply TEXT, reply_at INTEGER);
+-- When each bot looks after its job by itself, and the chat it does that in. "every" is in minutes, 0 is off.
+CREATE TABLE IF NOT EXISTS care (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, every INTEGER NOT NULL DEFAULT 0, next_at INTEGER, last_at INTEGER, last TEXT, chat_id TEXT REFERENCES chats(id) ON DELETE SET NULL);
+-- What does not work right now, such as a schedule that failed. It goes away when it works again. "count" is how often it was seen, "told" is 1 when a person heard of it.
+CREATE TABLE IF NOT EXISTS troubles (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, text TEXT NOT NULL, at INTEGER NOT NULL, count INTEGER NOT NULL DEFAULT 1, told INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS bot_messages_to ON bot_messages(to_chat, at);
 CREATE TABLE IF NOT EXISTS skills_off (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (user_id, name));
 -- The chats and artifacts each person keeps at the top.
@@ -123,7 +129,7 @@ if (!(db.query("PRAGMA table_info(runs)").all() as { name: string }[]).some((col
 
 // Added later: who made each version of an artifact, the chat and the person a message from an artifact belongs to, the main switch of Meta,
 // whether a person is an admin, who made an agent (empty: the owner), what an agent is in a few words, and the start of the newest answer in a chat.
-for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"], ["users", "cpu", "REAL"], ["users", "ram", "REAL"], ["users", "admin", "INTEGER NOT NULL DEFAULT 0"], ["bots", "made_by", "TEXT"], ["bots", "label", "TEXT NOT NULL DEFAULT ''"], ["chats", "preview", "TEXT NOT NULL DEFAULT ''"]] as const)
+for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["mcps", "worked", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"], ["users", "cpu", "REAL"], ["users", "ram", "REAL"], ["users", "admin", "INTEGER NOT NULL DEFAULT 0"], ["bots", "made_by", "TEXT"], ["bots", "label", "TEXT NOT NULL DEFAULT ''"], ["chats", "preview", "TEXT NOT NULL DEFAULT ''"]] as const)
   if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${kind}`);
 
 // Koup's own colour was green and is blue now. Once, everyone who has the old one gets the new one. Nobody can tell who had chosen green, and they can choose it again.

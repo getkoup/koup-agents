@@ -62,7 +62,7 @@ test("an answer that comes late, also after a restart, starts a message in the c
   // Koup starts again while Sales Bot works, so nobody waits inside the call any more.
   await koup.restart();
   const chat = await until(() => chatOf("maya", id), (now) => !now.live && now.items.some((item: any) => item.talk?.kind === "answer") && now.items.at(-1).type === "assistant", 30);
-  expect(chat.items.filter((item: any) => item.talk).map((item: any) => item.talk)).toEqual([{ kind: "answer", bot: true, name: "Sales Bot" }]);
+  expect(chat.items.filter((item: any) => item.talk?.kind === "answer").map((item: any) => item.talk)).toEqual([{ kind: "answer", bot: true, name: "Sales Bot" }]);
   expect(note(chat, "talk").data.status).toBe("answered");
 }, 60_000);
 

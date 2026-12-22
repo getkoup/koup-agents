@@ -11,7 +11,7 @@ export type Step = { id: string; label: string; done: boolean; failed: boolean }
 export type ArtifactRef = { id: string; version: number };
 export type ArtifactRow = { id: string; title: string; kind: string; mime: string; versions: number; at: number; chatId: string | null; chatTitle: string | null; bot?: string; /** Who shared it with this person. */ from?: string; mine?: boolean; canShare?: boolean };
 /** Not written by the person: a bot asks something, or an answer comes back. */
-export type Talk = { kind: "ask" | "answer"; bot: boolean; name: string; asked?: string };
+export type Talk = { kind: "ask" | "answer" | /** Koup woke it up: for a check-in, or to repair something. */ "wake" | "fix"; bot: boolean; name: string; asked?: string };
 export type Item =
   | { id: string; type: "user"; text: string; files: string[]; from?: string; talk?: Talk; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
@@ -25,6 +25,9 @@ export type Level = "off" | "read" | "ask" | "auto";
 export type Who = { id: string; name: string; email: string; role: Role; active: boolean; face: string; levels: Record<string, Level> };
 export type AppRow = { id: string; name: string; url: string; status: string; practice: boolean; meta?: boolean; can_use?: number; can_change?: number };
 export type Job = { id: string; name: string; prompt: string; when: string; on: boolean; next: string | null; last: string | null; lastStatus: string | null; today: number[]; chatId: string | null };
+
+/** How a bot looks after itself. `every` is in minutes, 0 is off. */
+export type Care = { every: number; next: number | null; last: number | null; result: "quiet" | "news" | "failed" | null; problems: { text: string; at: number }[] };
 
 export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 export async function api<T = any>(path: string, method = "GET", body?: unknown): Promise<T> {

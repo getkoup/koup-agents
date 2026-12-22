@@ -3,8 +3,8 @@ import type { Note } from "./db.ts";
 import { toolName } from "./tool-name.ts";
 
 export type Step = { id: string; tool: string; label: string; done: boolean; failed: boolean };
-/** Not written by the person in the chat: a bot asks something, or an answer comes back. `asked` is who the bot works for. */
-export type Talk = { kind: "ask" | "answer"; bot: boolean; name: string; asked?: string };
+/** Not written by the person in the chat: a bot asks something, an answer comes back, or Koup woke the bot, for a check-in or to repair something. `asked` is who the bot works for. */
+export type Talk = { kind: "ask" | "answer" | "wake" | "fix"; bot: boolean; name: string; asked?: string };
 export type Item =
   | { id: string; type: "user"; text: string; files: string[]; from?: string; talk?: Talk; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
@@ -13,9 +13,12 @@ export type Item =
 const NOTES = /^<koup-notes>\n[\s\S]*?\n<\/koup-notes>\n\n/;
 const FILES = /\n\n<koup-files>\n([\s\S]*?)\n<\/koup-files>$/;
 
+/** The first line of what Koup itself says to a bot. */
+const WOKEN: Partial<Record<Talk["kind"], string>> = { wake: "Koup woke you up for a check-in.", fix: "Koup saw a problem." };
 /** Adds what the agent must know (schedule results, confirmed uploads) and the attached files to the person's message. */
 export function buildInput(text: string, files: string[], notes: string[], from = "", talk?: Talk) {
-  if (talk) notes = [`${talk.kind === "ask" ? "Message" : "Answer"} from the ${talk.bot ? "bot" : "person"} ${talk.name}${talk.asked ? `, for ${talk.asked}` : ""}.`, ...notes];
+  if (talk && WOKEN[talk.kind]) notes = [WOKEN[talk.kind]!, ...notes];
+  else if (talk) notes = [`${talk.kind === "ask" ? "Message" : "Answer"} from the ${talk.bot ? "bot" : "person"} ${talk.name}${talk.asked ? `, for ${talk.asked}` : ""}.`, ...notes];
   else if (from) notes = [`Message from ${from}.`, ...notes];
   const safe = (value: string) => value.replace(/<(\/?)koup-/g, "<$1 koup-");
   return (notes.length ? `<koup-notes>\n${notes.map(safe).join("\n\n")}\n</koup-notes>\n\n` : "") + safe(text)
@@ -23,7 +26,8 @@ export function buildInput(text: string, files: string[], notes: string[], from 
 }
 export function readInput(input: string) {
   const found = input.match(/^<koup-notes>\n(Message|Answer) from the (bot|person) (.+?)(?:, for (.+?))?(?: \(manages you\))?\.\n/);
-  const talk: Talk | null = found && { kind: found[1] === "Message" ? "ask" : "answer", bot: found[2] === "bot", name: found[3]!, ...(found[4] ? { asked: found[4] } : {}) };
+  const woken = (["wake", "fix"] as const).find((kind) => input.startsWith(`<koup-notes>\n${WOKEN[kind]}\n`));
+  const talk: Talk | null = woken ? { kind: woken, bot: true, name: "Koup" } : found && { kind: found[1] === "Message" ? "ask" : "answer", bot: found[2] === "bot", name: found[3]!, ...(found[4] ? { asked: found[4] } : {}) };
   const body = input.replace(NOTES, ""), from = talk ? undefined : input.match(/^<koup-notes>\nMessage from (.+?)(?: \((?:manages you|the owner)\))?\.\n/)?.[1];
   const match = body.match(FILES);
   return { text: match ? body.slice(0, match.index) : body, files: match ? match[1].split("\n") : [], ...(from ? { from } : {}), ...(talk ? { talk } : {}) };

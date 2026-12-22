@@ -134,6 +134,7 @@ export const Items = memo(function Items({ items, artifacts, readOnly = false, p
   return <>{items.map((item, i) => {
     const name = dayName(item.at), line = name !== shown && !(item.type === "user" && item.waiting) && <div className="q-day" key={`day-${item.id}`}><span>{name}</span></div>; shown = name;
     if (i < from) return null;
+    if (item.type === "user" && (item.talk?.kind === "wake" || item.talk?.kind === "fix")) return [line, <Line key={item.id} icon={item.talk.kind === "wake" ? "clock" : "again"} title={item.talk.kind === "wake" ? "Checked in by itself" : "Repairs something by itself"} busy={item.waiting ? "Waits until the bot is done" : undefined}><Text text={item.text} /></Line>];
     if (item.type === "user" && item.talk) return [line, <Line key={item.id} icon="chat" open={item.talk.kind === "ask"} title={item.talk.kind === "answer" ? `${item.talk.name} answered` : `${item.talk.name} asks${item.talk.asked ? `, for ${item.talk.asked}` : ""}`} busy={item.waiting ? "Waits until the bot is done" : undefined}><Text text={item.text} person={person} /><Files paths={item.files} person={person} /></Line>];
     if (item.type === "user") return [line, <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} />{item.text && <div className="say">{item.text}</div>}{item.waiting ? <span className="small q-next">Waits until the bot is done.{onForget && <button className="lk" onClick={() => onForget(item.id)}>Remove</button>}</span> : <Tools item={item} edit={onEdit && item.text ? () => onEdit(item.text) : undefined} />}</div>];
     if (item.type === "assistant") {
@@ -142,6 +143,7 @@ export const Items = memo(function Items({ items, artifacts, readOnly = false, p
       return [line, <Answer face={face} key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /><Tools item={item} again={before && !before.talk ? () => onAgain!(before.text, before.files) : undefined} /></Answer>];
     }
     if (item.kind === "talk") return [line, <Talks key={item.id} data={item.data} person={person} />];
+    if (item.kind === "care") return [line, <Result face={face} key={item.id}><div className="small q-sch"><Icon name="again" />From Koup</div><Text text={item.data.text} /></Result>];
     if (item.kind === "message") return [line, <Result face={face} key={item.id}><div className="small q-sch"><Icon name="chat" />Message from {item.data.from}{item.data.asked ? `, for ${item.data.asked}` : ""}</div><Text text={item.data.text} person={person} /><Files paths={item.data.files ?? []} person={person} />
       {item.data.wants && <p className="small q-reply">{item.data.status === "answered" ? "Your answer was passed on." : readOnly ? "No answer yet." : "Answer here, and it will be passed on."}</p>}</Result>];
     return [line, item.kind === "schedule"

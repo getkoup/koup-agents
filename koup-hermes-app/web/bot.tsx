@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { api, type AppRow, type ArtifactRow, type ChatRow, type Job, type Level, type Me, type Side } from "./api.ts";
+import { api, type AppRow, type ArtifactRow, type Care, type ChatRow, type Job, type Level, type Me, type Side } from "./api.ts";
 import { kindName, pinArtifact, Viewing } from "./artifacts.tsx";
 import { Chat } from "./chat.tsx";
 import { Face, Hello, type Mood } from "./face.tsx";
@@ -10,7 +10,7 @@ import { ask, attempt, Empty, go, Icon, mainOpen, PinButton, removeLater, Switch
 
 export type Bot = { id: string; name: string; label: string; job: string; on: boolean; face: string; state: Mood; manage: boolean; apps: (AppRow & { level: Level; own: boolean; levels?: Level[] })[]; people?: { id: string; name: string; on: boolean }[]; others?: { id: string; title: string; person: string; at: number }[] };
 type Other = { id: string; title: string; at: number; routine: boolean; unread: boolean; busy: boolean; canDelete: boolean };
-type Work = { now: { chatId: string; main: boolean; title: string; step: string; text: string }[]; done: { id: string; kind: "routine" | "change" | "artifact"; text: string; failed: boolean; at: number; chatId?: string; version?: number }[] };
+type Work = { care: Care; now: { chatId: string; main: boolean; title: string; step: string; text: string }[]; done: { id: string; kind: "routine" | "change" | "artifact"; text: string; failed: boolean; at: number; chatId?: string; version?: number }[] };
 
 /** Reloads when something happened in a chat. */
 export const useNews = (reload: () => void) => useEffect(() => {
@@ -58,7 +58,8 @@ function Panel({ me, id, bot, face, state, title, others, chat, reload, close }:
     <div className="b-id"><Hello face={face} mood={state} name={title} /><b className="one">{title}</b><span className="small">{bot ? bot.label || "Shared bot" : `Only for ${me.name.split(" ")[0]}`}</span>
       <span className={`b-st ${busy ? "work" : state}`}><i />{bot && !bot.on ? "Paused" : state === "need" ? "Needs your yes" : busy ? now!.step || "Working" : "Ready"}</span>
       {may && <div className="b-acts">{bot && <button className="btn" onClick={() => void turn(!bot.on)}><Icon name={bot.on ? "pause" : "play"} />{bot.on ? "Pause" : "Continue"}</button>}<button className="btn" onClick={() => go(`${base}/settings`)}><Icon name="gear" />Settings</button></div>}</div>
-    <Apps key={key} bot={bot} may={may} name={title} reload={reload} /><Routines id={id} may={may} chat={chat} /><Oops error={work.error || arts.error} /><Arts made={arts.data?.filter((item) => !gone(item.id)) ?? []} />
+    {work.data?.care.problems.map((item) => <div className="b-bad" role="status" key={item.text}><Icon name="again" /><span>{item.text}</span></div>)}
+    <Apps key={key} bot={bot} may={may} name={title} reload={reload} /><Routines id={id} may={may} chat={chat} care={work.data?.care} /><Oops error={work.error || arts.error} /><Arts made={arts.data?.filter((item) => !gone(item.id)) ?? []} />
     {more > 0 && <button className="b-li b-more" onClick={() => go(`${base}/chats`)}><Icon name="chat" /><span>Other chats</span>{fresh > 0 ? <i className="un" aria-label="New" /> : <em>{more}</em>}<Icon name="next" /></button>}</aside>;
 }
 
@@ -72,12 +73,12 @@ function Apps({ bot, may, name, reload }: { bot: Bot | null; may: boolean; name:
 
 const soon = (at: string) => new Date(at).toLocaleString([], { ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "2-digit", minute: "2-digit" });
 /** What a bot does by itself. */
-function Routines({ id, may, chat }: { id?: string; may: boolean; chat: string | null }) {
+function Routines({ id, may, chat, care }: { id?: string; may: boolean; chat: string | null; care?: Care }) {
   const base = id ? `/bots/${id}/schedules` : "/schedules", { data, error, reload } = useLoad(() => api<Job[]>(base), [id], `jobs ${id ?? "me"}`); useNews(reload);
   const list = data?.filter((job) => job.on || job.next || !job.last) ?? [], change = (work: () => Promise<unknown>) => void attempt(work).then(reload), add = () => window.dispatchEvent(new CustomEvent("koup-write", { detail: "Every morning at 9, " }));
   if (!list.length && !may) return null;
-  return <><h3>Routines{may && <button className="ic" aria-label="Add a routine" title="Add a routine" onClick={add}><Icon name="plus" /></button>}</h3><Oops error={error} />{list.map((job) => <div className="b-li b-job-l" key={job.id}><Icon name="clock" /><span className="g">{job.chatId && job.chatId !== chat ? <button className="b-link" title="See the results" onClick={() => go(id ? `/agents/${id}/c/${job.chatId}` : `/chat/${job.chatId}`)}>{job.name}</button> : <b className="b-link">{job.name}</b>}<small>{finished(job) ? "Finished" : !job.on ? "Paused" : job.next ? `Next ${soon(job.next)}` : job.when}{job.lastStatus && job.lastStatus !== "ok" ? " · The last time did not work" : ""}</small></span>
-    {may && <button className="ic b-del" aria-label={`Delete ${job.name}`} title="Delete" onClick={async () => { if (await ask(`Delete "${job.name}"? Its results stay.`)) change(() => api(`${base}/${job.id}`, "DELETE")); }}><Icon name="trash" /></button>}{may && !finished(job) && <Switch on={job.on} label={job.name} onChange={(on) => change(() => api(`${base}/${job.id}`, "PATCH", { on }))} />}</div>)}{data && !list.length && <p className="small">None yet.</p>}</>;
+  return <><h3>Routines{may && <button className="ic" aria-label="Add a routine" title="Add a routine" onClick={add}><Icon name="plus" /></button>}</h3><Oops error={error} />{Boolean(care?.every) && <div className="b-li"><Icon name="again" /><span className="g"><b className="b-link">Checks in by itself</b><small>{care!.next ? `Next ${soon(new Date(care!.next).toISOString())}` : ""}{care!.last ? ` · ${{ quiet: "Nothing new", news: "Had news", failed: "Did not work" }[care!.result ?? "quiet"]} at ${soon(new Date(care!.last).toISOString())}` : ""}</small></span></div>}{list.map((job) => <div className="b-li b-job-l" key={job.id}><Icon name="clock" /><span className="g">{job.chatId && job.chatId !== chat ? <button className="b-link" title="See the results" onClick={() => go(id ? `/agents/${id}/c/${job.chatId}` : `/chat/${job.chatId}`)}>{job.name}</button> : <b className="b-link">{job.name}</b>}<small>{finished(job) ? "Finished" : !job.on ? "Paused" : job.next ? `Next ${soon(job.next)}` : job.when}{job.lastStatus && job.lastStatus !== "ok" ? " · The last time did not work" : ""}</small></span>
+    {may && <button className="ic b-del" aria-label={`Delete ${job.name}`} title="Delete" onClick={async () => { if (await ask(`Delete "${job.name}"? Its results stay.`)) change(() => api(`${base}/${job.id}`, "DELETE")); }}><Icon name="trash" /></button>}{may && !finished(job) && <Switch on={job.on} label={job.name} onChange={(on) => change(() => api(`${base}/${job.id}`, "PATCH", { on }))} />}</div>)}{data && !list.length && !care?.every && <p className="small">None yet.</p>}</>;
 }
 
 function Arts({ made }: { made: ArtifactRow[] }) {

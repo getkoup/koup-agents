@@ -11,6 +11,7 @@ import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type
 import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshChats, saveMemory, writeProfileConfig } from "./hermes.ts";
 import { listen, liveRuns, publish, tellEveryone } from "./live.ts";
+import { careView, EVERY, setCare, startCare, wake } from "./care.ts";
 import { checkAll, checkSignIn, connect, disconnect, finishSignIn, isWatched } from "./outbound.ts";
 import { hermesApp, hermesApps, isHermesApp, linkOf, logo } from "./hermes-apps.ts";
 import { emailProblem } from "./email.ts";
@@ -74,6 +75,8 @@ async function read<T>(req: Req, shape: z.ZodType<T>) {
 }
 const myChat = (user: User, id: string) => { const chat = getChat(id); if (!chat || !canOpenChat(user, chat)) throw new Problem("Chat not found.", 404); return chat; };
 /** Whose Hermes answers in a chat: the person's own, or the bot's. */
+/** The own bot, or a shared one this person manages. */
+const myAgent = (req: Request, user: User) => { const id = new URL(req.url).searchParams.get("bot"); return id ? managedBot(user, id) : user; };
 const agentOf = (chat: Chat) => getUser(chat.user_id)!;
 /** The owner can look at everyone's artifacts, but only the person who has one can delete it. */
 const openArtifact = (user: User, id: string) => { const found = getArtifact(id); if (!found || !canOpenArtifact(user, found)) throw new Problem("This artifact was deleted.", 404); return found; };
@@ -414,6 +417,12 @@ const server = Bun.serve({
     },
     "/api/side": { GET: guard((_req, user) => sideOf(user, botsFor(user).map((bot) => botRow(user, bot)))) },
     "/api/work": { GET: guard((req, user) => workOf(user, askedAgent(req, user))) },
+    // How often a bot looks after its job by itself. POST does it now.
+    "/api/care": {
+      GET: guard((req, user) => careView(myAgent(req, user))),
+      PUT: guard(async (req, user) => { const agent = myAgent(req, user), { every } = await read(req, z.object({ every: z.literal(EVERY) })); setCare(agent, every); audit(user.id, "check_ins_changed", { of: agent.id, every }); publish(agent.id, { type: "chats" }); return careView(agent); }),
+      POST: guard((req, user) => { const agent = myAgent(req, user); if (!agent.active) throw new Problem(`${agent.name} is turned off.`); wake(agent); }),
+    },
     "/api/chats/:id/retry": { POST: guard((req, user) => { const chat = myChat(user, req.params.id), agent = agentOf(chat); if (!agent.active) throw new Problem(`${agent.name} is turned off.`); retryRun(agent, chat.id); }) },
     "/api/chats/:id/stop": { POST: guard((req, user) => { const chat = myChat(user, req.params.id); return stopRun(agentOf(chat), chat.id); }) },
     "/api/notes/:id": { POST: guard(noteAnswer) },
@@ -751,6 +760,7 @@ const server = Bun.serve({
 for (const user of all<User>("SELECT * FROM users")) { writeProfileConfig(user); applyPower(user).catch((error) => console.error(`limit of ${user.profile}: ${(error as Error).message}`)); }
 resumeRuns();
 startScheduleDelivery();
+startCare();
 startCounting();
 void keepModelsFresh();
 const cleanUp = () => { for (const user of all<User>("SELECT * FROM users")) try { deleteOld(user, PHOTOS, 24 * 3_600_000); } catch (error) { console.error(`old pictures of ${user.profile}: ${(error as Error).message}`); } };

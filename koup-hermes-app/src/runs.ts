@@ -5,7 +5,7 @@ import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
 import { chatMessages } from "./history.ts";
 import { liveRuns, mayStart, publish, type LiveRun } from "./live.ts";
 import { skillCommands, skillNote } from "./models.ts";
-import { buildInput, buildItems, readInput, stepLabel, type Talk } from "./transcript.ts";
+import { buildInput, buildItems, readInput, stepLabel, type Item, type Talk } from "./transcript.ts";
 
 const DONE = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -18,6 +18,13 @@ export async function chatItems(user: User, chatId: string, whole = false) {
   const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? ORDER BY created_at", chatId);
   const live = whole ? undefined : liveRuns.get(chatId);
   const items = buildItems(messages, notes);
+  // A check-in that found nothing new is not shown.
+  if (!whole) for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!, end = items.findIndex((other, at) => at > i && other.type === "user"), rest = items.slice(i + 1, end < 0 ? undefined : end);
+    if (item.type !== "user" || item.talk?.kind !== "wake" || (live && end < 0)) continue;
+    const said = rest.filter((other) => other.type === "assistant").map((other) => other.text).join("\n").trim();
+    if (!said || said.endsWith("[SILENT]")) { const gone = new Set<Item>([item, ...rest.filter((other) => other.type === "assistant")]); items.splice(0, items.length, ...items.filter((other) => !gone.has(other))); }
+  }
   // A message that Hermes never saved is still shown where it was written.
   for (const row of all<{ id: string; started_at: number; send: string }>("SELECT id, started_at, send FROM runs WHERE chat_id = ? AND send IS NOT NULL AND status NOT IN ('starting', 'running', 'next') ORDER BY started_at", chatId)) {
     const { input } = readSend(row.send)!, saved = readInput(buildInput(input.text, [], [])).text, next = items.findIndex((item) => item.at > row.started_at);
@@ -94,6 +101,8 @@ const readSend = (value: string | null) => value ? JSON.parse(value) as Send : n
 export type Between = { talk: Talk; about?: LiveRun["about"] };
 /** Is told when the answer to a message between bots is ready, before the run is marked as done, so a restart cannot lose it. Set by `messages.ts`. */
 export const answered = { tell: async (_about: NonNullable<LiveRun["about"]>, _status: string, _error: string | null, _text: string) => {} };
+/** Is told how every answer ended. It says whether nobody needs to hear of it. Set by `care.ts`. */
+export const cared = { ended: (_user: User, _live: LiveRun, _status: string, _error: string | null, _text: string): boolean => false };
 const tell = (about: NonNullable<LiveRun["about"]>, status: string, error: string | null, text: string) => answered.tell(about, status, error, text).catch((problem) => console.error(`answer to message ${about.id}: ${(problem as Error).message}`));
 const WAIT = 2000, GIVE_UP = 30 * 60_000;
 
@@ -245,7 +254,7 @@ async function follow(user: User, live: LiveRun) {
   await linkSchedules(user, live.chatId).catch(() => {});
   await linkArtifacts(user, live.chatId).catch(() => {});
   let text = live.text;
-  if (live.about) { const last = await chatItems(user, live.chatId, true).then((items) => items.findLast((item) => item.type === "assistant" && item.at >= live.startedAt - 1000), () => undefined); if (last?.type === "assistant" && last.text) text = last.text; }
+  if (live.about || live.input?.talk?.kind === "wake") { const last = await chatItems(user, live.chatId, true).then((items) => items.findLast((item) => item.type === "assistant" && item.at >= live.startedAt - 1000), () => undefined); if (last?.type === "assistant" && last.text) text = last.text; }
   await finish(user, live, status, error, live.runId, text);
 }
 
@@ -271,9 +280,10 @@ async function waitForEnd(user: User, runId: string): Promise<{ status: string; 
 
 async function finish(user: User, live: LiveRun, status: string, error: string | null, id = live.runId, text = live.text) {
   if (live.about) await tell(live.about, status, error, text);
+  const woken = live.input?.talk?.kind === "wake", quiet = cared.ended(user, live, status, error, text);
   liveRuns.delete(live.chatId);
-  run(`UPDATE runs SET status = ?, error = ?${status === "completed" ? ", send = NULL" : ""} WHERE id = ?`, status, error, id);
-  run("UPDATE chats SET updated_at = ?, unread = CASE WHEN ? THEN unread ELSE 1 END, preview = COALESCE(NULLIF(?, ''), preview) WHERE id = ?", Date.now(), Number(Boolean(live.about)), previewOf(live.text), live.chatId);
+  run(`UPDATE runs SET status = ?, error = ?${status === "completed" || woken ? ", send = NULL" : ""} WHERE id = ?`, status, error, id);
+  run("UPDATE chats SET updated_at = ?, unread = CASE WHEN ? THEN unread ELSE 1 END, preview = COALESCE(NULLIF(?, ''), preview) WHERE id = ?", Date.now(), Number(Boolean(live.about) || quiet), quiet ? "" : previewOf(live.text), live.chatId);
   publish(user.id, { type: "done", chatId: live.chatId, status, error });
   publish(user.id, { type: "chats" });
   startNext(live.chatId);

@@ -208,6 +208,8 @@ export async function makeBot(maker: User, input: { face?: string; name: string;
   run("UPDATE bots SET made_by = ? WHERE user_id = ?", maker.id, bot.id);
   for (const app of input.apps) if (may.find(({ mcp }) => mcp.id === app.id)?.levels.includes(app.level)) giveLevel(bot.id, app.id, app.level);
   for (const id of input.people) if (people.has(id)) setBotPerson(bot.id, id, true);
+  // A new shared bot looks after its job by itself. Who manages it can change how often, or turn it off.
+  run("INSERT OR IGNORE INTO care (user_id, every, next_at) VALUES (?, 60, ?)", bot.id, Date.now() + 3_600_000);
   audit(maker.id, "bot_added", { id: bot.id, name: bot.name });
   publish(bot.id, { type: "chats" });
   if (input.first) startRun(bot, openMain(bot, maker, input.first, DEFAULT_MODEL, "medium"), input.first, [], [], maker);

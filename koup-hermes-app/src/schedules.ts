@@ -1,6 +1,7 @@
 import { DEFAULT_MODEL } from "./models.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { scheduleEnded, solvedJob } from "./care.ts";
 import { findArtifacts, settleChat, withoutMarks } from "./artifacts.ts";
 import { config } from "./config.ts";
 import { all, one, run, type User } from "./db.ts";
@@ -68,12 +69,13 @@ function deliver(user: User) {
       // A very quick schedule can finish before the chat that made it has.
       if (!link && [...liveRuns.values()].some((item) => item.userId === user.id)) continue;
       const result = parseOutput(readFileSync(path, "utf8"));
-      if (result.text === "[SILENT]") { run("INSERT OR IGNORE INTO delivered (source) VALUES (?)", source); continue; }
+      if (result.text === "[SILENT]") { solvedJob(user, jobId); run("INSERT OR IGNORE INTO delivered (source) VALUES (?)", source); continue; }
       let chat = link?.chat_id ? getChat(link.chat_id) : null;
       if (!chat) {
         chat = newChat(user, result.name, DEFAULT_MODEL, "medium");
         run("INSERT INTO schedules (job_id, user_id, chat_id, name) VALUES (?, ?, ?, ?) ON CONFLICT(job_id) DO UPDATE SET chat_id = excluded.chat_id", jobId, user.id, chat.id, result.name);
       }
+      const told = result.failed ? result.text : "";
       const artifacts = findArtifacts(result.text);
       settleChat(user, chat.id, artifacts);
       result.text = withoutMarks(result.text);
@@ -84,6 +86,7 @@ function deliver(user: User) {
       if (added) {
         run("UPDATE chats SET unread = 1, updated_at = ?, preview = COALESCE(NULLIF(?, ''), preview) WHERE id = ?", Date.now(), previewOf(result.text), chat.id);
         publish(user.id, { type: "chats" });
+        scheduleEnded(user, { id: jobId, name: result.name }, chat, at, result.failed, told);
       }
     }
   }

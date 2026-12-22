@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type Me } from "./api.ts";
+import { api, type Care, type Me } from "./api.ts";
 import type { Bot } from "./bot.tsx";
 import { useNews } from "./bot.tsx";
 import { ConnectApps, Connected, useApps } from "./connect.tsx";
@@ -47,7 +47,15 @@ function General({ me, bot, change, look, close }: { me: Me; bot: Bot | null; ch
   const fresh = async () => { if (await ask("Start over? The bot forgets this conversation, but not its memory. The old chat stays under Other chats.", "Start over") && await attempt(() => api(`/main${bot ? `?bot=${bot.id}` : ""}`, "DELETE"))) { close(); window.dispatchEvent(new CustomEvent("koup-event", { detail: { type: "chats" } })); } };
   return <><Card><div className="li"><Face face={face} /><div className="g"><b>Picture</b></div><button className="btn" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Done" : "Change"}</button></div>{picking && <div className="s-pick"><LookPick face={face} onChange={(face) => bot ? save({ face }) : look({ face })} /></div>}
       {bot && <div key={tries}><Typed label="Name" value={bot.name} max={60} must save={(name) => save({ name })} /><Typed label="What it is" value={bot.label} max={40} hint="For example Sales manager" save={(label) => save({ label })} /></div>}</Card>
-    <Card>{bot && <Line name="Working" note="Off stops it and its routines. Nothing is deleted."><Switch on={bot.on} label="Working" onChange={(on) => void change("", "PATCH", { on })} /></Line>}<Line name="Start the chat over" note="Your old chat stays under Other chats."><button className="btn" onClick={() => void fresh()}>Start over</button></Line></Card></>;
+    <Card>{bot && <Line name="Working" note="Off stops it and its routines. Nothing is deleted."><Switch on={bot.on} label="Working" onChange={(on) => void change("", "PATCH", { on })} /></Line>}<CheckIns bot={bot} /><Line name="Start the chat over" note="Your old chat stays under Other chats."><button className="btn" onClick={() => void fresh()}>Start over</button></Line></Card></>;
+}
+
+const TIMES: [string, string][] = [["0", "Off"], ["30", "Every 30 minutes"], ["60", "Every hour"], ["120", "Every 2 hours"], ["240", "Every 4 hours"], ["1440", "Every morning at 9"]];
+/** Without a message it looks from time to time whether there is something to do. */
+function CheckIns({ bot }: { bot: Bot | null }) {
+  const path = `/care${bot ? `?bot=${bot.id}` : ""}`, { data, error, reload } = useLoad(() => api<Care>(path), [path], `care ${bot?.id ?? "me"}`);
+  const set = (every: string) => void attempt(() => api(path, "PUT", { every: Number(every) })).then(reload);
+  return <><Oops error={error} />{data && <Line name="Checks in by itself" note="It looks after its job without a message, and writes only when there is news."><Pick label="Checks in by itself" value={String(data.every)} options={TIMES} onChange={set} /></Line>}</>;
 }
 
 type Style = { tone: string | null; length: string | null; rules: string[]; asks: string[]; text: string | null; full: string };

@@ -1,8 +1,9 @@
-import { artifactLevel, botChats, canEditChat, getBot, isStaff } from "./bots.ts";
+import { artifactLevel, botChats, canEditChat, canManageBot, getBot, isStaff } from "./bots.ts";
 import { faceOf } from "./behave.ts";
 import { all, one, type Chat, type User } from "./db.ts";
 import { liveRuns } from "./live.ts";
 import { getArtifact } from "./artifacts.ts";
+import { careView } from "./care.ts";
 import { mainChat } from "./runs.ts";
 import { config } from "./config.ts";
 
@@ -33,6 +34,7 @@ function morning(now = Date.now()) {
   return Math.floor((now + offset) / day) * day - offset;
 }
 /** What an agent does now and did today, as far as this person may see it. */
+const maySee = (user: User, agent: User) => agent.id === user.id || canManageBot(user, agent.id);
 export function workOf(user: User, agent: User) {
   const chats = chatsOf(user, agent), mine = new Set(chats.map((chat) => chat.id)), main = mainChat(agent.id, user.id)?.id, since = morning();
   const now = [...liveRuns.values()].filter((live) => live.userId === agent.id && mine.has(live.chatId)).map((live) => ({ chatId: live.chatId, main: live.chatId === main, title: chats.find((chat) => chat.id === live.chatId)!.title, step: live.steps.findLast((step) => !step.done)?.label ?? live.steps.at(-1)?.label ?? "", text: live.input?.text.slice(0, 120) ?? "" }));
@@ -42,5 +44,5 @@ export function workOf(user: User, agent: User) {
     .filter((change) => change.chat_id && mine.has(change.chat_id)).map((change) => ({ id: change.id, kind: "change", text: `${change.app}: ${change.what}`, failed: false, at: change.at, chatId: change.chat_id }));
   const made = all<{ id: string; title: string; version: number; at: number }>("SELECT artifacts.id, title, MAX(version) AS version, MAX(artifact_versions.created_at) AS at FROM artifact_versions JOIN artifacts ON artifacts.id = artifact_id WHERE artifacts.user_id = ? AND artifact_versions.created_at >= ? GROUP BY artifacts.id", agent.id, since)
     .filter((item) => artifactLevel(user, getArtifact(item.id)!)).map((item) => ({ id: item.id, kind: "artifact", text: item.title, failed: false, at: item.at, version: item.version }));
-  return { now, done: [...routines, ...changes, ...made].sort((a, b) => b.at - a.at).slice(0, 30) };
+  return { care: { ...careView(agent), ...(maySee(user, agent) ? {} : { problems: [] }) }, now, done: [...routines, ...changes, ...made].sort((a, b) => b.at - a.at).slice(0, 30) };
 }

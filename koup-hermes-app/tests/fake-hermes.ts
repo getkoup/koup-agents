@@ -15,7 +15,7 @@ const SIGN_IN = (root: string) => `if [ "$1 $2" = "auth add" ]; then printf 'To 
 export function startFake(root: string, port: number) {
   const profiles = join(root, "data/profiles"), chats = new Map<string, Message[]>(), jobs = new Map<string, Job[]>(), runs = new Map<string, { events: object[]; status: string }>();
   const key = (profile: string, id: string) => `${profile}/${id}`;
-  const keys = new Map<string, string>(), tries: string[] = [], mode = { now: "normal" as "normal" | "busy" | "full" | "broken" };
+  const keys = new Map<string, string>(), tries: string[] = [], mode = { now: "normal" as "normal" | "busy" | "full" | "broken", wake: "[SILENT]", wakes: [] as string[] };
   let count = 0;
   mkdirSync(profiles, { recursive: true });
   writeFileSync(join(root, "h"), `#!/bin/sh\n[ "$1 $2" = "profile create" ] && mkdir -p "${profiles}/$3"\n[ "$1 $2" = "profile delete" ] && rm -rf "${profiles}/$3"\n[ "$4" = "refresh-prompts" ] && echo "$2" >> "${root}/refreshed"\n${SIGN_IN(root)}exit 0\n`, { mode: 0o700 });
@@ -64,7 +64,10 @@ export function startFake(root: string, port: number) {
     await sleep(100);
     // "do artifact {...}" calls one of Koup's tools. "task Name" makes a schedule. "wait 900" takes its time.
     const asked = text.match(/^do (\w+) (\{[\s\S]*\})$/), task = text.match(/(?:^task |\bevery (?:hour|morning|day|evening|week)\b)(.*)/i);
-    if (asked) said = await ask(asked[1]!, JSON.parse(asked[2]!));
+    // A check-in finds nothing, unless a test says so. "break" ends in the middle, like after a crash.
+    if (input.startsWith("<koup-notes>\nKoup woke you up")) { said = mode.wake; mode.wakes.push(text); }
+    else if (text.startsWith("break")) { run.status = "failed"; run.events.push({ event: "run.failed", error: text.slice(6) || "The connection broke" }); return; }
+    else if (asked) said = await ask(asked[1]!, JSON.parse(asked[2]!));
     else if (text === "instructions") said = readFileSync(join(profiles, profile, "SOUL.md"), "utf8");
     else if (text === "input") said = input;
     else if (task) {
@@ -92,10 +95,11 @@ export function startFake(root: string, port: number) {
     records.query("UPDATE executions SET status = 'completed' WHERE id = ?").run(chat); records.close();
     return said;
   }
-  async function runJob(profile: string, jobId: string, text: string) {
+  async function runJob(profile: string, jobId: string, text: string, failed = false) {
     const job = jobs.get(profile)!.find((item) => item.id === jobId)!, folder = join(profiles, profile, "cron/output", jobId);
     mkdirSync(folder, { recursive: true });
-    job.last_run_at = new Date().toISOString(); job.last_status = "ok";
+    job.last_run_at = new Date().toISOString(); job.last_status = failed ? "error" : "ok";
+    if (failed) return writeFileSync(join(folder, `${++count}.md`), `# Cron Job: ${job.name} (FAILED)\n\n## Error\n\n${text}\n`);
     writeFileSync(join(folder, `${++count}.md`), `# Cron Job: ${job.name}\n\n**Response Characters:** ${text.length}\n\n## Response\n\n${text}\n`);
   }
 
