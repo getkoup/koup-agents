@@ -50,7 +50,9 @@ export function parseOutput(body: string) {
     return { name, text: after.trim(), failed: false };
   }
   const error = body.match(/\n## Error\s*\n([\s\S]*)$/);
-  return { name, text: (error?.[1] ?? "").replace(/```/g, "").trim().slice(0, 600), failed: true };
+  // People need the reason, not the lines of Python before it.
+  const reason = (error?.[1] ?? "").replace(/```/g, "").replace(/^\s*Traceback \(most recent call last\):\n(?:[ \t].*\n|\n)+(?:[\w.]+: (?=\S))?/, "");
+  return { name, text: reason.trim().slice(0, 600), failed: true };
 }
 
 function deliver(user: User) {

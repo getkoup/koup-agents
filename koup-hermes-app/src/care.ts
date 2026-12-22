@@ -78,7 +78,7 @@ export function scheduleEnded(user: User, job: { id: string; name: string }, cha
   const found = trouble(id, user, `The schedule "${job.name}" did not work: ${short(text)}`);
   // Old results can arrive late, for example after the computer was off.
   if (!user.active || Date.now() - at > 6 * 60 * MINUTE) return;
-  if (found.count === 1) wakeToFix(user, chat, `Your schedule "${job.name}" just failed: ${short(text)}\nFind out why. Repair it and do the work that is missing now, if you can.`);
+  if (found.count === 1) wakeToFix(user, chat, `Your schedule "${job.name}" just failed: ${short(text)}\nFind out why. Repair it and do the work that is missing now, if you can. You may change this schedule for that.`);
   else tellOnce(found, user, `The schedule "${job.name}" failed again, and the bot could not repair it by itself. It said: ${short(text)}`);
 }
 

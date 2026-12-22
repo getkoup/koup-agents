@@ -19,6 +19,8 @@ test("schedule results are read, also when they contain headings", () => {
   const body = "# Cron Job: Morning\n\n## Prompt\n\n## Response\nold\n\n**Response Characters:** 12\n\n## Response\n\nAll good\n\n## Response\nmore";
   expect(parseOutput(body)).toEqual({ name: "Morning", text: "All good\n\n## Response\nmore", failed: false });
   expect(parseOutput("# Cron Job: Morning (FAILED)\n\n## Error\n\n```\nno login\n```")).toEqual({ name: "Morning", text: "no login", failed: true });
+  const python = 'Traceback (most recent call last):\n  File "/x/scheduler.py", line 2, in run_job\n    raise RuntimeError(\n        "x")\nRuntimeError: HTTP 400: wrong model';
+  expect(parseOutput(`# Cron Job: Morning (FAILED)\n\n## Error\n\n\`\`\`\n${python}\n\`\`\``).text).toBe("HTTP 400: wrong model");
 });
 test("a finished helper message is not shown as the person's", () => {
   const items = buildItems([{ id: 1, role: "user", content: "hi", timestamp: 1 }, { id: 2, role: "user", content: "[ASYNC DELEGATION COMPLETE — x]", timestamp: 2 }], []);
