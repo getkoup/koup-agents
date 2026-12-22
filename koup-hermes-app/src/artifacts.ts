@@ -33,7 +33,7 @@ type Row = Artifact & { chat_title: string | null; versions: number };
 const show = (row: Row) => ({ id: row.id, title: row.title, kind: row.kind, mime: row.mime, versions: row.versions, at: row.updated_at, chatId: row.chat_id, chatTitle: row.chat_title });
 export const listArtifacts = (user: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, user.id).map(show);
 /** What a person sees under Artifacts: their own, and what the bots they can use made for everyone or for them. */
-export const listBotArtifacts = (user: User, bot: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, bot.id).filter((row) => [null, user.id].includes(artifactPerson(row))).map((row) => ({ ...show(row), bot: bot.name }));
+export const listBotArtifacts = (user: User, bot: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, bot.id).filter((row) => [null, user.id].includes(artifactPerson(row)) && artifactLevel(user, row)).map((row) => ({ ...show(row), bot: bot.name }));
 /** What others shared with this person. */
 export const listShared = (user: User) => all<Row & { can_edit: number; maker: string }>(`${ROWS.replace("SELECT a.*", "SELECT a.*, p.can_edit, u.name AS maker")} JOIN artifact_people p ON p.artifact_id = a.id JOIN users u ON u.id = a.user_id WHERE p.user_id = ?`, user.id)
   .map((row) => ({ ...show(row), chatId: null, chatTitle: null, from: row.maker, canEdit: Boolean(row.can_edit) }));

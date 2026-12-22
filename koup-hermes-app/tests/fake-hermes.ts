@@ -63,13 +63,14 @@ export function startFake(root: string, port: number) {
     add(id, { role: "user", content: input });
     await sleep(100);
     // "do artifact {...}" calls one of Koup's tools. "task Name" makes a schedule. "wait 900" takes its time.
-    const asked = text.match(/^do (\w+) (\{[\s\S]*\})$/), task = text.match(/(?:^task |\bevery (?:hour|morning|day|evening|week)\b)(.*)/i);
+    const asked = text.match(/^(?:@.* )?do (\w+) (\{[\s\S]*\})$/), task = text.match(/(?:^task |\bevery (?:hour|morning|day|evening|week)\b)(.*)/i);
     // A check-in finds nothing, unless a test says so. "break" ends in the middle, like after a crash.
     if (input.startsWith("<koup-notes>\nKoup woke you up")) { said = mode.wake; mode.wakes.push(text); }
     else if (text.startsWith("break")) { run.status = "failed"; run.events.push({ event: "run.failed", error: text.slice(6) || "The connection broke" }); return; }
     else if (asked) said = await ask(asked[1]!, JSON.parse(asked[2]!));
     else if (text === "instructions") said = readFileSync(join(profiles, profile, "SOUL.md"), "utf8");
-    else if (text === "input") said = input;
+    else if (text === "input" || text.endsWith(" input")) said = input;
+    else if (/(^|\s)say /.test(text)) said = text.replace(/^[\s\S]*?(^|\s)say /, "").replaceAll("(at)", "@");
     else if (task) {
       const job: Job = { id: `job${++count}`, name: text.startsWith("task ") ? task[1]! : text.slice(0, 40), prompt: text, schedule_display: "every 60m", enabled: true, next_run_at: new Date(Date.now() + 3_600_000).toISOString(), last_run_at: null, last_status: null };
       await tool("cronjob", { action: "create" }, async () => { jobs.set(profile, [...jobs.get(profile) ?? [], job]); return JSON.stringify({ success: true, job_id: job.id, name: job.name }); });

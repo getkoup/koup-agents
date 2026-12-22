@@ -28,6 +28,7 @@ import { applyPower, CORES, defaultPower, MEMORY, saveDefault, serverNow } from 
 import { chatGptLimits, forgetLimits, startCounting, tokenUse, uploads } from "./usage.ts";
 import { accessFor, answerConfirm, appChoices, appsFor, giveLevel, handleMcp, makeBot, peopleForBots } from "./proxy.ts";
 import { artifactsFor, chatItems, forgetWaiting, getChat, getUser, lastRun, mainChat, newChat, openMain, resumeRuns, retryRun, sendOrWait, stopRun } from "./runs.ts";
+import { canEditGroup, deleteGroup, getGroup, groupFile, groupRows, myGroup, newGroup, postInGroup, setMembers, stopGroup, viewGroup } from "./groups.ts";
 import { otherChats, sideOf, workOf } from "./overview.ts";
 import { listJobs, startScheduleDelivery } from "./schedules.ts";
 
@@ -162,11 +163,14 @@ const messageShape = z.object({
   model: modelShape, effort: effortShape, bot: z.string().max(100).optional(), about: z.string().max(100).optional(), /** Goes to the one chat of this person with the agent. */ main: z.boolean().default(false),
 }).refine((body) => body.text || body.files.length, "Write a message first.");
 
+const groupShape = z.object({ name: z.string().trim().min(1, "Give the group a name.").max(60), people: z.array(z.string().max(100)).max(200), bots: z.array(z.string().max(100)).max(50) });
+
 /** The chat and the message are saved before Hermes is asked, so a busy Hermes cannot lose them. */
 async function send(req: Req, user: User) {
   const body = await read(req, messageShape);
   let chat = req.params.id ? myChat(user, req.params.id) : null;
   const agent = chat ? agentOf(chat) : body.bot ? myBot(user, body.bot) : user, withBot = agent.id !== user.id;
+  if (chat?.group_id) { postInGroup(getGroup(chat.group_id)!, user, body.text, body.files, agent); return { id: chat.id, group: chat.group_id }; }
   if (!agent.active) throw new Problem(`${agent.name} is turned off.`);
   chat ??= body.main ? openMain(agent, user, body.text || "Files", body.model, body.effort) : newChat(agent, body.text || "Files", body.model, body.effort, withBot ? user.id : null);
   run("UPDATE chats SET model = ?, effort = ? WHERE id = ?", body.model, body.effort, chat.id);
@@ -209,9 +213,11 @@ async function fromArtifact(req: Req, user: User) {
   if (item || agent.id !== found.user_id) attach(chat.id, found.id, item);
   if (item) setItem(found.id, item, "progress", user.name, body.text, chat.id);
   addMessage(user, chat.id, found.id, body.kind, body.text, body.data);
-  if (body.kind === "ask") sendOrWait(agent, chat, body.text, [], item || agent.id !== found.user_id ? [aboutNote(agent, found, item)] : [], agent.id !== user.id ? user : undefined);
+  const about = item || agent.id !== found.user_id || chat.group_id ? [aboutNote(agent, found, item)] : [];
+  if (body.kind === "ask" && chat.group_id) postInGroup(getGroup(chat.group_id)!, user, body.text, [], agent, about);
+  else if (body.kind === "ask") sendOrWait(agent, chat, body.text, [], about, agent.id !== user.id ? user : undefined);
   else publish(agent.id, { type: "chats" });
-  return { chatId: chat.id, bot: getBot(agent.id)?.id ?? null };
+  return { chatId: chat.id, bot: getBot(agent.id)?.id ?? null, group: chat.group_id };
 }
 
 /** The one app that a person may change: their own, one of a bot they manage, or for the owner one of the company. */
@@ -290,11 +296,11 @@ async function answerNewBot(user: User, note: Note, yes: boolean) {
 
 const showApp = (bot: Bot, mcp: Mcp) => ({ ...showMcp(mcp), level: levelOf(botAccess(bot.id, mcp)), own: mcp.owner_id === bot.id, lent: Boolean(mcp.owner_id) && mcp.owner_id !== bot.id });
 /** The newest chat in which a card waits for a yes from this person. */
-const waitingChat = (user: User, bot: Bot) => one<{ chat_id: string }>(`SELECT chat_id FROM notes JOIN chats ON chats.id = notes.chat_id WHERE chats.user_id = ? AND (person_id IS NULL OR person_id = ?)
+const waitingChat = (user: User, bot: Bot) => one<{ chat_id: string }>(`SELECT chat_id FROM notes JOIN chats ON chats.id = notes.chat_id WHERE chats.user_id = ? AND group_id IS NULL AND (person_id IS NULL OR person_id = ?)
   AND (kind = 'confirm' OR (kind = 'add_app' AND ? = 1)) AND json_extract(data, '$.status') = 'waiting' ORDER BY notes.created_at DESC`, bot.id, user.id, Number(canManageBot(user, bot.id)))?.chat_id ?? null;
 const stateOf = (bot: Bot, waiting: string | null) => !bot.active ? "off" : waiting ? "need" : [...liveRuns.values()].some((live) => live.userId === bot.id) ? "work" : "idle";
 const unseen = (user: User, bot: Bot) => botChats(user, bot.id).some((chat) => chat.unread && chat.updated_at > chat.seen && !liveRuns.has(chat.id));
-const botRow = (user: User, bot: Bot, waiting = waitingChat(user, bot)) => ({ face: faceOf(bot), state: stateOf(bot, waiting), waiting, id: bot.id, name: bot.name, label: bot.label, job: bot.job, on: Boolean(bot.active), unread: unseen(user, bot), tasks: one<{ count: number }>("SELECT COUNT(*) AS count FROM chats WHERE user_id = ? AND person_id IS NULL", bot.id)!.count });
+const botRow = (user: User, bot: Bot, waiting = waitingChat(user, bot)) => ({ face: faceOf(bot), state: stateOf(bot, waiting), waiting, id: bot.id, name: bot.name, label: bot.label, job: bot.job, on: Boolean(bot.active), unread: unseen(user, bot), tasks: one<{ count: number }>("SELECT COUNT(*) AS count FROM chats WHERE user_id = ? AND person_id IS NULL AND group_id IS NULL", bot.id)!.count });
 const botView = (user: User, bot: Bot) => ({
   ...botRow(user, bot),
   chats: botChats(user, bot.id).map((chat) => ({ id: chat.id, title: chat.title, task: chat.person_id === null, unread: Boolean(chat.unread && chat.updated_at > chat.seen), at: chat.updated_at, busy: liveRuns.has(chat.id), canDelete: canEditChat(user, chat) })),
@@ -361,7 +367,7 @@ const tellSkills = (people: User[]) => { for (const target of people) { writePro
 const server = Bun.serve({
   hostname: config.host, port: config.port, idleTimeout: 0, maxRequestBodySize: config.maxUploadBytes + 1024 * 1024, development: process.env.NODE_ENV !== "production",
   routes: {
-    "/": index, "/chat/:id": index, "/schedules": index, "/artifacts": index, "/bots": index, "/bots/*": index, "/agents": index, "/agents/*": index, "/analytics": index, "/analytics/*": index, "/settings": index, "/settings/*": index,
+    "/": index, "/chat/:id": index, "/schedules": index, "/artifacts": index, "/bots": index, "/bots/*": index, "/agents": index, "/agents/*": index, "/groups/*": index, "/analytics": index, "/analytics/*": index, "/settings": index, "/settings/*": index,
     "/mcp": handleMcp,
     "/api/login": { POST: login },
     "/api/logout": { POST: guard((req) => { run("DELETE FROM logins WHERE token_hash = ?", hash(req.cookies.get("koup_login")!)); req.cookies.delete("koup_login"); }) },
@@ -388,7 +394,7 @@ const server = Bun.serve({
         if (bot) sawChat(user, chat.id); else run("UPDATE chats SET unread = 0 WHERE id = ?", chat.id);
         // Read after the history, so an answer that finished meanwhile is not shown twice.
         const items = await chatItems(agent, chat.id), live = liveRuns.get(chat.id), ended = lastRun(chat.id), last = ended && { status: ended.status, error: ended.error, unsent: ended.unsent };
-        return { id: chat.id, title: chat.title, mine: canEditChat(user, chat), model: chat.model, effort: chat.effort, items, ...seenArtifacts(user, agent, chat.id, items), bot: bot && { id: bot.id, name: bot.name, face: faceOf(bot), on: Boolean(bot.active), task: chat.person_id === null }, live: live ? { text: live.text, steps: live.steps, state: live.state } : null, last };
+        return { id: chat.id, group: chat.group_id, title: chat.title, mine: canEditChat(user, chat), model: chat.model, effort: chat.effort, items, ...seenArtifacts(user, agent, chat.id, items), bot: bot && { id: bot.id, name: bot.name, face: faceOf(bot), on: Boolean(bot.active), task: chat.person_id === null }, live: live ? { text: live.text, steps: live.steps, state: live.state } : null, last };
       }),
       PATCH: guard(async (req, user) => { const chat = ownChat(user, req.params.id); run("UPDATE chats SET title = ? WHERE id = ?", (await read(req, z.object({ title: z.string().trim().min(1).max(60) }))).title, chat.id); publish(chat.user_id, { type: "chats" }); }),
       DELETE: guard(async (req, user) => {
@@ -415,7 +421,40 @@ const server = Bun.serve({
         publish(agent.id, { type: "chats" });
       }),
     },
-    "/api/side": { GET: guard((_req, user) => sideOf(user, botsFor(user).map((bot) => botRow(user, bot)))) },
+    "/api/side": { GET: guard((_req, user) => ({ ...sideOf(user, botsFor(user).map((bot) => botRow(user, bot))), groups: groupRows(user) })) },
+    // Several people and shared bots in one chat.
+    "/api/groups": { POST: guard(async (req, user) => { const body = await read(req, groupShape); return { id: newGroup(user, body.name, body.people, body.bots) }; }) },
+    // Who can be in a group. A bot fits only with people it is shared with.
+    "/api/group-choices": { GET: guard((_req, user) => ({
+      people: all<User>("SELECT * FROM users WHERE active = 1 AND id NOT IN (SELECT user_id FROM bots) ORDER BY name").map((item) => ({ id: item.id, name: item.name })),
+      bots: botsFor(user).map((bot) => ({ id: bot.id, name: bot.name, label: bot.label, face: faceOf(bot), people: all<User>("SELECT * FROM users WHERE active = 1").filter((item) => !getBot(item.id) && canUseBot(item, bot.id)).map((item) => item.id) })),
+    })) },
+    "/api/groups/:id": {
+      GET: guard((req, user) => {
+        const { refs, ...view } = viewGroup(user, myGroup(user, req.params.id)), rows = listAllArtifacts(user), known = new Set(rows.map((row) => row.id));
+        const more = refs.filter((id) => !known.has(id)).flatMap((id) => { const found = getArtifact(id); return found && artifactLevel(user, found) ? listArtifacts(getUser(found.user_id)!).filter((row) => row.id === id) : []; });
+        return { ...view, artifacts: withMine(user, [...rows.filter((row) => refs.includes(row.id)), ...more]) };
+      }),
+      PATCH: guard(async (req, user) => {
+        const group = myGroup(user, req.params.id), body = await read(req, groupShape);
+        if (!canEditGroup(user, group)) throw new Problem(NOT_YOU, 403);
+        if (!body.people.length) throw new Problem("A group needs at least one person.");
+        setMembers(user, group, [...new Set(body.people)], [...new Set(body.bots)]);
+        run("UPDATE groups SET name = ? WHERE id = ?", body.name, group.id);
+        audit(user.id, "group_changed", { id: group.id, ...body });
+      }),
+      DELETE: guard(async (req, user) => {
+        const group = myGroup(user, req.params.id);
+        if (!canEditGroup(user, group)) throw new Problem(NOT_YOU, 403);
+        await deleteGroup(group); audit(user.id, "group_deleted", { id: group.id, name: group.name });
+      }),
+    },
+    "/api/groups/:id/messages": { POST: guard(async (req, user) => { const group = myGroup(user, req.params.id), body = await read(req, messageShape); return postInGroup(group, user, body.text, body.files); }) },
+    "/api/groups/:id/stop": { POST: guard((req, user) => stopGroup(myGroup(user, req.params.id))) },
+    "/api/groups/:id/leave": { POST: guard(async (req, user) => {
+      const group = myGroup(user, req.params.id), { members } = viewGroup(user, group), people = members.filter((item) => !item.bot && item.id !== user.id).map((item) => item.id);
+      if (people.length) setMembers(user, group, people, members.filter((item) => item.bot).map((item) => item.id)); else await deleteGroup(group);
+    }) },
     "/api/work": { GET: guard((req, user) => workOf(user, askedAgent(req, user))) },
     // How often a bot looks after its job by itself. POST does it now.
     "/api/care": {
@@ -428,7 +467,8 @@ const server = Bun.serve({
     "/api/notes/:id": { POST: guard(noteAnswer) },
     "/api/files": {
       GET: guard((req, user) => {
-        const query = new URL(req.url).searchParams, target = query.get("person");
+        const query = new URL(req.url).searchParams, target = query.get("person"), group = query.get("group");
+        if (group) { const by = groupFile(myGroup(user, group), target ?? "", query.get("path") ?? ""); if (!by) throw new Problem("File not found.", 404); return serveFile(by, query.get("path")!, req.headers.get("range")); }
         const bot = target ? getBot(target) : null;
         if (target && !bot && user.role !== "owner") throw new Problem(NOT_YOU, 403);
         return serveFile(bot ? myBot(user, bot.id) : target ? person(target) : user, query.get("path") ?? "", req.headers.get("range"));

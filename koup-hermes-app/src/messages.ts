@@ -58,7 +58,7 @@ const short = (text: string, length = 300) => text.length > length ? `${text.sli
 
 type Parcel = { text: string; files: string[] };
 /** Every bot has its own files, so what a message names or brings along is copied to the other side. The text then names the copy. */
-async function bring(from: User, to: User, text: string, asked: string[] = []): Promise<Parcel> {
+export async function bring(from: User, to: User, text: string, asked: string[] = []): Promise<Parcel> {
   const copies = new Map<string, string>();
   for (const path of new Set([...asked, ...filesIn(text)])) {
     let bytes: Uint8Array;
@@ -69,7 +69,7 @@ async function bring(from: User, to: User, text: string, asked: string[] = []): 
   for (const [path, copy] of [...copies].sort((a, b) => b[0].length - a[0].length)) text = text.replaceAll(path, copy);
   return { text, files: [...copies.values()] };
 }
-const withFiles = ({ text, files }: Parcel) => { const more = files.filter((path) => !text.includes(path)); return more.length ? `${text}\n\nFiles:\n${more.join("\n")}` : text; };
+export const withFiles = ({ text, files }: Parcel) => { const more = files.filter((path) => !text.includes(path)); return more.length ? `${text}\n\nFiles:\n${more.join("\n")}` : text; };
 
 function keep(from: Sender, kind: Message["kind"], to: User, toChat: Chat, text: string, wants: boolean, files: string[]) {
   const id = newId();

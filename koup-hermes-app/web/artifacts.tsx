@@ -153,9 +153,9 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
           await keep();
           // The chat beside the artifact gets the message, not the one the artifact was first made in.
           const beside = openChat();
-          const { chatId, bot } = await api(`/artifacts/${ref.id}/say`, "POST", { kind: said.koup, text: said.text, data: said.data, ...(beside ? { chat: beside } : {}) });
+          const { chatId, bot, group } = await api(`/artifacts/${ref.id}/say`, "POST", { kind: said.koup, text: said.text, data: said.data, ...(beside ? { chat: beside } : {}) });
           toast(said.koup === "tell" ? "Noted. The bot sees it with your next message." : "Sent to the bot.");
-          if (said.koup === "ask" && chatId !== beside) beyond(bot ? `/agents/${bot}/c/${chatId}` : `/chat/${chatId}`);
+          if (said.koup === "ask" && chatId !== beside) beyond(group ? `/groups/${group}` : bot ? `/agents/${bot}/c/${chatId}` : `/chat/${chatId}`);
         });
       }
     };

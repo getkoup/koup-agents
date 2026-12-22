@@ -6,6 +6,7 @@ import { Agents } from "./agents.tsx";
 import { Analytics } from "./analytics.tsx";
 import { BotSpace, OtherChats } from "./bot.tsx";
 import { BotSettings } from "./bot-settings.tsx";
+import { GroupEdit, GroupSpace } from "./group.tsx";
 import { Side } from "./side.tsx";
 import { fitPanels } from "./grip.tsx";
 import { Logo, tabIcon, Updating } from "./logo.tsx";
@@ -55,7 +56,7 @@ function App() {
     loadRows();
     let source: EventSource | null = null, heard = 0, hiding: Timer;
     const close = () => { source?.close(); source = null; };
-    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (data.type === "updating") { close(); window.dispatchEvent(new Event("koup-away")); return; } if (data.type === "hello") { sawLook(data.look); boot.current = data.boot; } if (["chats", "hello", "artifact-share"].includes(data.type)) loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
+    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (data.type === "updating") { close(); window.dispatchEvent(new Event("koup-away")); return; } if (data.type === "hello") { sawLook(data.look); boot.current = data.boot; } if (["chats", "hello", "artifact-share", "group"].includes(data.type)) loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
     // A browser allows only six open connections for all tabs together, so only a tab that is being looked at keeps one. It catches up when it is shown again.
     const look = () => { clearTimeout(hiding); if (document.hidden) hiding = setTimeout(close, 2000); else if (!source) open(); };
     const again = () => { if (!document.hidden) open(); };
@@ -98,6 +99,7 @@ function App() {
   return <Viewing.Provider value={viewing}><div className={skin} {...skinData} onClick={(event) => { if (side && !(event.target as Element).closest(".side,.burger")) setSide(false); }}>
     <Side me={me} side={bots} path={under} shut={!side} to={to} logout={logout} />
     <main className="main">{isBot && part === "chats" ? <OtherChats key={id} me={me} id={id === "me" ? undefined : id} menu={burger} /> : isBot && id !== "me" ? <BotSpace key={id} me={me} id={id} chat={part === "c" ? more : undefined} rows={rows} side={bots} menu={burger} />
+      : kind === "groups" ? id === "new" || !id ? <>{top("")}<div className="page"><div className="col"><GroupEdit me={me} /></div></div></> : <GroupSpace key={id} me={me} id={id} edit={part === "edit"} menu={burger} />
       : kind === "agents" && id !== "me" ? <Agents me={me} path={under} top={top} /> : kind === "analytics" ? <>{top("")}<div className="page"><div className="wide">{me.role !== "user" ? <Analytics owner={me.role === "owner"} part={id} who={part} /> : <p className="small">This page is not open to you.</p>}</div></div></> : under === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : under === "/schedules" ? <>{top("")}<SchedulePage /></>
       : <BotSpace key="my" me={me} chat={chatId ?? undefined} rows={rows} side={bots} menu={burger} />}</main>{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={under} />}
     {setting && <Viewing.Provider value={inWindow}>{ofBot ? <BotSettings key={ofBot} me={me} id={ofBot} part={path.split("/")[4]} name={path.split("/")[5] && decodeURIComponent(path.split("/")[5]!)} look={look} close={() => go(under)} /> : <Settings me={me} path={path} look={look} close={() => go(under)} logout={logout} over={inner && <Viewer shown={inner} look={vars} close={() => setInner(null)} path={path} />} />}</Viewing.Provider>}{toastBox}</div></Viewing.Provider>;

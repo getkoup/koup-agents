@@ -19,7 +19,7 @@ function FileLook({ name, url, note }: { name: string; url: string; note?: strin
 }
 /** Uploads get a short random ending, which people do not need to see. */
 const niceName = (path: string) => path.startsWith("/workspace/uploads/") ? fileName(path).replace(/-[0-9a-f]{6}(?=\.[^.]*$|$)/, "") : fileName(path);
-function Files({ paths, person }: { paths: string[]; person?: string }) {
+export function Files({ paths, person }: { paths: string[]; person?: string }) {
   const { open } = useContext(Viewing);
   if (!paths.length) return null;
   return <div className="atts">{paths.map((path) => { const name = niceName(path), url = fileUrl(path, person); return <span className="att" key={path}>
@@ -40,7 +40,7 @@ export const Text = memo(function Text({ text, person }: { text: string; person?
 /** The answer while it is being written. When the computer is busy, it skips a few steps instead of slowing down the page. */
 const LiveText = ({ text, person }: { text: string; person?: string }) => <Text text={useDeferredValue(text)} person={person} />;
 
-function Steps({ steps, live }: { steps: Step[]; live?: boolean }) {
+export function Steps({ steps, live }: { steps: Step[]; live?: boolean }) {
   const [open, setOpen] = useState(false);
   if (!steps.length) return null;
   const now = live ? steps.findLast((step) => !step.done) ?? steps.at(-1)! : null;
@@ -68,7 +68,7 @@ type NewAgent = { name: string; face?: string; job: string; first?: string; apps
 const About = ({ data }: { data: NewAgent }) => <><div className="q-who"><Face face={data.face ?? "round-0"} /><div><b>{data.name}</b><span>{firstLine(data.job)}</span></div></div>
   <div className="q-tags">{data.apps.map((app) => <span key={app.name} className={app.level === "auto" ? "warn" : ""}><Icon name="plug" />{app.name}: {app.level === "auto" ? "changes by itself" : app.level === "ask" ? "asks first" : "only reads"}</span>)}{!data.apps.length && <span><Icon name="plug" />No apps</span>}<span><Icon name="people" />{data.people.length ? ["You", ...data.people.map((person) => person.name)].join(", ") : "Only you"}</span></div></>;
 
-function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readOnly: boolean }) {
+export function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readOnly: boolean }) {
   const { data, kind } = item, [busy, setBusy] = useState(false), [key, setKey] = useState(""), [open, setOpen] = useState(false);
   const answer = async (yes: boolean) => {
     setBusy(true);
@@ -92,7 +92,7 @@ function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readO
 }
 
 /** An answer, with the face of the agent beside it. */
-const Answer = ({ face, mood = "idle", children, ...rest }: { face?: string; mood?: Mood; children: React.ReactNode } & React.HTMLAttributes<HTMLDivElement>) => face
+export const Answer = ({ face, mood = "idle", children, ...rest }: { face?: string; mood?: Mood; children: React.ReactNode } & React.HTMLAttributes<HTMLDivElement>) => face
   ? <div className="a faced" {...rest}><Face face={face} mood={mood} /><div>{children}</div></div> : <div className="a" {...rest}>{children}</div>;
 
 /** What a schedule posted. */
@@ -110,7 +110,7 @@ function Talks({ data, person }: { person?: string; data: { from: string; to: st
 }
 
 /** Small buttons under a message. */
-function Tools({ item, again, edit }: { item: { text: string; at: number }; again?: () => void; edit?: () => void }) {
+export function Tools({ item, again, edit }: { item: { text: string; at: number }; again?: () => void; edit?: () => void }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     // Other computers in the Wi-Fi open Koup without https, and there the browser has no clipboard for pages.
@@ -123,7 +123,7 @@ function Tools({ item, again, edit }: { item: { text: string; at: number }; agai
   return <div className="q-tools"><span>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>{item.text && <button onClick={() => void copy()}><Icon name={copied ? "check" : "copy"} />{copied ? "Copied" : "Copy"}</button>}
     {edit && <button onClick={edit}><Icon name="pen" />Edit and resend</button>}{again && <button onClick={again}><Icon name="again" />Ask again</button>}</div>;
 }
-const dayName = (at: number) => { const name = day(at); return name === "Today" || name === "Yesterday" ? name : new Date(at).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }); };
+export const dayName = (at: number) => { const name = day(at); return name === "Today" || name === "Yesterday" ? name : new Date(at).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }); };
 
 /** How many of the newest messages are on the screen at once. The older ones follow right behind, without blocking the page. */
 const FIRST = 10;
@@ -164,7 +164,8 @@ export function findSkills(skills: Skill[], typed: string) {
   return skills.filter((skill) => rank(skill) < 3).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-function Composer({ me, chat, busy, onSend, onStop, bot, fresh }: { me: Me; /** The first page, where a chat with the own agent starts. */ fresh?: boolean; bot?: { id: string; name: string } | null; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string, about?: string) => Promise<boolean>; onStop: () => void }) {
+/** With `group` the message goes to a group: "@" offers its members, and there is no model and no skill to choose. */
+export function Composer({ me, chat, busy, onSend, onStop, bot, fresh, group }: { group?: { name: string; members: { id: string; name: string; bot: boolean }[] }; me: Me; /** The first page, where a chat with the own agent starts. */ fresh?: boolean; bot?: { id: string; name: string } | null; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string, about?: string) => Promise<boolean>; onStop: () => void }) {
   const [text, setText] = useState(draft.text), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
   const [model, setModel] = useState(chat?.model ?? me.defaultModel), [effort, setEffort] = useState(chat?.effort ?? "medium");
   const picker = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), { open } = useContext(Viewing), loading = files.some((file) => !file.path);
@@ -176,12 +177,13 @@ function Composer({ me, chat, busy, onSend, onStop, bot, fresh }: { me: Me; /** 
   const [about, setAbout] = useState(fresh ? draft.about : null);
   useEffect(() => { if (!fresh) return; draft.about = null; const hear = () => { setAbout(draft.about); draft.about = null; area.current?.focus(); }; addEventListener("koup-about", hear); return () => removeEventListener("koup-about", hear); }, []);
   useEffect(() => { const hear = (event: Event) => { setText((event as CustomEvent).detail); setHidden(true); area.current?.focus(); }; addEventListener("koup-write", hear); return () => removeEventListener("koup-write", hear); }, []);
-  const typed = text.match(/^\/(\S*)$/)?.[1], choosing = menu === "skills" || (typed !== undefined && !hidden), found = choosing ? findSkills(skills ?? [], typed ?? "") : [];
-  useEffect(() => { if (choosing) api<Skill[]>(`/commands${bot ? `?bot=${bot.id}` : ""}`).then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing, bot?.id]);
+  const typed = (group ? text.match(/(?:^|\s)@([^@\n]*)$/) : text.match(/^\/(\S*)$/))?.[1], names = group && typed !== undefined && !hidden ? group.members.filter((one) => one.name.toLowerCase().startsWith(typed.toLowerCase())) : [];
+  const choosing = group ? names.length > 0 : menu === "skills" || (typed !== undefined && !hidden), found = group ? names.map((one) => ({ name: one.name, description: one.name === "all" ? "Every bot here" : one.bot ? "Bot" : "Person" })) : choosing ? findSkills(skills ?? [], typed ?? "") : [];
+  useEffect(() => { if (choosing && !group) api<Skill[]>(`/commands${bot ? `?bot=${bot.id}` : ""}`).then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing, bot?.id]);
   useEffect(() => setSpot(0), [typed, choosing]);
   // The chosen model is in view when the menu opens.
   const shown = useCallback((row: HTMLElement | null) => row?.scrollIntoView({ block: "nearest" }), []);
-  const choose = (skill: Skill) => { setText(`/${skill.name} ${typed === undefined ? text : ""}`); setMenu(""); area.current?.focus(); };
+  const choose = (skill: Skill) => { setText(group ? `${text.slice(0, text.length - typed!.length)}${skill.name} ` : `/${skill.name} ${typed === undefined ? text : ""}`); setMenu(""); area.current?.focus(); };
   useClose(Boolean(menu) || choosing, bar, () => { setMenu(""); setHidden(true); });
   const upload = async (list: File[]) => {
     const added = list.map((file) => ({ file, draft: { key: crypto.randomUUID?.() ?? String(Math.random()), name: file.name || "file", url: URL.createObjectURL(file), size: sizeOf(file.size), path: null } as Draft }));
@@ -221,7 +223,7 @@ function Composer({ me, chat, busy, onSend, onStop, bot, fresh }: { me: Me; /** 
     {files.length > 0 && <div className="atts">{files.map((file) => <span className={`att ${file.path ? "" : "wait"}`} key={file.key}>
       <button aria-label={`Open ${file.name}`} onClick={() => { if (isImage(file.name) || isVideo(file.name)) open({ file: { url: file.url, name: file.name } }); }}><FileLook name={file.name} url={file.url} note={file.path ? file.size : "Adding…"} />{!file.path && <i className="spin" style={{ position: "absolute", inset: 0, margin: "auto", width: 20, height: 20 }} />}</button>
       <button className="del" aria-label={`Remove ${file.name}`} onClick={() => setFiles((all) => all.filter((item) => item.key !== file.key))}><Icon name="x" /></button></span>)}</div>}
-    <textarea ref={area} autoFocus aria-label="Message" placeholder={bot ? `Message ${bot.name}` : "Ask anything, or type / for skills"} value={text} onChange={(event) => { setText(event.target.value); setHidden(false); }} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload([...event.clipboardData.files]); } }}
+    <textarea ref={area} autoFocus aria-label="Message" placeholder={group ? `Message ${group.name}, @ for a name` : bot ? `Message ${bot.name}` : "Ask anything, or type / for skills"} value={text} onChange={(event) => { setText(event.target.value); setHidden(false); }} onPaste={(event) => { if (event.clipboardData.files.length) { event.preventDefault(); void upload([...event.clipboardData.files]); } }}
       onKeyDown={(event) => {
         if (choosing && found.length && !event.nativeEvent.isComposing) {
           const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -231,10 +233,10 @@ function Composer({ me, chat, busy, onSend, onStop, bot, fresh }: { me: Me; /** 
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
     <div className="bar" ref={bar}><input ref={picker} className="hide" type="file" multiple onChange={(event) => { void upload([...event.target.files ?? []]); event.target.value = ""; }} />
       <button className="ic" aria-label="Add photos, videos or files" title="Add photos, videos or files" aria-haspopup="true" aria-expanded={menu === "add"} onClick={() => setMenu(menu === "add" ? "" : "add")}><Icon name="plus" /></button>
-      {menu === "add" && <div className="menu" style={{ left: 0, bottom: "calc(100% + 8px)", width: 230 }}>{ADD.map(([icon, name, hint, accept]) => <button key={name} className="row" onClick={() => { setMenu(""); picker.current!.accept = accept; picker.current!.click(); }}><Icon name={icon} /><span>{name}<small>{hint}</small></span></button>)}<button className="row" onClick={() => setMenu("skills")}><Icon name="spark" /><span>Skills<small>Or type / in an empty message</small></span></button></div>}
-      {choosing && <div className="menu cmds" style={{ maxHeight: Math.min(340, (place?.top ?? 340) - 68) }} role="listbox" aria-label="Skills">{found.map((skill, i) => <button key={skill.name} className={`row ${i === spot ? "on" : ""}`} role="option" aria-selected={i === spot} ref={i === spot ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined} onClick={() => choose(skill)}><span>/{skill.name}<small>{skill.description}</small></span></button>)}
+      {menu === "add" && <div className="menu" style={{ left: 0, bottom: "calc(100% + 8px)", width: 230 }}>{ADD.map(([icon, name, hint, accept]) => <button key={name} className="row" onClick={() => { setMenu(""); picker.current!.accept = accept; picker.current!.click(); }}><Icon name={icon} /><span>{name}<small>{hint}</small></span></button>)}{!group && <button className="row" onClick={() => setMenu("skills")}><Icon name="spark" /><span>Skills<small>Or type / in an empty message</small></span></button>}</div>}
+      {choosing && <div className="menu cmds" style={{ maxHeight: Math.min(340, (place?.top ?? 340) - 68) }} role="listbox" aria-label={group ? "Names" : "Skills"}>{found.map((skill, i) => <button key={skill.name} className={`row ${i === spot ? "on" : ""}`} role="option" aria-selected={i === spot} ref={i === spot ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined} onClick={() => choose(skill)}><span>{group ? "@" : "/"}{skill.name}<small>{skill.description}</small></span></button>)}
         {!found.length && <p className="small">{skills ? "No skills to use here." : "Loading skills…"}</p>}</div>}
-      <button className="model" aria-haspopup="true" aria-expanded={menu === "model"} onClick={() => { setMenu(menu === "model" ? "" : "model"); setMore(Boolean(current?.long)); }}><span>{current?.label ?? model}{current?.long ? " (long)" : ""} · {big(effort)}<i className="w"> thinking</i></span> <Icon name="down" /></button>
+      {group ? <span className="b-gap" /> : <button className="model" aria-haspopup="true" aria-expanded={menu === "model"} onClick={() => { setMenu(menu === "model" ? "" : "model"); setMore(Boolean(current?.long)); }}><span>{current?.label ?? model}{current?.long ? " (long)" : ""} · {big(effort)}<i className="w"> thinking</i></span> <Icon name="down" /></button>}
       {menu === "model" && <div className="menu models" style={{ maxHeight: Math.min(560, (place?.bottom ?? 560) - 112) }}><div className="list"><div className="small" style={{ padding: "4px 9px" }}>Model</div>{me.models.filter((item) => !item.long).map(modelRow)}
         {me.models.some((item) => item.long) && <button className="row" aria-expanded={more} onClick={() => setMore(!more)}><span style={{ color: "var(--mut)" }}>Versions for very long chats</span><Icon name="down" /></button>}{more && me.models.filter((item) => item.long).map(modelRow)}</div><hr />
         <div className="small" style={{ padding: "2px 9px 6px" }}>Thinking</div><div className="seg">{["low", "medium", "high"].map((item) => <button key={item} className={effort === item ? "on" : ""} aria-pressed={effort === item} onClick={() => setEffort(item)}>{big(item)}</button>)}</div>
@@ -267,6 +269,7 @@ export function Chat({ me, id, rows, top, inside, main }: { me: Me; id: string |
     // Only the newest load counts, and only while its chat is still open.
     const mine = ++turn.current;
     try { const data = await api<ChatData>(`/chats/${id}`); if (mine !== turn.current || data.id !== openChat()) return;
+      if (data.group) { history.replaceState(null, "", `/groups/${data.group}`); return void window.dispatchEvent(new PopStateEvent("popstate")); }
       // A chat with an agent belongs on that agent's page.
       if (data.bot && !inside) { history.replaceState(null, "", `/agents/${data.bot.id}/c/${data.id}`); return void window.dispatchEvent(new PopStateEvent("popstate")); }
       const now = keepSame(recall(`chat ${id}`), data); remember(`chat ${id}`, now);

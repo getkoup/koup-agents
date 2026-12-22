@@ -103,6 +103,8 @@ export type Between = { talk: Talk; about?: LiveRun["about"] };
 export const answered = { tell: async (_about: NonNullable<LiveRun["about"]>, _status: string, _error: string | null, _text: string) => {} };
 /** Is told how every answer ended. It says whether nobody needs to hear of it. Set by `care.ts`. */
 export const cared = { ended: (_user: User, _live: LiveRun, _status: string, _error: string | null, _text: string): boolean => false };
+/** Posts the answer of a bot in the group it was given for. Set by `groups.ts`. */
+export const grouped = { ended: (_user: User, _live: LiveRun, _chat: Chat, _status: string, _error: string | null, _text: string, _id: string) => {} };
 const tell = (about: NonNullable<LiveRun["about"]>, status: string, error: string | null, text: string) => answered.tell(about, status, error, text).catch((problem) => console.error(`answer to message ${about.id}: ${(problem as Error).message}`));
 const WAIT = 2000, GIVE_UP = 30 * 60_000;
 
@@ -123,6 +125,8 @@ export function forgetWaiting(user: User, chatId: string, id: string) {
   if (about) void tell(about, "cancelled", null, "");
   publish(user.id, { type: "chat", chatId });
 }
+/** Forgets everything that waits in a chat. */
+export const dropWaiting = (chatId: string) => run("DELETE FROM runs WHERE chat_id = ? AND status = 'next'", chatId);
 function startNext(chatId: string) {
   const chat = getChat(chatId), user = chat && getUser(chat.user_id), rows = waitingRows(chatId);
   if (!user || !rows.length || liveRuns.has(chatId)) return;
@@ -254,7 +258,7 @@ async function follow(user: User, live: LiveRun) {
   await linkSchedules(user, live.chatId).catch(() => {});
   await linkArtifacts(user, live.chatId).catch(() => {});
   let text = live.text;
-  if (live.about || live.input?.talk?.kind === "wake") { const last = await chatItems(user, live.chatId, true).then((items) => items.findLast((item) => item.type === "assistant" && item.at >= live.startedAt - 1000), () => undefined); if (last?.type === "assistant" && last.text) text = last.text; }
+  if (live.about || live.input?.talk?.kind === "wake" || getChat(live.chatId)?.group_id) { const last = await chatItems(user, live.chatId, true).then((items) => items.findLast((item) => item.type === "assistant" && item.at >= live.startedAt - 1000), () => undefined); if (last?.type === "assistant" && last.text) text = last.text; }
   await finish(user, live, status, error, live.runId, text);
 }
 
@@ -280,6 +284,8 @@ async function waitForEnd(user: User, runId: string): Promise<{ status: string; 
 
 async function finish(user: User, live: LiveRun, status: string, error: string | null, id = live.runId, text = live.text) {
   if (live.about) await tell(live.about, status, error, text);
+  const chat = getChat(live.chatId);
+  if (chat?.group_id) try { grouped.ended(user, live, chat, status, error, text, id); } catch (problem) { console.error(`answer in group ${chat.group_id}: ${(problem as Error).message}`); }
   const woken = live.input?.talk?.kind === "wake", quiet = cared.ended(user, live, status, error, text);
   liveRuns.delete(live.chatId);
   run(`UPDATE runs SET status = ?, error = ?${status === "completed" || woken ? ", send = NULL" : ""} WHERE id = ?`, status, error, id);

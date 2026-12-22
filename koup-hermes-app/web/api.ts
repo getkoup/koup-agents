@@ -6,7 +6,7 @@ export type ChatRow = { id: string; title: string; model: string; effort: string
 export type State = "idle" | "work" | "need" | "off";
 type SideLine = { face: string; state: State; chatId: string | null; preview: string; at: number; unread: boolean; /** New answers in its other chats. */ others: number };
 /** The list on the left. */
-export type Side = { my: SideLine; bots: (SideLine & { id: string; name: string; label: string; on: boolean })[]; canMake: boolean };
+export type Side = { groups: { id: string; name: string; state: State; at: number; unread: boolean; preview: string; faces: string[]; people: number }[]; my: SideLine; bots: (SideLine & { id: string; name: string; label: string; on: boolean })[]; canMake: boolean };
 export type Step = { id: string; label: string; done: boolean; failed: boolean };
 export type ArtifactRef = { id: string; version: number };
 export type ArtifactRow = { id: string; title: string; kind: string; mime: string; versions: number; at: number; chatId: string | null; chatTitle: string | null; bot?: string; /** Who shared it with this person. */ from?: string; mine?: boolean; canShare?: boolean };
@@ -18,7 +18,9 @@ export type Item =
   | { id: string; type: "note"; kind: string; data: any; at: number };
 /** `state` is set until the agent has started. */
 export type Live = { text: string; steps: Step[]; state?: "queued" | "starting" | "waiting" | "stopping" };
-export type ChatData = { id: string; title: string; mine: boolean; model: string; effort: string; items: Item[]; artifacts: ArtifactRow[]; liveArtifacts: ArtifactRef[]; live: Live | null; last: { status: string; error: string | null; unsent: boolean } | null; bot: { id: string; name: string; face: string; on: boolean; task: boolean } | null };
+export type GroupItem = { id: string; at: number; from: string; name: string; /** A message, what Koup says, or a card of a bot. */ kind: string; text?: string; files?: string[]; artifacts?: ArtifactRef[]; data?: any };
+export type Group = { id: string; name: string; mine: boolean; items: GroupItem[]; artifacts: ArtifactRow[]; members: { id: string; name: string; bot: boolean; on: boolean; face?: string }[]; live: (Live & { chatId: string; bot: string })[] };
+export type ChatData = { id: string; /** The group a bot answers here for. */ group?: string | null; title: string; mine: boolean; model: string; effort: string; items: Item[]; artifacts: ArtifactRow[]; liveArtifacts: ArtifactRef[]; live: Live | null; last: { status: string; error: string | null; unsent: boolean } | null; bot: { id: string; name: string; face: string; on: boolean; task: boolean } | null };
 /** What a bot may do with an app. */
 export type Level = "off" | "read" | "ask" | "auto";
 /** A person or an agent, and what it may do with each company app. */

@@ -5,6 +5,7 @@ import { connectedProfiles, liveRuns, publish } from "./live.ts";
 import { forgetHome } from "./hermes-apps.ts";
 import { disconnect } from "./outbound.ts";
 import { getUser, stopRun } from "./runs.ts";
+import { aloneIn, deleteGroup } from "./groups.ts";
 import { count } from "./usage.ts";
 
 const going = new Set<string>();
@@ -24,6 +25,7 @@ export async function deletePerson(by: User, target: User) {
     // Their private chats with agents are kept by Hermes in the profile of each agent.
     for (const chat of all<Chat>("SELECT * FROM chats WHERE person_id = ?", target.id))
       try { await hermes(getUser(chat.user_id)!, `/api/sessions/${chat.id}`, { method: "DELETE" }); } catch (error) { if (!(error instanceof HermesError && error.status === 404)) throw error; }
+    for (const group of aloneIn(target)) await deleteGroup(group);
     try { count(target); } catch (error) { console.warn(`tokens of ${target.profile}: ${(error as Error).message}`); }
     db.transaction(() => handOver(target))();
     await deleteProfile(target);
