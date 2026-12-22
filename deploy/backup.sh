@@ -27,6 +27,7 @@ awk '{print "./"$0; print "./"$0"-wal"; print "./"$0"-shm"}' "$WORK/list" > "$WO
 tar -C "$KOUP_DATA" -cf "$WORK/all.tar" --exclude='./data/cache' --exclude='./data/tools' --exclude='*.sock' --exclude='*.lock' -X "$WORK/skip" . || [ $? -eq 1 ]
 tar -C "$WORK/databases" -rf "$WORK/all.tar" .
 gzip -c "$WORK/all.tar" > "$OUT/$NAME.part"; gzip -t "$OUT/$NAME.part"; mv "$OUT/$NAME.part" "$OUT/$NAME.tar.gz"
-# The last 14 stay.
-ls -1t "$OUT"/koup-*.tar.gz | tail -n +15 | xargs -r rm -f
+# The last 14 of the nights stay, and the last 14 from before a new version. Many new versions in one day so never push out the nights.
+find "$OUT" -maxdepth 1 -name 'koup-*.tar.gz' ! -name '*-before-update.tar.gz' | sort -r | tail -n +15 | xargs -r rm -f
+find "$OUT" -maxdepth 1 -name 'koup-*-before-update.tar.gz' | sort -r | tail -n +15 | xargs -r rm -f
 echo "$OUT/$NAME.tar.gz"
