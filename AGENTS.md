@@ -24,7 +24,9 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Connect apps: the apps of Hermes's own list with one click, through its makers (Nous). Each person, each bot and the company has a separate free Nous account in `koup/connections`, outside the agents' profiles. Every change asks for a yes, also in a personal app, unless a bot is set to "by itself". Other apps can be added by link.
 - Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
 - Agents: made by the owner or an admin and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
-- Messages: a bot can ask another bot, or write to a person, and the answer comes back into the chat that asked. Everyone can use it, but a bot only reaches the bots and people that the person has access to.
+- Messages: a bot can ask another bot, or write to a person, and the answer comes back into the chat that asked. Everyone can use it, but a bot only reaches the bots and people that the person has access to. Files can go along.
+- Groups: people and shared bots in one chat. A bot answers when someone names it (`@Name`, `@all`), and can name another bot. Every person in the group must have access to every bot in it. Stop ends all work of the bots there.
+- Check-ins: a bot wakes up by itself (every hour for a new shared bot, off for the others, a setting of each bot), looks after its job and only writes when there is news. When its own work fails, it tries to repair it and otherwise tells the people who manage it.
 - Settings for how the agent behaves and what it remembers.
 - A Skills page: read, write, edit and switch off skills, with versions. The owner can share a skill with people and agents and push new versions.
 - Sharing: any artifact can be shared with single people to view or to edit, also without the agent that made it. They talk about it with their own agent in their own chat.
@@ -52,6 +54,8 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Database tables | `src/db.ts` |
 | Hermes profiles, their settings and API calls | `src/hermes.ts`, `src/people.ts` |
 | Messages between bots and people | `src/messages.ts`, and `openCalls` in `src/history.ts` (which chat a tool call came from) |
+| Group chats | `src/groups.ts`, `web/group.tsx` |
+| Check-ins and failed work | `src/care.ts` |
 | Runs, events and what is shown | `src/runs.ts`, `src/live.ts`, `src/transcript.ts` |
 | Reading old chats straight from Hermes's database | `src/history.ts` |
 | Models and `/` skills | `src/models.ts` |
@@ -85,6 +89,7 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Keep answers short, in plain words, and say honestly what was not tested.
 - Keep the app simple. Use what Hermes already has before building something new, and check the installed Hermes 1.0.4 source before saying it lacks something.
 - The founder tests first. A pull request and a merge into `main` come only after they say so.
+- Behaviour of bots goes into code and tools. Do not add strict rules to their instructions.
 
 ## Safety rules
 - Never print, log or commit secrets: tokens, keys, passwords, connection strings.
@@ -101,6 +106,7 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Before restarting `koup-app`, check that nobody is waiting for an answer: no row in `runs` has the status `running` or `starting`.
 - Changes in `web/` or `src/` need a restart of `koup-app`. If a Koup tool's description or input changes, restart `koup-app-hermes` afterwards too.
 - `tests/bots.test.ts` checks agents, skills and access against a fake Hermes, and `tests/messages.test.ts` checks that no message is lost when Hermes is busy, full or broken. `tests/fake-hermes.ts` also gives a demo copy (see the README).
+- `tests/groups.test.ts` checks group chats, `tests/care.test.ts` checks check-ins and repairs.
 - `tests/chat-screen.test.tsx` checks the chat page in a made-up browser (happy-dom).
 - `tests/server-pages.test.ts` checks the ChatGPT sign-in, the limits and what tabs hear when Koup stops.
 - Never run the installed Hermes with another `HERMES_HOME` for a test: it then starts to rebuild its own parts. Use the container `nousresearch/hermes-agent:v1.0.4`.

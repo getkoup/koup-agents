@@ -120,7 +120,7 @@ export function wake(user: User) {
   if (chat && liveRuns.has(chat.id)) return;
   chat ??= newChat(user, "Check-ins", DEFAULT_MODEL, "medium");
   run("INSERT INTO care (user_id, chat_id, next_at) VALUES (?1, ?2, NULL) ON CONFLICT DO UPDATE SET chat_id = excluded.chat_id, next_at = ?3", user.id, chat.id, care.every ? nextAt(care.every) : null);
-  sendOrWait(user, chat, `Nobody wrote to you. You woke up by yourself to look after ${bot ? "your job" : `${user.name}'s work`}: see what needs you now, and do it. If there is nothing a person should hear, answer only [SILENT].\n\n${facts(user, care)}`, [], [], undefined, { talk: { kind: "wake", bot: true, name: "Koup" } });
+  sendOrWait(user, chat, `Nobody wrote to you. You woke up by yourself to look after ${bot ? "your job" : `${user.name}'s work`}. People see your answer, the answer [SILENT] shows nothing.\n\n${facts(user, care)}`, [], [], undefined, { talk: { kind: "wake", bot: true, name: "Koup" } });
 }
 
 const started = Date.now();

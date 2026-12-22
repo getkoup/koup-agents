@@ -63,7 +63,7 @@ async function give(group: Group, bot: Member, message: Said, from: Member, extr
   const chat = chatIn(group.id, bot.id) ?? newChat(bot, group.name, DEFAULT_MODEL, "medium");
   run("UPDATE chats SET group_id = ?, title = ? WHERE id = ?", group.id, group.name, chat.id);
   sendOrWait(bot, chat, now.text, now.files, [
-    `This is the group chat "${group.name}" with ${names(false)}${names(true) ? ` and the bots ${names(true)}` : ""}. Koup posts your final answer there for everyone.${names(true) ? " Writing @ and the name of another bot in it asks that bot." : ""} If the message is not for you, answer only [SILENT].`,
+    `This is the group chat "${group.name}" with ${names(false)}${names(true) ? ` and the bots ${names(true)}` : ""}. Koup posts your final answer there for everyone.${names(true) ? " Writing @ and the name of another bot in it asks that bot." : ""} The answer [SILENT] posts nothing.`,
     ...(lines.length ? [`Written in the group since your last turn:\n${lines.join("\n\n").slice(-40_000)}`] : []), ...now.refs, ...extra,
   ], from.bot ? undefined : from, from.bot ? { talk: { kind: "ask", bot: true, name: from.name } } : undefined);
 }

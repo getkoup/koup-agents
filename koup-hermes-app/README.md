@@ -111,6 +111,9 @@ docker build -t koup-browser:1 browser
 
 ## Messages between bots and people
 - The tool `messages` (`src/messages.ts`) can `send`, `list` and `answer`. The messages are in the table `bot_messages`.
+- Files go along: Koup copies them into the other side's `/workspace/uploads`.
+- Groups (`src/groups.ts`): the messages are in `group_messages`. Behind a group each bot has its own hidden chat (`chats.group_id`). It gets what was written since its last turn, and Koup posts its final answer in the group.
+- Check-ins (`src/care.ts`): the tables are `care` and `troubles`. A check-in runs in a hidden chat, and only news goes into the bot's chat.
 - Bot to bot: the question goes into a chat "Messages from ..." with the other bot, one for each pair of bots and person. Koup waits 100 seconds inside the call. A later answer starts a message in the chat that asked, also after a restart.
 - Bot to person: it shows as new in the person's one chat with that bot. The person answers there, and the bot passes it on.
 - A bot reaches only what the person it works for can reach. A bot that waits for an answer cannot be asked by the bot it waits for. There is no maximum.
