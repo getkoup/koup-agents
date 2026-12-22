@@ -1,7 +1,7 @@
 # Koup: context for new work
 
 Read this first. `koup-hermes-app/README.md` has the run commands and the details of each part.
-Last updated: 2026-12-16.
+Last updated: 2026-12-23.
 
 ## What it is
 A simple chat app for one agency, built on Hermes 1.0.4. It should feel like ChatGPT, with the agency's own data and tools behind it.
@@ -25,7 +25,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
 - Agents: made by the owner or an admin and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
 - Messages: a bot can ask another bot, or write to a person, and the answer comes back into the chat that asked. Everyone can use it, but a bot only reaches the bots and people that the person has access to. Files can go along.
-- Groups: people and shared bots in one chat. A bot answers when someone names it (`@Name`, `@all`), and can name another bot. Every person in the group must have access to every bot in it. Stop ends all work of the bots there.
+- Groups: people and shared bots in one chat. A bot answers when someone names it (`@Name`, `@all`), and can name another bot. Every person in the group must have access to every bot in it. Stop ends all work of the bots there. After 10 messages between bots without a person they pause, and anyone in the group can say "Go on".
 - Check-ins: a bot wakes up by itself (every hour for a new shared bot, off for the others, a setting of each bot), looks after its job and only writes when there is news. When its own work fails, it tries to repair it and otherwise tells the people who manage it.
 - Settings for how the agent behaves and what it remembers.
 - A Skills page: read, write, edit and switch off skills, with versions. The owner can share a skill with people and agents and push new versions.
@@ -55,6 +55,8 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Hermes profiles, their settings and API calls | `src/hermes.ts`, `src/people.ts` |
 | Messages between bots and people | `src/messages.ts`, and `openCalls` in `src/history.ts` (which chat a tool call came from) |
 | Group chats | `src/groups.ts`, `web/group.tsx` |
+| Files named in a text, for the server and the screens | `src/files-in.ts` |
+| Text that is not sent yet (one draft for each chat), and `Safe`, which keeps a broken part from taking the page away | `web/ui.tsx` |
 | Check-ins and failed work | `src/care.ts` |
 | Runs, events and what is shown | `src/runs.ts`, `src/live.ts`, `src/transcript.ts` |
 | Reading old chats straight from Hermes's database | `src/history.ts` |
@@ -81,7 +83,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Screens, pins, undo, panel widths | `web/main.tsx`, `web/chat.tsx`, `web/ui.tsx`, `web/grip.tsx`, `web/styles.css` |
 | Docker images | `sandbox/` (terminal), `browser/` (artifact pictures) |
 
-Messages are in each Hermes profile. People, the chat list, access, cards and artifacts are in `koup.db`. Both are under `~/.local/share/koup-hermes`, outside Git. There is no automatic backup.
+Messages are in each Hermes profile. People, the chat list, access, cards and artifacts are in `koup.db`. Both are under `~/.local/share/koup-hermes`, outside Git. The live server saves a copy every night and before every new version (`deploy/backup.sh`), on the same machine. A local copy is not saved by itself.
 
 ## Working with the founder
 - Say what you plan in a few simple sentences and get a yes before building, changing or restricting anything.
@@ -119,7 +121,8 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
 
 ## Known limits and open points
-- Messages between bots carry text only, no files. A person who answers has to do it in the chat with the bot that wrote.
+- A person who answers a message of a bot has to do it in the chat with the bot that wrote.
+- In a group a person can reach a bot that is not shared with them, by asking another bot there. The founder said that this is fine: everyone works for the same company.
 - Koup finds the chat of a tool call in Hermes's own `state.db` and `cron/executions.db`. Check this after a Hermes update.
 - The free Nous accounts end after 14 days without use, so Koup checks each connection once a day. Whether that check counts as use is not proven. If an account ends, the app shows "Needs a sign-in".
 - Files cannot be sent to an app that Hermes connects.
@@ -135,9 +138,9 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - The maximum budget counts only daily budgets set through Koup. Changes made in Meta itself are not seen.
 - "Meta Ads (practice)" is the old practice app and follows the normal app rules, not the Meta rights.
 - Not decided: a full access switch that skips the card.
-- An admin knows the first password of people they add, until the person changes it. Only the owner can set a new password.
+- An admin knows the first password of people they add, until the person changes it. An admin can set a new password for a user, only the owner for an admin.
 - An admin decides only about agents they made, and can give them only apps they may use themselves, at most "ask first", and never Meta.
 - The agent cannot watch videos.
 - Not tested on a real phone: dragging the artifact panel (it is hidden there), the model chooser and the `/` menu.
 - In a page with a "done" button, a question can be marked done although the agent was still busy and refused it.
-- Not decided: a daily backup, keeping the Koup Data app, turning on Hermes's browser.
+- Not decided: a second place for the backups, keeping the Koup Data app, turning on Hermes's browser.

@@ -27,3 +27,8 @@ Rule for all of it: behaviour goes into code and tools. No strict rules in the b
 - Found and fixed: a bot in a group asked another bot outside the group; a failed schedule showed lines of Python; a long file name squeezed its badge.
 - Not tested: a change in the real Meta, WhatsApp, a real phone, a check-in at its own hour.
 - A bot cannot change the model of a schedule. It did the missing work, and Koup told the owner after the second failure.
+
+## Independent review (23 December 2026)
+- [x] Fixed: 19 of the 20 bugs that were reproduced, and three improvements (unsent text is kept, an admin can set a new password, the card for turning something on in Meta shows its daily budget).
+- Left as it is, decided by the founder: in a group, a bot that is not shared with a person can be reached through another bot.
+- For the first test with the real Meta: finished campaigns in the total, ad accounts with different currencies, and turning something on against the maximum.
