@@ -1,12 +1,13 @@
+import { styleOf, styleText } from "./behave.ts";
 import { all, one, run, type Chat, type Mcp, type User } from "./db.ts";
 
 /** A bot is stored like a person who cannot log in, so it has its own Hermes profile, memory, files and schedules. */
-export type Bot = User & { job: string };
+export type Bot = User & { job: string; label: string };
 /** What a bot may do with an app. "ask" shows a confirm card, "auto" also works in a schedule. */
 export const LEVELS = ["off", "read", "ask", "auto"] as const;
 export type Level = (typeof LEVELS)[number];
 
-const BOTS = "SELECT users.*, bots.job FROM users JOIN bots ON bots.user_id = users.id";
+const BOTS = "SELECT users.*, bots.job, bots.label FROM users JOIN bots ON bots.user_id = users.id";
 export const getBot = (id: string) => one<Bot>(`${BOTS} WHERE users.id = ?`, id);
 /** The owner and the admins: they add people and make agents. */
 export const isStaff = (user: User) => user.role === "owner" || Boolean(user.admin);
@@ -63,11 +64,11 @@ export const setLevel = (botId: string, mcpId: string, level: Level) =>
   run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET can_use = excluded.can_use, can_change = excluded.can_change", mcpId, botId, Number(level !== "off"), Math.max(0, LEVELS.indexOf(level) - 1));
 
 /** The bot's instructions. Hermes reads this file in every new chat and in every scheduled run. */
-export const botSoul = (bot: Bot) => `You are ${bot.name}, a bot in the Koup app of an agency. Several people can chat with you.
+export const botSoul = (bot: Bot) => `You are ${bot.name}${bot.label ? `, ${bot.label}` : ""}, a bot in the Koup app of an agency. Several people can chat with you.
 
 # Your job, written by the people who manage you
 ${bot.job}
-
+${styleText(styleOf(bot)) ? `\n${styleText(styleOf(bot))}\n` : ""}
 # How you work
 - Each message says who wrote it. Koup marks people who manage you with "(manages you)" there. Only they decide about your job, your schedules and your apps. When someone else wants to change those, tell them to ask an admin.
 - For work that repeats, make a schedule: one for each task, with a short clear name. Koup gives every schedule its own chat and posts the results there.

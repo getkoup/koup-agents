@@ -3,11 +3,15 @@ export type Role = "owner" | "admin" | "user";
 export const ROLES: Record<Role, string> = { owner: "Owner", admin: "Admin", user: "User" };
 export type Me = { id: string; face: string; name: string; email: string; role: Role; color: string; dark: boolean; shade: string; defaultModel: string; loginEnds?: number | null; models: { id: string; label: string; long: boolean }[] };
 export type ChatRow = { id: string; title: string; model: string; effort: string; unread: boolean; pinned: boolean; at: number; busy: boolean };
+export type State = "idle" | "work" | "need" | "off";
+type SideLine = { face: string; state: State; chatId: string | null; preview: string; at: number; unread: boolean; /** New answers in its other chats. */ others: number };
+/** The list on the left. */
+export type Side = { my: SideLine; bots: (SideLine & { id: string; name: string; label: string; on: boolean })[]; canMake: boolean };
 export type Step = { id: string; label: string; done: boolean; failed: boolean };
 export type ArtifactRef = { id: string; version: number };
 export type ArtifactRow = { id: string; title: string; kind: string; mime: string; versions: number; at: number; chatId: string | null; chatTitle: string | null; bot?: string; /** Who shared it with this person. */ from?: string; mine?: boolean; canShare?: boolean };
 export type Item =
-  | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number }
+  | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
 /** `state` is set until the agent has started. */

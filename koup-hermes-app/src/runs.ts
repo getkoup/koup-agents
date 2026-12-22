@@ -18,7 +18,7 @@ export async function chatItems(user: User, chatId: string) {
   const live = liveRuns.get(chatId);
   const items = buildItems(messages, notes);
   // A message that Hermes never saved is still shown where it was written.
-  for (const row of all<{ id: string; started_at: number; send: string }>("SELECT id, started_at, send FROM runs WHERE chat_id = ? AND send IS NOT NULL AND status NOT IN ('starting', 'running') ORDER BY started_at", chatId)) {
+  for (const row of all<{ id: string; started_at: number; send: string }>("SELECT id, started_at, send FROM runs WHERE chat_id = ? AND send IS NOT NULL AND status NOT IN ('starting', 'running', 'next') ORDER BY started_at", chatId)) {
     const { input } = readSend(row.send)!, saved = readInput(buildInput(input.text, [], [])).text, next = items.findIndex((item) => item.at > row.started_at);
     if (items.some((item) => item.type === "user" && item.text === saved && item.at >= row.started_at - 1000)) continue;
     items.splice(next < 0 ? items.length : next, 0, { id: `sent-${row.id}`, type: "user", ...input, at: row.started_at });
@@ -29,8 +29,26 @@ export async function chatItems(user: User, chatId: string) {
     // Hermes saves the person's message a moment after the run starts.
     if (live.input && !items.some((item) => item.type === "user" && item.at >= live.startedAt - 1000)) items.push({ id: `now-${live.startedAt}`, type: "user", ...live.input, at: live.startedAt });
   }
+  for (const row of waitingRows(chatId)) items.push({ id: row.id, type: "user", ...readSend(row.send)!.input, at: row.started_at, waiting: true });
   return items;
 }
+/** Messages someone wrote while the agent was still answering. They start by themselves, one after the other. */
+const waitingRows = (chatId: string) => all<{ id: string; started_at: number; send: string }>("SELECT id, started_at, send FROM runs WHERE chat_id = ? AND status = 'next' ORDER BY started_at, rowid", chatId);
+
+/** The one chat of a person with an agent, or nothing before the first message. */
+export const mainChat = (agentId: string, personId: string) => one<Chat>("SELECT chats.* FROM main_chats JOIN chats ON chats.id = main_chats.chat_id WHERE agent_id = ? AND main_chats.person_id = ? AND fresh = 0", agentId, personId);
+export function openMain(agent: User, person: User, title: string, model: string, effort: string) {
+  const now = mainChat(agent.id, person.id);
+  if (now) return now;
+  const own = agent.id === person.id, before = one<{ chat_id: string }>("SELECT chat_id FROM main_chats WHERE agent_id = ? AND person_id = ?", agent.id, person.id), chat = newChat(agent, title, model, effort, own ? null : person.id);
+  run("INSERT INTO main_chats (agent_id, person_id, chat_id) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET chat_id = excluded.chat_id, fresh = 0", agent.id, person.id, chat.id);
+  // The results of someone's own schedules come to the chat they look at. The first time that counts for all of them.
+  if (own && before) run("UPDATE schedules SET chat_id = ? WHERE user_id = ? AND chat_id = ?", chat.id, agent.id, before.chat_id);
+  else if (own) run("UPDATE schedules SET chat_id = ? WHERE user_id = ?", chat.id, agent.id);
+  return chat;
+}
+/** The start of an answer, for the list of agents. */
+export const previewOf = (text: string) => { const line = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>|]/g, "").replace(/\s+/g, " ").trim(); return line.length > 120 ? `${line.slice(0, 119)}…` : line; };
 
 /** The artifacts a chat shows, with their current title and newest version. */
 export function artifactsFor(user: User, chatId: string, items: Awaited<ReturnType<typeof chatItems>>) {
@@ -73,12 +91,34 @@ type Send = { input: { text: string; files: string[]; from?: string }; name?: st
 const readSend = (value: string | null) => value ? JSON.parse(value) as Send : null;
 const WAIT = 2000, GIVE_UP = 30 * 60_000;
 
+function sendOf(user: User, text: string, files: string[], extra: string[], from?: User): Send {
+  // Several people can write to a bot, so it is told who this is.
+  const name = from && `${from.name.replace(/\s+/g, " ")}${canManageBot(from, user.id) ? " (manages you)" : ""}`;
+  return { input: { text, files, ...(from ? { from: from.name } : {}) }, ...(name ? { name } : {}), extra };
+}
+/** Starts the message, or keeps it until the agent is done with the one before. */
+export function sendOrWait(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User) {
+  if (!liveRuns.has(chat.id) && !waitingRows(chat.id).length) return startRun(user, chat, text, files, extra, from);
+  run("INSERT INTO runs (id, chat_id, status, started_at, send) VALUES (?, ?, 'next', ?, ?)", newId(), chat.id, Date.now(), JSON.stringify(sendOf(user, text, files, extra, from)));
+  publish(user.id, { type: "chat", chatId: chat.id });
+}
+export function forgetWaiting(user: User, chatId: string, id: string) {
+  if (!run("DELETE FROM runs WHERE id = ? AND chat_id = ? AND status = 'next'", id, chatId).changes) throw new HermesError("This message has already started.", 409);
+  publish(user.id, { type: "chat", chatId });
+}
+function startNext(chatId: string) {
+  const chat = getChat(chatId), user = chat && getUser(chat.user_id), rows = waitingRows(chatId);
+  if (!user || !rows.length || liveRuns.has(chatId)) return;
+  if (!user.active) { for (const row of rows) run("UPDATE runs SET status = 'failed', error = ? WHERE id = ?", `${user.name} is turned off.`, row.id); return; }
+  const now = Date.now(), row = rows[0]!;
+  run("UPDATE runs SET status = 'starting', started_at = ? WHERE id = ?", now, row.id);
+  begin(user, chat, row.id, readSend(row.send)!, now);
+}
+
 /** Saves the message and returns at once. Koup then keeps trying until Hermes has it, also after a restart. */
 export function startRun(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User) {
   if (liveRuns.has(chat.id)) throw new HermesError("This chat is still answering.", 409);
-  // Several people can write to a bot, so it is told who this is.
-  const name = from && `${from.name.replace(/\s+/g, " ")}${canManageBot(from, user.id) ? " (manages you)" : ""}`;
-  const id = newId(), now = Date.now(), send: Send = { input: { text, files, ...(from ? { from: from.name } : {}) }, ...(name ? { name } : {}), extra };
+  const id = newId(), now = Date.now(), send = sendOf(user, text, files, extra, from);
   run("INSERT INTO runs (id, chat_id, status, started_at, send) VALUES (?, ?, 'starting', ?, ?)", id, chat.id, now, JSON.stringify(send));
   run("UPDATE chats SET updated_at = ? WHERE id = ?", now, chat.id);
   begin(user, chat, id, send, now);
@@ -95,7 +135,7 @@ export function retryRun(user: User, chatId: string) {
 
 /** `unsent` says that the message never reached Hermes, so sending it again cannot do the work twice. */
 export function lastRun(chatId: string) {
-  const row = one<{ id: string; status: string; error: string | null; send: string | null }>("SELECT id, status, error, send FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1", chatId);
+  const row = one<{ id: string; status: string; error: string | null; send: string | null }>("SELECT id, status, error, send FROM runs WHERE chat_id = ? AND status <> 'next' ORDER BY started_at DESC LIMIT 1", chatId);
   return row && { ...row, unsent: row.status === "failed" && Boolean(row.send) && /^[0-9a-f]{8}-/.test(row.id) };
 }
 
@@ -219,9 +259,10 @@ async function waitForEnd(user: User, runId: string): Promise<{ status: string; 
 function finish(user: User, live: LiveRun, status: string, error: string | null, id = live.runId) {
   liveRuns.delete(live.chatId);
   run(`UPDATE runs SET status = ?, error = ?${status === "completed" ? ", send = NULL" : ""} WHERE id = ?`, status, error, id);
-  run("UPDATE chats SET updated_at = ?, unread = 1 WHERE id = ?", Date.now(), live.chatId);
+  run("UPDATE chats SET updated_at = ?, unread = 1, preview = COALESCE(NULLIF(?, ''), preview) WHERE id = ?", Date.now(), previewOf(live.text), live.chatId);
   publish(user.id, { type: "done", chatId: live.chatId, status, error });
   publish(user.id, { type: "chats" });
+  startNext(live.chatId);
 }
 
 export async function stopRun(user: User, chatId: string) {
@@ -240,4 +281,5 @@ export function resumeRuns() {
     liveRuns.set(row.chat_id, live);
     void follow(user, live);
   }
+  for (const row of all<{ chat_id: string }>("SELECT DISTINCT chat_id FROM runs WHERE status = 'next'")) startNext(row.chat_id);
 }

@@ -1,7 +1,7 @@
 import { useLayoutEffect } from "react";
 
 /** The two panels a person can make wider: the menu on the left and the artifact on the right. Each width is remembered on this device. */
-const PANELS = { side: { key: "koup-side", box: ".side", label: "Change the width of the menu", min: 190 }, view: { key: "koup-view", box: ".view", label: "Change the width", min: 320 } } as const;
+const PANELS = { side: { key: "koup-side-2", box: ".side", label: "Change the width of the menu", min: 190 }, view: { key: "koup-view", box: ".view", label: "Change the width", min: 320 } } as const;
 type Panel = keyof typeof PANELS;
 /** What always stays free for the chat between them. */
 const CHAT = 360;
@@ -12,7 +12,7 @@ const app = () => document.querySelector<HTMLElement>(".app");
 export function fitPanels() {
   const box = app(), menu = box?.querySelector<HTMLElement>(".side"), open = box?.querySelector<HTMLElement>(".view");
   if (!box) return;
-  const total = box.clientWidth, side = Math.min(read("side") || 248, Math.max(190, Math.round(total * 0.4))), view = read("view");
+  const total = box.clientWidth, side = Math.min(read("side") || 280, Math.max(190, Math.round(total * 0.4))), view = read("view");
   if (menu) menu.style.width = `${side}px`;
   if (open) { open.style.width = view ? `${view}px` : ""; open.style.setProperty("--sw", `${side}px`); }
   // With a very wide artifact the menu makes room. The menu button brings it back. Smaller screens always do this.

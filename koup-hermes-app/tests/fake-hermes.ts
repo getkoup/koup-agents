@@ -133,7 +133,9 @@ export function startFake(root: string, port: number) {
   return { runJob, jobs, mode, tries, chats, stop: () => { clearInterval(connect); void server.stop(true); } };
 }
 
-export const koupEnv = (root: string, port: number) => ({ ...process.env, NODE_ENV: "production", KOUP_HERMES_ROOT: root, KOUP_DATA_DIR: join(root, "koup"), KOUP_PORT: String(port), KOUP_HOST: "127.0.0.1", KOUP_PUBLIC_URL: `http://127.0.0.1:${port}`, KOUP_HERMES_URL: `http://127.0.0.1:${port + 20}`, KOUP_LIVE_ENV: "/nonexistent" });
+export const koupEnv = (root: string, port: number) => ({ ...process.env, NODE_ENV: "production", KOUP_HERMES_ROOT: root, KOUP_DATA_DIR: join(root, "koup"), KOUP_PORT: String(port), KOUP_HOST: "127.0.0.1", KOUP_PUBLIC_URL: `http://127.0.0.1:${port}`, KOUP_HERMES_URL: `http://127.0.0.1:${port + 20}`, KOUP_LIVE_ENV: "/nonexistent",
+  // Only a copy that is started with KOUP_CONNECT_ROOT makes real sign-ins at apps.
+  ...(process.env.KOUP_CONNECT_ROOT ? {} : { KOUP_CONNECT_COMMAND: join(import.meta.dir, "fake-connect.ts") }) });
 /** Starts Koup on the fake, with the owner Olga and the people Maya and Ben. Everyone's password is "test-password". */
 export async function startKoup(port: number) {
   const root = mkdtempSync(join(tmpdir(), "koup-fake-")), fake = startFake(root, port + 20), env = koupEnv(root, port), app = join(import.meta.dir, "..");

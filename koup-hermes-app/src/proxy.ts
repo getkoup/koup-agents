@@ -1,15 +1,17 @@
+import { toolName } from "./tool-name.ts";
 import { ARTIFACT_TOOL, artifactTool } from "./artifacts.ts";
 import { botAccess, botPeople, artifactLevel, botsFor, getBot, isStaff, LEVELS, levelOf, setBotPerson, setLevel, type Level } from "./bots.ts";
 import { all, audit, newId, one, run, type Mcp, type Note, type User } from "./db.ts";
 import { botCallingChat, callingChat, connectedProfiles, liveRuns, publish } from "./live.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { HermesError } from "./hermes.ts";
+import { hermesApps, isHermesApp, linkOf } from "./hermes-apps.ts";
 import { callTool, listTools, type AppTool } from "./outbound.ts";
 import { freeFace } from "./behave.ts";
 import { checkMeta, isMetaUrl, hideAccounts, inTurn, isMeta, keepBudget, metaAccess, metaTools, ruleFor, setRule, type Check } from "./meta.ts";
 import { addChange, artifactIn, doneElsewhere, endChange, setItem, suggestionIn, tellArtifact } from "./shares.ts";
 import { createBot } from "./people.ts";
-import { chatItems, newChat, startRun } from "./runs.ts";
+import { chatItems, newChat, openMain, startRun } from "./runs.ts";
 
 type Access = { can_use: number; can_change: number };
 type CallResult = { content: unknown[]; isError?: boolean };
@@ -72,7 +74,7 @@ async function useApp(user: User, args: any): Promise<CallResult> {
   if (!tool) return say(`${mcp.name} has no tool called "${args.tool}".`, true);
   const input = args.arguments && typeof args.arguments === "object" ? args.arguments : {};
   const bot = getBot(user.id), { can_change } = accessFor(user, mcp), meta = isMeta(mcp);
-  const change = { mcpId: mcp.id, app: mcp.name, meta, tool: tool.name, action: "change", what: labelOf(tool.name), args: input };
+  const change = { mcpId: mcp.id, app: mcp.name, meta, tool: tool.name, action: "change", what: labelOf(tool.name, mcp.name), args: input };
   let check: Check | null = null;
   if (meta) {
     check = await checkMeta(user, mcp, tool, input);
@@ -90,7 +92,8 @@ async function useApp(user: User, args: any): Promise<CallResult> {
     try { const result = await callTool(mcp, tool.name, input) as CallResult; endChange(id, result.isError ? "failed" : "done", "By itself", textOf(result)); return result; }
     catch (error) { endChange(id, "unsure", "By itself", (error as Error).message); throw error; }
   }
-  if (meta || (tool.changes && (bot || !mcp.owner_id))) {
+  // A personal app that a person added by link has no card. One connected through Hermes always has.
+  if (meta || (tool.changes && (bot || !mcp.owner_id || isHermesApp(mcp)))) {
     if (!can_change) {
       audit(user.id, "app_change_blocked", { app: mcp.name, tool: tool.name });
       addChange(user, { ...change, status: "blocked", result: "No right to make changes", chatId: bot ? null : callingChat(user.id) });
@@ -109,7 +112,7 @@ async function useApp(user: User, args: any): Promise<CallResult> {
   return callTool(mcp, tool.name, input) as Promise<CallResult>;
 }
 
-const labelOf = (tool: string) => tool.replace(/^ads_/, "").replace("activate_entity", "turn_on").replaceAll("_", " ").replace("update entity", "change").replace(/^./, (letter) => letter.toUpperCase());
+const labelOf = (tool: string, app = "") => toolName(tool.replace(/^ads_/, "").replace("activate_entity", "turn_on"), app).replace("update entity", "change").replace(/^./, (letter) => letter.toUpperCase());
 const whatOf = (tool: string, check: Check) => [labelOf(tool), check.target, ...check.say.filter((line) => line.startsWith("Daily budget"))].filter(Boolean).join(" · ");
 
 const BUSY = "Not done: you are working in several chats right now, so Koup cannot tell where the card belongs. Wait a few seconds and try again.";
@@ -118,6 +121,12 @@ async function addApp(user: User, args: any): Promise<CallResult> {
   if (unsure) return say(BUSY, true);
   if (!chatId) return say("Apps can only be added from a chat.", true);
   let url: URL;
+  const wanted = String(args.name ?? "").trim().toLowerCase(), listed = args.url ? undefined : (await hermesApps().catch(() => [])).find((app) => app.name.toLowerCase() === wanted);
+  if (listed) {
+    addNote(chatId, "add_app", { name: listed.name, url: linkOf(listed), ...(bot ? { bot: bot.name } : {}), status: "waiting" });
+    return say(`Koup is now showing the person a card to connect ${listed.name}. They sign in there. Never ask for a password or key in the chat. Tell them to use the card, then end your turn.`);
+  }
+  if (!args.url) return say(`"${args.name}" is not in the list of apps. The list: ${(await hermesApps().catch(() => [])).map((app) => app.name).join(", ")}. Any other app needs its https MCP link.`, true);
   try { url = new URL(String(args.url)); } catch { return say("That is not a valid link. Ask the person for the app's MCP link.", true); }
   if (url.protocol !== "https:") return say("The link must start with https://. Apps that run as a program cannot be added here.", true);
   if (isMetaUrl(url.href)) return say("Meta can only be added once, for the whole company.", true);
@@ -128,7 +137,7 @@ async function addApp(user: User, args: any): Promise<CallResult> {
 export const tools = [
   { name: "apps", description: "List the apps this person can use (company apps such as Koup Data with the real client numbers: ad spend, leads, bookings, revenue; plus their own). Pass app to see its tools and their input.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, search: { type: "string" } } }, annotations: { readOnlyHint: true } },
   { name: "use_app", description: "Use one tool of an app. See apps first for the tool names and input. Tools that make changes show the person a confirm card.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" }, suggestion: { type: "string", description: "Only when this change comes from a suggestion in an artifact: its id. Koup then shows the result there." }, artifact: { type: "string", description: "The id of the artifact this change is about, if any, so it is written there too. Give \"none\" when the chat is about an artifact but this change is not." } }, required: ["app", "tool"] } },
-  { name: "add_app", description: "Add an app (MCP) for this person from its https link. Shows them a card to approve.", inputSchema: { type: "object", properties: { name: { type: "string" }, url: { type: "string" } }, required: ["name", "url"] } },
+  { name: "add_app", description: "Connect an app for this person, for example Notion, Gmail or Slack: give only its name. An app that is not in the list needs its https MCP link as well. Shows them a card to approve.", inputSchema: { type: "object", properties: { name: { type: "string" }, url: { type: "string", description: "Only for an app that is not in the list." } }, required: ["name"] } },
   ARTIFACT_TOOL,
 ];
 
@@ -198,14 +207,14 @@ export function giveLevel(id: string, appId: string, level: Level) {
 }
 
 /** Makes a bot with its apps and people. If there is a first message, the bot starts on it at once. */
-export async function makeBot(maker: User, input: { face?: string; name: string; job: string; apps: { id: string; level: Level }[]; people: string[]; first?: string }) {
-  const bot = await createBot(input.name, input.job, input.face ?? freeFace()), may = appChoices(maker), people = new Set(peopleForBots(maker).map((person) => person.id));
+export async function makeBot(maker: User, input: { face?: string; name: string; label?: string; job: string; apps: { id: string; level: Level }[]; people: string[]; first?: string }) {
+  const bot = await createBot(input.name, input.job, input.face ?? freeFace(), input.label), may = appChoices(maker), people = new Set(peopleForBots(maker).map((person) => person.id));
   run("UPDATE bots SET made_by = ? WHERE user_id = ?", maker.id, bot.id);
   for (const app of input.apps) if (may.find(({ mcp }) => mcp.id === app.id)?.levels.includes(app.level)) giveLevel(bot.id, app.id, app.level);
   for (const id of input.people) if (people.has(id)) setBotPerson(bot.id, id, true);
   audit(maker.id, "bot_added", { id: bot.id, name: bot.name });
   publish(bot.id, { type: "chats" });
-  if (input.first) startRun(bot, newChat(bot, input.first, DEFAULT_MODEL, "medium", maker.id), input.first, [], [], maker);
+  if (input.first) startRun(bot, openMain(bot, maker, input.first, DEFAULT_MODEL, "medium"), input.first, [], [], maker);
   return bot;
 }
 

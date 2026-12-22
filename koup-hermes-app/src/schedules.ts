@@ -7,7 +7,7 @@ import { all, one, run, type User } from "./db.ts";
 import { hermes, profileDir } from "./hermes.ts";
 import { liveRuns, publish } from "./live.ts";
 import { addNote } from "./proxy.ts";
-import { getChat, newChat } from "./runs.ts";
+import { getChat, newChat, previewOf } from "./runs.ts";
 
 export type Job = { id: string; name: string; prompt: string; schedule_display: string; enabled: boolean; next_run_at: string | null; last_run_at: string | null; last_status: string | null; schedule?: { kind?: string; expr?: string; minutes?: number }; created_at?: string };
 // Whether a number fits one part of a cron rule, such as "9-18", "1,3" or a step.
@@ -82,7 +82,7 @@ function deliver(user: User) {
       // Kept apart from the chat, so deleting the chat does not bring old results back.
       run("INSERT OR IGNORE INTO delivered (source) VALUES (?)", source);
       if (added) {
-        run("UPDATE chats SET unread = 1, updated_at = ? WHERE id = ?", Date.now(), chat.id);
+        run("UPDATE chats SET unread = 1, updated_at = ?, preview = COALESCE(NULLIF(?, ''), preview) WHERE id = ?", Date.now(), previewOf(result.text), chat.id);
         publish(user.id, { type: "chats" });
       }
     }

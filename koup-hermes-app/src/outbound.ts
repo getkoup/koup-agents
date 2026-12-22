@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { config } from "./config.ts";
 import { one, run, seal, unseal, type Mcp } from "./db.ts";
+import { allHermesApps, hermesCall, hermesTools, isHermesApp, signOut, start, state } from "./hermes-apps.ts";
 import { koupData, DATA_URL } from "./koup-data.ts";
 import { GHL_URL, ghl, WINDSOR_URL, windsor } from "./windsor-ghl.ts";
 import { practiceMeta, PRACTICE_URL } from "./practice-meta.ts";
@@ -13,7 +14,7 @@ import { TEST_META_URL, testMeta } from "./test-meta.ts";
 export type AppTool = { name: string; description?: string; inputSchema: unknown; changes: boolean };
 /** Apps that live inside Koup instead of behind a link. */
 const builtIn: Record<string, { tools: AppTool[]; call(tool: string, args: Record<string, unknown>): Promise<unknown> }> = { [PRACTICE_URL]: practiceMeta, [DATA_URL]: koupData, [WINDSOR_URL]: windsor, [GHL_URL]: ghl, [TEST_META_URL]: testMeta };
-type Secret = { header?: string; client?: any; tokens?: any; verifier?: string; state?: string; discovery?: any };
+type Secret = { header?: string; client?: any; tokens?: any; verifier?: string; state?: string; discovery?: any; /** The account at the app, for a connection of Hermes. */ connection?: string };
 
 const blocked = new BlockList();
 for (const [address, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]] as const) blocked.addSubnet(address, bits, "ipv4");
@@ -102,6 +103,7 @@ export const forgetTools = (mcpId: string) => toolCache.delete(mcpId);
 export async function listTools(mcp: Mcp): Promise<AppTool[]> {
   const inside = builtIn[mcp.url];
   if (inside) return inside.tools;
+  if (isHermesApp(mcp)) return hermesTools(mcp);
   const cached = toolCache.get(mcp.id);
   if (cached && Date.now() - cached.at < 300_000) return cached.tools;
   const tools = await withClient(mcp, async (client) => {
@@ -122,11 +124,61 @@ export async function listTools(mcp: Mcp): Promise<AppTool[]> {
 export async function callTool(mcp: Mcp, tool: string, args: Record<string, unknown>) {
   const inside = builtIn[mcp.url];
   if (inside) return inside.call(tool, args);
+  if (isHermesApp(mcp)) return callHermes(mcp, tool, args);
   return withClient(mcp, (client) => client.callTool({ name: tool, arguments: args }, undefined, { timeout: 150_000 }));
+}
+
+const setStatus = (mcp: Mcp, status: "connected" | "sign_in") => run("UPDATE mcps SET status = ? WHERE id = ?", status, mcp.id);
+async function callHermes(mcp: Mcp, tool: string, args: Record<string, unknown>) {
+  const { data, error } = await hermesCall(mcp, tool, args), say = (text: string, isError = false) => ({ content: [{ type: "text", text }], isError });
+  if (error && ["CONNECTION_REQUIRED", "CONNECTION_EXPIRED"].includes(error.code ?? "")) { setStatus(mcp, "sign_in"); return say(`Not done: the sign-in at ${mcp.name} has ended. It has to be signed in again under Connect apps, Connected.`, true); }
+  return error ? say(`${mcp.name} said no: ${error.message ?? error.code}`, true) : say(typeof data === "string" ? data : JSON.stringify(data));
+}
+/** Signs in again at the same account, or starts with a new one. */
+async function connectHermes(mcp: Mcp): Promise<{ status: "connected"; tools: number } | { status: "sign_in"; url: string }> {
+  const { connection } = readSecret(mcp), now = connection ? await state(mcp, connection) : "gone";
+  if (now === "active") { setStatus(mcp, "connected"); return { status: "connected", tools: 0 }; }
+  const begun = await start(mcp, now === "gone" ? undefined : connection);
+  if (begun.connection_id) patchSecret(mcp, { connection: begun.connection_id });
+  if (begun.status === "active") { setStatus(mcp, "connected"); return { status: "connected", tools: 0 }; }
+  if (!begun.connect_url?.startsWith("https://")) throw new Error(begun.status_reason ?? begun.instruction ?? "The app gave no sign-in page.");
+  setStatus(mcp, "sign_in");
+  void watch(mcp);
+  return { status: "sign_in", url: begun.connect_url };
+}
+/** After a sign-in started, Koup asks for ten minutes whether it is finished, also when the person closed Koup. */
+const watched = new Set<string>();
+async function watch(mcp: Mcp) {
+  if (watched.has(mcp.id)) return;
+  watched.add(mcp.id);
+  for (const end = Date.now() + 600_000; Date.now() < end;) {
+    await Bun.sleep(3000);
+    if (!one("SELECT 1 AS found FROM mcps WHERE id = ?", mcp.id)) break;
+    if (await checkSignIn(mcp).catch(() => "waiting") !== "waiting") break;
+  }
+  watched.delete(mcp.id);
+}
+export const isWatched = (mcp: Mcp) => watched.has(mcp.id);
+/** Whether the sign-in at an app is finished by now. The page of the app does not come back to Koup, so Koup asks. */
+export async function checkSignIn(mcp: Mcp): Promise<"connected" | "waiting" | "failed"> {
+  const { connection } = readSecret(mcp), now = connection ? await state(mcp, connection) : "gone";
+  setStatus(mcp, now === "active" ? "connected" : "sign_in");
+  return now === "active" ? "connected" : now === "pending" ? "waiting" : "failed";
+}
+/** Signs out at an app before it is removed. */
+export async function disconnect(mcp: Mcp) {
+  forgetTools(mcp.id);
+  const { connection } = readSecret(mcp);
+  if (isHermesApp(mcp) && connection) await signOut(mcp, connection);
+}
+/** Once a day. It shows sign-ins that ended, and an account that nobody uses for 14 days would be deleted by Hermes's makers. */
+export async function checkAll() {
+  for (const mcp of allHermesApps()) if (readSecret(mcp).connection) await checkSignIn(mcp).catch((error) => console.warn(`check of ${mcp.name}: ${(error as Error).message}`));
 }
 
 /** Connects an app. Returns a sign-in link when the app needs one. */
 export async function connect(mcp: Mcp): Promise<{ status: "connected"; tools: number } | { status: "sign_in"; url: string }> {
+  if (isHermesApp(mcp)) return connectHermes(mcp);
   let signIn: URL | null = null;
   forgetTools(mcp.id);
   try {

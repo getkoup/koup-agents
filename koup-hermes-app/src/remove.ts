@@ -2,7 +2,8 @@ import { type Artifact, deleteArtifact } from "./artifacts.ts";
 import { all, audit, db, one, run, type Chat, type Mcp, type User } from "./db.ts";
 import { deleteProfile, hermes, HermesError } from "./hermes.ts";
 import { connectedProfiles, liveRuns, publish } from "./live.ts";
-import { forgetTools } from "./outbound.ts";
+import { forgetHome } from "./hermes-apps.ts";
+import { disconnect } from "./outbound.ts";
 import { getUser, stopRun } from "./runs.ts";
 import { count } from "./usage.ts";
 
@@ -26,7 +27,8 @@ export async function deletePerson(by: User, target: User) {
     try { count(target); } catch (error) { console.warn(`tokens of ${target.profile}: ${(error as Error).message}`); }
     db.transaction(() => handOver(target))();
     await deleteProfile(target);
-    for (const mcp of all<Mcp>("SELECT * FROM mcps WHERE owner_id = ?", target.id)) forgetTools(mcp.id);
+    for (const mcp of all<Mcp>("SELECT * FROM mcps WHERE owner_id = ?", target.id)) await disconnect(mcp).catch((error) => console.warn(`sign-out of ${mcp.name}: ${(error as Error).message}`));
+    forgetHome(target.id);
     // Everything else that belongs to them goes with this row.
     run("DELETE FROM users WHERE id = ?", target.id);
     connectedProfiles.delete(target.id);

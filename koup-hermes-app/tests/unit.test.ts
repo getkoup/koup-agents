@@ -1,3 +1,4 @@
+import { toolName } from "../src/tool-name.ts";
 import { expect, test } from "bun:test";
 import { applyChanges, findArtifacts, withoutMarks } from "../src/artifacts.ts";
 import { carryParts, changeRows, readData, replaceData, setParts, withoutData } from "../src/parts.ts";
@@ -121,4 +122,12 @@ test("an email address is checked for typing mistakes and for a domain that gets
   expect(await emailProblem("a@nothing-here.com", none)).toContain("cannot receive emails");
   expect(await emailProblem("a@no-mail.com", async () => [{ exchange: "", priority: 0 }])).toContain("cannot receive emails");
   expect(await emailProblem("a@ouragency.com", offline)).toBeNull();
+});
+
+test("names of tools are shown in plain words", () => {
+  expect(toolName("GMAIL_CREATE_EMAIL_DRAFT", "Gmail")).toBe("create email draft");
+  expect(toolName("GOOGLEDRIVE_FIND_FILE", "Google Drive")).toBe("find file");
+  expect(toolName("ONE_DRIVE_GET_FILE", "OneDrive")).toBe("get file");
+  expect(toolName("create_ad", "Meta")).toBe("create ad");
+  expect(toolName("SEARCH", "Notion")).toBe("search");
 });

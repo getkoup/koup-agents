@@ -1,9 +1,10 @@
 import { findArtifacts, type ArtifactRef } from "./artifacts.ts";
 import type { Note } from "./db.ts";
+import { toolName } from "./tool-name.ts";
 
 export type Step = { id: string; tool: string; label: string; done: boolean; failed: boolean };
 export type Item =
-  | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number }
+  | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
 
@@ -31,7 +32,7 @@ const short = (value: unknown, length = 70) => {
 export function stepLabel(tool: string, args: any, preview = ""): string {
   const detail = short(preview);
   if (tool === "tool_call") return stepLabel(String(args?.name ?? args?.tool_name ?? "app"), args?.arguments ?? {}, preview);
-  if (tool.endsWith("use_app")) return args?.app ? `${short(args.app, 30)}: ${short(args.tool, 40).replaceAll("_", " ")}` : "Used an app";
+  if (tool.endsWith("use_app")) return args?.app ? `${short(args.app, 30)}: ${short(toolName(String(args.tool ?? ""), String(args.app)), 40)}` : "Used an app";
   if (tool.endsWith("artifact")) return ({ show: `Made ${short(args?.title, 50) || "an artifact"}`, edit: "Changed an artifact", list: "Looked at your artifacts", read: "Opened an artifact", look: "Checked how it looks" } as Record<string, string>)[args?.action] ?? "Worked on an artifact";
   if (tool.endsWith("add_app")) return "Asked to add an app";
   if (tool.includes("koup") && tool.endsWith("apps")) return "Looked at your apps";

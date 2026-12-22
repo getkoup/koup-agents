@@ -60,6 +60,10 @@ CREATE TABLE IF NOT EXISTS skill_versions (
   PRIMARY KEY (owner_id, name, version));
 CREATE TABLE IF NOT EXISTS shared_skills (name TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, everyone INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS skill_people (name TEXT NOT NULL REFERENCES shared_skills(name) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (name, user_id));
+-- The one chat each person has with each agent. With "fresh" they started over: the next message makes a new one, and the old one stays under Other chats.
+CREATE TABLE IF NOT EXISTS main_chats (
+  agent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, person_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, fresh INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (agent_id, person_id));
 CREATE TABLE IF NOT EXISTS skills_off (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (user_id, name));
 -- The chats and artifacts each person keeps at the top.
 CREATE TABLE IF NOT EXISTS pins (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, item_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, item_id));
@@ -112,8 +116,8 @@ for (const table of ["chats", "artifacts"]) if (!(db.query(`PRAGMA table_info(${
 if (!(db.query("PRAGMA table_info(runs)").all() as { name: string }[]).some((column) => column.name === "send")) db.exec("ALTER TABLE runs ADD COLUMN send TEXT");
 
 // Added later: who made each version of an artifact, the chat and the person a message from an artifact belongs to, the main switch of Meta,
-// whether a person is an admin, and who made an agent (empty: the owner).
-for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"], ["users", "cpu", "REAL"], ["users", "ram", "REAL"], ["users", "admin", "INTEGER NOT NULL DEFAULT 0"], ["bots", "made_by", "TEXT"]] as const)
+// whether a person is an admin, who made an agent (empty: the owner), what an agent is in a few words, and the start of the newest answer in a chat.
+for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"], ["users", "cpu", "REAL"], ["users", "ram", "REAL"], ["users", "admin", "INTEGER NOT NULL DEFAULT 0"], ["bots", "made_by", "TEXT"], ["bots", "label", "TEXT NOT NULL DEFAULT ''"], ["chats", "preview", "TEXT NOT NULL DEFAULT ''"]] as const)
   if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${kind}`);
 
 // Koup's own colour was green and is blue now. Once, everyone who has the old one gets the new one. Nobody can tell who had chosen green, and they can choose it again.
@@ -123,7 +127,7 @@ export type User = {
   id: string; email: string; name: string; role: "owner" | "user"; password_hash: string; profile: string; mcp_token: string;
   active: number; /** Only for people with the role "user". */ admin: number; color: string; dark: number; shade: string; face: string; style: string; /** Own limits for the terminal. Empty: the same as everyone. */ cpu: number | null; ram: number | null; created_at: number;
 };
-export type Chat = { id: string; user_id: string; title: string; model: string; effort: string; unread: number; created_at: number; updated_at: number; person_id: string | null };
+export type Chat = { id: string; user_id: string; title: string; model: string; effort: string; unread: number; created_at: number; updated_at: number; person_id: string | null; preview: string };
 export type Note = { id: string; chat_id: string; kind: string; data: string; agent_text: string | null; told_agent: number; source: string | null; created_at: number };
 export type Mcp = { id: string; owner_id: string | null; name: string; url: string; uploads: number; secret: string | null; status: string; created_at: number; off: number };
 

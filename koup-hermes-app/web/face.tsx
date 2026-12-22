@@ -1,31 +1,39 @@
 import { useEffect, useRef, useState } from "react";
+import { furOf, FUR_AT } from "./fur.ts";
 
 export type Mood = "idle" | "work" | "need" | "think" | "talk" | "happy" | "off";
-export const COLOURS = [["#1f8a5c", "Green"], ["#e0732b", "Orange"], ["#3b74d8", "Blue"], ["#8a4fb0", "Purple"], ["#c9a21c", "Yellow"], ["#c94f6d", "Pink"]] as const;
-/** For each head: the drawing, the place of the screen with the eyes (x, y, width, height, corner) and the extras on top. */
-const HEADS: Record<string, { name: string; head: string; screen: [number, number, number, number, number]; extra: string }> = {
-  round: { name: "Round", head: '<rect class="m" x="46" y="26" width="108" height="90" rx="44"/>', screen: [58, 44, 84, 54, 27], extra: '<path d="M42 78V66a58 52 0 0 1 116 0v12" fill="none" stroke="var(--d)" stroke-width="7"/><rect class="dk" x="33" y="62" width="17" height="33" rx="8"/><rect class="dk" x="150" y="62" width="17" height="33" rx="8"/><path d="M41 92q2 20 24 18" fill="none" stroke="var(--d)" stroke-width="4.5"/><circle class="lt lamp" cx="67" cy="110" r="5"/>' },
-  box: { name: "Screen", head: '<rect class="m" x="38" y="30" width="124" height="84" rx="15"/>', screen: [49, 41, 102, 62, 8], extra: '<path d="M74 30L64 10M126 30l10-20" stroke="var(--d)" stroke-width="5" stroke-linecap="round"/><circle class="lt lamp" cx="64" cy="9" r="6.5"/><circle class="lt lamp" cx="136" cy="9" r="6.5"/><rect class="dk" x="30" y="58" width="9" height="28" rx="4"/><rect class="dk" x="161" y="58" width="9" height="28" rx="4"/>' },
-  pill: { name: "Tall", head: '<rect class="m" x="56" y="20" width="88" height="96" rx="38"/>', screen: [65, 42, 70, 46, 22], extra: '<path d="M100 20V8" stroke="var(--d)" stroke-width="5"/><circle class="lt lamp" cx="100" cy="6" r="7.5"/><rect class="dk" x="70" y="96" width="60" height="7" rx="3.5"/>' },
-  dome: { name: "Dome", head: '<path class="m" d="M42 108V78a58 56 0 0 1 116 0v30a8 8 0 0 1-8 8H50a8 8 0 0 1-8-8z"/>', screen: [54, 58, 92, 44, 13], extra: '<rect class="dk" x="84" y="13" width="32" height="13" rx="6"/><rect class="lt lamp" x="91" y="5" width="18" height="11" rx="5"/><path d="M62 47q14-18 38-19" fill="none" stroke="var(--l)" stroke-width="5" stroke-linecap="round"/>' },
-  bean: { name: "Cat", head: '<path class="m" d="M50 108C32 88 38 34 78 30h44c40 4 46 58 28 78-5 9-95 9-100 0z"/>', screen: [57, 48, 86, 50, 24], extra: '<path class="dk" d="M44 70L48 12q2-5 7-2l36 24zM156 70l-4-58q-2-5-7-2l-36 24z"/>' },
+export const COLOURS = [["#55c078", "Green"], ["#ee7a35", "Orange"], ["#3f83f0", "Blue"], ["#8b63f2", "Purple"], ["#e9b13a", "Yellow"], ["#e84f94", "Pink"], ["#f4f4f4", "White"], ["#8d949b", "Grey"]] as const;
+/** Koup's own simple characters, drawn with fur by fur.ts. The names of the shapes are older than the drawings, so looks people already picked stay valid. */
+const HEADS: Record<string, { name: string; head: string }> = {
+  round: { name: "Pebble", head: '<path d="M24 5c12 0 19 7 19 18S36 43 23 43 5 35 5 24 12 5 24 5z"/>' },
+  box: { name: "Soft", head: '<rect x="6" y="6" width="36" height="36" rx="13"/>' },
+  pill: { name: "Bean", head: '<rect x="3" y="10" width="42" height="29" rx="14.5"/>' },
+  dome: { name: "Peak", head: '<path d="M24 4c5 0 7 5 11 12s9 12 9 17-5 10-20 10S4 38 4 33s5-10 9-17S19 4 24 4z"/>' },
+  bean: { name: "Clover", head: '<path d="M16 5a11 11 0 0 1 8 3.500A11 11 0 0 1 39.500 24 11 11 0 0 1 24 39.500 11 11 0 0 1 8.500 24 11 11 0 0 1 16 5z"/>' },
 };
 export const colourOf = (face: string) => COLOURS[Number(face.split("-")[1])]?.[0] ?? COLOURS[0][0];
-const drawing = (shape: string) => {
-  const { head, screen: [x, y, w, h, r], extra } = HEADS[shape] ?? HEADS.round!, eye = y + h / 2 - 4, mouth = y + h - 13;
-  return { eye, mouth, body: `<g class="bob"><g class="hd0">${head}<rect class="vz" x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/><g class="gaze"><g class="scan"><g class="eyes"><rect class="ey" x="76" y="${eye - 10}" width="13" height="20" rx="6.5"/><rect class="ey" x="111" y="${eye - 10}" width="13" height="20" rx="6.5"/></g><g class="hap"><path class="ln" d="M74 ${eye + 4}q8-13 16 0M110 ${eye + 4}q8-13 16 0"/></g><g class="zz"><path class="ln" d="M74 ${eye}h15M111 ${eye}h15"/></g><path class="ln mouth" d="M92 ${mouth}q8 6 16 0"/><rect class="ey talk" x="91" y="${mouth - 4}" width="18" height="10" rx="5"/></g></g>${extra}</g><g class="bang"><circle cx="156" cy="22" r="17" fill="var(--amber)"/><path d="M156 13v10M156 30v.5" stroke="var(--bg)" stroke-width="5" stroke-linecap="round"/></g></g>` };
+const shapeOf = (face: string) => HEADS[face.split("-")[0]!] ?? HEADS.round!;
+const drawing = (shape: string, fur: string) => {
+  const y = shape === "dome" ? 24 : 20.5, eye = (x: number) => `<ellipse cx="${x}" cy="${y}" rx="2.8" ry="4.1"/><circle class="gl" cx="${x - .8}" cy="${y - 1.6}" r=".95"/>`;
+  return `<g class="bob"><g class="hd0">${fur ? `<image href="${fur}" x="${FUR_AT}" y="${FUR_AT}" width="${48 - 2 * FUR_AT}" height="${48 - 2 * FUR_AT}"/>` : `<g class="m">${(HEADS[shape] ?? HEADS.round!).head}</g>`}<g class="gaze"><g class="scan"><g class="eyes">${eye(19.5)}${eye(29.5)}</g><g class="hap"><path class="ln" d="M16.5 ${y + 1}q3-5 6 0M26.5 ${y + 1}q3-5 6 0"/></g><g class="zz"><path class="ln" d="M17 ${y}h5M27 ${y}h5"/></g><ellipse class="talk" cx="24.5" cy="${y + 9}" rx="3" ry="2.4"/></g></g></g><g class="bang"><circle cx="41" cy="8" r="6.5" fill="var(--amber)"/><path d="M41 4.5v4M41 11.3v.2" stroke="#141414" stroke-width="2" stroke-linecap="round"/></g></g>`;
 };
+/** The picture of the fur. It is drawn once for each shape and colour, one after the other, and until then the flat shape is shown. */
+function useFur(face: string) {
+  const colour = colourOf(face), head = shapeOf(face).head, [made, setMade] = useState(() => furOf.ready(head, colour));
+  useEffect(() => { let on = true; const ready = furOf.ready(head, colour); setMade(ready); if (!ready) void furOf.draw(head, colour).then((picture) => { if (on) setMade(picture); }); return () => { on = false; }; }, [head, colour]);
+  return made;
+}
 
-// The eyes follow the mouse. One listener does this for all faces.
+// The eyes follow the mouse and the body leans to it. One listener does this for all faces.
 let frame = 0;
 if (typeof window !== "undefined") window.addEventListener("pointermove", ({ clientX, clientY }) => { frame ||= requestAnimationFrame(() => { frame = 0; for (const face of document.querySelectorAll<SVGElement>(".rb")) {
   const box = face.getBoundingClientRect(), x = clientX - box.left - box.width / 2, y = clientY - box.top - box.height / 2, far = Math.hypot(x, y) || 1, pull = Math.min(1, far / 160);
-  face.style.setProperty("--lx", `${(x / far * 6 * pull).toFixed(1)}px`); face.style.setProperty("--ly", `${(y / far * 5 * pull).toFixed(1)}px`);
+  face.style.setProperty("--lx", (x / far * pull).toFixed(2)); face.style.setProperty("--ly", (y / far * pull).toFixed(2));
 } }); }, { passive: true });
 
 export function Face({ face, mood = "idle" }: { face: string; mood?: Mood }) {
-  const { eye, mouth, body } = drawing(face.split("-")[0]!);
-  return <svg className={`rb s-${mood}`} viewBox="24 0 152 122" aria-hidden="true" style={{ "--c": colourOf(face), "--eyy": `${eye}px`, "--my": `${mouth}px` } as React.CSSProperties} dangerouslySetInnerHTML={{ __html: body }} />;
+  const fur = useFur(face);
+  return <svg className={`rb s-${mood}`} viewBox="0 0 48 48" aria-hidden="true" style={{ "--c": colourOf(face) } as React.CSSProperties} dangerouslySetInnerHTML={{ __html: drawing(face.split("-")[0]!, fur) }} />;
 }
 /** A bigger face on its own colour that hops when it is clicked, or when its look changes. */
 export function Hello({ face, mood = "idle", name }: { face: string; mood?: Mood; name: string }) {
@@ -37,5 +45,5 @@ export function Hello({ face, mood = "idle", name }: { face: string; mood?: Mood
 export function LookPick({ face, onChange }: { face: string; onChange: (face: string) => void }) {
   const [shape, colour] = face.split("-") as [string, string];
   return <><div className="f">Colour<div className="chips">{COLOURS.map(([paint, name], i) => <button key={name} type="button" className={`paint ${colour === String(i) ? "on" : ""}`} style={{ background: paint }} aria-label={name} title={name} aria-pressed={colour === String(i)} onClick={() => onChange(`${shape}-${i}`)} />)}</div></div>
-    <div className="f">Shape<div className="chips">{Object.entries(HEADS).map(([key, { name }]) => <button key={key} type="button" className={`chip ${shape === key ? "on" : ""}`} aria-pressed={shape === key} onClick={() => onChange(`${key}-${colour}`)}>{name}</button>)}</div></div></>;
+    <div className="f">Shape<div className="chips">{Object.entries(HEADS).map(([key, { name }]) => <button key={key} type="button" className={`shape ${shape === key ? "on" : ""}`} aria-label={name} title={name} aria-pressed={shape === key} onClick={() => onChange(`${key}-${colour}`)}><Face face={`${key}-${colour}`} mood="off" /></button>)}</div></div></>;
 }

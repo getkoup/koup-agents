@@ -2,14 +2,14 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { api, type ArtifactRef, type ArtifactRow } from "./api.ts";
 import { fitPanels, Grip } from "./grip.tsx";
 import { Share } from "./share.tsx";
-import { attempt, changed, day, draft, go, Head, Icon, isGone, More, pin, PinButton, removeLater, Rename, toast, useClose, useGone, useLoad } from "./ui.tsx";
+import { attempt, changed, day, draft, go, Head, Icon, isGone, More, pin, PinButton, removeLater, Rename, toast, useClose, useGone, useLoad, openChat } from "./ui.tsx";
 
 export type Shown = { artifact: ArtifactRef } | { file: { url: string; name: string } };
 /** What is open beside the page, how to open something else, and what this person pinned. */
 export const Viewing = createContext<{ shown: Shown | null; open: (shown: Shown) => void; look: string; pins: ArtifactRow[] }>({ shown: null, open: () => {}, look: "", pins: [] });
 export const renameArtifact = (id: string, title: string | null) => title === null ? Promise.resolve(true) : attempt(() => api(`/artifacts/${id}`, "PATCH", { title })).then((worked) => { if (worked) changed(); return worked; });
 export const removeArtifact = (item: { id: string; title: string }, undone?: () => void) => removeLater(item.id, item.title, `/artifacts/${item.id}`, undone);
-export const pinArtifact = (id: string, on: boolean) => void pin(id, on, ". You find it in the menu on the left");
+export const pinArtifact = (id: string, on: boolean) => void pin(id, on, ". You find it on top of your artifacts");
 
 export const isImage = (path: string) => /\.(png|jpe?g|gif|webp)$/i.test(path);
 export const isVideo = (path: string) => /\.(mp4|m4v|mov|webm)$/i.test(path);
@@ -95,7 +95,7 @@ export function Library({ path, person }: { path: string; person?: string }) {
   const all = (data ?? []).filter((item) => !isGone(item.id)), kinds = [...new Set(all.map((item) => item.kind))].sort();
   const words = query.toLowerCase().split(/\s+/).filter(Boolean), found = all.filter((item) => (!kind || item.kind === kind) && words.every((word) => `${item.title} ${item.kind} ${item.chatTitle ?? ""} ${item.bot ?? ""} ${item.from ?? ""}`.toLowerCase().includes(word)));
   const pinned = (item: ArtifactRow) => pins.some((one) => one.id === item.id), group = (item: ArtifactRow) => pinned(item) ? "Pinned" : day(item.at), groups = ["Pinned", "Today", "Yesterday", "Last 7 days", "Older"];
-  return <>{!person && <Head title="Artifacts">Charts, reports and pages your agent made, from all your chats, from the agents you use, and what others shared with you.</Head>}
+  return <>{!person && <Head title="Artifacts">Charts, reports and pages your bot made, from all your chats, from the bots you use, and what others shared with you.</Head>}
     <div className="tools"><label className="find"><Icon name="search" /><input aria-label="Search artifacts" placeholder="Search artifacts and chats" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       {kinds.length > 1 && <div className="chs">{["", ...kinds].map((item) => <button key={item} className={`ch ${kind === item ? "on" : ""}`} aria-pressed={kind === item} onClick={() => setKind(item)}>{item ? kindName(item) : "All"}<em>{item ? all.filter((one) => one.kind === item).length : all.length}</em></button>)}</div>}</div>
     {error && <p className="err">{error}</p>}
@@ -152,9 +152,9 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
         void attempt(async () => {
           await keep();
           // The chat beside the artifact gets the message, not the one the artifact was first made in.
-          const beside = path.match(/^\/(?:chat|agents\/[^/]+\/c)\/([^/]+)$/)?.[1];
+          const beside = openChat();
           const { chatId, bot } = await api(`/artifacts/${ref.id}/say`, "POST", { kind: said.koup, text: said.text, data: said.data, ...(beside ? { chat: beside } : {}) });
-          toast(said.koup === "tell" ? "Noted. The agent sees it with your next message." : "Sent to the agent.");
+          toast(said.koup === "tell" ? "Noted. The bot sees it with your next message." : "Sent to the bot.");
           if (said.koup === "ask" && chatId !== beside) beyond(bot ? `/agents/${bot}/c/${chatId}` : `/chat/${chatId}`);
         });
       }
@@ -166,7 +166,7 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
   const beyond = (to: string) => { go(to); if (innerWidth > 900 && ref) setTimeout(() => open({ artifact: ref }), 60); };
   // The chat this artifact already belongs to. The one that is open stays, when it is one of them.
   const toChat = async () => {
-    const { chats } = await api<Detail>(`/artifacts/${ref!.id}`).catch(() => kept!), here = path.split("/").at(-1);
+    const { chats } = await api<Detail>(`/artifacts/${ref!.id}`).catch(() => kept!), here = openChat();
     const best = chats.find((chat) => chat.id === here) ?? chats[0];
     if (!best) return chatAbout();
     if (best.id !== here) beyond(best.bot ? `/agents/${best.bot}/c/${best.id}` : `/chat/${best.id}`);
@@ -185,7 +185,7 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
     addEventListener("koup-event", hear); return () => removeEventListener("koup-event", hear);
   }, [ref?.id, reload]);
   useClose(menu, box, () => setMenu(false));
-  useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector(".menu,dialog[open]")) close(); }; addEventListener("keydown", key); return () => removeEventListener("keydown", key); }, [close]);
+  useEffect(() => { const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector(".menu,dialog[open]:not(.win),.win:not(:has(.view))")) close(); }; addEventListener("keydown", key); return () => removeEventListener("keydown", key); }, [close]);
   const bar = (title: React.ReactNode, note: string, buttons?: React.ReactNode) => <div className="vh"><div className="n">{typeof title === "string" ? <b>{title}</b> : title}<span className="small">{note}</span></div>{buttons}
     <button className="ic full-b" aria-label={full ? "Smaller" : "Full screen"} title={full ? "Smaller" : "Full screen"} onClick={() => setFull(!full)}><Icon name="full" /></button><button className="ic" aria-label="Close" title="Close" onClick={close}><Icon name="x" /></button></div>;
   const wrap = (label: string, inside: React.ReactNode) => <section className={`view ${full ? "full" : ""}`} aria-label={label}><Grip panel="view" />{inside}</section>;

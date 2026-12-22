@@ -1,10 +1,12 @@
+import { signInAt, viaHermes } from "./sign-in.ts";
 import { memo, startTransition, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type ApiError, type ArtifactRow, type ChatData, type ChatRow, type Item, type Live, type Me, type Step } from "./api.ts";
-import { ChatArtifacts, isImage, isVideo, kindName, Made, Viewing } from "./artifacts.tsx";
+import { ChatArtifacts, isImage, isVideo, Made, Viewing } from "./artifacts.tsx";
 import { Face, type Mood } from "./face.tsx";
-import { attempt, changed, day, draft, go, Icon, keepSame, More, openChat, pin, PinButton, recall, remember, removeLater, Rename, toast, useClose, useGone } from "./ui.tsx";
+import { toolName } from "../src/tool-name.ts";
+import { attempt, changed, day, draft, go, Icon, keepSame, More, openChat, pin, PinButton, recall, remember, removeLater, Rename, toast, useClose } from "./ui.tsx";
 
 const fileUrl = (path: string, person?: string) => `/api/files?path=${encodeURIComponent(path)}${person ? `&person=${person}` : ""}`;
 const fileName = (path: string) => path.split("/").at(-1)!;
@@ -70,22 +72,22 @@ function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>; readO
   const { data, kind } = item, [busy, setBusy] = useState(false), [key, setKey] = useState(""), [open, setOpen] = useState(false);
   const answer = async (yes: boolean) => {
     setBusy(true);
-    await attempt(async () => { const result = await api(`/notes/${item.id}`, "POST", { yes, ...(key.trim() ? { key } : {}) }); if (result?.status === "sign_in") location.assign(result.url); });
+    await attempt(async () => { await signInAt(yes && app ? data.url : "", data.name, () => api(`/notes/${item.id}`, "POST", { yes, ...(key.trim() ? { key } : {}) })); });
     setBusy(false);
     window.dispatchEvent(new Event("koup-reload-chat"));
   };
-  const agent = kind === "new_bot", app = kind === "add_app", what = agent || app ? "" : data.title ?? data.tool.replaceAll("_", " ").replace(/^./, (letter: string) => letter.toUpperCase());
+  const agent = kind === "new_bot", app = kind === "add_app", what = agent || app ? "" : data.title ?? toolName(data.tool, data.app).replace(/^./, (letter: string) => letter.toUpperCase());
   const full = agent ? <div className="q-full"><b>Its job</b>{"\n"}{data.job}{data.first && <>{"\n\n"}<b>Starts with</b>{"\n"}{data.first}</>}</div> : null;
   if (data.status !== "waiting") {
-    const said = agent ? ({ done: `${data.name} is ready`, declined: "The agent was not made", working: `Making ${data.name}, up to a minute…` } as Record<string, string>)[data.status] : app ? ({ done: `${data.name} is added`, declined: `${data.name} was not added` } as Record<string, string>)[data.status] : data.status === "done" ? `${what} in ${data.app}: done` : data.status === "declined" ? `${what}: you said no` : undefined;
+    const said = agent ? ({ done: `${data.name} is ready`, declined: "The bot was not made", working: `Making ${data.name}, up to a minute…` } as Record<string, string>)[data.status] : app ? ({ done: `${data.name} is added`, declined: `${data.name} was not added` } as Record<string, string>)[data.status] : data.status === "done" ? `${what} in ${data.app}: done` : data.status === "declined" ? `${what}: you said no` : undefined;
     return <div className={`q-done ${data.status === "working" || data.status === "done" ? "" : "no"}`} role="status"><div>{data.status === "working" ? <i className="spin" /> : <span className="q-mark"><Icon name={data.status === "done" ? "check" : "x"} /></span>}<b>{said ?? `${what || data.name}: ${OUTCOME[data.status] ?? data.status}`}</b>
       <button className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide" : "Details"}</button>{agent && data.status === "done" && <button className="btn" onClick={() => go(`/agents/${data.botId}`)}>Open</button>}</div>
-      {open && <div className="q-in">{agent ? <><About data={data} />{full}</> : app ? <p className="small">{data.url}<br />{data.bot ? `For ${data.bot}` : "Only for your own agent"}</p> : <><p className="small">{data.why ?? OUTCOME[data.status]}</p><Say lines={data.say} /><Args args={data.args} /></>}</div>}</div>;
+      {open && <div className="q-in">{agent ? <><About data={data} />{full}</> : app ? <p className="small">{!viaHermes(data.url) && <>{data.url}<br /></>}{data.bot ? `For ${data.bot}` : "Only for your own bot"}</p> : <><p className="small">{data.why ?? OUTCOME[data.status]}</p><Say lines={data.say} /><Args args={data.args} /></>}</div>}</div>;
   }
-  return <div className="q-ask"><p className="small">{agent ? "Make this agent?" : app ? "Add this app?" : `${what} in ${data.app}?`}</p>
-    {agent ? <About data={data} /> : app ? <div className="q-who"><span className="tile"><Icon name="plug" /></span><div><b>{data.name}</b><span>{data.url}<br />{data.bot ? `${data.bot} will be able to use it. Only an admin who manages it can add this.` : "Only you will be able to use it."}</span></div></div> : <><Say lines={data.say} /><Args args={data.args} /></>}
-    {app && !readOnly && <input className="inp" type="password" autoComplete="off" aria-label="Key" placeholder="Key, only if the app gave you one" value={key} onChange={(event) => setKey(event.target.value)} />}
-    {open && full}<div className="q-btns">{readOnly ? <span className="small">Waiting for an answer.</span> : <><button className="btn p" disabled={busy} onClick={() => answer(true)}>{busy ? "Please wait…" : agent ? "Make agent" : app ? "Add" : "Yes, do it"}</button><button className="btn" disabled={busy} onClick={() => answer(false)}>No</button></>}
+  return <div className="q-ask"><p className="small">{agent ? "Make this bot?" : app ? "Add this app?" : `${what} in ${data.app}?`}</p>
+    {agent ? <About data={data} /> : app ? <div className="q-who"><span className="tile"><Icon name="plug" /></span><div><b>{data.name}</b><span>{!viaHermes(data.url) && <>{data.url}<br /></>}{data.bot ? `${data.bot} will be able to use it. Only an admin who manages it can add this.` : "Only you will be able to use it."}</span></div></div> : <><Say lines={data.say} /><Args args={data.args} /></>}
+    {app && !viaHermes(data.url) && !readOnly && <input className="inp" type="password" autoComplete="off" aria-label="Key" placeholder="Key, only if the app gave you one" value={key} onChange={(event) => setKey(event.target.value)} />}
+    {open && full}<div className="q-btns">{readOnly ? <span className="small">Waiting for an answer.</span> : <><button className="btn p" disabled={busy} onClick={() => answer(true)}>{busy ? "Please wait…" : agent ? "Make bot" : app ? "Add" : "Yes, do it"}</button><button className="btn" disabled={busy} onClick={() => answer(false)}>No</button></>}
       <span className="q-gap" />{full && <button className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide details" : "Details"}</button>}</div></div>;
 }
 
@@ -114,14 +116,14 @@ const dayName = (at: number) => { const name = day(at); return name === "Today" 
 
 /** How many of the newest messages are on the screen at once. The older ones follow right behind, without blocking the page. */
 const FIRST = 10;
-export const Items = memo(function Items({ items, artifacts, readOnly = false, person, face, onEdit, onAgain }: { items: Item[]; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string; face?: string; onEdit?: (text: string) => void; onAgain?: (text: string, files: string[]) => void }) {
+export const Items = memo(function Items({ items, artifacts, readOnly = false, person, face, onEdit, onAgain, onForget }: { items: Item[]; onForget?: (id: string) => void; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string; face?: string; onEdit?: (text: string) => void; onAgain?: (text: string, files: string[]) => void }) {
   const [from, setFrom] = useState(() => Math.max(0, items.length - FIRST));
   useEffect(() => { if (from) startTransition(() => setFrom(Math.max(0, from - 2 * FIRST))); }, [from]);
   let shown = "";
   return <>{items.map((item, i) => {
-    const name = dayName(item.at), line = name !== shown && <div className="q-day" key={`day-${item.id}`}><span>{name}</span></div>; shown = name;
+    const name = dayName(item.at), line = name !== shown && !(item.type === "user" && item.waiting) && <div className="q-day" key={`day-${item.id}`}><span>{name}</span></div>; shown = name;
     if (i < from) return null;
-    if (item.type === "user") return [line, <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} />{item.text && <div className="say">{item.text}</div>}<Tools item={item} edit={onEdit && item.text ? () => onEdit(item.text) : undefined} /></div>];
+    if (item.type === "user") return [line, <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} />{item.text && <div className="say">{item.text}</div>}{item.waiting ? <span className="small q-next">Waits until the bot is done.{onForget && <button className="lk" onClick={() => onForget(item.id)}>Remove</button>}</span> : <Tools item={item} edit={onEdit && item.text ? () => onEdit(item.text) : undefined} />}</div>];
     if (item.type === "assistant") {
       // Only the last answer to a question can be asked again.
       const before = onAgain && items[i + 1]?.type !== "assistant" ? items.slice(0, i).findLast((one) => one.type === "user") as Extract<Item, { type: "user" }> | undefined : undefined;
@@ -188,7 +190,7 @@ function Composer({ me, chat, busy, onSend, onStop, bot, fresh }: { me: Me; /** 
     return () => { clearTimeout(timer); removeEventListener("dragover", over); removeEventListener("drop", drop); };
   }, []);
   const submit = async () => {
-    if (busy || sending || loading || (!text.trim() && !files.length)) return;
+    if (sending || loading || (!text.trim() && !files.length)) return;
     setSending(true);
     if (await onSend(text, files.map((file) => file.path!), model, effort, about?.id)) { setText(""); setFiles([]); setAbout(null); }
     setSending(false);
@@ -220,17 +222,8 @@ function Composer({ me, chat, busy, onSend, onStop, bot, fresh }: { me: Me; /** 
         {me.models.some((item) => item.long) && <button className="row" aria-expanded={more} onClick={() => setMore(!more)}><span style={{ color: "var(--mut)" }}>Versions for very long chats</span><Icon name="down" /></button>}{more && me.models.filter((item) => item.long).map(modelRow)}</div><hr />
         <div className="small" style={{ padding: "2px 9px 6px" }}>Thinking</div><div className="seg">{["low", "medium", "high"].map((item) => <button key={item} className={effort === item ? "on" : ""} aria-pressed={effort === item} onClick={() => setEffort(item)}>{big(item)}</button>)}</div>
         <div className="small" style={{ padding: "7px 9px 3px" }}>Low is quicker. High is slower, but better for hard questions.</div></div>}
-      {busy ? <button className="send" aria-label="Stop" onClick={onStop}><Icon name="stop" /></button> : <button className="send" aria-label="Send" disabled={sending || loading || (!text.trim() && !files.length)} onClick={submit}><Icon name="up" /></button>}</div>
+      {busy && <button className={text.trim() || files.length ? "ic" : "send"} aria-label="Stop" title="Stop" onClick={onStop}><Icon name="stop" /></button>}{(!busy || text.trim() || files.length > 0) && <button className="send" aria-label="Send" disabled={sending || loading || (!text.trim() && !files.length)} title={busy ? "Send. It starts when the bot is done." : undefined} onClick={submit}><Icon name="up" /></button>}</div>
   </div></div>{dragging && <div className="drop" style={{ display: "grid" }}>Drop photos, videos or files here</div>}</div>;
-}
-
-/** The message box for a new chat with an agent. It starts a new private chat with it. */
-export function NewChat({ me, bot }: { me: Me; bot: { id: string; name: string } }) {
-  const at = location.pathname;
-  return <Composer me={me} bot={bot} chat={null} busy={false} onStop={() => {}} onSend={(text, files, model, effort) => attempt(async () => {
-    const { id } = await api<{ id: string }>("/chats", "POST", { text, files, model, effort, bot: bot.id });
-    if (location.pathname === at) go(`/agents/${bot.id}/c/${id}`);
-  })} />;
 }
 
 /** What the person reads before the first words or steps of an answer. */
@@ -241,10 +234,12 @@ function working(live: Live | null, bot?: string) {
   return live?.state === "starting" ? "Starting. Your message is saved." : "Working…";
 }
 
-export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null; rows: ChatRow[]; inside?: boolean; top: (title: React.ReactNode, extra?: React.ReactNode) => React.ReactNode }) {
+/** `main` is the one chat with an agent. Before its first message it has no id yet. */
+export type Main = { bot: { id: string; name: string; face: string; job: string; on: boolean } | null; onMade: (id: string) => void };
+export function Chat({ me, id, rows, top, inside, main }: { me: Me; id: string | null; rows: ChatRow[]; inside?: boolean; main?: Main; top: (title: React.ReactNode, extra?: React.ReactNode) => React.ReactNode }) {
   const before = () => id ? recall<ChatData>(`chat ${id}`) : null;
   const [found, setChat] = useState<ChatData | null>(before), [now, setNow] = useState<{ id: string | null; live: Live | null }>(() => ({ id, live: before()?.live ?? null })), [at, setAt] = useState(id), [pending, setPending] = useState<{ text: string; files: string[] } | null>(null), [error, setError] = useState("");
-  const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { pins, open, shown } = useContext(Viewing), gone = useGone();
+  const [naming, setNaming] = useState(false), [low, setLow] = useState(true), { open, shown } = useContext(Viewing);
   const list = useRef<HTMLDivElement>(null), stick = useRef(true), sentTo = useRef<string | null>(null), turn = useRef(0);
   // Both belong to one chat and count only on its own page. Without this, a late redraw could leave the Stop button of a working chat on a new one.
   const chat = found?.id === id ? found : null, live = now.id === id ? now.live : null, setLive = (live: Live | null) => setNow({ id, live });
@@ -294,19 +289,16 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
   const onSend = async (text: string, files: string[], model: string, effort: string, about?: string) => {
     setPending({ text, files }); stick.current = true;
     const worked = await attempt(async () => {
-      const result = await api<{ id: string }>(id ? `/chats/${id}/messages` : "/chats", "POST", { text, files, model, effort, ...(about ? { about } : {}) });
-      if (!id) { if (location.pathname !== "/") return; sentTo.current = result.id; go(`/chat/${result.id}`); if (about && shown && innerWidth > 900) setTimeout(() => open(shown), 60); } else await load();
+      const result = await api<{ id: string }>(id ? `/chats/${id}/messages` : "/chats", "POST", { text, files, model, effort, ...(about ? { about } : {}), ...(!id && main ? { main: true, ...(main.bot ? { bot: main.bot.id } : {}) } : {}) });
+      if (!id && main) { sentTo.current = result.id; main.onMade(result.id); } else if (!id) { if (location.pathname !== "/") return; sentTo.current = result.id; go(`/chat/${result.id}`); if (about && shown && innerWidth > 900) setTimeout(() => open(shown), 60); } else await load();
     });
     if (!worked) setPending(null);
     return worked;
   };
-  const bot = chat?.bot ?? null, person = bot?.id;
-  const composer = bot && !bot.on ? <div className="comp"><p className="small col">{bot.name} is turned off.</p></div> : <Composer key={id ?? "new"} fresh={!id} me={me} bot={bot} chat={chat} busy={Boolean(live)} onSend={onSend} onStop={() => void attempt(() => api(`/chats/${id}/stop`, "POST", {}))} />;
-  if (!id && !pending) { const last = rows.filter((row) => !gone(row.id)).slice(0, 3), kept = pins.filter((item) => !gone(item.id)).slice(0, 5);
-    return <>{top("")}<div className="q-start"><div className="q-hi"><Face face={me.face} /><h1>Hi {me.name.split(" ")[0]}, what do you need?</h1></div>{composer}
-      {last.length > 0 && <div className="q-two"><section><h2>Go on with</h2>{last.map((row) => <button className="row" key={row.id} onClick={() => go(`/chat/${row.id}`)}><Icon name="chat" /><span>{row.title}</span><em>{day(row.at)}</em></button>)}</section>
-        <section><h2>Pinned artifacts</h2>{kept.map((item) => <button className="row" key={item.id} onClick={() => open({ artifact: { id: item.id, version: item.versions } })}><Icon name="art" /><span>{item.title}</span><em>{kindName(item.kind)}</em></button>)}{!kept.length && <p className="small">Pin a chart or report and it is here.</p>}</section></div>}</div></>; }
-  const row = rows.find((one) => one.id === id), title = row?.title ?? chat?.title ?? "", last = chat?.last, idle = !live && !pending && (!bot || bot.on);
+  const bot = chat?.bot ?? main?.bot ?? null, task = chat?.bot?.task, person = bot?.id;
+  const composer = bot && !bot.on ? <div className="comp"><p className="small col">{bot.name} is turned off.</p></div> : <Composer key={main ? "main" : id ?? "new"} fresh={!id || Boolean(main)} me={me} bot={bot} chat={chat} busy={Boolean(live)} onSend={onSend} onStop={() => void attempt(() => api(`/chats/${id}/stop`, "POST", {}))} />;
+  if (!id && !pending) return <>{top("")}<div className="q-start"><div className="q-hi"><Face face={bot?.face ?? me.face} mood={bot && !bot.on ? "off" : "idle"} /><h1>{bot ? bot.name : `Hi ${me.name.split(" ")[0]}, what do you need?`}</h1>{bot && <p className="small">{main?.bot?.job}</p>}</div>{composer}</div></>;
+  const row = main ? undefined : rows.find((one) => one.id === id), title = row?.title ?? chat?.title ?? "", waits = chat?.items.filter((item) => item.type === "user" && item.waiting) ?? [], said = waits.length ? chat!.items.filter((item) => !waits.includes(item)) : chat?.items ?? [], last = chat?.last, idle = !live && !pending && (!bot || bot.on);
   const rename = (next: string | null) => { setNaming(false); if (next && chat) { setChat({ ...chat, title: next }); void attempt(() => api(`/chats/${id}`, "PATCH", { title: next })).then(changed); } };
   const name = !chat?.mine ? title : naming ? <Rename value={title} onDone={rename} /> : <button className="q-title" title="Click to rename" onClick={() => setNaming(true)}>{title}</button>;
   const resend = (text: string, files: string[]) => { if (idle && chat) void onSend(text, files, chat.model, chat.effort); };
@@ -317,15 +309,17 @@ export function Chat({ me, id, rows, top, inside }: { me: Me; id: string | null;
     const asked = chat?.items.findLast((item) => item.type === "user") as Extract<Item, { type: "user" }> | undefined;
     if (asked) resend(asked.text, asked.files);
   };
+  const forget = (message: string) => void attempt(() => api(`/chats/${id}/waiting/${message}`, "DELETE")).then(load);
   const keep = () => void pin(id!, !row?.pinned), down = () => list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" }), face = bot?.face ?? me.face;
   return <>{top(name, chat && <><ChatArtifacts rows={chat.artifacts} />{row && <><PinButton name={title} on={row.pinned} onClick={keep} /><More name={title} pinned={row.pinned} onPin={keep} onRename={() => setNaming(true)} onDelete={live ? undefined : () => { go("/"); removeLater(id!, title, `/chats/${id}`); }} /></>}</>)}
-  <div className="q-wrap"><div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget, left = box.scrollHeight - box.scrollTop - box.clientHeight; stick.current = left < 80; setLow(left < 240); }}><div className={`col ${bot ? "" : "own"}`}>
+  <div className="q-wrap"><div className="msgs" ref={list} onScroll={(event) => { const box = event.currentTarget, left = box.scrollHeight - box.scrollTop - box.clientHeight; stick.current = left < 80; setLow(left < 240); }}><div className={`col ${bot ? "" : "own"} ${task ? "" : "solo"}`}>
     {error && <p className="err">{error}</p>}
-    {chat && <Items key={chat.id} items={chat.items} artifacts={chat.artifacts} person={person} face={face} onEdit={!bot || bot.on ? onEdit : undefined} onAgain={idle ? onAgain : undefined} />}
-    {bot?.task && !chat!.items.length && !live && !pending && <p className="small">The results of this task come here. Everyone who can use {bot.name} sees this chat and can write in it.</p>}
+    {chat && <Items key={chat.id} items={said} artifacts={chat.artifacts} person={person} face={face} onEdit={!bot || bot.on ? onEdit : undefined} onAgain={idle ? onAgain : undefined} />}
+    {task && bot && !chat!.items.length && !live && !pending && <p className="small">The results of this routine come here. Everyone who can use {bot.name} sees this chat and can write in it.</p>}
     {pending && !chat?.items.some((item) => item.type === "user" && item.text === pending.text && item.at > Date.now() - 5000) && <div className="u"><Files paths={pending.files} person={person} />{pending.text && <div className="say">{pending.text}</div>}</div>}
     {(live || pending) && <Answer face={face} mood={live?.text ? "talk" : live?.steps.length ? "work" : "think"} aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <LiveText text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />{working(live, bot?.name)}</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</Answer>}
-    {!live && !pending && last && last.status !== "completed" && last.status !== "running" && last.status !== "starting" && <><p className={last.status === "failed" ? "err" : "small"}>{last.unsent ? `Your message is saved, but the agent did not get it. ${last.error ?? ""}` : last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>
+    {!live && !pending && last && last.status !== "completed" && last.status !== "running" && last.status !== "starting" && <><p className={last.status === "failed" ? "err" : "small"}>{last.unsent ? `Your message is saved, but the bot did not get it. ${last.error ?? ""}` : last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>
       {last.status === "failed" && idle && <button className="btn" onClick={again}><Icon name="again" />Try again</button>}</>}
+    {waits.length > 0 && <Items items={waits} artifacts={[]} person={person} onForget={chat!.mine ? forget : undefined} />}
   </div></div>{!low && <button className="q-down" onClick={down}><Icon name="down" />Newest</button>}</div>{composer}</>;
 }

@@ -15,23 +15,26 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 ## What works today
 - Chat with live answers that survive a lost connection or a Koup restart. Photos, videos and files can be attached (25 MB each).
 - A model chooser with the real models of the ChatGPT login, and a thinking choice (low, medium, high).
+- One chat with every bot. The left side shows the person's own bot, then the shared ones. A message written while a bot works waits and starts by itself. Starting over keeps the old chat under Other chats. The screens say "bot" everywhere.
 - `/` in the message box starts a skill from the person's Hermes.
 - Artifacts: pages, charts and pictures beside the chat, with versions, saved entries, and buttons that talk to the agent.
 - At most 3 working chats and 1 scheduled job at a time, per person and per agent. More messages wait and start by themselves.
 - Schedules, made by asking in a chat. Results arrive in that same chat.
 - Windsor and GHL are company apps inside Koup (`src/windsor-ghl.ts`), read-only. Their keys are in `production-live.env` and reach no agent. The owner ticks the company apps of a new person in "Add person".
+- Connect apps: the apps of Hermes's own list with one click, through its makers (Nous). Each person, each bot and the company has a separate free Nous account in `koup/connections`, outside the agents' profiles. Every change asks for a yes, also in a personal app, unless a bot is set to "by itself". Other apps can be added by link.
 - Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
 - Agents: made by the owner or an admin and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
 - Settings for how the agent behaves and what it remembers.
 - A Skills page: read, write, edit and switch off skills, with versions. The owner can share a skill with people and agents and push new versions.
 - Sharing: any artifact can be shared with single people to view or to edit, also without the agent that made it. They talk about it with their own agent in their own chat.
-- For the owner, under Settings: ChatGPT (connect it with a code) and Agent power (the most CPU and RAM each terminal may use, 3 and 3 GB at the start).
+- For the owner, under Koup settings, System: ChatGPT (connect it with a code) and Agent power (the most CPU and RAM each terminal may use, 3 and 3 GB at the start).
 - An updating screen while a new version starts. It lies over the open page, so nothing that is being written is lost.
 - Suggestions in an artifact: a button prepares the change in the clicker's own chat, and Koup writes into the artifact who did it and when.
 - Meta: the owner connects it once, under Settings, Meta. Off by default. Rights for each person and agent (read, upload, edit, turn on, raise and lower budget), a maximum a day, and ad accounts. Every change needs a yes.
 - Deleting a person, after typing their name: chats, memory, files and schedules go for good. Artifacts and agents that others use go to the owner.
 - Analytics, for the owner (admins see only tokens by person and agent): every upload and change, tokens by person, agent and chat, trends, and the ChatGPT limits.
-- Settings: memory, skills, apps, look, password. For the owner also people, company apps and uploads.
+- Settings are a window over the chat, so the list of bots stays visible. Settings of a bot: general, instructions, apps, skills, memory, people. Koup settings: general (account and look), and for the owner people, company apps, Meta ads and system. Routines are beside the chat.
+- Connect apps is its own window: a list of checked apps to connect with one click, what is connected, and adding one by its link. Slack, HubSpot, Asana, Box and Google are not in it, because Koup must first be registered with them. No sign-in was tried with a real account.
 
 ## How a message travels
 1. `web/chat.tsx` sends it to `src/server.ts`.
@@ -51,21 +54,24 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Reading old chats straight from Hermes's database | `src/history.ts` |
 | Models and `/` skills | `src/models.ts` |
 | Apps, access and confirm cards | `src/proxy.ts`, `src/outbound.ts` |
+| The apps Hermes connects (Notion, Gmail and so on) | `src/hermes-apps.ts`, `src/hermes-apps.py`, `web/connect.tsx`, `web/sign-in.ts`, `web/app-list.ts` |
 | Koup's numbers, and a made-up Meta account | `src/koup-data.ts`, `data-guide/`, `src/practice-meta.ts` |
 | Windsor and GHL | `src/windsor-ghl.ts` |
 | Artifacts | `src/artifacts.ts`, `src/parts.ts`, `src/page-helper.ts`, `src/photo.ts`, `web/artifacts.tsx` |
-| Agents (called bots in the code), who may open what | `src/bots.ts`, `web/agents.tsx`, `web/face.tsx` |
+| Agents (called bots in the code), who may open what, their furry faces | `src/bots.ts`, `web/agents.tsx`, `web/face.tsx`, `web/fur.ts` |
 | Deleting a person | `src/remove.ts`, `deleteProfile` in `src/hermes.ts` |
 | Profile, how it behaves, memory | `src/behave.ts`, `web/you.tsx` |
 | Skills, versions and sharing | `src/skills.ts`, `web/skills.tsx` |
 | Sharing, suggestions, list of changes | `src/shares.ts`, `artifactLevel` in `src/bots.ts`, `web/share.tsx` |
 | Meta rights and budgets, a made-up Meta for tests | `src/meta.ts`, `src/test-meta.ts`, `web/meta.tsx` |
 | Analytics | `src/usage.ts`, `web/analytics.tsx` |
+| The list of bots, the one chat, details beside it, settings of a bot | `src/overview.ts`, `openMain` and `sendOrWait` in `src/runs.ts`, `web/side.tsx`, `web/bot.tsx`, `web/bot-settings.tsx` |
 | Schedules, files | `src/schedules.ts`, `src/files.ts` |
 | The server: ChatGPT sign-in, limits of terminals | `src/chatgpt.ts`, `src/power.ts`, `web/server.tsx` |
 | Logo, updating screen | `web/logo.tsx`. The front door has its own copy of both in `deploy/koup-agents.caddy` |
 | Running on a server | `deploy/`, `.github/workflows/` |
-| Settings pages | `web/settings.tsx` (the frame and Apps), `web/you.tsx`, `web/skills.tsx`, `web/people.tsx`, `web/parts.tsx`, `web/skill-names.ts` |
+| Connect apps, its list of apps | `web/connect.tsx`, `web/app-list.ts` |
+| Settings pages | `SetWindow` in `web/parts.tsx` (the window), `web/settings.tsx`, `web/you.tsx`, `web/skills.tsx`, `web/people.tsx`, `web/parts.tsx`, `web/skill-names.ts` |
 | Screens, pins, undo, panel widths | `web/main.tsx`, `web/chat.tsx`, `web/ui.tsx`, `web/grip.tsx`, `web/styles.css` |
 | Docker images | `sandbox/` (terminal), `browser/` (artifact pictures) |
 
@@ -96,13 +102,17 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - `tests/chat-screen.test.tsx` checks the chat page in a made-up browser (happy-dom).
 - `tests/server-pages.test.ts` checks the ChatGPT sign-in, the limits and what tabs hear when Koup stops.
 - Never run the installed Hermes with another `HERMES_HOME` for a test: it then starts to rebuild its own parts. Use the container `nousresearch/hermes-agent:v1.0.4`.
+- `tests/connect.test.ts` checks the app connections with a stand-in. A test copy makes real sign-ins only when it is started with `KOUP_CONNECT_ROOT` set to the folder of the installed Hermes.
 - `tests/sharing.test.ts` checks sharing between accounts, suggestions, every right in Meta and Analytics.
 - `tests/roles.test.ts` checks the owner, admin and user rights, and deleting a person.
+- `tests/main-chat.test.ts` checks the one chat, messages that wait, starting over, and who sees what.
 - `tests/live.ts` uses the real app and the real ChatGPT login. Run only the parts you need.
 - The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
 
 ## Known limits and open points
-- The ChatGPT login is a copied token that cannot renew itself. It ends around 25 December 2026. Before then it has to be connected again, under Settings, ChatGPT.
+- The free Nous accounts end after 14 days without use, so Koup checks each connection once a day. Whether that check counts as use is not proven. If an account ends, the app shows "Needs a sign-in".
+- Files cannot be sent to an app that Hermes connects.
+- The ChatGPT login is a copied token that cannot renew itself. It ends around 25 December 2026. Before then it has to be connected again, under Koup settings, System.
 - Hermes's own browser and its MCP installer are off, because they run outside Docker.
 - Agents were not yet tested with a real scheduled run or real WhatsApp.
 - Not tested with the real AI: making a skill by describing it or from a chat, and a shared skill with scripts in the Docker container.
