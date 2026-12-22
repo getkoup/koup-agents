@@ -68,7 +68,7 @@ function noLogin(user: User, error: string) {
 }
 const short = (text: string) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > 300 ? `${line.slice(0, 299)}…` : line || "It gave no reason."; };
 /** The bot gets the facts and finds the way itself. */
-const wakeToFix = (user: User, chat: Chat, text: string) => sendOrWait(user, chat, text, [], [], undefined, { talk: { kind: "fix", bot: true, name: "Koup" } });
+const wakeToFix = (user: User, chat: Chat, text: string, notes: string[] = []) => sendOrWait(user, chat, text, [], notes, undefined, { talk: { kind: "fix", bot: true, name: "Koup" } });
 
 /** Called for every result of a schedule. */
 export function scheduleEnded(user: User, job: { id: string; name: string }, chat: Chat, at: number, failed: boolean, text: string) {
@@ -78,7 +78,7 @@ export function scheduleEnded(user: User, job: { id: string; name: string }, cha
   const found = trouble(id, user, `The schedule "${job.name}" did not work: ${short(text)}`);
   // Old results can arrive late, for example after the computer was off.
   if (!user.active || Date.now() - at > 6 * 60 * MINUTE) return;
-  if (found.count === 1) wakeToFix(user, chat, `Your schedule "${job.name}" just failed: ${short(text)}\nFind out why. Repair it and do the work that is missing now, if you can. You may change this schedule for that.`);
+  if (found.count === 1) wakeToFix(user, chat, `Your schedule "${job.name}" just failed: ${short(text)}\nFind out why. Repair it and do the work that is missing now, if you can.`, ["Koup asks this itself, for the people who manage you. Changing this one schedule to repair it is allowed. (manages you)"]);
   else tellOnce(found, user, `The schedule "${job.name}" failed again, and the bot could not repair it by itself. It said: ${short(text)}`);
 }
 
