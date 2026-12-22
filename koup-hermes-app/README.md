@@ -109,6 +109,13 @@ docker build -t koup-browser:1 browser
 - Waiting messages are picked up again after a Koup restart.
 - Old chats are read straight from the profile's `state.db`, read-only (`src/history.ts`), so they open while Hermes is busy. If the tables look different than expected, Koup asks Hermes instead. After a Hermes update, compare both ways before trusting it.
 
+## Messages between bots and people
+- The tool `messages` (`src/messages.ts`) can `send`, `list` and `answer`. The messages are in the table `bot_messages`.
+- Bot to bot: the question goes into a chat "Messages from ..." with the other bot, one for each pair of bots and person. Koup waits 100 seconds inside the call. A later answer starts a message in the chat that asked, also after a restart.
+- Bot to person: it shows as new in the person's one chat with that bot. The person answers there, and the bot passes it on.
+- A bot reaches only what the person it works for can reach. A bot that waits for an answer cannot be asked by the bot it waits for. There is no maximum.
+- Hermes does not tell Koup which chat a tool call came from. It saves the call before it runs it, so Koup looks for the open call in the profile's `state.db` (`openCalls` in `src/history.ts`). For a scheduled run it takes the running job from `cron/executions.db`.
+
 ## Koup Data
 - `src/koup-data.ts` answers read-only questions from the live Koup Platform database. `scripts/add-koup-data.ts` adds it, for the owner only. It uses up to 7 connections at once; the login allows 10.
 - The login is read from `~/.config/koup-agents/production-live.env` and never reaches an agent or a container.

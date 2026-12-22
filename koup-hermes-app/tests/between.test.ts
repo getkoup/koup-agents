@@ -1,0 +1,125 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { startKoup } from "./fake-hermes.ts";
+
+// Messages between bots and people, and that a card comes in the chat that asked for it.
+let koup: Awaited<ReturnType<typeof startKoup>>, ads = "", sales = "", secret = "";
+const cookies: Record<string, string> = {}, ids: Record<string, string> = {};
+const raw = (who: string, path: string, method = "GET", body?: unknown) => fetch(`${koup.url}/api${path}`, { method, headers: { cookie: cookies[who]! }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const call = async (who: string, path: string, method = "GET", body?: unknown) => { const response = await raw(who, path, method, body); if (response.status !== 200) throw new Error(`${path}: ${response.status} ${await response.text()}`); return await response.json() as any; };
+const until = async <T>(look: () => Promise<T>, right: (value: T) => unknown, seconds = 20) => { let value: T; for (let i = 0; i < seconds * 10; i++) { value = await look(); if (right(value)) return value; await Bun.sleep(100); } throw new Error(`Waited too long: ${JSON.stringify(value!)}`); };
+const chatOf = (who: string, id: string) => call(who, `/chats/${id}`);
+const quiet = (who: string, id: string) => until(() => chatOf(who, id), (chat) => !chat.live && !chat.items.some((item: any) => item.waiting));
+/** Into the one chat with a bot, or into a new chat. */
+const send = async (who: string, text: string, bot = "", main = true) => (await call(who, "/chats", "POST", { text, model: "gpt-6.2-sol", effort: "medium", main, ...(bot ? { bot } : {}) })).id as string;
+const say = async (who: string, text: string, bot = "") => quiet(who, await send(who, text, bot));
+const last = (chat: any) => chat.items.findLast((item: any) => item.type === "assistant").text as string;
+const messages = (args: object) => `do messages ${JSON.stringify(args)}`;
+const note = (chat: any, kind: string) => chat.items.findLast((item: any) => item.kind === kind);
+const others = (who: string, bot: string) => call(who, `/main?bot=${bot}`).then((main) => main.others as any[]);
+const list = async (who: string, bot = "") => JSON.parse(last(await say(who, messages({ action: "list" }), bot)));
+
+beforeAll(async () => {
+  koup = await startKoup(5140);
+  for (const who of ["olga", "maya", "ben"]) { cookies[who] = (await fetch(`${koup.url}/api/login`, { method: "POST", body: JSON.stringify({ email: `${who}@koup.test`, password: "test-password" }) })).headers.get("set-cookie")!.split(";")[0]!; ids[who] = (await call(who, "/me")).id; }
+  ads = (await call("olga", "/bots", "POST", { name: "Ads Bot", job: "Look after the ads.", people: [ids.maya, ids.ben] })).id;
+  sales = (await call("olga", "/bots", "POST", { name: "Sales Bot", job: "Follow up leads.", people: [ids.maya] })).id;
+  secret = (await call("olga", "/bots", "POST", { name: "Secret Bot", job: "Only for Olga." })).id;
+}, 60_000);
+afterAll(() => koup?.stop());
+
+test("everyone can only write to the bots and people they have", async () => {
+  const [maya, ben, viaAds] = [await list("maya"), await list("ben"), await list("ben", ads)];
+  expect([maya.bots.map((bot: any) => bot.name), maya.people]).toEqual([["Ads Bot", "Sales Bot"], ["Ben", "Olga"]]);
+  expect(ben.bots.map((bot: any) => bot.name)).toEqual(["Ads Bot"]);
+  // Ads Bot works for Ben here, so it cannot reach more than Ben can.
+  expect([viaAds.bots, viaAds.people]).toEqual([[], ["Maya", "Olga"]]);
+  expect(last(await say("ben", messages({ action: "send", to: "Sales Bot", message: "hi" }), ads))).toContain("There is no single bot or person");
+  expect(last(await say("maya", messages({ action: "send", to: "Secret Bot", message: "hi" })))).toContain("There is no single bot or person");
+  // Ben cannot use Sales Bot, so Sales Bot cannot write to Ben either.
+  expect((await list("maya", sales)).people).toEqual(["Olga"]);
+}, 60_000);
+
+test("a bot asks another bot and gets the answer at once", async () => {
+  const chat = await say("maya", messages({ action: "send", to: "Sales Bot", message: "input" }));
+  expect(last(chat)).toContain("Sales Bot answered:");
+  expect(last(chat)).toContain("Message from the bot Maya's bot.");
+  expect(last(chat)).not.toContain("manages you");
+  expect(note(chat, "talk").data).toMatchObject({ from: "Maya's bot", to: "Sales Bot", status: "answered", text: "input" });
+  // The line stands above the answer, and Maya can read the other side. It is not marked as new, and nobody else sees it.
+  expect(chat.items.at(-1).type).toBe("assistant");
+  const [talk] = await others("maya", sales);
+  expect([talk.title, talk.unread]).toEqual(["Messages from Maya's bot", false]);
+  expect((await chatOf("maya", talk.id)).items[0]).toMatchObject({ text: "input", talk: { kind: "ask", bot: true, name: "Maya's bot" } });
+  expect([(await raw("ben", `/chats/${talk.id}`)).status, (await raw("olga", `/chats/${talk.id}`)).status]).toEqual([404, 404]);
+  await say("maya", messages({ action: "send", to: "Sales Bot", message: "again" }));
+  expect((await others("maya", sales)).length).toBe(1);
+}, 40_000);
+
+test("an answer that comes late, also after a restart, starts a message in the chat that asked", async () => {
+  const id = await send("maya", messages({ action: "send", to: "Sales Bot", message: "wait 5000" }), ads);
+  await until(() => others("maya", sales), (rows) => rows.some((row) => row.title === "Messages from Ads Bot" && row.busy));
+  // Koup starts again while Sales Bot works, so nobody waits inside the call any more.
+  await koup.restart();
+  const chat = await until(() => chatOf("maya", id), (now) => !now.live && now.items.some((item: any) => item.talk?.kind === "answer") && now.items.at(-1).type === "assistant", 30);
+  expect(chat.items.filter((item: any) => item.talk).map((item: any) => item.talk)).toEqual([{ kind: "answer", bot: true, name: "Sales Bot" }]);
+  expect(note(chat, "talk").data.status).toBe("answered");
+}, 60_000);
+
+test("two bots cannot ask each other in a circle", async () => {
+  const back = messages({ action: "send", to: "Ads Bot", message: "and you?" });
+  expect(last(await say("maya", messages({ action: "send", to: "Sales Bot", message: back }), ads))).toContain("Ads Bot is waiting for your answer here");
+}, 30_000);
+
+test("a bot writes to a person, and the answer goes back", async () => {
+  const asked = await say("ben", messages({ action: "send", to: "Maya", message: "Please call the new lead." }), ads);
+  expect(last(asked)).toContain("Maya sees the message");
+  expect(note(asked, "talk").data).toMatchObject({ to: "Maya", status: "sent" });
+  const row = (await call("maya", "/side")).bots.find((bot: any) => bot.id === ads);
+  expect([row.unread, row.preview]).toEqual([true, "Please call the new lead."]);
+  const seen = note(await chatOf("maya", row.chatId), "message");
+  expect(seen.data).toMatchObject({ from: "Ads Bot", asked: "Ben", text: "Please call the new lead.", status: "sent" });
+  const input = last(await say("maya", "input", ads)), id = input.match(/action answer, id ([0-9a-f-]{36})/)![1]!;
+  // Someone else, or the same person at another bot, cannot answer in Maya's name.
+  for (const [who, bot] of [["ben", ads], ["maya", sales], ["maya", ""], ["olga", ads]] as const) expect(last(await say(who, messages({ action: "answer", id, message: "fake" }), bot))).toContain("There is no message with this id");
+  expect(last(await say("maya", messages({ action: "answer", id, message: "I called, they come on Friday." }), ads))).toBe("Passed on.");
+  const back = await until(() => chatOf("ben", asked.id), (now) => !now.live && now.items.some((item: any) => item.talk?.kind === "answer") && now.items.at(-1).type === "assistant");
+  expect(back.items.find((item: any) => item.talk?.kind === "answer")).toMatchObject({ text: "I called, they come on Friday.", talk: { bot: false, name: "Maya" } });
+  expect(note(await chatOf("maya", row.chatId), "message").data.status).toBe("answered");
+}, 60_000);
+
+test("someone's own bot writes to a colleague, who sees it at their own bot", async () => {
+  await say("olga", messages({ action: "send", to: "Ben", message: "Meeting moved to 3.", needs_answer: false }));
+  const { my } = await call("ben", "/side"), chat = await chatOf("ben", my.chatId);
+  expect([my.unread, note(chat, "message").data]).toMatchObject([true, { from: "Olga", text: "Meeting moved to 3.", wants: false }]);
+  expect(last(await say("ben", "input"))).toContain("It does not need an answer.");
+}, 30_000);
+
+test("a scheduled run writes to a person, and the answer comes into the chat of the schedule", async () => {
+  for (const name of ["Lead check", "Other work"]) await say("olga", `task ${name}`, sales);
+  const [profile, jobs] = [...koup.fake.jobs].find(([, list]) => list.some((job) => job.name === "Lead check"))!, job = jobs.find((item) => item.name === "Lead check")!;
+  const task = (await until(() => others("olga", sales), (rows) => rows.some((row) => row.title.startsWith("Lead check")))).find((row) => row.title.startsWith("Lead check"));
+  expect(await koup.fake.jobCalls(profile, job.id, "messages", { action: "send", to: "Maya", message: "Did the lead call back?" })).toContain("Maya sees the message");
+  const id = last(await say("maya", "input", sales)).match(/action answer, id ([0-9a-f-]{36})/)![1]!;
+  await say("maya", messages({ action: "answer", id, message: "Yes, they did." }), sales);
+  const chat = await until(() => chatOf("olga", task.id), (now) => !now.live && now.items.some((item: any) => item.talk?.kind === "answer") && now.items.at(-1).type === "assistant");
+  expect(chat.items.find((item: any) => item.talk?.kind === "answer")).toMatchObject({ text: "Yes, they did.", talk: { bot: false, name: "Maya" } });
+}, 40_000);
+
+test("nobody sees messages of others in the list", async () => {
+  expect((await list("maya", ads)).messages.map((row: any) => row.message)).toContain("Please call the new lead.");
+  expect((await list("olga", ads)).messages).toEqual([]);
+}, 30_000);
+
+test("someone's own bot in two chats: each card comes in the chat that asked", async () => {
+  const change = (name: string) => `do use_app ${JSON.stringify({ app: "Meta Ads", tool: "upload_ad", arguments: { campaign_id: "p1", name, headline: "b", text: "c" } })}`;
+  const [a, b] = await Promise.all([send("maya", change("first"), "", false), send("maya", change("second"), "", false)]);
+  for (const [id, name] of [[a, "first"], [b, "second"]] as const) { const chat = await quiet("maya", id!), cards = chat.items.filter((item: any) => item.kind === "confirm"); expect(cards.map((item: any) => item.data.args.name)).toEqual([name]); }
+}, 30_000);
+
+test("deleting a person takes their messages along", async () => {
+  await call("olga", `/people/${ids.ben}`, "DELETE", { name: "Ben" });
+  const db = new Database(`${koup.root}/koup/koup.db`, { readonly: true });
+  expect(db.query("SELECT COUNT(*) AS n FROM bot_messages WHERE ?1 IN (from_id, to_id, person_id)").get(ids.ben!)).toEqual({ n: 0 });
+  db.close();
+}, 40_000);

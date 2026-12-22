@@ -10,8 +10,10 @@ export type Side = { my: SideLine; bots: (SideLine & { id: string; name: string;
 export type Step = { id: string; label: string; done: boolean; failed: boolean };
 export type ArtifactRef = { id: string; version: number };
 export type ArtifactRow = { id: string; title: string; kind: string; mime: string; versions: number; at: number; chatId: string | null; chatTitle: string | null; bot?: string; /** Who shared it with this person. */ from?: string; mine?: boolean; canShare?: boolean };
+/** Not written by the person: a bot asks something, or an answer comes back. */
+export type Talk = { kind: "ask" | "answer"; bot: boolean; name: string; asked?: string };
 export type Item =
-  | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
+  | { id: string; type: "user"; text: string; files: string[]; from?: string; talk?: Talk; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
 /** `state` is set until the agent has started. */

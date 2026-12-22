@@ -24,6 +24,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Connect apps: the apps of Hermes's own list with one click, through its makers (Nous). Each person, each bot and the company has a separate free Nous account in `koup/connections`, outside the agents' profiles. Every change asks for a yes, also in a personal app, unless a bot is set to "by itself". Other apps can be added by link.
 - Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
 - Agents: made by the owner or an admin and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
+- Messages: a bot can ask another bot, or write to a person, and the answer comes back into the chat that asked. Everyone can use it, but a bot only reaches the bots and people that the person has access to.
 - Settings for how the agent behaves and what it remembers.
 - A Skills page: read, write, edit and switch off skills, with versions. The owner can share a skill with people and agents and push new versions.
 - Sharing: any artifact can be shared with single people to view or to edit, also without the agent that made it. They talk about it with their own agent in their own chat.
@@ -50,6 +51,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Settings and fixed values | `src/config.ts` |
 | Database tables | `src/db.ts` |
 | Hermes profiles, their settings and API calls | `src/hermes.ts`, `src/people.ts` |
+| Messages between bots and people | `src/messages.ts`, and `openCalls` in `src/history.ts` (which chat a tool call came from) |
 | Runs, events and what is shown | `src/runs.ts`, `src/live.ts`, `src/transcript.ts` |
 | Reading old chats straight from Hermes's database | `src/history.ts` |
 | Models and `/` skills | `src/models.ts` |
@@ -103,6 +105,7 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - `tests/server-pages.test.ts` checks the ChatGPT sign-in, the limits and what tabs hear when Koup stops.
 - Never run the installed Hermes with another `HERMES_HOME` for a test: it then starts to rebuild its own parts. Use the container `nousresearch/hermes-agent:v1.0.4`.
 - `tests/connect.test.ts` checks the app connections with a stand-in. A test copy makes real sign-ins only when it is started with `KOUP_CONNECT_ROOT` set to the folder of the installed Hermes.
+- `tests/between.test.ts` checks messages between bots and people, and that a card comes in the chat that asked for it.
 - `tests/sharing.test.ts` checks sharing between accounts, suggestions, every right in Meta and Analytics.
 - `tests/roles.test.ts` checks the owner, admin and user rights, and deleting a person.
 - `tests/main-chat.test.ts` checks the one chat, messages that wait, starting over, and who sees what.
@@ -110,6 +113,8 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
 
 ## Known limits and open points
+- Messages between bots carry text only, no files. A person who answers has to do it in the chat with the bot that wrote.
+- Koup finds the chat of a tool call in Hermes's own `state.db` and `cron/executions.db`. Check this after a Hermes update.
 - The free Nous accounts end after 14 days without use, so Koup checks each connection once a day. Whether that check counts as use is not proven. If an account ends, the app shows "Needs a sign-in".
 - Files cannot be sent to an app that Hermes connects.
 - The ChatGPT login is a copied token that cannot renew itself. It ends around 25 December 2026. Before then it has to be connected again, under Koup settings, System.

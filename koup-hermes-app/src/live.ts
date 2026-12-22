@@ -1,9 +1,10 @@
 import { canOpenChat, canUseBot, getBot } from "./bots.ts";
 import { one, type Chat, type User } from "./db.ts";
-import type { Step } from "./transcript.ts";
+import { openCalls } from "./history.ts";
+import type { Step, Talk } from "./transcript.ts";
 
 /** What is happening right now: one entry per chat that is answering. */
-export type LiveRun = { chatId: string; userId: string; runId: string; input: { text: string; files: string[]; from?: string } | null; text: string; steps: Step[]; startedAt: number; state?: LiveState; place?: boolean };
+export type LiveRun = { chatId: string; userId: string; runId: string; input: { text: string; files: string[]; from?: string; talk?: Talk } | null; /** The message between bots that this answers. */ about?: { id: string; more?: boolean }; text: string; steps: Step[]; startedAt: number; state?: LiveState; place?: boolean };
 /** Before Hermes has said it started: "queued" while the person's other chats use all places, "starting" while Koup sends the message, "waiting" while Hermes has no free place, "stopping" when the person pressed stop. */
 export type LiveState = "queued" | "starting" | "waiting" | "stopping";
 export const liveRuns = new Map<string, LiveRun>();
@@ -38,21 +39,26 @@ export function publish(userId: string, event: Record<string, unknown>) {
   }
 }
 
-/** The chat an app call came from: the person's run that is inside a Koup tool now, else their newest run. */
-export function callingChat(userId: string) {
-  const runs = [...liveRuns.values()].filter((item) => item.userId === userId).sort((a, b) => Number(Boolean(b.runId)) - Number(Boolean(a.runId)) || b.startedAt - a.startedAt);
-  return (runs.find((item) => item.steps.some((step) => !step.done && step.tool.includes("koup"))) ?? runs[0])?.chatId ?? null;
-}
-
-/** Several people can talk to a bot at once, so a card may only be shown when it is certain which chat asked for it. */
-export async function botCallingChat(botId: string) {
-  for (let i = 0; i < 10; i++) {
-    const runs = [...liveRuns.values()].filter((item) => item.userId === botId);
-    const inside = runs.filter((item) => item.steps.some((step) => !step.done && /koup|tool_call|delegat|execute_code/.test(step.tool)));
-    if (inside.length === 1) return { chatId: inside[0]!.chatId, unsure: false };
-    if (!runs.length || i === 9) return { chatId: null, unsure: inside.length > 1 };
+/** Where a call of a Koup tool came from. `jobs` is there when it was a scheduled run: the jobs that run now. */
+export type Caller = { chatId: string | null; unsure: boolean; jobs?: string[] };
+/**
+ * Hermes does not say which chat a call is from, but it saves every call in its database before it makes it. So Koup looks there who is inside exactly this call.
+ * Only when that finds nothing, for example for a call out of a script, the steps of the running answers are used. A card is never shown on a guess.
+ */
+export async function callingChat(user: User, tool: string, args: unknown): Promise<Caller> {
+  for (let i = 0; ; i++) {
+    const found = new Map<string, Caller>();
+    for (const call of openCalls(user, tool, args)) {
+      const chatId = call.sessions.find((id) => liveRuns.get(id)?.userId === user.id);
+      if (chatId) found.set(chatId, { chatId, unsure: false });
+      else if (call.jobs) found.set(`job ${call.sessions[0]}`, { chatId: null, unsure: false, jobs: call.jobs });
+    }
+    if (found.size) return found.size === 1 ? [...found.values()][0]! : { chatId: null, unsure: true };
+    const runs = [...liveRuns.values()].filter((item) => item.userId === user.id);
+    const inside = runs.filter((item) => item.steps.some((step) => !step.done && /koup|artifact|tool_call|delegat|execute_code/.test(step.tool)));
     // The news that a tool has started can arrive just after the call itself.
+    if (i >= 3 && inside.length === 1) return { chatId: inside[0]!.chatId, unsure: false };
+    if (!runs.length || i === 9) return { chatId: null, unsure: inside.length > 1 };
     await Bun.sleep(100);
   }
-  return { chatId: null, unsure: false };
 }

@@ -3,8 +3,10 @@ import type { Note } from "./db.ts";
 import { toolName } from "./tool-name.ts";
 
 export type Step = { id: string; tool: string; label: string; done: boolean; failed: boolean };
+/** Not written by the person in the chat: a bot asks something, or an answer comes back. `asked` is who the bot works for. */
+export type Talk = { kind: "ask" | "answer"; bot: boolean; name: string; asked?: string };
 export type Item =
-  | { id: string; type: "user"; text: string; files: string[]; from?: string; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
+  | { id: string; type: "user"; text: string; files: string[]; from?: string; talk?: Talk; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
 
@@ -12,16 +14,19 @@ const NOTES = /^<koup-notes>\n[\s\S]*?\n<\/koup-notes>\n\n/;
 const FILES = /\n\n<koup-files>\n([\s\S]*?)\n<\/koup-files>$/;
 
 /** Adds what the agent must know (schedule results, confirmed uploads) and the attached files to the person's message. */
-export function buildInput(text: string, files: string[], notes: string[], from = "") {
-  if (from) notes = [`Message from ${from}.`, ...notes];
+export function buildInput(text: string, files: string[], notes: string[], from = "", talk?: Talk) {
+  if (talk) notes = [`${talk.kind === "ask" ? "Message" : "Answer"} from the ${talk.bot ? "bot" : "person"} ${talk.name}${talk.asked ? `, for ${talk.asked}` : ""}.`, ...notes];
+  else if (from) notes = [`Message from ${from}.`, ...notes];
   const safe = (value: string) => value.replace(/<(\/?)koup-/g, "<$1 koup-");
   return (notes.length ? `<koup-notes>\n${notes.map(safe).join("\n\n")}\n</koup-notes>\n\n` : "") + safe(text)
     + (files.length ? `\n\n<koup-files>\n${files.join("\n")}\n</koup-files>` : "");
 }
 export function readInput(input: string) {
-  const body = input.replace(NOTES, ""), from = input.match(/^<koup-notes>\nMessage from (.+?)(?: \((?:manages you|the owner)\))?\.\n/)?.[1];
+  const found = input.match(/^<koup-notes>\n(Message|Answer) from the (bot|person) (.+?)(?:, for (.+?))?(?: \(manages you\))?\.\n/);
+  const talk: Talk | null = found && { kind: found[1] === "Message" ? "ask" : "answer", bot: found[2] === "bot", name: found[3]!, ...(found[4] ? { asked: found[4] } : {}) };
+  const body = input.replace(NOTES, ""), from = talk ? undefined : input.match(/^<koup-notes>\nMessage from (.+?)(?: \((?:manages you|the owner)\))?\.\n/)?.[1];
   const match = body.match(FILES);
-  return { text: match ? body.slice(0, match.index) : body, files: match ? match[1].split("\n") : [], ...(from ? { from } : {}) };
+  return { text: match ? body.slice(0, match.index) : body, files: match ? match[1].split("\n") : [], ...(from ? { from } : {}), ...(talk ? { talk } : {}) };
 }
 
 const short = (value: unknown, length = 70) => {
@@ -34,6 +39,7 @@ export function stepLabel(tool: string, args: any, preview = ""): string {
   if (tool === "tool_call") return stepLabel(String(args?.name ?? args?.tool_name ?? "app"), args?.arguments ?? {}, preview);
   if (tool.endsWith("use_app")) return args?.app ? `${short(args.app, 30)}: ${short(toolName(String(args.tool ?? ""), String(args.app)), 40)}` : "Used an app";
   if (tool.endsWith("artifact")) return ({ show: `Made ${short(args?.title, 50) || "an artifact"}`, edit: "Changed an artifact", list: "Looked at your artifacts", read: "Opened an artifact", look: "Checked how it looks" } as Record<string, string>)[args?.action] ?? "Worked on an artifact";
+  if (tool.includes("koup") && tool.endsWith("messages")) return args?.action === "answer" ? "Passed the answer on" : args?.action === "list" ? "Looked at messages" : args?.to ? `Wrote to ${short(args.to, 40)}` : "Sent a message";
   if (tool.endsWith("add_app")) return "Asked to add an app";
   if (tool.includes("koup") && tool.endsWith("apps")) return "Looked at your apps";
   if (tool.startsWith("tool_")) return "Looked up a tool";
@@ -87,6 +93,12 @@ export function buildItems(messages: any[], notes: Note[]): Item[] {
   }
   for (const note of notes) {
     const item: Item = { id: note.id, type: "note", kind: note.kind, data: JSON.parse(note.data), at: note.created_at };
+    // What a bot wrote to others belongs to the answer in which it did so, so it stands above it.
+    if (note.kind === "talk") {
+      const last = items.findLastIndex((other) => other.at <= note.created_at);
+      items.splice(items[last]?.type === "assistant" ? last : last + 1, 0, item);
+      continue;
+    }
     const next = items.findIndex((other) => other.at > note.created_at && other.type !== "assistant");
     if (next < 0) items.push(item); else items.splice(next, 0, item);
   }

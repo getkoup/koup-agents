@@ -77,6 +77,21 @@ export function startFake(root: string, port: number) {
     run.status = "completed"; run.events.push({ event: "run.completed" });
   }
   /** What a scheduled run does: it works without a chat and leaves its result in a file. */
+  /** A scheduled run that calls one of Koup's tools. Like in Hermes, only the running job's record says which job it is. */
+  async function jobCalls(profile: string, jobId: string, name: string, args: object) {
+    const db = store(profile), chat = `local-${++count}`, call = `c${++count}`, now = Date.now() / 1000, file = join(profiles, profile, "cron/executions.db");
+    mkdirSync(join(profiles, profile, "cron"), { recursive: true });
+    const records = new Database(file, { create: true });
+    records.exec("CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, job_id TEXT, status TEXT)");
+    records.query("INSERT INTO executions VALUES (?, ?, 'running')").run(chat, jobId);
+    db.query("INSERT INTO sessions (id, source, started_at) VALUES (?, 'cron', ?)").run(chat, now);
+    const add = (role: string, content: string, calls: string | null, answers: string | null) => db.query("INSERT INTO messages (id, session_id, role, content, tool_calls, tool_call_id, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)").run(++count, chat, role, content, calls, answers, now);
+    add("assistant", "", JSON.stringify([{ id: call, function: { name: `mcp__koup__${name}`, arguments: JSON.stringify(args) } }]), null);
+    const said = (await koup(profile, "tools/call", { name, arguments: args })).content[0].text as string;
+    add("tool", said, null, call);
+    records.query("UPDATE executions SET status = 'completed' WHERE id = ?").run(chat); records.close();
+    return said;
+  }
   async function runJob(profile: string, jobId: string, text: string) {
     const job = jobs.get(profile)!.find((item) => item.id === jobId)!, folder = join(profiles, profile, "cron/output", jobId);
     mkdirSync(folder, { recursive: true });
@@ -130,7 +145,7 @@ export function startFake(root: string, port: number) {
     }
     return Response.json({ error: "not in the fake" }, { status: 404 });
   } });
-  return { runJob, jobs, mode, tries, chats, stop: () => { clearInterval(connect); void server.stop(true); } };
+  return { runJob, jobCalls, jobs, mode, tries, chats, stop: () => { clearInterval(connect); void server.stop(true); } };
 }
 
 export const koupEnv = (root: string, port: number) => ({ ...process.env, NODE_ENV: "production", KOUP_HERMES_ROOT: root, KOUP_DATA_DIR: join(root, "koup"), KOUP_PORT: String(port), KOUP_HOST: "127.0.0.1", KOUP_PUBLIC_URL: `http://127.0.0.1:${port}`, KOUP_HERMES_URL: `http://127.0.0.1:${port + 20}`, KOUP_LIVE_ENV: "/nonexistent",

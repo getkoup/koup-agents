@@ -6,7 +6,7 @@ import { api, type ApiError, type ArtifactRow, type ChatData, type ChatRow, type
 import { ChatArtifacts, isImage, isVideo, Made, Viewing } from "./artifacts.tsx";
 import { Face, type Mood } from "./face.tsx";
 import { toolName } from "../src/tool-name.ts";
-import { attempt, changed, day, draft, go, Icon, keepSame, More, openChat, pin, PinButton, recall, remember, removeLater, Rename, toast, useClose } from "./ui.tsx";
+import { attempt, changed, day, draft, go, Icon, type IconName, keepSame, More, openChat, pin, PinButton, recall, remember, removeLater, Rename, toast, useClose } from "./ui.tsx";
 
 const fileUrl = (path: string, person?: string) => `/api/files?path=${encodeURIComponent(path)}${person ? `&person=${person}` : ""}`;
 const fileName = (path: string) => path.split("/").at(-1)!;
@@ -98,6 +98,17 @@ const Answer = ({ face, mood = "idle", children, ...rest }: { face?: string; moo
 /** What a schedule posted. */
 const Result = ({ face, children }: { face?: string; children: React.ReactNode }) => face ? <Answer face={face}>{children}</Answer> : <div className="note">{children}</div>;
 
+/** A small line about what bots and people wrote to each other. A click shows the words. */
+function Line({ icon, title, open: start = false, busy, children }: { icon: IconName; title: string; open?: boolean; busy?: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(start);
+  return <div className="q-talk"><button aria-expanded={open} onClick={() => setOpen(!open)}><Icon name={icon} /><span>{title}</span>{busy && <em>{busy}</em>}<Icon name="down" /></button>{open && <div>{children}</div>}</div>;
+}
+const Said = ({ who, text }: { who: string; text: string }) => <><b>{who}</b><Text text={text} /></>;
+function Talks({ data }: { data: { from: string; to: string; bot: boolean; text: string; wants: boolean; status: string; reply?: string } }) {
+  return <Line icon="chat" title={`${data.from} ${data.wants && data.bot ? "asked" : "wrote to"} ${data.to}`} busy={!data.wants ? undefined : data.status === "sent" ? "No answer yet" : data.status === "failed" ? "Did not work" : "Answered"}>
+    <Said who={data.from} text={data.text} />{data.reply && <Said who={data.to} text={data.reply} />}</Line>;
+}
+
 /** Small buttons under a message. */
 function Tools({ item, again, edit }: { item: { text: string; at: number }; again?: () => void; edit?: () => void }) {
   const [copied, setCopied] = useState(false);
@@ -123,12 +134,16 @@ export const Items = memo(function Items({ items, artifacts, readOnly = false, p
   return <>{items.map((item, i) => {
     const name = dayName(item.at), line = name !== shown && !(item.type === "user" && item.waiting) && <div className="q-day" key={`day-${item.id}`}><span>{name}</span></div>; shown = name;
     if (i < from) return null;
+    if (item.type === "user" && item.talk) return [line, <Line key={item.id} icon="chat" open={item.talk.kind === "ask"} title={item.talk.kind === "answer" ? `${item.talk.name} answered` : `${item.talk.name} asks${item.talk.asked ? `, for ${item.talk.asked}` : ""}`} busy={item.waiting ? "Waits until the bot is done" : undefined}><Text text={item.text} /></Line>];
     if (item.type === "user") return [line, <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} />{item.text && <div className="say">{item.text}</div>}{item.waiting ? <span className="small q-next">Waits until the bot is done.{onForget && <button className="lk" onClick={() => onForget(item.id)}>Remove</button>}</span> : <Tools item={item} edit={onEdit && item.text ? () => onEdit(item.text) : undefined} />}</div>];
     if (item.type === "assistant") {
       // Only the last answer to a question can be asked again.
       const before = onAgain && items[i + 1]?.type !== "assistant" ? items.slice(0, i).findLast((one) => one.type === "user") as Extract<Item, { type: "user" }> | undefined : undefined;
-      return [line, <Answer face={face} key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /><Tools item={item} again={before && (() => onAgain!(before.text, before.files))} /></Answer>];
+      return [line, <Answer face={face} key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /><Tools item={item} again={before && !before.talk ? () => onAgain!(before.text, before.files) : undefined} /></Answer>];
     }
+    if (item.kind === "talk") return [line, <Talks key={item.id} data={item.data} />];
+    if (item.kind === "message") return [line, <Result face={face} key={item.id}><div className="small q-sch"><Icon name="chat" />Message from {item.data.from}{item.data.asked ? `, for ${item.data.asked}` : ""}</div><Text text={item.data.text} />
+      {item.data.wants && <p className="small q-reply">{item.data.status === "answered" ? "Your answer was passed on." : readOnly ? "No answer yet." : "Answer here, and it will be passed on."}</p>}</Result>];
     return [line, item.kind === "schedule"
       ? <Result face={face} key={item.id}><div className="small q-sch"><Icon name="clock" />{item.data.name} · {new Date(item.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
         {item.data.failed ? <p className="err">This schedule did not finish. {item.data.text}</p> : <><Text text={item.data.text} person={person} /><Made refs={item.data.artifacts} rows={artifacts} /><Files paths={filesIn(item.data.text)} person={person} /></>}</Result>
@@ -307,7 +322,8 @@ export function Chat({ me, id, rows, top, inside, main }: { me: Me; id: string |
   const again = () => {
     if (last?.unsent) return void attempt(async () => { await api(`/chats/${id}/retry`, "POST", {}); await load(); });
     const asked = chat?.items.findLast((item) => item.type === "user") as Extract<Item, { type: "user" }> | undefined;
-    if (asked) resend(asked.text, asked.files);
+    // What another bot wrote is not sent again in the name of the person.
+    if (asked) resend(asked.talk ? "Please try again." : asked.text, asked.files);
   };
   const forget = (message: string) => void attempt(() => api(`/chats/${id}/waiting/${message}`, "DELETE")).then(load);
   const keep = () => void pin(id!, !row?.pinned), down = () => list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" }), face = bot?.face ?? me.face;

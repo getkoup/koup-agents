@@ -5,17 +5,18 @@ import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
 import { chatMessages } from "./history.ts";
 import { liveRuns, mayStart, publish, type LiveRun } from "./live.ts";
 import { skillCommands, skillNote } from "./models.ts";
-import { buildInput, buildItems, readInput, stepLabel } from "./transcript.ts";
+import { buildInput, buildItems, readInput, stepLabel, type Talk } from "./transcript.ts";
 
 const DONE = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export const getUser = (id: string) => one<User>("SELECT * FROM users WHERE id = ?", id);
 export const getChat = (id: string) => one<Chat>("SELECT * FROM chats WHERE id = ?", id);
 
-export async function chatItems(user: User, chatId: string) {
+/** With `whole` also the answer that is being finished right now. */
+export async function chatItems(user: User, chatId: string, whole = false) {
   const messages = await chatMessages(user, chatId);
   const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? ORDER BY created_at", chatId);
-  const live = liveRuns.get(chatId);
+  const live = whole ? undefined : liveRuns.get(chatId);
   const items = buildItems(messages, notes);
   // A message that Hermes never saved is still shown where it was written.
   for (const row of all<{ id: string; started_at: number; send: string }>("SELECT id, started_at, send FROM runs WHERE chat_id = ? AND send IS NOT NULL AND status NOT IN ('starting', 'running', 'next') ORDER BY started_at", chatId)) {
@@ -87,38 +88,47 @@ async function linkArtifacts(user: User, chatId: string) {
 }
 
 /** The message of a run as Koup keeps it. `body` is what goes to Hermes, the same at every try. */
-type Send = { input: { text: string; files: string[]; from?: string }; name?: string; extra: string[]; body?: string };
+type Send = { input: { text: string; files: string[]; from?: string; talk?: Talk }; about?: LiveRun["about"]; name?: string; extra: string[]; body?: string };
 const readSend = (value: string | null) => value ? JSON.parse(value) as Send : null;
+/** For what comes from a bot and not from a person, and for which message the answer is. */
+export type Between = { talk: Talk; about?: LiveRun["about"] };
+/** Is told when the answer to a message between bots is ready, before the run is marked as done, so a restart cannot lose it. Set by `messages.ts`. */
+export const answered = { tell: (_about: NonNullable<LiveRun["about"]>, _status: string, _error: string | null, _text: string) => {} };
 const WAIT = 2000, GIVE_UP = 30 * 60_000;
 
-function sendOf(user: User, text: string, files: string[], extra: string[], from?: User): Send {
+function sendOf(user: User, text: string, files: string[], extra: string[], from?: User, between?: Between): Send {
   // Several people can write to a bot, so it is told who this is.
   const name = from && `${from.name.replace(/\s+/g, " ")}${canManageBot(from, user.id) ? " (manages you)" : ""}`;
-  return { input: { text, files, ...(from ? { from: from.name } : {}) }, ...(name ? { name } : {}), extra };
+  return { input: { text, files, ...(from ? { from: from.name } : {}), ...(between ? { talk: between.talk } : {}) }, ...(between?.about ? { about: between.about } : {}), ...(name ? { name } : {}), extra };
 }
 /** Starts the message, or keeps it until the agent is done with the one before. */
-export function sendOrWait(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User) {
-  if (!liveRuns.has(chat.id) && !waitingRows(chat.id).length) return startRun(user, chat, text, files, extra, from);
-  run("INSERT INTO runs (id, chat_id, status, started_at, send) VALUES (?, ?, 'next', ?, ?)", newId(), chat.id, Date.now(), JSON.stringify(sendOf(user, text, files, extra, from)));
+export function sendOrWait(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User, between?: Between) {
+  if (!liveRuns.has(chat.id) && !waitingRows(chat.id).length) return startRun(user, chat, text, files, extra, from, between);
+  run("INSERT INTO runs (id, chat_id, status, started_at, send) VALUES (?, ?, 'next', ?, ?)", newId(), chat.id, Date.now(), JSON.stringify(sendOf(user, text, files, extra, from, between)));
   publish(user.id, { type: "chat", chatId: chat.id });
 }
 export function forgetWaiting(user: User, chatId: string, id: string) {
-  if (!run("DELETE FROM runs WHERE id = ? AND chat_id = ? AND status = 'next'", id, chatId).changes) throw new HermesError("This message has already started.", 409);
+  const row = waitingRows(chatId).find((item) => item.id === id), about = row && readSend(row.send)!.about;
+  if (!row || !run("DELETE FROM runs WHERE id = ? AND chat_id = ? AND status = 'next'", id, chatId).changes) throw new HermesError("This message has already started.", 409);
+  if (about) answered.tell(about, "cancelled", null, "");
   publish(user.id, { type: "chat", chatId });
 }
 function startNext(chatId: string) {
   const chat = getChat(chatId), user = chat && getUser(chat.user_id), rows = waitingRows(chatId);
   if (!user || !rows.length || liveRuns.has(chatId)) return;
-  if (!user.active) { for (const row of rows) run("UPDATE runs SET status = 'failed', error = ? WHERE id = ?", `${user.name} is turned off.`, row.id); return; }
+  if (!user.active) {
+    for (const row of rows) { const error = `${user.name} is turned off.`, { about } = readSend(row.send)!; if (about) answered.tell(about, "failed", error, ""); run("UPDATE runs SET status = 'failed', error = ? WHERE id = ?", error, row.id); }
+    return;
+  }
   const now = Date.now(), row = rows[0]!;
   run("UPDATE runs SET status = 'starting', started_at = ? WHERE id = ?", now, row.id);
   begin(user, chat, row.id, readSend(row.send)!, now);
 }
 
 /** Saves the message and returns at once. Koup then keeps trying until Hermes has it, also after a restart. */
-export function startRun(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User) {
+export function startRun(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User, between?: Between) {
   if (liveRuns.has(chat.id)) throw new HermesError("This chat is still answering.", 409);
-  const id = newId(), now = Date.now(), send = sendOf(user, text, files, extra, from);
+  const id = newId(), now = Date.now(), send = sendOf(user, text, files, extra, from, between);
   run("INSERT INTO runs (id, chat_id, status, started_at, send) VALUES (?, ?, 'starting', ?, ?)", id, chat.id, now, JSON.stringify(send));
   run("UPDATE chats SET updated_at = ? WHERE id = ?", now, chat.id);
   begin(user, chat, id, send, now);
@@ -140,7 +150,7 @@ export function lastRun(chatId: string) {
 }
 
 function begin(user: User, chat: Chat, id: string, send: Send, startedAt: number) {
-  const live: LiveRun = { chatId: chat.id, userId: user.id, runId: "", input: send.input, text: "", steps: [], startedAt, state: "starting" };
+  const live: LiveRun = { chatId: chat.id, userId: user.id, runId: "", input: send.input, about: send.about, text: "", steps: [], startedAt, state: "starting" };
   liveRuns.set(chat.id, live);
   publish(user.id, { type: "chats" });
   show(user, live);
@@ -170,7 +180,7 @@ async function deliver(user: User, chat: Chat, live: LiveRun, id: string, send: 
         // The skills can take a while, and the person may have pressed stop meanwhile.
         if ((live.state as string) === "stopping") continue;
         const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? AND told_agent = 0 AND agent_text IS NOT NULL ORDER BY created_at", chat.id), news = artifactNews(user, chat.id);
-        const input = buildInput(text, files, [...notes.map((note) => note.agent_text!), ...news.texts, ...send.extra, ...(skill ? [skill] : [])], send.name);
+        const input = buildInput(text, files, [...notes.map((note) => note.agent_text!), ...news.texts, ...send.extra, ...(skill ? [skill] : [])], send.name, send.input.talk);
         told = () => { for (const note of notes) run("UPDATE notes SET told_agent = 1 WHERE id = ? AND agent_text = ?", note.id, note.agent_text); news.told(); };
         send.body = JSON.stringify({ session_id: chat.id, input, model: chat.model, provider: "openai-codex", model_options: { reasoning_effort: chat.effort } });
         run("UPDATE runs SET send = ? WHERE id = ?", JSON.stringify(send), id);
@@ -233,7 +243,9 @@ async function follow(user: User, live: LiveRun) {
   if (!status) ({ status, error } = await waitForEnd(user, live.runId));
   await linkSchedules(user, live.chatId).catch(() => {});
   await linkArtifacts(user, live.chatId).catch(() => {});
-  finish(user, live, status, error);
+  let text = live.text;
+  if (live.about) { const last = await chatItems(user, live.chatId, true).then((items) => items.findLast((item) => item.type === "assistant" && item.at >= live.startedAt - 1000), () => undefined); if (last?.type === "assistant" && last.text) text = last.text; }
+  finish(user, live, status, error, live.runId, text);
 }
 
 /** Used when the event stream is gone, for example because Hermes restarted. */
@@ -256,10 +268,11 @@ async function waitForEnd(user: User, runId: string): Promise<{ status: string; 
   }
 }
 
-function finish(user: User, live: LiveRun, status: string, error: string | null, id = live.runId) {
+function finish(user: User, live: LiveRun, status: string, error: string | null, id = live.runId, text = live.text) {
   liveRuns.delete(live.chatId);
+  if (live.about) answered.tell(live.about, status, error, text);
   run(`UPDATE runs SET status = ?, error = ?${status === "completed" ? ", send = NULL" : ""} WHERE id = ?`, status, error, id);
-  run("UPDATE chats SET updated_at = ?, unread = 1, preview = COALESCE(NULLIF(?, ''), preview) WHERE id = ?", Date.now(), previewOf(live.text), live.chatId);
+  run("UPDATE chats SET updated_at = ?, unread = CASE WHEN ? THEN unread ELSE 1 END, preview = COALESCE(NULLIF(?, ''), preview) WHERE id = ?", Date.now(), Number(Boolean(live.about)), previewOf(live.text), live.chatId);
   publish(user.id, { type: "done", chatId: live.chatId, status, error });
   publish(user.id, { type: "chats" });
   startNext(live.chatId);
@@ -277,7 +290,7 @@ export function resumeRuns() {
     const chat = getChat(row.chat_id), user = chat && getUser(chat.user_id), send = readSend(row.send);
     if (!user) continue;
     if (row.status === "starting" && send) { begin(user, chat, row.id, send, row.started_at); continue; }
-    const live: LiveRun = { chatId: row.chat_id, userId: user.id, runId: row.id, input: send?.input ?? null, text: "", steps: [], startedAt: row.started_at, place: true };
+    const live: LiveRun = { chatId: row.chat_id, userId: user.id, runId: row.id, input: send?.input ?? null, about: send?.about, text: "", steps: [], startedAt: row.started_at, place: true };
     liveRuns.set(row.chat_id, live);
     void follow(user, live);
   }

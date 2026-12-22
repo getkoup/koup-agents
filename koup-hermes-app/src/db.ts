@@ -64,6 +64,12 @@ CREATE TABLE IF NOT EXISTS skill_people (name TEXT NOT NULL REFERENCES shared_sk
 CREATE TABLE IF NOT EXISTS main_chats (
   agent_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, person_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, fresh INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (agent_id, person_id));
+-- What bots write to other bots and to people. "person_id" is who the bot worked for, empty in a schedule. "from_chat" gets the answer.
+CREATE TABLE IF NOT EXISTS bot_messages (
+  id TEXT PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('bot','person')), from_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, to_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  person_id TEXT REFERENCES users(id) ON DELETE CASCADE, from_chat TEXT REFERENCES chats(id) ON DELETE SET NULL, to_chat TEXT REFERENCES chats(id) ON DELETE SET NULL,
+  text TEXT NOT NULL, wants INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'sent', reply TEXT, reply_at INTEGER);
+CREATE INDEX IF NOT EXISTS bot_messages_to ON bot_messages(to_chat, at);
 CREATE TABLE IF NOT EXISTS skills_off (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (user_id, name));
 -- The chats and artifacts each person keeps at the top.
 CREATE TABLE IF NOT EXISTS pins (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, item_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, item_id));

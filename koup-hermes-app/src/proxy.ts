@@ -2,7 +2,7 @@ import { toolName } from "./tool-name.ts";
 import { ARTIFACT_TOOL, artifactTool } from "./artifacts.ts";
 import { botAccess, botPeople, artifactLevel, botsFor, getBot, isStaff, LEVELS, levelOf, setBotPerson, setLevel, type Level } from "./bots.ts";
 import { all, audit, newId, one, run, type Mcp, type Note, type User } from "./db.ts";
-import { botCallingChat, callingChat, connectedProfiles, liveRuns, publish } from "./live.ts";
+import { callingChat, connectedProfiles, liveRuns, publish } from "./live.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { HermesError } from "./hermes.ts";
 import { hermesApps, isHermesApp, linkOf } from "./hermes-apps.ts";
@@ -11,7 +11,8 @@ import { freeFace } from "./behave.ts";
 import { checkMeta, isMetaUrl, hideAccounts, inTurn, isMeta, keepBudget, metaAccess, metaTools, ruleFor, setRule, type Check } from "./meta.ts";
 import { addChange, artifactIn, doneElsewhere, endChange, setItem, suggestionIn, tellArtifact } from "./shares.ts";
 import { createBot } from "./people.ts";
-import { chatItems, newChat, openMain, startRun } from "./runs.ts";
+import { openMain, startRun } from "./runs.ts";
+import { MESSAGES_TOOL, messagesTool, sendToBot, senderOf } from "./messages.ts";
 
 type Access = { can_use: number; can_change: number };
 type CallResult = { content: unknown[]; isError?: boolean };
@@ -80,7 +81,7 @@ async function useApp(user: User, args: any): Promise<CallResult> {
     check = await checkMeta(user, mcp, tool, input);
     if (check.no) {
       audit(user.id, "app_change_blocked", { app: mcp.name, tool: tool.name, why: check.no });
-      const { chatId } = bot ? await botCallingChat(user.id) : { chatId: callingChat(user.id) };
+      const { chatId } = await callingChat(user, "use_app", args);
       addChange(user, { ...change, action: check.action, client: check.client, target: check.target, what: whatOf(tool.name, check), status: "blocked", result: check.no, chatId });
       return say(`Not allowed, and nothing was sent to Meta: ${check.no} Tell the person this reason. Do not try another way around it.`, true);
     }
@@ -88,7 +89,7 @@ async function useApp(user: User, args: any): Promise<CallResult> {
   }
   if (!meta && tool.changes && bot && can_change >= 2) {
     audit(user.id, "app_change_by_bot", { app: mcp.name, tool: tool.name, args: input });
-    const { chatId } = await botCallingChat(user.id), id = addChange(user, { ...change, status: "working", chatId, artifactId: chatId ? artifactIn(chatId, args.artifact, (found) => artifactLevel(user, found) !== null) : null });
+    const { chatId } = await callingChat(user, "use_app", args), id = addChange(user, { ...change, status: "working", chatId, artifactId: chatId ? artifactIn(chatId, args.artifact, (found) => artifactLevel(user, found) !== null) : null });
     try { const result = await callTool(mcp, tool.name, input) as CallResult; endChange(id, result.isError ? "failed" : "done", "By itself", textOf(result)); return result; }
     catch (error) { endChange(id, "unsure", "By itself", (error as Error).message); throw error; }
   }
@@ -96,10 +97,10 @@ async function useApp(user: User, args: any): Promise<CallResult> {
   if (meta || (tool.changes && (bot || !mcp.owner_id || isHermesApp(mcp)))) {
     if (!can_change) {
       audit(user.id, "app_change_blocked", { app: mcp.name, tool: tool.name });
-      addChange(user, { ...change, status: "blocked", result: "No right to make changes", chatId: bot ? null : callingChat(user.id) });
+      addChange(user, { ...change, status: "blocked", result: "No right to make changes", chatId: (await callingChat(user, "use_app", args)).chatId });
       return say(`Not allowed: this person can read ${mcp.name} but not make changes or upload. An admin can allow it.`, true);
     }
-    const { chatId, unsure } = bot ? await botCallingChat(user.id) : { chatId: callingChat(user.id), unsure: false };
+    const { chatId, unsure } = await callingChat(user, "use_app", args);
     if (unsure) return say(BUSY, true);
     if (!chatId) return say("Not done: changes need a person to confirm them in a chat, so a schedule cannot make them. Report what you would have changed.", true);
     const from = suggestionIn(chatId, args.suggestion), about = from?.artifact_id ?? artifactIn(chatId, args.artifact, (found) => artifactLevel(user, found) !== null), other = from && doneElsewhere(from.artifact_id, from.item, chatId);
@@ -115,9 +116,9 @@ async function useApp(user: User, args: any): Promise<CallResult> {
 const labelOf = (tool: string, app = "") => toolName(tool.replace(/^ads_/, "").replace("activate_entity", "turn_on"), app).replace("update entity", "change").replace(/^./, (letter) => letter.toUpperCase());
 const whatOf = (tool: string, check: Check) => [labelOf(tool), check.target, ...check.say.filter((line) => line.startsWith("Daily budget"))].filter(Boolean).join(" · ");
 
-const BUSY = "Not done: you are working in several chats right now, so Koup cannot tell where the card belongs. Wait a few seconds and try again.";
+export const BUSY = "Not done: you are working in several chats right now, so Koup cannot tell where the card belongs. Wait a few seconds and try again.";
 async function addApp(user: User, args: any): Promise<CallResult> {
-  const bot = getBot(user.id), { chatId, unsure } = bot ? await botCallingChat(user.id) : { chatId: callingChat(user.id), unsure: false };
+  const bot = getBot(user.id), { chatId, unsure } = await callingChat(user, "add_app", args);
   if (unsure) return say(BUSY, true);
   if (!chatId) return say("Apps can only be added from a chat.", true);
   let url: URL;
@@ -138,7 +139,7 @@ export const tools = [
   { name: "apps", description: "List the apps this person can use (company apps such as Koup Data with the real client numbers: ad spend, leads, bookings, revenue; plus their own). Pass app to see its tools and their input.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, search: { type: "string" } } }, annotations: { readOnlyHint: true } },
   { name: "use_app", description: "Use one tool of an app. See apps first for the tool names and input. Tools that make changes show the person a confirm card.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" }, suggestion: { type: "string", description: "Only when this change comes from a suggestion in an artifact: its id. Koup then shows the result there." }, artifact: { type: "string", description: "The id of the artifact this change is about, if any, so it is written there too. Give \"none\" when the chat is about an artifact but this change is not." } }, required: ["app", "tool"] } },
   { name: "add_app", description: "Connect an app for this person, for example Notion, Gmail or Slack: give only its name. An app that is not in the list needs its https MCP link as well. Shows them a card to approve.", inputSchema: { type: "object", properties: { name: { type: "string" }, url: { type: "string", description: "Only for an app that is not in the list." } }, required: ["name"] } },
-  ARTIFACT_TOOL,
+  ARTIFACT_TOOL, MESSAGES_TOOL,
 ];
 
 export const BOTS_TOOL = {
@@ -156,7 +157,7 @@ export const BOTS_TOOL = {
 };
 /** The people someone can give a bot to: all but themselves and whoever made it, who can use it anyway. */
 export const peopleForBots = (user: User, botId = "") => all<User>("SELECT * FROM users WHERE active = 1 AND id <> ?1 AND id NOT IN (SELECT user_id FROM bots) AND id NOT IN (SELECT made_by FROM bots WHERE user_id = ?2 AND made_by IS NOT NULL) ORDER BY name", user.id, botId);
-const pick = <T extends { name: string }>(list: T[], name: unknown, what: string) => {
+export const pick = <T extends { name: string }>(list: T[], name: unknown, what: string) => {
   const wanted = String(name ?? "").trim().toLowerCase(), same = list.filter((item) => item.name.toLowerCase() === wanted), close = wanted ? list.filter((item) => item.name.toLowerCase().startsWith(wanted)) : [];
   const found = same.length === 1 ? same[0] : !same.length && close.length === 1 ? close[0] : undefined;
   if (!found) throw new Error(`There is no single ${what} called "${name}". Choose from: ${list.map((item) => item.name).join(", ") || "none"}.`);
@@ -170,7 +171,8 @@ async function bots(user: User, args: any): Promise<CallResult> {
       apps_to_choose: apps.map((mcp) => mcp.name), people_to_choose: people.map((person) => person.name),
     }));
     if (args.action === "create") {
-      const name = String(args.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60), job = String(args.job ?? "").trim().slice(0, 20_000), chatId = callingChat(user.id);
+      const name = String(args.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60), job = String(args.job ?? "").trim().slice(0, 20_000), { chatId, unsure } = await callingChat(user, "bots", args);
+      if (unsure) throw new Error(BUSY);
       if (!name || !job) throw new Error("Give the bot a name and a job.");
       if (!chatId) throw new Error("A bot can only be made from a chat.");
       if (one("SELECT 1 AS found FROM users JOIN bots ON bots.user_id = users.id WHERE users.name = ? COLLATE NOCASE", name)) throw new Error("There is already a bot with that name.");
@@ -185,14 +187,8 @@ async function bots(user: User, args: any): Promise<CallResult> {
       const bot = pick(mine, args.bot, "bot"), message = String(args.message ?? "").trim().slice(0, 50_000);
       if (!message) throw new Error("Write the message for the bot.");
       if (!bot.active) throw new Error(`${bot.name} is turned off.`);
-      const chat = newChat(bot, message, DEFAULT_MODEL, "medium", user.id);
-      startRun(bot, chat, message, [], [`${user.name}'s own agent passed this message on.`], user);
       audit(user.id, "bot_told", { bot: bot.name });
-      // Hermes waits 180 seconds for a tool.
-      for (let i = 0; i < 150 && liveRuns.has(chat.id); i++) await Bun.sleep(1000);
-      if (liveRuns.has(chat.id)) return say(`${bot.name} got the message and is still working on it. They can follow it under Agents, ${bot.name}.`);
-      const last = (await chatItems(bot, chat.id)).findLast((item) => item.type === "assistant");
-      return say(last?.type === "assistant" && last.text ? `${bot.name} answered:\n${last.text}` : `${bot.name} got the message but gave no answer.`, !last);
+      return say(await sendToBot(await senderOf(user, "bots", args), bot, message, true, true));
     }
     throw new Error("action must be list, create or tell.");
   } catch (error) { return say((error as Error).message.slice(0, 600), true); }
@@ -238,6 +234,9 @@ export async function handleMcp(request: Request): Promise<Response> {
       if (!user.active) return answer(say("This person's account is turned off.", true));
       if (message.params?.name === "artifact") {
         try { return answer(say(await artifactTool(user, args))); } catch (error) { return answer(say((error as Error).message.slice(0, 300), true)); }
+      }
+      if (message.params?.name === "messages") {
+        try { return answer(say(await messagesTool(user, args))); } catch (error) { return answer(say((error as Error).message.slice(0, 600), true)); }
       }
       try {
         switch (message.params?.name) {

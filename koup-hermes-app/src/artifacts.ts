@@ -117,13 +117,6 @@ function content(user: User, args: any): { mime: string; body: Buffer } {
   return { mime, body: mime === "text/html" ? page(body.toString("utf8")) : body };
 }
 
-/** Hermes does not say which chat a call is from. Its "tool started" event can arrive just after the call itself. */
-async function chatNow(user: User) {
-  const inTool = () => [...liveRuns.values()].some((item) => item.userId === user.id && item.steps.some((step) => !step.done && /koup|artifact|tool_call/.test(step.tool)));
-  for (let i = 0; i < 10 && !inTool() && [...liveRuns.values()].some((item) => item.userId === user.id); i++) await Bun.sleep(100);
-  return { chatId: callingChat(user.id), sure: inTool() };
-}
-
 function addVersion(user: User, artifact: Artifact, version: number, chatId: string | null, body: Buffer, what: string | null = null) {
   run("INSERT INTO artifact_versions (artifact_id, version, body, chat_id, created_at, by_id, what, asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", artifact.id, version, body, chatId, Date.now(), user.id, what, (chatId && liveRuns.get(chatId)?.input?.from) || null);
   readUpTo(user, artifact.id, version);
@@ -143,7 +136,7 @@ export async function artifactTool(user: User, args: any): Promise<string> {
     case "show": {
       const title = String(args.title ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
       if (!title) throw new Error("Give the artifact a short title.");
-      const { mime, body } = content(user, args), { chatId, sure } = await chatNow(user), now = Date.now();
+      const { mime, body } = content(user, args), { chatId } = await callingChat(user, "artifact", args), sure = chatId !== null, now = Date.now();
       const kind = KINDS.includes(args.kind) ? args.kind : mime === "text/html" ? "page" : "image", id = newId();
       run("INSERT INTO artifacts (id, user_id, chat_id, title, kind, mime, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, user.id, chatId, title, kind, mime, now, now);
       addVersion(user, getArtifact(id)!, 1, chatId, body);
@@ -152,7 +145,7 @@ export async function artifactTool(user: User, args: any): Promise<string> {
     case "edit": {
       mine(true);
       // From here on nothing waits, so two edits at the same moment cannot overwrite each other.
-      const { chatId, sure } = await chatNow(user), artifact = mine(true);
+      const { chatId } = await callingChat(user, "artifact", args), sure = chatId !== null, artifact = mine(true);
       assertFresh(user, artifact, args);
       const { mime, body } = edited(user, artifact, args);
       if ((mime === "text/html") !== (artifact.mime === "text/html")) throw new Error("A page stays a page and a picture stays a picture. Use action show for a new one.");
