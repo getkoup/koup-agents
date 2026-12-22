@@ -64,9 +64,12 @@ export function startFake(root: string, port: number) {
     await sleep(100);
     // "do artifact {...}" calls one of Koup's tools. "task Name" makes a schedule. "wait 900" takes its time.
     const asked = text.match(/^(?:@.* )?do (\w+) (\{[\s\S]*\})$/), task = text.match(/(?:^task |\bevery (?:hour|morning|day|evening|week)\b)(.*)/i);
+    // "swap A and B" makes two bots of a group write to each other without an end.
+    const swap = text.match(/swap (.+) and (.+)$/);
     // A check-in finds nothing, unless a test says so. "break" ends in the middle, like after a crash.
     if (input.startsWith("<koup-notes>\nKoup woke you up")) { said = mode.wake; mode.wakes.push(text); }
     else if (text.startsWith("break")) { run.status = "failed"; run.events.push({ event: "run.failed", error: text.slice(6) || "The connection broke" }); return; }
+    else if (swap) said = `@${swap[2]} swap ${swap[2]} and ${swap[1]}`;
     else if (asked) said = await ask(asked[1]!, JSON.parse(asked[2]!));
     else if (text === "instructions") said = readFileSync(join(profiles, profile, "SOUL.md"), "utf8");
     else if (text === "input" || text.endsWith(" input")) said = input;

@@ -13,13 +13,13 @@ export type ArtifactRow = { id: string; title: string; kind: string; mime: strin
 /** Not written by the person: a bot asks something, or an answer comes back. */
 export type Talk = { kind: "ask" | "answer" | /** Koup woke it up: for a check-in, or to repair something. */ "wake" | "fix"; bot: boolean; name: string; asked?: string };
 export type Item =
-  | { id: string; type: "user"; text: string; files: string[]; from?: string; talk?: Talk; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
+  | { id: string; type: "user"; text: string; files: string[]; from?: string; talk?: Talk; at: number; /** Written while the agent was still answering. */ waiting?: boolean; /** Who wrote a waiting message. */ by?: string }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
 /** `state` is set until the agent has started. */
 export type Live = { text: string; steps: Step[]; state?: "queued" | "starting" | "waiting" | "stopping" };
 export type GroupItem = { id: string; at: number; from: string; name: string; /** A message, what Koup says, or a card of a bot. */ kind: string; text?: string; files?: string[]; artifacts?: ArtifactRef[]; data?: any };
-export type Group = { id: string; name: string; mine: boolean; items: GroupItem[]; artifacts: ArtifactRow[]; members: { id: string; name: string; bot: boolean; on: boolean; face?: string }[]; live: (Live & { chatId: string; bot: string })[] };
+export type Group = { id: string; name: string; mine: boolean; /** The bots wrote a lot to each other and wait for a person. */ held: boolean; items: GroupItem[]; artifacts: ArtifactRow[]; members: { id: string; name: string; bot: boolean; on: boolean; face?: string }[]; live: (Live & { chatId: string; bot: string })[] };
 export type ChatData = { id: string; /** The group a bot answers here for. */ group?: string | null; title: string; mine: boolean; model: string; effort: string; items: Item[]; artifacts: ArtifactRow[]; liveArtifacts: ArtifactRef[]; live: Live | null; last: { status: string; error: string | null; unsent: boolean } | null; bot: { id: string; name: string; face: string; on: boolean; task: boolean } | null };
 /** What a bot may do with an app. */
 export type Level = "off" | "read" | "ask" | "auto";

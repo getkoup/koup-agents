@@ -22,10 +22,15 @@ export const connectedProfiles = new Set<string>();
 
 type Listener = (event: Record<string, unknown>) => void;
 const listeners = new Map<string, Set<Listener>>();
-export function listen(userId: string, listener: Listener) {
+/** How to end the open connection of a tab, and the login it was opened with. */
+const lines = new Map<Listener, { userId: string; login: string; close: () => void }>();
+/** Someone who is logged out hears nothing more, also in a tab that is still open. `only` or `but` is one login. */
+export const hangUp = (userId: string, { only, but }: { only?: string; but?: string } = {}) => { for (const line of [...lines.values()]) if (line.userId === userId && (!only || line.login === only) && line.login !== but) line.close(); };
+export function listen(userId: string, listener: Listener, login: string, close: () => void) {
+  lines.set(listener, { userId, login, close });
   const set = listeners.get(userId) ?? new Set<Listener>();
   listeners.set(userId, set.add(listener));
-  return () => { set.delete(listener); };
+  return () => { set.delete(listener); lines.delete(listener); };
 }
 /** Goes to every open tab. */
 export const tellEveryone = (event: Record<string, unknown>) => listeners.forEach((set) => set.forEach((listener) => listener(event)));

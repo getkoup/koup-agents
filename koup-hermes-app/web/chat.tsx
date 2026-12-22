@@ -6,7 +6,8 @@ import { api, type ApiError, type ArtifactRow, type ChatData, type ChatRow, type
 import { ChatArtifacts, isImage, isVideo, Made, Viewing } from "./artifacts.tsx";
 import { Face, type Mood } from "./face.tsx";
 import { toolName } from "../src/tool-name.ts";
-import { attempt, changed, day, draft, go, Icon, type IconName, keepSame, More, openChat, pin, PinButton, recall, remember, removeLater, Rename, toast, useClose } from "./ui.tsx";
+import { filesIn } from "../src/files-in.ts";
+import { attempt, changed, day, draft, type DraftFile, draftOf, go, Icon, type IconName, keepSame, More, openChat, pin, PinButton, recall, remember, removeLater, Rename, Safe, setDraft, toast, useClose, useDraft } from "./ui.tsx";
 
 const fileUrl = (path: string, person?: string) => `/api/files?path=${encodeURIComponent(path)}${person ? `&person=${person}` : ""}`;
 const fileName = (path: string) => path.split("/").at(-1)!;
@@ -26,16 +27,18 @@ export function Files({ paths, person }: { paths: string[]; person?: string }) {
     <button aria-label={`Open ${name}`} onClick={() => { if (isImage(path) || isVideo(path)) open({ file: { url, name } }); else window.open(url, "_blank", "noreferrer"); }}><FileLook name={name} url={url} note="Download" /></button></span>; })}</div>;
 }
 /** Files the answer points to, so the person can open them. */
-export const filesIn = (text: string) => [...new Set(text.match(/\/workspace\/[^\s`"'<>()[\]*|]+\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9/])/g) ?? [])];
+export { filesIn };
+/** A link is written with codes such as %20. A name with a real "%" in it is not a code, and stays as it is. */
+export const plainPath = (link: string) => { try { return decodeURIComponent(link); } catch { return link; } };
 
 /** Turning Markdown into a page is the slowest part of a chat, so it is done again only when the text is another one. */
 export const Text = memo(function Text({ text, person }: { text: string; person?: string }) {
-  return <div className="md"><Markdown remarkPlugins={[remarkGfm]} components={{
-    a: ({ href, children }) => <a href={href?.startsWith("/workspace/") ? fileUrl(decodeURI(href), person) : href} target="_blank" rel="noreferrer">{children}</a>,
+  return <Safe reset={text} instead={<div className="md" style={{ whiteSpace: "pre-wrap" }}>{text}</div>}><div className="md"><Markdown remarkPlugins={[remarkGfm]} components={{
+    a: ({ href, children }) => <a href={href?.startsWith("/workspace/") ? fileUrl(plainPath(href), person) : href} target="_blank" rel="noreferrer">{children}</a>,
     // Pictures from the web are shown as links, so a chat cannot quietly call other sites.
-    img: ({ src, alt }) => <a href={typeof src === "string" && src.startsWith("/workspace/") ? fileUrl(src, person) : String(src ?? "")} target="_blank" rel="noreferrer">{alt || "Open image"}</a>,
+    img: ({ src, alt }) => <a href={typeof src === "string" && src.startsWith("/workspace/") ? fileUrl(plainPath(src), person) : String(src ?? "")} target="_blank" rel="noreferrer">{alt || "Open image"}</a>,
     table: ({ children }) => <div className="tw"><table>{children}</table></div>,
-  }}>{text}</Markdown></div>;
+  }}>{text}</Markdown></div></Safe>;
 });
 /** The answer while it is being written. When the computer is busy, it skips a few steps instead of slowing down the page. */
 const LiveText = ({ text, person }: { text: string; person?: string }) => <Text text={useDeferredValue(text)} person={person} />;
@@ -127,7 +130,7 @@ export const dayName = (at: number) => { const name = day(at); return name === "
 
 /** How many of the newest messages are on the screen at once. The older ones follow right behind, without blocking the page. */
 const FIRST = 10;
-export const Items = memo(function Items({ items, artifacts, readOnly = false, person, face, onEdit, onAgain, onForget }: { items: Item[]; onForget?: (id: string) => void; artifacts: ArtifactRow[]; readOnly?: boolean; person?: string; face?: string; onEdit?: (text: string) => void; onAgain?: (text: string, files: string[]) => void }) {
+export const Items = memo(function Items({ items, artifacts, readOnly = false, me, person, face, onEdit, onAgain, onForget }: { items: Item[]; onForget?: (id: string) => void; artifacts: ArtifactRow[]; readOnly?: boolean; /** The person who looks, when they may only remove what they wrote themselves. */ me?: string; person?: string; face?: string; onEdit?: (text: string, files: string[]) => void; onAgain?: (text: string, files: string[]) => void }) {
   const [from, setFrom] = useState(() => Math.max(0, items.length - FIRST));
   useEffect(() => { if (from) startTransition(() => setFrom(Math.max(0, from - 2 * FIRST))); }, [from]);
   let shown = "";
@@ -136,7 +139,7 @@ export const Items = memo(function Items({ items, artifacts, readOnly = false, p
     if (i < from) return null;
     if (item.type === "user" && (item.talk?.kind === "wake" || item.talk?.kind === "fix")) return [line, <Line key={item.id} icon={item.talk.kind === "wake" ? "clock" : "again"} title={item.talk.kind === "wake" ? "Checked in by itself" : "Repairs something by itself"} busy={item.waiting ? "Waits until the bot is done" : undefined}><Text text={item.text} /></Line>];
     if (item.type === "user" && item.talk) return [line, <Line key={item.id} icon="chat" open={item.talk.kind === "ask"} title={item.talk.kind === "answer" ? `${item.talk.name} answered` : `${item.talk.name} asks${item.talk.asked ? `, for ${item.talk.asked}` : ""}`} busy={item.waiting ? "Waits until the bot is done" : undefined}><Text text={item.text} person={person} /><Files paths={item.files} person={person} /></Line>];
-    if (item.type === "user") return [line, <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} />{item.text && <div className="say">{item.text}</div>}{item.waiting ? <span className="small q-next">Waits until the bot is done.{onForget && <button className="lk" onClick={() => onForget(item.id)}>Remove</button>}</span> : <Tools item={item} edit={onEdit && item.text ? () => onEdit(item.text) : undefined} />}</div>];
+    if (item.type === "user") return [line, <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} />{item.text && <div className="say">{item.text}</div>}{item.waiting ? <span className="small q-next">Waits until the bot is done.{onForget && (me === undefined || item.by === me) && <button className="lk" onClick={() => onForget(item.id)}>Remove</button>}</span> : <Tools item={item} edit={onEdit && (item.text || item.files.length) ? () => onEdit(item.text, item.files) : undefined} />}</div>];
     if (item.type === "assistant") {
       // Only the last answer to a question can be asked again.
       const before = onAgain && items[i + 1]?.type !== "assistant" ? items.slice(0, i).findLast((one) => one.type === "user") as Extract<Item, { type: "user" }> | undefined : undefined;
@@ -153,7 +156,6 @@ export const Items = memo(function Items({ items, artifacts, readOnly = false, p
   })}</>;
 });
 
-type Draft = { key: string; name: string; url: string; size: string; path: string | null };
 const sizeOf = (bytes: number) => bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 const ADD = [["image", "Photos", "JPG, PNG, WebP", "image/*"], ["video", "Videos", "MP4, MOV", "video/*"], ["file", "Files", "CSV, PDF, Word, Excel", ""]] as const;
 
@@ -165,18 +167,28 @@ export function findSkills(skills: Skill[], typed: string) {
 }
 
 /** With `group` the message goes to a group: "@" offers its members, and there is no model and no skill to choose. */
-export function Composer({ me, chat, busy, onSend, onStop, bot, fresh, group }: { group?: { name: string; members: { id: string; name: string; bot: boolean }[] }; me: Me; /** The first page, where a chat with the own agent starts. */ fresh?: boolean; bot?: { id: string; name: string } | null; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string, about?: string) => Promise<boolean>; onStop: () => void }) {
-  const [text, setText] = useState(draft.text), [files, setFiles] = useState<Draft[]>([]), [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
+export function Composer({ me, chat, busy, onSend, onStop, bot, fresh, group, place: where }: { /** Where one writes. What is not sent yet is kept for each place. */ place: string; group?: { name: string; members: { id: string; name: string; bot: boolean }[] }; me: Me; /** The first page, where a chat with the own agent starts. */ fresh?: boolean; bot?: { id: string; name: string } | null; chat: { model: string; effort: string } | null; busy: boolean; onSend: (text: string, files: string[], model: string, effort: string, about?: string) => Promise<boolean>; onStop: () => void }) {
+  const { text, files } = useDraft(where), setText = (text: string) => setDraft(where, () => ({ text })), setFiles = (change: (all: DraftFile[]) => DraftFile[]) => setDraft(where, (old) => ({ files: change(old.files) }));
+  const [menu, setMenu] = useState<"" | "add" | "model" | "skills">(""), [sending, setSending] = useState(false), [dragging, setDragging] = useState(false);
   const [model, setModel] = useState(chat?.model ?? me.defaultModel), [effort, setEffort] = useState(chat?.effort ?? "medium");
   const picker = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), { open } = useContext(Viewing), loading = files.some((file) => !file.path);
   useEffect(() => { if (chat) { setModel(chat.model); setEffort(chat.effort); } }, [chat?.model, chat?.effort]);
   // "/" at the start of a message opens the skills. The + button opens them too, also when something is already written.
   const [skills, setSkills] = useState<Skill[] | null>(null), [spot, setSpot] = useState(0), [hidden, setHidden] = useState(false), [more, setMore] = useState(false), area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { draft.text = ""; }, []);
+  /** Puts something in the message box. What was there can be taken back. */
+  const write = (next: { text: string; files?: DraftFile[] }, said = "") => {
+    const old = draftOf(where); setDraft(where, () => ({ files: [], ...next })); setHidden(true); area.current?.focus();
+    if ((old.text.trim() || old.files.length) && old.text !== next.text) toast(said || "Your unsent text was replaced.", () => setDraft(where, () => old)); else if (said) toast(said);
+  };
+  useEffect(() => { if (!draft.text) return; const { text } = draft; draft.text = ""; write({ text }); }, []);
   // A new chat can start from an artifact someone opened.
   const [about, setAbout] = useState(fresh ? draft.about : null);
   useEffect(() => { if (!fresh) return; draft.about = null; const hear = () => { setAbout(draft.about); draft.about = null; area.current?.focus(); }; addEventListener("koup-about", hear); return () => removeEventListener("koup-about", hear); }, []);
-  useEffect(() => { const hear = (event: Event) => { setText((event as CustomEvent).detail); setHidden(true); area.current?.focus(); }; addEventListener("koup-write", hear); return () => removeEventListener("koup-write", hear); }, []);
+  useEffect(() => { const hear = (event: Event) => {
+    const { detail } = event as CustomEvent<string | { text: string; files: string[]; person?: string }>;
+    if (typeof detail === "string") return write({ text: detail });
+    write({ text: detail.text, files: detail.files.map((path) => ({ key: path, name: niceName(path), url: fileUrl(path, detail.person), size: "", path })) }, "Change it below and send it again.");
+  }; addEventListener("koup-write", hear); return () => removeEventListener("koup-write", hear); }, []);
   const typed = (group ? text.match(/(?:^|\s)@([^@\n]*)$/) : text.match(/^\/(\S*)$/))?.[1], names = group && typed !== undefined && !hidden ? group.members.filter((one) => one.name.toLowerCase().startsWith(typed.toLowerCase())) : [];
   const choosing = group ? names.length > 0 : menu === "skills" || (typed !== undefined && !hidden), found = group ? names.map((one) => ({ name: one.name, description: one.name === "all" ? "Every bot here" : one.bot ? "Bot" : "Person" })) : choosing ? findSkills(skills ?? [], typed ?? "") : [];
   useEffect(() => { if (choosing && !group) api<Skill[]>(`/commands${bot ? `?bot=${bot.id}` : ""}`).then(setSkills, () => setSkills((all) => all ?? [])); }, [choosing, bot?.id]);
@@ -186,7 +198,7 @@ export function Composer({ me, chat, busy, onSend, onStop, bot, fresh, group }: 
   const choose = (skill: Skill) => { setText(group ? `${text.slice(0, text.length - typed!.length)}${skill.name} ` : `/${skill.name} ${typed === undefined ? text : ""}`); setMenu(""); area.current?.focus(); };
   useClose(Boolean(menu) || choosing, bar, () => { setMenu(""); setHidden(true); });
   const upload = async (list: File[]) => {
-    const added = list.map((file) => ({ file, draft: { key: crypto.randomUUID?.() ?? String(Math.random()), name: file.name || "file", url: URL.createObjectURL(file), size: sizeOf(file.size), path: null } as Draft }));
+    const added = list.map((file) => ({ file, draft: { key: crypto.randomUUID?.() ?? String(Math.random()), name: file.name || "file", url: URL.createObjectURL(file), size: sizeOf(file.size), path: null } as DraftFile }));
     if (files.length + added.length > 10) return void attempt(async () => { throw new Error("You can send up to 10 files at once."); });
     setFiles((all) => [...all, ...added.map((item) => item.draft)]);
     await Promise.all(added.map(async ({ file, draft }) => {
@@ -211,7 +223,9 @@ export function Composer({ me, chat, busy, onSend, onStop, bot, fresh, group }: 
   const submit = async () => {
     if (sending || loading || (!text.trim() && !files.length)) return;
     setSending(true);
-    if (await onSend(text, files.map((file) => file.path!), model, effort, about?.id)) { setText(""); setFiles([]); setAbout(null); }
+    // The box is empty at once, so the next message can be written already. When it was not sent, the text comes back.
+    setDraft(where, () => ({ text: "", files: [] })); setAbout(null);
+    if (!await onSend(text, files.map((file) => file.path!), model, effort, about?.id)) { setDraft(where, (now) => ({ text: [text, now.text].filter(Boolean).join("\n\n"), files: [...files, ...now.files] })); setAbout(about); }
     setSending(false);
   };
   const current = me.models.find((item) => item.id === model), big = (word: string) => word[0]!.toUpperCase() + word.slice(1);
@@ -305,7 +319,7 @@ export function Chat({ me, id, rows, top, inside, main }: { me: Me; id: string |
   useLayoutEffect(() => { if (stick.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [chat, live, pending]);
 
   const acts = useRef<(text: string, files: string[]) => void>(() => {}), onAgain = useCallback((text: string, files: string[]) => acts.current(text, files), []);
-  const onEdit = useCallback((text: string) => { window.dispatchEvent(new CustomEvent("koup-write", { detail: text })); toast("Change it below and send it again."); }, []);
+  const edits = useRef<(text: string, files: string[]) => void>(() => {}), onEdit = useCallback((text: string, files: string[]) => edits.current(text, files), []);
   const onSend = async (text: string, files: string[], model: string, effort: string, about?: string) => {
     setPending({ text, files }); stick.current = true;
     const worked = await attempt(async () => {
@@ -316,14 +330,14 @@ export function Chat({ me, id, rows, top, inside, main }: { me: Me; id: string |
     return worked;
   };
   const bot = chat?.bot ?? main?.bot ?? null, task = chat?.bot?.task, person = bot?.id;
-  const composer = bot && !bot.on ? <div className="comp"><p className="small col">{bot.name} is turned off.</p></div> : <Composer key={main ? "main" : id ?? "new"} fresh={!id || Boolean(main)} me={me} bot={bot} chat={chat} busy={Boolean(live)} onSend={onSend} onStop={() => void attempt(() => api(`/chats/${id}/stop`, "POST", {}))} />;
+  const composer = bot && !bot.on ? <div className="comp"><p className="small col">{bot.name} is turned off.</p></div> : <Composer key={main ? "main" : id ?? "new"} place={main ? `main ${main.bot?.id ?? "me"}` : `chat ${id ?? "new"}`} fresh={!id || Boolean(main)} me={me} bot={bot} chat={chat} busy={Boolean(live)} onSend={onSend} onStop={() => void attempt(() => api(`/chats/${id}/stop`, "POST", {}))} />;
   if (!id && !pending) return <>{top("")}<div className="q-start"><div className="q-hi"><Face face={bot?.face ?? me.face} mood={bot && !bot.on ? "off" : "idle"} /><h1>{bot ? bot.name : `Hi ${me.name.split(" ")[0]}, what do you need?`}</h1>{bot && <p className="small">{main?.bot?.job}</p>}</div>{composer}</div></>;
   const row = main ? undefined : rows.find((one) => one.id === id), title = row?.title ?? chat?.title ?? "", waits = chat?.items.filter((item) => item.type === "user" && item.waiting) ?? [], said = waits.length ? chat!.items.filter((item) => !waits.includes(item)) : chat?.items ?? [], last = chat?.last, idle = !live && !pending && (!bot || bot.on);
   const rename = (next: string | null) => { setNaming(false); if (next && chat) { setChat({ ...chat, title: next }); void attempt(() => api(`/chats/${id}`, "PATCH", { title: next })).then(changed); } };
   const name = !chat?.mine ? title : naming ? <Rename value={title} onDone={rename} /> : <button className="q-title" title="Click to rename" onClick={() => setNaming(true)}>{title}</button>;
   const resend = (text: string, files: string[]) => { if (idle && chat) void onSend(text, files, chat.model, chat.effort); };
   // The list of messages gets the same two functions every time, so it is not drawn again while an answer is being written.
-  acts.current = resend;
+  acts.current = resend; edits.current = (text, files) => window.dispatchEvent(new CustomEvent("koup-write", { detail: { text, files, person } }));
   const again = () => {
     if (last?.unsent) return void attempt(async () => { await api(`/chats/${id}/retry`, "POST", {}); await load(); });
     const asked = chat?.items.findLast((item) => item.type === "user") as Extract<Item, { type: "user" }> | undefined;
@@ -341,6 +355,6 @@ export function Chat({ me, id, rows, top, inside, main }: { me: Me; id: string |
     {(live || pending) && <Answer face={face} mood={live?.text ? "talk" : live?.steps.length ? "work" : "think"} aria-live="polite" aria-busy="true"><Steps steps={live?.steps ?? []} live />{live?.text ? <LiveText text={live.text} person={person} /> : !live?.steps.length && <span className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}><i className="spin" />{working(live, bot?.name)}</span>}{live && chat && <Made refs={chat.liveArtifacts} rows={chat.artifacts} />}</Answer>}
     {!live && !pending && last && last.status !== "completed" && last.status !== "running" && last.status !== "starting" && <><p className={last.status === "failed" ? "err" : "small"}>{last.unsent ? `Your message is saved, but the bot did not get it. ${last.error ?? ""}` : last.status === "failed" ? `The answer stopped because of a problem. ${last.error ?? ""}` : "The answer was stopped."}</p>
       {last.status === "failed" && idle && <button className="btn" onClick={again}><Icon name="again" />Try again</button>}</>}
-    {waits.length > 0 && <Items items={waits} artifacts={[]} person={person} onForget={chat!.mine ? forget : undefined} />}
+    {waits.length > 0 && <Items items={waits} artifacts={[]} person={person} me={chat!.mine ? undefined : me.id} onForget={forget} />}
   </div></div>{!low && <button className="q-down" onClick={down}><Icon name="down" />Newest</button>}</div>{composer}</>;
 }

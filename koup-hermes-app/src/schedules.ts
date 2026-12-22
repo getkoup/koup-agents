@@ -12,8 +12,8 @@ import { getChat, newChat, previewOf } from "./runs.ts";
 
 export type Job = { id: string; name: string; prompt: string; schedule_display: string; enabled: boolean; next_run_at: string | null; last_run_at: string | null; last_status: string | null; schedule?: { kind?: string; expr?: string; minutes?: number }; created_at?: string };
 // Whether a number fits one part of a cron rule, such as "9-18", "1,3" or a step.
-export const fits = (part: string, value: number, top: number) => part.split(",").some((item) => {
-  const [range = "", step] = item.split("/"), [from, to] = range === "*" ? [0, top] : range.split("-").map(Number);
+export const fits = (part: string, value: number, top: number, low = 0) => part.split(",").some((item) => {
+  const [range = "", step] = item.split("/"), [from, to] = range === "*" ? [low, top] : range.split("-").map(Number);
   return value >= from! && value <= (to ?? (step ? top : from!)) && (value - from!) % Number(step ?? 1) === 0;
 });
 /** The moments of today at which a schedule runs. Empty when Koup does not understand its rule. */
@@ -25,9 +25,9 @@ export function today(job: Pick<Job, "schedule" | "next_run_at" | "created_at">,
     for (let at = next - Math.floor((next - start) / step) * step; at < start + day; at += step) if (at >= start) found.push(at);
   } else if (kind === "cron" && /^[\d*,/-]+( [\d*,/-]+){4}$/.test(expr)) {
     const [minute, hour, date, month, week] = expr.split(" ") as [string, string, string, string, string], local = new Date(start + offset), weekday = local.getUTCDay();
-    const inWeek = fits(week, weekday, 7) || (weekday === 0 && fits(week, 7, 7)), inMonth = fits(date, local.getUTCDate(), 31);
+    const inWeek = fits(week, weekday, 7) || (weekday === 0 && fits(week, 7, 7)), inMonth = fits(date, local.getUTCDate(), 31, 1);
     // Cron runs when either day rule fits, if both are given.
-    if (fits(month, local.getUTCMonth() + 1, 12) && (date !== "*" && week !== "*" ? inWeek || inMonth : inWeek && inMonth))
+    if (fits(month, local.getUTCMonth() + 1, 12, 1) && (date !== "*" && week !== "*" ? inWeek || inMonth : inWeek && inMonth))
       for (let i = 0; i < 1440; i++) if (fits(hour, Math.floor(i / 60), 23) && fits(minute, i % 60, 59)) found.push(start + i * 60_000);
   } else if (next >= start && next < start + day) found.push(next);
   const made = job.created_at ? Date.parse(job.created_at) : 0;

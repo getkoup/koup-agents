@@ -18,7 +18,7 @@ export async function saveUpload(user: User, file: File) {
   const folder = join(filesDir(user), "uploads");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   if (realpathSync(folder) !== join(realpathSync(filesDir(user)), "uploads")) throw new Error("The uploads folder is not usable.");
-  const clean = basename(file.name).replace(/[^\p{L}\p{N}._ -]/gu, "_").replace(/^\.+/, "").slice(-100) || "file";
+  const clean = basename(file.name).replace(/\s+/g, "-").replace(/[^\p{L}\p{N}._-]/gu, "_").replace(/^\.+/, "").slice(-100) || "file";
   const ext = extname(clean), name = `${clean.slice(0, clean.length - ext.length)}-${crypto.randomUUID().slice(0, 6)}${ext}`;
   const bytes = new Uint8Array(await file.arrayBuffer());
   const fd = openInside(user, join(folder, name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL);
@@ -27,8 +27,6 @@ export async function saveUpload(user: User, file: File) {
 }
 
 const inWorkspace = (path: string) => path.startsWith("/workspace/") && !path.split("/").includes("..");
-/** The files a text names. */
-export const filesIn = (text: string) => [...new Set(text.match(/\/workspace\/[^\s`"'<>()[\]*|]+\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9/])/g) ?? [])];
 /** Reads a file the agent made. */
 export function readWorkspace(user: User, path: string) {
   if (!inWorkspace(path)) throw new Error("The file must be in /workspace.");

@@ -1,4 +1,4 @@
-import { useId, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Component, useId, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "./api.ts";
 
 const PATHS = {side:"M4 5h16v14H4zM14.500 5v14", grid:"M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6", ring:"M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", pause:"M9 6v12M15 6v12", tune:"M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M7 15v4", bars:"M5 20V11M12 20V4M19 20v-6", pen:"M5 19l1-4L16 5l3 3L9 18zM14 7l3 3", again:"M19 12a7 7 0 1 1-2-5M17 3v4h-4", copy:"M9 9h11v11H9zM5 15H4V4h11v1", bot:"M5 8h14v11H5zM12 8V4M9 4h6M9 12.5v1.5M15 12.5v1.5M2.5 12v4M21.5 12v4", brain:"M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V6a3 3 0 0 0-3-2zM12 6a3 3 0 0 1 6 1 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1", spark:"M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z", plug:"M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4", half:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 8h7M12 13h8", lock:"M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3", people:"M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM3 19c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 0 1 0 6M18 14c2 1 3 3 3 5", next:"M9 6l6 6-6 6", plus:"M12 5v14M5 12h14", search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", clock:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2", gear:"M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", up:"M12 19V5M6 11l6-6 6 6", down:"M6 9l6 6 6-6", check:"M5 12l5 5 9-10", menu:"M4 7h16M4 12h16M4 17h16", x:"M6 6l12 12M18 6L6 18", art:"M4 4h7v9H4zM15 4h5v5h-5zM15 13h5v7h-5zM4 17h7v3H4z", image:"M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01", video:"M3 6h12v12H3zM15 10l6-3v10l-6-3", file:"M6 3h8l4 4v14H6zM14 3v4h4", play:"M8 5l11 7-11 7z", get:"M12 4v11M7 11l5 5 5-5M5 20h14", back:"M15 6l-6 6 6 6", me:"M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0", face:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 10v1M15 10v1M8 15c2 2 6 2 8 0", share:"M12 15V4M8 8l4-4 4 4M5 13v7h14v-7", full:"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", chat:"M4 5h16v11H10l-5 4v-4H4z", trash:"M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", out: "M14 4h5v16h-5M4 12h11M11 8l4 4-4 4", stop: "M7 7h10v10H7z" };
@@ -73,7 +73,34 @@ export function usePath() {
 const seen = new Map<string, unknown>();
 export const recall = <T,>(name: string) => (seen.get(name) ?? null) as T | null;
 export function remember(name: string, value: unknown) { seen.delete(name); seen.set(name, value); if (seen.size > 60) seen.delete(seen.keys().next().value!); }
-export const forgetAll = () => seen.clear();
+export const forgetAll = () => { seen.clear(); drafts.clear(); draft.text = ""; draft.about = null; tellDrafts(); try { sessionStorage.removeItem(DRAFTS); } catch { /* private window */ } };
+
+/** What is written but not sent yet, one for each place where one can write. It is only in this tab. The text also survives a new load of the page. */
+export type DraftFile = { key: string; name: string; url: string; size: string; path: string | null };
+export type Draft = { text: string; files: DraftFile[] };
+const DRAFTS = "koup-drafts", NOTHING: Draft = { text: "", files: [] }, drafts = new Map<string, Draft>(), hearing = new Set<() => void>(), tellDrafts = () => hearing.forEach((hear) => hear());
+export const draftOf = (place: string) => drafts.get(place) ?? NOTHING;
+export function setDraft(place: string, change: (old: Draft) => Partial<Draft>) {
+  const next = { ...draftOf(place), ...change(draftOf(place)) };
+  if (next.text || next.files.length) drafts.set(place, next); else drafts.delete(place);
+  tellDrafts();
+}
+const hearDrafts = (hear: () => void) => { hearing.add(hear); return () => void hearing.delete(hear); };
+export const useDraft = (place: string) => useSyncExternalStore(hearDrafts, () => draftOf(place));
+if (typeof window !== "undefined") {
+  try { for (const [place, text] of JSON.parse(sessionStorage.getItem(DRAFTS) ?? "[]") as [string, string][]) drafts.set(place, { text, files: [] }); } catch { /* private window */ }
+  window.addEventListener("pagehide", () => { try { sessionStorage.setItem(DRAFTS, JSON.stringify([...drafts].flatMap(([place, { text }]) => text ? [[place, text]] : []))); } catch { /* private window */ } });
+}
+
+/** One broken part must not take the whole screen away. `reset` is what the part shows; something else there is tried again. */
+export class Safe extends Component<{ reset: string; instead: ReactNode; children: ReactNode }, { broken: string | null }> {
+  override state = { broken: null as string | null };
+  static getDerivedStateFromProps(props: { reset: string }, state: { broken: string | null }) { return state.broken !== null && state.broken !== "" && state.broken !== `at ${props.reset}` ? { broken: null } : null; }
+  static getDerivedStateFromError() { return { broken: "" }; }
+  override componentDidCatch(error: unknown) { console.error(error); this.setState({ broken: `at ${this.props.reset}` }); }
+  override render() { return this.state.broken === null ? this.props.children : this.props.instead; }
+}
+export const Broken = () => <div className="page"><div className="col"><p className="err" role="alert">Something went wrong on this page.</p><button className="btn" onClick={() => location.reload()}><Icon name="again" />Load again</button></div></div>;
 /** Keeps every part that did not change as the same object, so React does not draw it again. */
 export function keepSame<T>(old: unknown, now: T): T {
   if (old === now || !old || !now || typeof old !== "object" || typeof now !== "object" || Array.isArray(old) !== Array.isArray(now)) return now;

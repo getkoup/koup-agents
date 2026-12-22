@@ -46,12 +46,20 @@ const Top = ({ person, more }: { person: Omit<Person, "apps">; more?: string }) 
 export function PersonShort({ me, id }: { me: Me; id: string }) {
   const { data, error } = useLoad(() => api<Person>(`/people/${id}`), [id], `person ${id}`);
   if (!data) return <><Back to="/settings/people">People</Back><Oops error={error} /></>;
-  return <><Top person={data} /><div className="stack"><TokenBox id={id} />{data.id !== me.id && <Box title="Account"><DeletePerson person={data} /></Box>}</div></>;
+  return <><Top person={data} /><div className="stack"><TokenBox id={id} />{data.id !== me.id && <Box title="Account">{data.role === "user" && <NewPassword person={data} />}<DeletePerson person={data} /></Box>}</div></>;
+}
+
+/** For someone who forgot their password. */
+function NewPassword({ person }: { person: { id: string; name: string } }) {
+  const [open, setOpen] = useState(false), close = () => setOpen(false);
+  const save = (event: React.FormEvent<HTMLFormElement>) => { event.preventDefault(); void attempt(() => api(`/people/${person.id}`, "PATCH", Object.fromEntries(new FormData(event.currentTarget)))).then((worked) => { if (worked) { close(); toast("The password is changed."); } }); };
+  return <div className="item"><span>Password<br /><span className="small">Set a new one when they forgot it.</span></span><button className="btn" onClick={() => setOpen(true)}>Set new password</button>
+    {open && <Pop title={`New password for ${person.name}`} close={close}><form className="frm plain" onSubmit={save}><Field label="New password" name="password" type="password" autoComplete="new-password" minLength={8} placeholder="8 letters or more" autoFocus /><div><button className="btn p">Set password</button></div></form></Pop>}</div>;
 }
 
 /** One person, for the owner. The fourth part of the address opens one of their chats, or a list. */
 export function PersonPage({ id, part }: { id: string; part?: string }) {
-  const { data, error, reload } = useLoad(() => api<PersonFull>(`/people/${id}`), [id], `person ${id}`), jobs = useLoad(() => api<Job[]>(`/people/${id}/schedules`), [id], `person jobs ${id}`), [all, setAll] = useState(false), [locking, setLocking] = useState(false);
+  const { data, error, reload } = useLoad(() => api<PersonFull>(`/people/${id}`), [id], `person ${id}`), jobs = useLoad(() => api<Job[]>(`/people/${id}/schedules`), [id], `person jobs ${id}`), [all, setAll] = useState(false);
   if (!data) return <><Back to="/settings/people">People</Back><Oops error={error} /></>;
   const base = `/settings/people/${id}`, change = (path: string, method: string, body?: unknown) => void attempt(() => api(`/people/${id}${path}`, method, body)).then(reload);
   const head = (title: string, text: string) => <><Back to={base}>{data.name}</Back><Title text={text}>{title}</Title></>;
@@ -68,8 +76,7 @@ export function PersonPage({ id, part }: { id: string; part?: string }) {
     <Box title="Built-in tools">{data.tools.map((tool) => <div className="item slim" key={tool.id}><span>{tool.label}</span><Switch on={tool.on} label={tool.label} onChange={(on) => change("/tools", "PATCH", { tool: tool.id, on })} /></div>)}</Box>
     <Box title="Work and memory">{row("artifacts", "Artifacts", "Charts, reports and pages")}{row("schedules", "Schedules", jobs.data ? jobs.data.length ? `${jobs.data.filter((job) => job.on).length} on, ${jobs.data.length} in all` : "None" : jobs.error || "…")}{row("memory", "Memory", data.memory.length === 1 ? "1 thing it knows" : `${data.memory.length} things it knows`)}</Box>
     <Box title="Account">{data.role !== "owner" && <div className="item"><span>Role<br /><span className="small">An admin can add and delete people, make bots and see the token use.</span></span><Pick label="Role" value={data.role} options={[["user", "User"], ["admin", "Admin"]]} onChange={(role) => change("", "PATCH", { admin: role === "admin" })} /></div>}{data.role !== "owner" && <div className="item"><span>Can log in<br /><span className="small">Off stops their work and pauses their schedules. Chats are kept.</span></span><Switch on={data.active} label="Can log in" onChange={(active) => change("", "PATCH", { active })} /></div>}
-      <div className="item"><span>Password<br /><span className="small">Set a new one when they forgot it.</span></span><button className="btn" onClick={() => setLocking(true)}>Set new password</button></div>{data.role !== "owner" && <DeletePerson person={data} />}</Box></div></div>
-    {locking && <Pop title={`New password for ${data.name}`} close={() => setLocking(false)}><form className="frm plain" onSubmit={(event) => { event.preventDefault(); void attempt(() => api(`/people/${id}`, "PATCH", Object.fromEntries(new FormData(event.currentTarget)))).then((worked) => { if (worked) { setLocking(false); toast("The password is changed."); } }); }}><Field label="New password" name="password" type="password" autoComplete="new-password" minLength={8} placeholder="8 letters or more" autoFocus /><div><button className="btn p">Set password</button></div></form></Pop>}</>;
+      <NewPassword person={data} />{data.role !== "owner" && <DeletePerson person={data} />}</Box></div></div></>;
 }
 /** What one person's agent used. The details are in Analytics. */
 function TokenBox({ id }: { id: string }) {

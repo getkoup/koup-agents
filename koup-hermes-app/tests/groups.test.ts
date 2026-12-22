@@ -84,6 +84,30 @@ test("the chats behind a group stay out of the bot's own lists", async () => {
   for (const who of ["olga", "maya", "ben"]) expect((await call(who, `/main?bot=${ads}`)).others.filter((row: any) => row.title === "Team")).toEqual([]);
 }, 20_000);
 
+test("bots that go on without a person stop and ask, and one yes lets them go on", async () => {
+  const before = (await view("maya")).items.length;
+  await call("maya", `/groups/${group}/messages`, "POST", { text: "@Ads Bot swap Ads Bot and Sales Bot", files: [], model: "gpt-6.2-sol", effort: "medium" });
+  const now = await until(() => view("olga"), (value) => value.held && !value.live.length, 40);
+  // Her message, the first answer and ten that were handed on.
+  expect(now.items.length - before).toBe(12);
+  expect((await call("olga", "/side")).groups[0].state).toBe("need");
+  await Bun.sleep(1000);
+  expect((await view("maya")).items.length - before).toBe(12);
+  expect((await raw("ben", `/groups/${group}/go-on`, "POST", {})).status).toBe(404);
+  await call("olga", `/groups/${group}/go-on`, "POST", {});
+  const later = await until(() => view("maya"), (value) => value.held && !value.live.length, 40);
+  expect(lines(later)[before + 12]).toBe("Olga: Olga let the bots go on");
+  expect(later.items.length - before).toBeGreaterThan(20);
+  await call("maya", `/groups/${group}/stop`, "POST", {});
+  expect((await view("maya")).held).toBe(false);
+}, 90_000);
+
+test("two messages right after each other reach the bot in order, each one time", async () => {
+  await Promise.all(["one", "two"].map((word) => call("maya", `/groups/${group}/messages`, "POST", { text: `@Ads Bot ${word} input`, files: [], model: "gpt-6.2-sol", effort: "medium" })));
+  const now = await until(() => view("maya"), (value) => !value.live.length && value.items.slice(-2).every((item: any) => item.from === ads)), got = now.items.slice(-2).map((item: any) => item.text as string);
+  for (const word of ["one", "two"]) expect(got.join("\n").split(`@Ads Bot ${word} input`).length - 1).toBe(1);
+}, 40_000);
+
 test("Stop ends the work and posts nothing", async () => {
   const before = (await view("maya")).items.length;
   await call("maya", `/groups/${group}/messages`, "POST", { text: "@Ads Bot wait 5000", files: [], model: "gpt-6.2-sol", effort: "medium" });

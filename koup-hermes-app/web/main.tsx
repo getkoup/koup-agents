@@ -12,7 +12,7 @@ import { fitPanels } from "./grip.tsx";
 import { Logo, tabIcon, Updating } from "./logo.tsx";
 import { Asking } from "./parts.tsx";
 import { Schedules, Settings } from "./settings.tsx";
-import { attempt, finishRemoving, forgetAll, go, sawLook, Head, keepSame, Icon, UNDO_TIME, useGone, useLoad, usePath } from "./ui.tsx";
+import { attempt, Broken, finishRemoving, forgetAll, go, sawLook, Head, keepSame, Icon, Safe, UNDO_TIME, useGone, useLoad, usePath } from "./ui.tsx";
 
 function Login({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [seen, setSeen] = useState(false);
@@ -40,7 +40,7 @@ function App() {
   const kept = before.current, home = ofBot === "me" ? "/" : `/agents/${ofBot}`, under = !setting ? path : !ofBot ? kept : (ofBot === "me" ? kept === "/" || /^\/(chat|agents\/me)\//.test(kept) : kept === home || kept.startsWith(`${home}/`)) ? kept : home;
   if (!setting) before.current = path;
   const chatId = under.match(/^\/chat\/([^/]+)$/)?.[1] ?? null;
-  const loadMe = useCallback(() => { api<Me>("/me").then(setMe, (problem) => { if (problem.status === 401) setMe(null); else if (problem.status >= 502) setAway((now) => now ?? {}); else { setNote({ text: problem.message }); setTimeout(loadMe, 3000); } }); }, []);
+  const loadMe = useCallback(() => { api<Me>("/me").then(setMe, (problem) => { if (problem.status === 401) { forgetAll(); setMe(null); } else if (problem.status >= 502) setAway((now) => now ?? {}); else { setNote({ text: problem.message }); setTimeout(loadMe, 3000); } }); }, []);
   const loadRows = useCallback(() => { const same = <T,>(set: (change: (old: T) => T) => void) => (value: T) => set((old) => keepSame(old, value)); api<ChatRow[]>("/chats").then(same(setRows), () => {}); api<SideData>("/side").then(same(setBots), () => {}); api<ArtifactRow[]>("/pins").then(same(setPins), () => {}); }, []);
   useEffect(loadMe, []);
   useEffect(() => { addEventListener("koup-rows", loadRows); return () => removeEventListener("koup-rows", loadRows); }, []);
@@ -56,7 +56,7 @@ function App() {
     loadRows();
     let source: EventSource | null = null, heard = 0, hiding: Timer;
     const close = () => { source?.close(); source = null; };
-    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (data.type === "updating") { close(); window.dispatchEvent(new Event("koup-away")); return; } if (data.type === "hello") { sawLook(data.look); boot.current = data.boot; } if (["chats", "hello", "artifact-share", "group"].includes(data.type)) loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
+    const open = () => { close(); heard = Date.now(); source = new EventSource("/api/events"); source.onerror = () => { if (source?.readyState === EventSource.CLOSED) loadMe(); }; source.onmessage = (event) => { heard = Date.now(); const data = JSON.parse(event.data); if (data.type === "ping") return; if (data.type === "updating") { close(); window.dispatchEvent(new Event("koup-away")); return; } if (data.type === "hello") { sawLook(data.look); boot.current = data.boot; } if (["chats", "hello", "artifact-share", "group"].includes(data.type)) loadRows(); window.dispatchEvent(new CustomEvent("koup-event", { detail: data })); }; };
     // A browser allows only six open connections for all tabs together, so only a tab that is being looked at keeps one. It catches up when it is shown again.
     const look = () => { clearTimeout(hiding); if (document.hidden) hiding = setTimeout(close, 2000); else if (!source) open(); };
     const again = () => { if (!document.hidden) open(); };
@@ -98,14 +98,14 @@ function App() {
   const [, kind, id, part, more] = under.split("/"), isBot = kind === "agents" && id && id !== "new" && part !== "other";
   return <Viewing.Provider value={viewing}><div className={skin} {...skinData} onClick={(event) => { if (side && !(event.target as Element).closest(".side,.burger")) setSide(false); }}>
     <Side me={me} side={bots} path={under} shut={!side} to={to} logout={logout} />
-    <main className="main">{isBot && part === "chats" ? <OtherChats key={id} me={me} id={id === "me" ? undefined : id} menu={burger} /> : isBot && id !== "me" ? <BotSpace key={id} me={me} id={id} chat={part === "c" ? more : undefined} rows={rows} side={bots} menu={burger} />
+    <main className="main"><Safe reset={under} instead={<>{top("")}<Broken /></>}>{isBot && part === "chats" ? <OtherChats key={id} me={me} id={id === "me" ? undefined : id} menu={burger} /> : isBot && id !== "me" ? <BotSpace key={id} me={me} id={id} chat={part === "c" ? more : undefined} rows={rows} side={bots} menu={burger} />
       : kind === "groups" ? id === "new" || !id ? <>{top("")}<div className="page"><div className="col"><GroupEdit me={me} /></div></div></> : <GroupSpace key={id} me={me} id={id} edit={part === "edit"} menu={burger} />
       : kind === "agents" && id !== "me" ? <Agents me={me} path={under} top={top} /> : kind === "analytics" ? <>{top("")}<div className="page"><div className="wide">{me.role !== "user" ? <Analytics owner={me.role === "owner"} part={id} who={part} /> : <p className="small">This page is not open to you.</p>}</div></div></> : under === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : under === "/schedules" ? <>{top("")}<SchedulePage /></>
-      : <BotSpace key="my" me={me} chat={chatId ?? undefined} rows={rows} side={bots} menu={burger} />}</main>{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={under} />}
+      : <BotSpace key="my" me={me} chat={chatId ?? undefined} rows={rows} side={bots} menu={burger} />}</Safe></main>{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={under} />}
     {setting && <Viewing.Provider value={inWindow}>{ofBot ? <BotSettings key={ofBot} me={me} id={ofBot} part={path.split("/")[4]} name={path.split("/")[5] && decodeURIComponent(path.split("/")[5]!)} look={look} close={() => go(under)} /> : <Settings me={me} path={path} look={look} close={() => go(under)} logout={logout} over={inner && <Viewer shown={inner} look={vars} close={() => setInner(null)} path={path} />} />}</Viewing.Provider>}{toastBox}</div></Viewing.Provider>;
 }
 function SchedulePage() {
   const { data, error, reload } = useLoad(() => api<Job[]>("/schedules"), [], "schedules");
   return <div className="page"><div className="col"><Head title="Schedules">Work your own bot does by itself. Ask for a new one in the chat, and the result comes back there.</Head>{error && <p className="err">{error}</p>}{data && <Schedules jobs={data} base="/schedules" reload={reload} openChat />}</div></div>;
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<Safe reset="" instead={<Broken />}><App /></Safe>);

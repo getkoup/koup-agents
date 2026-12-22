@@ -1,6 +1,6 @@
 import { toolName } from "./tool-name.ts";
 import { ARTIFACT_TOOL, artifactTool } from "./artifacts.ts";
-import { botAccess, botPeople, artifactLevel, botsFor, getBot, isStaff, LEVELS, levelOf, setBotPerson, setLevel, type Level } from "./bots.ts";
+import { botAccess, botPeople, artifactLevel, botsFor, getBot, isStaff, nameTaken, LEVELS, levelOf, setBotPerson, setLevel, type Level } from "./bots.ts";
 import { all, audit, newId, one, run, type Mcp, type Note, type User } from "./db.ts";
 import { callingChat, connectedProfiles, liveRuns, publish } from "./live.ts";
 import { DEFAULT_MODEL } from "./models.ts";
@@ -8,8 +8,8 @@ import { HermesError } from "./hermes.ts";
 import { hermesApps, isHermesApp, linkOf } from "./hermes-apps.ts";
 import { callTool, listTools, type AppTool } from "./outbound.ts";
 import { freeFace } from "./behave.ts";
-import { checkMeta, isMetaUrl, hideAccounts, inTurn, isMeta, keepBudget, metaAccess, metaTools, ruleFor, setRule, type Check } from "./meta.ts";
-import { addChange, artifactIn, doneElsewhere, endChange, setItem, suggestionIn, tellArtifact } from "./shares.ts";
+import { checkMeta, isMetaUrl, hideAccounts, inTurn, isMeta, keepBudget, metaAccess, metaTools, ruleFor, sameCard, setRule, type Check } from "./meta.ts";
+import { addChange, artifactIn, doneElsewhere, endChange, getItem, setItem, suggestionIn, tellArtifact } from "./shares.ts";
 import { createBot } from "./people.ts";
 import { openMain, startRun } from "./runs.ts";
 import { MESSAGES_TOOL, messagesTool, sendToBot, senderOf } from "./messages.ts";
@@ -175,7 +175,8 @@ async function bots(user: User, args: any): Promise<CallResult> {
       if (unsure) throw new Error(BUSY);
       if (!name || !job) throw new Error("Give the bot a name and a job.");
       if (!chatId) throw new Error("A bot can only be made from a chat.");
-      if (one("SELECT 1 AS found FROM users JOIN bots ON bots.user_id = users.id WHERE users.name = ? COLLATE NOCASE", name)) throw new Error("There is already a bot with that name.");
+      const taken = nameTaken(name);
+      if (taken) throw new Error(taken);
       const chosen = (Array.isArray(args.apps) ? args.apps : []).map((item: any) => { const mcp = pick(apps, item?.app ?? item, "app"); return { id: mcp.id, name: mcp.name, level: (["read", "ask", "auto"] as Level[]).find((level) => level === item?.changes) ?? "read" }; });
       if (chosen.some((app: { id: string; level: Level }) => apps.some((mcp) => mcp.id === app.id && isMeta(mcp)) && app.level !== "read")) throw new Error("A new bot can only start with read for Meta. More is given in Settings, Meta.");
       for (const app of chosen) { const may = choices.find(({ mcp }) => mcp.id === app.id)!.levels; if (!may.includes(app.level)) throw new Error(`This person can give ${app.name} only: ${may.filter((level) => level !== "off").join(", ")}.`); }
@@ -294,7 +295,7 @@ export async function answerConfirm(user: User, note: Note, yes: boolean, by = u
     // Meta and the rules may have changed since the card was shown, so everything is looked at again.
     const tool = (await listTools(mcp).catch(() => [])).find((item) => item.name === data.tool);
     check = tool ? await checkMeta(user, mcp, tool, data.args).catch(() => null) : null;
-    const why = !check ? "Koup could not check this with Meta." : check.no ?? (JSON.stringify(check.say) !== JSON.stringify(data.say) ? "Something changed in Meta since this card was made. Ask for it again." : null);
+    const why = !check ? "Koup could not check this with Meta." : check.no ?? (!sameCard(check.say, data.say) ? "Something changed in Meta since this card was made. Ask for it again." : null);
     if (why) { audit(user.id, "app_change_blocked", { what, why }); end("blocked", why); return save({ status: "blocked", why }, `"${what}" was not done: ${why}`); }
   }
   audit(user.id, "app_change_confirmed", { what, args: data.args, ...who });
@@ -313,4 +314,14 @@ export async function answerConfirm(user: User, note: Note, yes: boolean, by = u
   }
   };
   return isMeta(mcp) ? inTurn(mcp.id, work) : work();
+}
+/** Cards that Koup was busy with when it stopped. Nobody knows whether the app did it, so it is never done again by itself. */
+export function settleCards() {
+  for (const note of all<Note>("SELECT * FROM notes WHERE json_extract(data, '$.status') = 'working'")) {
+    const data = JSON.parse(note.data), done = note.kind !== "confirm" ? "failed" : "unsure", result = note.kind === "confirm" ? "Koup restarted while the app was working." : "Koup restarted while it was working on this.";
+    run("UPDATE notes SET data = ?, agent_text = ?, told_agent = 0 WHERE id = ?", JSON.stringify({ ...data, status: done, result }), note.kind === "confirm"
+      ? `The person confirmed "${data.app}: ${data.tool}", but Koup restarted while the app was working. Check whether it happened before trying again.` : `The person said yes to "${data.name}", but Koup restarted meanwhile. Check whether it exists before trying again.`, note.id);
+    if (data.artifactId && data.item) setItem(data.artifactId, data.item, done, getItem(data.artifactId, data.item)?.person ?? "", String(data.title ?? data.tool), note.chat_id);
+  }
+  run("UPDATE changes SET status = 'unsure', result = 'Koup restarted while the app was working.', done_at = ? WHERE status = 'working' OR (status = 'waiting' AND id IN (SELECT json_extract(data, '$.changeId') FROM notes WHERE kind = 'confirm' AND json_extract(data, '$.status') = 'unsure'))", Date.now());
 }

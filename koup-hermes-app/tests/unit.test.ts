@@ -133,3 +133,15 @@ test("names of tools are shown in plain words", () => {
   expect(toolName("create_ad", "Meta")).toBe("create ad");
   expect(toolName("SEARCH", "Notion")).toBe("search");
 });
+
+test("a day of the month or a month counts from one in a schedule", async () => {
+  const { fits } = await import("../src/schedules.ts"), days = (part: string, top: number, low = 0) => Array.from({ length: top - low + 1 }, (_, i) => i + low).filter((day) => fits(part, day, top, low));
+  expect(days("*/2", 12, 1)).toEqual([1, 3, 5, 7, 9, 11]);
+  expect(days("*/6", 23)).toEqual([0, 6, 12, 18]);
+  expect(days("1-3,9", 12, 1)).toEqual([1, 2, 3, 9]);
+});
+test("names of files with spaces and with a percent sign are read", async () => {
+  const { plainPath } = await import("../web/chat.tsx");
+  expect(filesIn("See `/workspace/My report.pdf`, [this](/workspace/a%20b.csv) and /workspace/c.png")).toEqual(["/workspace/My report.pdf", "/workspace/a b.csv", "/workspace/c.png"]);
+  expect([plainPath("/workspace/a%20b.csv"), plainPath("/workspace/100%.pdf")]).toEqual(["/workspace/a b.csv", "/workspace/100%.pdf"]);
+});

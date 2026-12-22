@@ -115,6 +115,6 @@ test("an artifact can be changed in parts, and an open page gets only the new nu
   // The same version is not sent twice, but a changed entry counts as another page.
   const tag = now.headers.get("etag")!;
   expect([(await page(3, { "If-None-Match": tag })).status, now.headers.get("content-security-policy")!.includes("allow-popups-to-escape-sandbox")]).toEqual([304, true]);
-  await call(`/artifacts/${made.id}/saved`, "PUT", { saved: { budget: "5" }, was: {} });
+  await call(`/artifacts/${made.id}/saved`, "PUT", { set: { budget: "5" }, was: {}, drop: [] });
   expect((await page(3, { "If-None-Match": tag })).status).toBe(200);
 }, 30_000);

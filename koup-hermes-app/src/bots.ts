@@ -8,6 +8,11 @@ export const LEVELS = ["off", "read", "ask", "auto"] as const;
 export type Level = (typeof LEVELS)[number];
 
 const BOTS = "SELECT users.*, bots.job, bots.label FROM users JOIN bots ON bots.user_id = users.id";
+/** Why a bot cannot have this name. People and bots write to each other by name. `not` is the bot itself. */
+export function nameTaken(name: string, not = "") {
+  const found = one<{ bot: number }>("SELECT EXISTS (SELECT 1 FROM bots WHERE bots.user_id = users.id) AS bot FROM users WHERE name = ? COLLATE NOCASE AND id <> ?", name, not);
+  return found ? found.bot ? "There is already a bot with that name." : "A person here already has that name. Choose another one for the bot." : null;
+}
 export const getBot = (id: string) => one<Bot>(`${BOTS} WHERE users.id = ?`, id);
 /** The owner and the admins: they add people and make agents. */
 export const isStaff = (user: User) => user.role === "owner" || Boolean(user.admin);

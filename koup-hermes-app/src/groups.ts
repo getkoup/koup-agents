@@ -1,8 +1,8 @@
 import { getArtifact, madeSince, type ArtifactRef } from "./artifacts.ts";
 import { faceOf } from "./behave.ts";
 import { canUseBot, getBot, inGroup, isStaff } from "./bots.ts";
-import { all, audit, newId, one, run, type Chat, type Note, type User } from "./db.ts";
-import { filesIn } from "./files.ts";
+import { all, audit, db, newId, one, run, type Chat, type Note, type User } from "./db.ts";
+import { filesIn } from "./files-in.ts";
 import { hermes, HermesError } from "./hermes.ts";
 import { liveRuns, publishTo } from "./live.ts";
 import { askInGroup, bring, withFiles } from "./messages.ts";
@@ -12,12 +12,16 @@ import { dropWaiting, getUser, grouped, newChat, previewOf, sendOrWait, stopRun 
 // Group chats: several people and shared bots in one chat. Every bot has its own Hermes chat for the group and gets what the others wrote since its last turn.
 // A bot answers when someone names it. Its final answer goes into the group, and with "@Name" in there it asks another bot.
 
-type Group = { id: string; name: string; made_by: string | null; created_at: number };
+type Group = { id: string; name: string; made_by: string | null; created_at: number; talk: number; held: string | null };
 type Said = { nr: number; id: string; group_id: string; at: number; from_id: string; name: string; kind: "text" | "problem" | "info"; text: string; files: string; refs: string };
-type Member = User & { bot: number; told: number; seen: number; last_bot: string | null; asked_by: string | null };
+type Member = User & { bot: number; told: number; seen: number; last_bot: string | null };
+/** A message that waits for a person to say "Go on". `by` is the bot that waits for the answer. */
+type Held = { to: string; nr: number; by?: string };
+/** How often bots hand on to each other in a group before a person is asked. */
+const TALK = 10;
 
 export const getGroup = (id: string) => one<Group>("SELECT * FROM groups WHERE id = ?", id);
-const membersOf = (id: string) => all<Member>(`SELECT users.*, told, seen, last_bot, asked_by, EXISTS (SELECT 1 FROM bots WHERE bots.user_id = users.id) AS bot
+const membersOf = (id: string) => all<Member>(`SELECT users.*, told, seen, last_bot, EXISTS (SELECT 1 FROM bots WHERE bots.user_id = users.id) AS bot
   FROM group_members JOIN users ON users.id = group_members.user_id WHERE group_id = ? ORDER BY bot, users.name`, id);
 /** Who made the group and the admins change who is in it. Everyone can leave. */
 export const canEditGroup = (user: User, group: Group) => group.made_by === user.id || isStaff(user);
@@ -45,32 +49,72 @@ function namedIn(text: string, members: Member[], loose: boolean) {
 /** Someone who was let in while a bot is not shared with them must not get at it through the group. */
 const shutOut = (bot: User, members: Member[]) => members.find((item) => !item.bot && item.active && !canUseBot(item, bot.id));
 
+/** One message after the other for each bot, so nothing is told twice and the order stays right. */
+const turns = new Map<string, Promise<unknown>>();
+function give(group: Group, bot: Member, message: Said, from: Member, extra: string[], by?: string) {
+  const key = `${group.id} ${bot.id}`, next = (turns.get(key) ?? Promise.resolve()).catch(() => {}).then(() => giveNow(group.id, bot.id, message, from, extra, by));
+  turns.set(key, next);
+  void next.catch(() => {}).then(() => { if (turns.get(key) === next) turns.delete(key); });
+  return next;
+}
+const MISSED = 40_000;
 /** Gives a message to one bot, with everything it missed. */
-async function give(group: Group, bot: Member, message: Said, from: Member, extra: string[] = []) {
-  const members = membersOf(group.id), out = shutOut(bot, members);
+async function giveNow(groupId: string, botId: string, message: Said, from: Member, extra: string[], by?: string) {
+  const group = getGroup(groupId), members = membersOf(groupId), bot = members.find((item) => item.id === botId);
+  if (!group || !bot) return;
+  const out = shutOut(bot, members);
   if (!bot.active) return void write(group.id, bot, "problem", `${bot.name} is turned off.`);
   if (out) return void write(group.id, bot, "problem", `${bot.name} cannot answer here, because it is not shared with ${out.name}.`);
-  const missed = all<Said>("SELECT * FROM group_messages WHERE group_id = ? AND nr > ? AND nr < ? AND from_id <> ? AND kind = 'text' ORDER BY nr DESC LIMIT 60", group.id, bot.told, message.nr, bot.id).reverse();
-  run("UPDATE group_members SET told = MAX(told, ?) WHERE group_id = ? AND user_id = ?", message.nr, group.id, bot.id);
+  const missed = all<Said>("SELECT * FROM group_messages WHERE group_id = ? AND nr > ? AND nr < ? AND from_id <> ? AND kind = 'text' ORDER BY nr DESC", group.id, bot.told, message.nr, bot.id);
   const parcel = async (said: Said) => {
     const refs = (JSON.parse(said.refs) as ArtifactRef[]).flatMap((ref) => { const made = getArtifact(ref.id); return made ? [`Artifact "${made.title}" (id ${made.id})`] : []; }), by = getUser(said.from_id);
     const found = by ? await bring(by, bot, said.text, JSON.parse(said.files)).catch(() => ({ text: said.text, files: [] })) : { text: said.text, files: [] };
     return { ...found, refs };
   };
+  // The newest first, until it is too much for one message. The bot is told when something is left out.
   const lines: string[] = [];
-  for (const said of missed) { const got = await parcel(said); lines.push(`${said.name}: ${[withFiles(got), ...got.refs].join("\n")}`); }
+  let size = 0;
+  for (const said of missed) {
+    if ((size += said.text.length + 200) > MISSED && lines.length) { lines.unshift(`(${missed.length - lines.length} older messages are left out.)`); break; }
+    const got = await parcel(said);
+    lines.unshift(`${said.name}: ${[withFiles(got), ...got.refs].join("\n")}`);
+  }
   const now = await parcel(message), others = members.filter((item) => item.id !== bot.id), names = (bots: boolean) => others.filter((item) => Boolean(item.bot) === bots).map((item) => item.name).join(", ");
   const chat = chatIn(group.id, bot.id) ?? newChat(bot, group.name, DEFAULT_MODEL, "medium");
   run("UPDATE chats SET group_id = ?, title = ? WHERE id = ?", group.id, group.name, chat.id);
   sendOrWait(bot, chat, now.text, now.files, [
     `This is the group chat "${group.name}" with ${names(false)}${names(true) ? ` and the bots ${names(true)}` : ""}. Koup posts your final answer there for everyone.${names(true) ? " Writing @ and the name of another bot in it asks that bot." : ""} The answer [SILENT] posts nothing.`,
-    ...(lines.length ? [`Written in the group since your last turn:\n${lines.join("\n\n").slice(-40_000)}`] : []), ...now.refs, ...extra,
-  ], from.bot ? undefined : from, from.bot ? { talk: { kind: "ask", bot: true, name: from.name } } : undefined);
+    ...(lines.length ? [`Written in the group since your last turn:\n${lines.join("\n\n")}`] : []), ...now.refs, ...extra,
+  ], from.bot ? undefined : from, from.bot ? { talk: { kind: "ask", bot: true, name: from.name, ...(by ? { by } : {}) } } : undefined);
+  run("UPDATE group_members SET told = MAX(told, ?) WHERE group_id = ? AND user_id = ?", message.nr, group.id, bot.id);
 }
-const giveAll = (group: Group, bots: Member[], message: Said, from: Member, extra: string[] = []) => { for (const bot of bots) void give(group, bot, message, from, extra).catch((error) => { console.error(`group ${group.id}: ${(error as Error).stack}`); write(group.id, bot, "problem", `${bot.name} did not get the message.`); }); };
+const giveAll = (group: Group, bots: Member[], message: Said, from: Member, extra: string[] = [], by?: string) => { for (const bot of bots) void give(group, bot, message, from, extra, by).catch((error) => { console.error(`group ${group.id}: ${(error as Error).stack}`); write(group.id, bot, "problem", `${bot.name} did not get the message.`); }); };
+
+/** From one bot to others. After a while without a person it waits until someone says "Go on". Returns whether it was given now. */
+function pass(group: Group, bots: Member[], message: Said, from: Member, by?: string) {
+  if (!bots.length) return true;
+  const { talk, held } = getGroup(group.id)!;
+  if (talk < TALK) { run("UPDATE groups SET talk = talk + 1 WHERE id = ?", group.id); giveAll(group, bots, message, from, [], by); return true; }
+  run("UPDATE groups SET held = ? WHERE id = ?", JSON.stringify([...JSON.parse(held ?? "[]") as Held[], ...bots.map((bot): Held => ({ to: bot.id, nr: message.nr, ...(by ? { by } : {}) }))]), group.id);
+  publishGroup(group.id);
+  return false;
+}
+const forgetHeld = (groupId: string) => run("UPDATE groups SET talk = 0, held = NULL WHERE id = ?", groupId);
+/** A person lets the bots go on talking to each other. */
+export function goOn(group: Group, user: User) {
+  const held = JSON.parse(getGroup(group.id)!.held ?? "[]") as Held[], members = membersOf(group.id);
+  forgetHeld(group.id);
+  if (!held.length) return publishGroup(group.id);
+  write(group.id, user, "info", `${user.name} let the bots go on`);
+  for (const { to, nr, by } of held) {
+    const message = one<Said>("SELECT * FROM group_messages WHERE group_id = ? AND nr = ?", group.id, nr), from = members.find((item) => item.id === message?.from_id), bot = members.find((item) => item.id === to);
+    if (message && from && bot) giveAll(group, [bot], message, from, [], by);
+  }
+}
 
 /** `only` is for a button in an artifact, which talks to the bot that made it. */
 export function postInGroup(group: Group, user: User, text: string, files: string[] = [], only?: User, extra: string[] = []) {
+  forgetHeld(group.id);
   const members = membersOf(group.id), me = members.find((item) => item.id === user.id)!, bots = members.filter((item) => item.bot), message = write(group.id, user, "text", text, files)!, marked = namedIn(text, bots, false);
   const named = only ? bots.filter((item) => item.id === only.id) : /@(all|everyone)(?![\p{L}\p{N}])/iu.test(text) ? bots : marked.length ? marked : namedIn(text, bots, true);
   // Without a name it goes on with the bot this person spoke to last. A message to a person is not for a bot.
@@ -86,14 +130,13 @@ grouped.ended = (user, live, chat, status, error, text, id) => {
   const group = getGroup(chat.group_id!), members = group ? membersOf(group.id) : [], bot = members.find((item) => item.id === user.id);
   if (!group || !bot) return;
   // The bot that waits for this answer hears it too, also when it went wrong.
-  const others = members.filter((item) => item.bot && item.id !== bot.id), asker = others.filter((item) => item.id === bot.asked_by);
-  if (bot.asked_by) run("UPDATE group_members SET asked_by = NULL WHERE group_id = ? AND user_id = ?", group.id, bot.id);
+  const others = members.filter((item) => item.bot && item.id !== bot.id), asker = others.filter((item) => item.id === live.input?.talk?.by);
   if (status === "cancelled") return;
   const said = text.trim().replace(/\s*\[SILENT\]$/i, "").trim(), refs = madeSince(chat.id, live.startedAt), failed = status !== "completed";
   if (!failed && !said && !refs.length) return;
   // After a restart Koup can hear of the same end twice.
   const message = failed ? write(group.id, bot, "problem", `${bot.name} could not finish.${error ? ` ${error}` : ""}`, [], [], `run/${id}`) : write(group.id, bot, "text", said, filesIn(said), refs, `run/${id}`);
-  if (message) giveAll(group, [...new Set([...asker, ...failed ? [] : namedIn(said, others, false)])], message, bot);
+  if (message) pass(group, [...new Set([...asker, ...failed ? [] : namedIn(said, others, false)])], message, bot);
 };
 
 /** A bot that asks another bot of its group with the tool `messages`. The answer goes to the group, and to the bot that waits for it. */
@@ -101,19 +144,19 @@ askInGroup.ask = (from, to, text, wants, files) => {
   const group = getGroup(from.chat!.group_id!), members = group ? membersOf(group.id) : [], me = members.find((item) => item.id === from.user.id), bot = members.find((item) => item.id === to.id);
   if (!group || !me || !bot) return null;
   const message = write(group.id, me, "text", namedIn(text, [bot], false).length ? text : `@${bot.name} ${text}`, [...new Set([...files, ...filesIn(text)])])!;
-  if (wants) run("UPDATE group_members SET asked_by = ? WHERE group_id = ? AND user_id = ?", me.id, group.id, bot.id);
-  giveAll(group, [bot], message, me);
+  if (!pass(group, [bot], message, me, wants ? me.id : undefined)) return `Your message is in the group. The bots wrote ${TALK} messages to each other without a person, so ${bot.name} gets it when someone in the group says "Go on".`;
   return `Everyone sees your message to ${bot.name} in the group now. The answer comes into the group${wants ? " and into this chat by itself" : ""}.`;
 };
 
 export async function stopGroup(group: Group) {
+  forgetHeld(group.id); publishGroup(group.id);
   for (const chat of chatsIn(group.id)) { dropWaiting(chat.id); const bot = getUser(chat.user_id); if (bot) await stopRun(bot, chat.id); }
 }
 
 export function newGroup(user: User, name: string, people: string[], bots: string[]) {
   const id = newId();
-  run("INSERT INTO groups (id, name, made_by, created_at) VALUES (?, ?, ?, ?)", id, name, user.id, Date.now());
-  setMembers(user, getGroup(id)!, [...new Set([user.id, ...people])], bots);
+  // Both or nothing, so a refused bot leaves no empty group behind.
+  db.transaction(() => { run("INSERT INTO groups (id, name, made_by, created_at) VALUES (?, ?, ?, ?)", id, name, user.id, Date.now()); setMembers(user, getGroup(id)!, [...new Set([user.id, ...people])], bots); })();
   audit(user.id, "group_made", { id, name });
   return id;
 }
@@ -123,7 +166,8 @@ export function setMembers(by: User, group: Group, people: string[], bots: strin
   for (const id of bots) {
     const bot = getBot(id);
     if (!bot || (fresh.includes(id) && !canUseBot(by, id))) throw new HermesError("Bot not found.", 404);
-    const out = people.map((one) => getUser(one)!).find((item) => !canUseBot(item, id));
+    // Who was already together here stays as it is, so a group can always be changed.
+    const out = people.map((one) => getUser(one)!).find((item) => (fresh.includes(id) || fresh.includes(item.id)) && !canUseBot(item, id));
     if (out) throw new HermesError(`${bot.name} is not shared with ${out.name}. Share it first, or leave one of them out.`, 400);
   }
   for (const item of before) if (!next.has(item.id)) run("DELETE FROM group_members WHERE group_id = ? AND user_id = ?", group.id, item.id);
@@ -158,7 +202,7 @@ export function viewGroup(user: User, group: Group) {
   run("UPDATE group_members SET seen = ? WHERE group_id = ? AND user_id = ?", Math.max(Date.now(), said.at(-1)?.at ?? 0), group.id, user.id);
   const items = [...said.map((row) => ({ id: row.id, at: row.at, from: row.from_id, name: row.name, kind: row.kind as string, text: row.text, files: JSON.parse(row.files) as string[], artifacts: JSON.parse(row.refs) as ArtifactRef[] })),
     ...chats.flatMap((chat) => cardsIn(chat.id).map((note) => ({ id: note.id, at: note.created_at, from: chat.user_id, name: "", kind: note.kind, data: JSON.parse(note.data) })))].sort((a, b) => a.at - b.at);
-  return { id: group.id, name: group.name, mine: canEditGroup(user, group), items, refs: [...new Set(said.flatMap((row) => (JSON.parse(row.refs) as ArtifactRef[]).map((ref) => ref.id)))],
+  return { id: group.id, name: group.name, mine: canEditGroup(user, group), held: Boolean(getGroup(group.id)?.held), items, refs: [...new Set(said.flatMap((row) => (JSON.parse(row.refs) as ArtifactRef[]).map((ref) => ref.id)))],
     members: members.map((item) => ({ id: item.id, name: item.name, bot: Boolean(item.bot), on: Boolean(item.active), face: item.bot ? faceOf(item) : undefined })),
     live: chats.flatMap((chat) => { const live = liveRuns.get(chat.id); return live ? [{ chatId: chat.id, bot: chat.user_id, text: live.text, steps: live.steps, state: live.state }] : []; }) };
 }
@@ -166,7 +210,7 @@ export function viewGroup(user: User, group: Group) {
 export const groupRows = (user: User) => all<Group & { seen: number }>("SELECT groups.*, seen FROM groups JOIN group_members ON group_id = groups.id WHERE user_id = ?", user.id).map((group) => {
   const members = membersOf(group.id), chats = chatsIn(group.id), last = one<Said>("SELECT * FROM group_messages WHERE group_id = ? ORDER BY nr DESC LIMIT 1", group.id);
   const need = chats.some((chat) => cardsIn(chat.id).some((note) => JSON.parse(note.data).status === "waiting")), text = last && previewOf(last.text);
-  return { id: group.id, name: group.name, state: need ? "need" : chats.some((chat) => liveRuns.has(chat.id)) ? "work" : "idle", at: last?.at ?? group.created_at, unread: Boolean(last && last.at > group.seen && last.from_id !== user.id),
+  return { id: group.id, name: group.name, state: need || group.held ? "need" : chats.some((chat) => liveRuns.has(chat.id)) ? "work" : "idle", at: last?.at ?? group.created_at, unread: Boolean(last && last.at > group.seen && last.from_id !== user.id),
     preview: !last ? "" : last.kind !== "text" || last.from_id === user.id ? text! : `${last.name}: ${text || "a file"}`, faces: members.filter((item) => item.bot).slice(0, 2).map((item) => faceOf(item)), people: members.filter((item) => !item.bot).length };
 }).sort((a, b) => b.at - a.at);
 /** A file someone in the group posted. Only what stands in a message can be opened, not their other files. */

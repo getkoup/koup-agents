@@ -2,15 +2,15 @@ import { createHash, randomBytes } from "node:crypto";
 import { backTo, copySkill, deleteSkill, editSkill, newSkill, pushSkill, setSkill, shareChoices, shareSkill, skillFile, skillRows, skillView } from "./skills.ts";
 import { z } from "zod";
 import index from "../web/index.html";
-import { type Artifact, addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, newData, PHOTOS, renameArtifact, serveArtifact, servePicture, setSaved } from "./artifacts.ts";
+import { type Artifact, addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, mergeSaved, newData, PHOTOS, renameArtifact, serveArtifact, servePicture, setSaved } from "./artifacts.ts";
 import { COLOURS, faceOf, freeFace, LENGTHS, setStyle, SHAPES, soulText, styleOf, TONES } from "./behave.ts";
-import { artifactPerson, botSoul, botAccess, botChats, botPeople, botsFor, artifactLevel, canEditArtifact, canEditChat, canManageBot, canOpenArtifact, canOpenChat, canShareArtifact, canUseBot, getBot, isStaff, LEVELS, levelOf, sawChat, setBotPerson, type Bot } from "./bots.ts";
+import { artifactPerson, botSoul, botAccess, botChats, botPeople, botsFor, artifactLevel, canEditArtifact, canEditChat, canManageBot, canOpenArtifact, canOpenChat, canShareArtifact, canUseBot, getBot, nameTaken, isStaff, LEVELS, levelOf, sawChat, setBotPerson, type Bot } from "./bots.ts";
 import { config, EFFORTS, TOOLS } from "./config.ts";
 import { DEFAULT_MODEL, hasModel, keepModelsFresh, loginEnds, models, skillCommands } from "./models.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
 import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshChats, saveMemory, writeProfileConfig } from "./hermes.ts";
-import { listen, liveRuns, publish, tellEveryone } from "./live.ts";
+import { hangUp, listen, liveRuns, publish, tellEveryone } from "./live.ts";
 import { careView, EVERY, setCare, startCare, wake } from "./care.ts";
 import { checkAll, checkSignIn, connect, disconnect, finishSignIn, isWatched } from "./outbound.ts";
 import { hermesApp, hermesApps, isHermesApp, linkOf, logo } from "./hermes-apps.ts";
@@ -26,9 +26,9 @@ import { attach, historyOf, itemsOf, setItem, share, sharedPeople, shareList, te
 import { cancelSignIn, chatGptState, startSignIn } from "./chatgpt.ts";
 import { applyPower, CORES, defaultPower, MEMORY, saveDefault, serverNow } from "./power.ts";
 import { chatGptLimits, forgetLimits, startCounting, tokenUse, uploads } from "./usage.ts";
-import { accessFor, answerConfirm, appChoices, appsFor, giveLevel, handleMcp, makeBot, peopleForBots } from "./proxy.ts";
-import { artifactsFor, chatItems, forgetWaiting, getChat, getUser, lastRun, mainChat, newChat, openMain, resumeRuns, retryRun, sendOrWait, stopRun } from "./runs.ts";
-import { canEditGroup, deleteGroup, getGroup, groupFile, groupRows, myGroup, newGroup, postInGroup, setMembers, stopGroup, viewGroup } from "./groups.ts";
+import { accessFor, answerConfirm, appChoices, appsFor, giveLevel, handleMcp, makeBot, peopleForBots, settleCards } from "./proxy.ts";
+import { artifactsFor, chatItems, dropWaiting, forgetWaiting, getChat, getUser, lastRun, mainChat, newChat, openMain, resumeRuns, retryRun, sendOrWait, stopRun, wroteWaiting } from "./runs.ts";
+import { canEditGroup, deleteGroup, getGroup, goOn, groupFile, groupRows, myGroup, newGroup, postInGroup, setMembers, stopGroup, viewGroup } from "./groups.ts";
 import { otherChats, sideOf, workOf } from "./overview.ts";
 import { listJobs, startScheduleDelivery } from "./schedules.ts";
 
@@ -118,17 +118,18 @@ async function login(req: Req) {
   try {
     checkOrigin(req);
     const body = await read(req, z.object({ email: z.string().max(200), password: z.string().max(200) }));
-    const key = body.email.trim().toLowerCase(), tries = attempts.get(key), place = `from ${cameFrom(req)}`, many = attempts.get(place);
-    // Someone who tries many names from one place is stopped too. A whole office can share one address, so this allows more.
-    if ((tries && tries.until > Date.now() && tries.count >= 8) || (many && many.until > Date.now() && many.count >= 50)) throw new Problem("Too many tries. Wait 10 minutes.", 429);
+    const key = body.email.trim().toLowerCase(), place = `from ${cameFrom(req)}`;
+    // Few tries for one email from one place, more for a whole office behind one address, and a high number for one email from everywhere, so a stranger cannot easily lock someone out.
+    const counts = [[`${key} ${place}`, 8], [place, 50], [key, 100]] as const;
+    if (counts.some(([name, most]) => { const old = attempts.get(name); return old && old.until > Date.now() && old.count >= most; })) throw new Problem("Too many tries. Wait 10 minutes.", 429);
     const user = one<User>("SELECT * FROM users WHERE email = ? AND active = 1 AND id NOT IN (SELECT user_id FROM bots)", key);
     const right = await Bun.password.verify(body.password, user?.password_hash ?? wrongHash);
     if (!user || !right) {
       if (attempts.size > 5000) attempts.clear();
-      for (const [name, old] of [[key, tries], [place, many]] as const) attempts.set(name, { count: (old && old.until > Date.now() ? old.count : 0) + 1, until: Date.now() + 600_000 });
+      for (const [name] of counts) { const old = attempts.get(name); attempts.set(name, { count: (old && old.until > Date.now() ? old.count : 0) + 1, until: Date.now() + 600_000 }); }
       throw new Problem("That email or password is not right.", 401);
     }
-    attempts.delete(key);
+    attempts.delete(`${key} ${place}`); attempts.delete(key);
     const token = randomBytes(32).toString("base64url"), days = 14 * 86_400;
     run("DELETE FROM logins WHERE expires_at < ?", Date.now());
     run("INSERT INTO logins (token_hash, user_id, expires_at) VALUES (?, ?, ?)", hash(token), user.id, Date.now() + days * 1000);
@@ -147,10 +148,11 @@ function events(req: Req, user: User) {
   const stream = new ReadableStream({
     start(controller) {
       const send = (text: string) => { try { controller.enqueue(encoder.encode(text)); } catch { stop(); } };
-      const unlisten = listen(user.id, (event) => send(`data: ${JSON.stringify(event)}\n\n`));
+      const end = () => { stop(); try { controller.close(); } catch { /* already closed */ } };
+      const unlisten = listen(user.id, (event) => send(`data: ${JSON.stringify(event)}\n\n`), hash(req.cookies.get("koup_login")!), end);
       const timer = setInterval(() => send('data: {"type":"ping"}\n\n'), 20_000);
       stop = () => { unlisten(); clearInterval(timer); };
-      req.signal.addEventListener("abort", () => { stop(); try { controller.close(); } catch { /* already closed */ } });
+      req.signal.addEventListener("abort", end);
       send(`data: ${JSON.stringify({ type: "hello", look: LOOK, boot: BOOT })}\n\n`);
     },
     cancel() { stop(); },
@@ -314,11 +316,19 @@ const botView = (user: User, bot: Bot) => ({
 const faceShape = z.string().regex(new RegExp(`^(${SHAPES.join("|")})-[0-${COLOURS - 1}]$`), "Choose a look.");
 const botShape = z.object({ face: faceShape.optional(), name: z.string().trim().min(1, "Give the agent a name.").max(60), job: z.string().trim().min(1, "Write what the agent does.").max(20_000), label: z.string().trim().max(40).optional() });
 const levelShape = z.enum(LEVELS);
-const freeName = (name: string, not = "") => { if (one("SELECT 1 AS found FROM users JOIN bots ON bots.user_id = users.id WHERE users.name = ? COLLATE NOCASE AND users.id <> ?", name, not)) throw new Problem("There is already a bot with that name."); };
+/** People and bots write to each other by name, so a bot has a name of its own. */
+const freeName = (name: string, not = "") => { const taken = nameTaken(name, not); if (taken) throw new Problem(taken); };
 /** Stops what someone's Hermes is doing now and pauses their schedules. */
 async function quiet(target: User) {
   for (const live of liveRuns.values()) if (live.userId === target.id) await stopRun(target, live.chatId).catch(() => {});
-  for (const job of await listJobs(target)) if (job.on) await hermes(target, `/api/jobs/${job.id}/pause`, { method: "POST", body: "{}" });
+  const paused = new Set<string>(JSON.parse(getUser(target.id)!.paused ?? "[]"));
+  for (const job of await listJobs(target)) if (job.on) { await hermes(target, `/api/jobs/${job.id}/pause`, { method: "POST", body: "{}" }); paused.add(job.id); run("UPDATE users SET paused = ? WHERE id = ?", JSON.stringify([...paused]), target.id); }
+}
+/** Starts exactly the schedules again that were paused by turning this account off. */
+async function awake(target: User) {
+  for (const id of JSON.parse(getUser(target.id)!.paused ?? "[]") as string[])
+    try { await hermes(target, `/api/jobs/${id}/resume`, { method: "POST", body: "{}" }); } catch (error) { if (!(error instanceof HermesError && error.status === 404)) throw error; }
+  run("UPDATE users SET paused = NULL WHERE id = ?", target.id);
 }
 
 /** A chat can show an artifact a bot made in someone else's private chat. That one is left out. */
@@ -370,7 +380,7 @@ const server = Bun.serve({
     "/": index, "/chat/:id": index, "/schedules": index, "/artifacts": index, "/bots": index, "/bots/*": index, "/agents": index, "/agents/*": index, "/groups/*": index, "/analytics": index, "/analytics/*": index, "/settings": index, "/settings/*": index,
     "/mcp": handleMcp,
     "/api/login": { POST: login },
-    "/api/logout": { POST: guard((req) => { run("DELETE FROM logins WHERE token_hash = ?", hash(req.cookies.get("koup_login")!)); req.cookies.delete("koup_login"); }) },
+    "/api/logout": { POST: guard((req, user) => { const login = hash(req.cookies.get("koup_login")!); run("DELETE FROM logins WHERE token_hash = ?", login); hangUp(user.id, { only: login }); req.cookies.delete("koup_login"); }) },
     // Says only that Koup runs. The updating screen and the server in front of Koup ask this.
     "/api/health": { GET: () => json({ ok: true, boot: BOOT }) },
     "/api/me": {
@@ -385,6 +395,7 @@ const server = Bun.serve({
       if (!await Bun.password.verify(body.current, user.password_hash)) throw new Problem("Your current password is not right.");
       run("UPDATE users SET password_hash = ? WHERE id = ?", await hashPassword(body.next), user.id);
       run("DELETE FROM logins WHERE user_id = ? AND token_hash <> ?", user.id, hash(req.cookies.get("koup_login")!));
+      hangUp(user.id, { but: hash(req.cookies.get("koup_login")!) });
     }) },
     "/api/events": { GET: guard(events) },
     "/api/chats": { GET: guard((_req, user) => chatList(user)), POST: guard(send) },
@@ -400,6 +411,7 @@ const server = Bun.serve({
       DELETE: guard(async (req, user) => {
         const chat = ownChat(user, req.params.id);
         if (liveRuns.has(chat.id)) throw new Problem("Stop the answer first.", 409);
+        dropWaiting(chat.id);
         try { await hermes(agentOf(chat), `/api/sessions/${chat.id}`, { method: "DELETE" }); } catch (error) { if (!(error instanceof HermesError && error.status === 404)) throw error; }
         run("UPDATE schedules SET chat_id = NULL WHERE chat_id = ?", chat.id);
         // What a bot made in a private chat stays private after the chat is gone.
@@ -409,7 +421,7 @@ const server = Bun.serve({
       }),
     },
     "/api/chats/:id/messages": { POST: guard(send) },
-    "/api/chats/:id/waiting/:message": { DELETE: guard((req, user) => { const chat = ownChat(user, req.params.id); forgetWaiting(agentOf(chat), chat.id, req.params.message); }) },
+    "/api/chats/:id/waiting/:message": { DELETE: guard((req, user) => { const chat = myChat(user, req.params.id); if (!canEditChat(user, chat) && !wroteWaiting(user, chat.id, req.params.message)) throw new Problem(NOT_YOU, 403); forgetWaiting(agentOf(chat), chat.id, req.params.message); }) },
     // The one chat with an agent, and the other ones it has with this person. Without "bot" it is their own agent.
     "/api/main": {
       GET: guard((req, user) => { const agent = askedAgent(req, user); return { id: mainChat(agent.id, user.id)?.id ?? null, others: otherChats(user, agent) }; }),
@@ -450,6 +462,7 @@ const server = Bun.serve({
       }),
     },
     "/api/groups/:id/messages": { POST: guard(async (req, user) => { const group = myGroup(user, req.params.id), body = await read(req, messageShape); return postInGroup(group, user, body.text, body.files); }) },
+    "/api/groups/:id/go-on": { POST: guard((req, user) => goOn(myGroup(user, req.params.id), user)) },
     "/api/groups/:id/stop": { POST: guard((req, user) => stopGroup(myGroup(user, req.params.id))) },
     "/api/groups/:id/leave": { POST: guard(async (req, user) => {
       const group = myGroup(user, req.params.id), { members } = viewGroup(user, group), people = members.filter((item) => !item.bot && item.id !== user.id).map((item) => item.id);
@@ -460,7 +473,7 @@ const server = Bun.serve({
     "/api/care": {
       GET: guard((req, user) => careView(myAgent(req, user))),
       PUT: guard(async (req, user) => { const agent = myAgent(req, user), { every } = await read(req, z.object({ every: z.literal(EVERY) })); setCare(agent, every); audit(user.id, "check_ins_changed", { of: agent.id, every }); publish(agent.id, { type: "chats" }); return careView(agent); }),
-      POST: guard((req, user) => { const agent = myAgent(req, user); if (!agent.active) throw new Problem(`${agent.name} is turned off.`); wake(agent); }),
+      POST: guard((req, user) => { const agent = myAgent(req, user); if (!agent.active) throw new Problem(`${agent.name} is turned off.`); if (!wake(agent)) throw new Problem("It is already checking in.", 409); }),
     },
     "/api/chats/:id/retry": { POST: guard((req, user) => { const chat = myChat(user, req.params.id), agent = agentOf(chat); if (!agent.active) throw new Problem(`${agent.name} is turned off.`); retryRun(agent, chat.id); }) },
     "/api/chats/:id/stop": { POST: guard((req, user) => { const chat = myChat(user, req.params.id); return stopRun(agentOf(chat), chat.id); }) },
@@ -511,13 +524,14 @@ const server = Bun.serve({
     },
     // What the person types into an artifact. It belongs to the artifact, so every version shows it.
     "/api/artifacts/:id/saved": {
+      GET: guard((req, user) => getSaved(openArtifact(user, req.params.id).id)),
+      // Only what changed is sent, and the others who have it open see it too.
       PUT: guard(async (req, user) => {
         const found = typeArtifact(user, req.params.id), shape = z.record(z.string().max(200), z.json());
-        const body = await read(req, z.object({ saved: shape, was: shape }));
-        if (JSON.stringify(body).length > 1_000_000) throw new Problem("This is too much to save inside an artifact.");
-        setSaved(found.id, body);
+        mergeSaved(found.id, await read(req, z.object({ set: shape, was: shape, drop: z.array(z.string().max(200)).max(10_000) })));
+        tellArtifact(found, { type: "artifact-saved" });
       }),
-      DELETE: guard((req, user) => { setSaved(typeArtifact(user, req.params.id).id, { saved: {}, was: {} }); }),
+      DELETE: guard((req, user) => { const found = typeArtifact(user, req.params.id); setSaved(found.id, { saved: {}, was: {} }); tellArtifact(found, { type: "artifact-saved" }); }),
     },
     "/api/artifacts/:id/share": {
       GET: guard((req, user) => shareList(user, shareArtifact(user, req.params.id))),
@@ -617,7 +631,11 @@ const server = Bun.serve({
         if (body.job) run("UPDATE bots SET job = ? WHERE user_id = ?", body.job, bot.id);
         if (body.label !== undefined) run("UPDATE bots SET label = ? WHERE user_id = ?", body.label, bot.id);
         if (body.name || body.job || body.label !== undefined) { writeProfileConfig(getUser(bot.id)!); refreshChats(bot); }
-        if (body.on !== undefined) { run("UPDATE users SET active = ? WHERE id = ?", Number(body.on), bot.id); if (!body.on) await quiet(bot); }
+        if (body.on !== undefined && body.on !== Boolean(bot.active)) {
+          run("UPDATE users SET active = ? WHERE id = ?", Number(body.on), bot.id);
+          try { if (body.on) await awake(bot); else await quiet(bot); }
+          catch (error) { run("UPDATE users SET active = ? WHERE id = ?", bot.active, bot.id); console.error(`switch of ${bot.profile}: ${(error as Error).message}`); throw new Problem(`Hermes does not answer now, so ${bot.name} was not turned ${body.on ? "on" : "off"}. Try again in a minute.`, 503); }
+        }
         audit(user.id, "bot_changed", { id: bot.id, name: body.name, job: Boolean(body.job), on: body.on });
         publish(bot.id, { type: "chats" });
       }),
@@ -678,6 +696,7 @@ const server = Bun.serve({
         const body = await read(req, z.object({ name: z.string().trim().min(1, "Add a name.").max(60), email: z.email("Add a real email address.").max(200), password, /** Company apps this person starts with. Only the owner chooses them. */ apps: z.array(z.string().max(100)).max(100).default([]) }));
         if (body.apps.length && user.role !== "owner") throw new Problem(NOT_YOU, 403);
         if (one("SELECT 1 AS found FROM users WHERE email = ?", body.email.toLowerCase())) throw new Problem("Someone already uses that email.");
+        if (one("SELECT 1 AS found FROM users JOIN bots ON bots.user_id = users.id WHERE users.name = ? COLLATE NOCASE", body.name)) throw new Problem("A bot already has that name. Add the last name too, so nobody mixes them up.");
         const wrong = await emailProblem(body.email);
         if (wrong) throw new Problem(wrong);
         const { apps, ...who } = body, added = await createUser({ ...who, role: "user" }), given = all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL").filter((mcp) => apps.includes(mcp.id));
@@ -698,16 +717,21 @@ const server = Bun.serve({
         if (name.trim().toLowerCase() !== target.name.trim().toLowerCase()) throw new Problem("The name is not the same. Nothing was deleted.");
         await deletePerson(user, target);
       }),
-      PATCH: owner(async (req, user) => {
+      // An admin can give a new password to someone who forgot theirs. Everything else is for the owner.
+      PATCH: staff(async (req, user) => {
         const target = person(req.params.id), body = await read(req, z.object({ active: z.boolean(), password, admin: z.boolean() }).partial());
+        if (user.role !== "owner" && (isStaff(target) || body.active !== undefined || body.admin !== undefined)) throw new Problem(NOT_YOU, 403);
+        if (body.password) run("UPDATE users SET password_hash = ? WHERE id = ?", await hashPassword(body.password), target.id);
         if (body.active !== undefined) {
           if (target.role === "owner") throw new Problem("The owner cannot be turned off.");
           run("UPDATE users SET active = ? WHERE id = ?", Number(body.active), target.id);
-          if (!body.active) await quiet(target);
+          // Off counts at once, also when Hermes does not answer.
+          if (!body.active) { run("DELETE FROM logins WHERE user_id = ?", target.id); hangUp(target.id); }
+          try { if (body.active) await awake(target); else await quiet(target); }
+          catch (error) { console.error(`switch of ${target.profile}: ${(error as Error).message}`); throw new Problem(`${target.name} is turned ${body.active ? "on" : "off"}, but Hermes does not answer, so their schedules could not be ${body.active ? "started" : "paused"}. Turn it ${body.active ? "off and on" : "on and off"} again in a minute.`, 503); }
         }
         if (body.admin !== undefined && target.role !== "owner") run("UPDATE users SET admin = ? WHERE id = ?", Number(body.admin), target.id);
-        if (body.password) run("UPDATE users SET password_hash = ? WHERE id = ?", await hashPassword(body.password), target.id);
-        if (body.password || body.active === false) run("DELETE FROM logins WHERE user_id = ? AND user_id <> ?", target.id, user.id);
+        if (body.password && target.id !== user.id) { run("DELETE FROM logins WHERE user_id = ?", target.id); hangUp(target.id); }
         audit(user.id, "person_changed", { id: target.id, active: body.active, admin: body.admin, password: Boolean(body.password) });
       }),
     },
@@ -798,6 +822,7 @@ const server = Bun.serve({
 });
 // Keep every profile on the current settings after an update.
 for (const user of all<User>("SELECT * FROM users")) { writeProfileConfig(user); applyPower(user).catch((error) => console.error(`limit of ${user.profile}: ${(error as Error).message}`)); }
+settleCards();
 resumeRuns();
 startScheduleDelivery();
 startCare();

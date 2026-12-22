@@ -69,10 +69,10 @@ CREATE TABLE IF NOT EXISTS bot_messages (
   id TEXT PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('bot','person')), from_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, to_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   person_id TEXT REFERENCES users(id) ON DELETE CASCADE, from_chat TEXT REFERENCES chats(id) ON DELETE SET NULL, to_chat TEXT REFERENCES chats(id) ON DELETE SET NULL,
   text TEXT NOT NULL, wants INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'sent', reply TEXT, reply_at INTEGER);
--- Group chats of people and shared bots. "told" is the last message a bot got, "seen" is when a person looked last, "last_bot" is the bot they spoke to last.
-CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, made_by TEXT REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL);
+-- Group chats of people and shared bots. "told" is the last message a bot got, "seen" is when a person looked last, "last_bot" is the bot they spoke to last. "talk" is how often bots handed on to each other since a person wrote, "held" is what waits because of that.
+CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, made_by TEXT REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL, talk INTEGER NOT NULL DEFAULT 0, held TEXT);
 CREATE TABLE IF NOT EXISTS group_members (
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, told INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, last_bot TEXT, asked_by TEXT,
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, told INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, last_bot TEXT,
   PRIMARY KEY (group_id, user_id));
 -- The name is kept as it was, so the messages of someone who is gone can still be read.
 CREATE TABLE IF NOT EXISTS group_messages (
@@ -139,15 +139,17 @@ if (!(db.query("PRAGMA table_info(runs)").all() as { name: string }[]).some((col
 
 // Added later: who made each version of an artifact, the chat and the person a message from an artifact belongs to, the main switch of Meta,
 // whether a person is an admin, who made an agent (empty: the owner), what an agent is in a few words, and the start of the newest answer in a chat.
-for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["mcps", "worked", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"], ["users", "cpu", "REAL"], ["users", "ram", "REAL"], ["users", "admin", "INTEGER NOT NULL DEFAULT 0"], ["bots", "made_by", "TEXT"], ["bots", "label", "TEXT NOT NULL DEFAULT ''"], ["chats", "preview", "TEXT NOT NULL DEFAULT ''"], ["chats", "group_id", "TEXT"], ["group_members", "asked_by", "TEXT"]] as const)
+for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["mcps", "worked", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"], ["users", "cpu", "REAL"], ["users", "ram", "REAL"], ["users", "admin", "INTEGER NOT NULL DEFAULT 0"], ["bots", "made_by", "TEXT"], ["bots", "label", "TEXT NOT NULL DEFAULT ''"], ["chats", "preview", "TEXT NOT NULL DEFAULT ''"], ["chats", "group_id", "TEXT"], ["groups", "talk", "INTEGER NOT NULL DEFAULT 0"], ["groups", "held", "TEXT"], ["users", "paused", "TEXT"]] as const)
   if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${kind}`);
+db.exec(`CREATE INDEX IF NOT EXISTS chats_of ON chats(user_id); CREATE INDEX IF NOT EXISTS chats_group ON chats(group_id); CREATE INDEX IF NOT EXISTS runs_chat ON runs(chat_id, started_at); CREATE INDEX IF NOT EXISTS notes_chat ON notes(chat_id, created_at);
+  CREATE INDEX IF NOT EXISTS artifacts_of ON artifacts(user_id); CREATE INDEX IF NOT EXISTS artifacts_chat ON artifacts(chat_id)`);
 
 // Koup's own colour was green and is blue now. Once, everyone who has the old one gets the new one. Nobody can tell who had chosen green, and they can choose it again.
 if ((db.query("PRAGMA user_version").get() as { user_version: number }).user_version < 1) db.exec("UPDATE users SET color = 'blue' WHERE color = 'green'; PRAGMA user_version = 1");
 
 export type User = {
   id: string; email: string; name: string; role: "owner" | "user"; password_hash: string; profile: string; mcp_token: string;
-  active: number; /** Only for people with the role "user". */ admin: number; color: string; dark: number; shade: string; face: string; style: string; /** Own limits for the terminal. Empty: the same as everyone. */ cpu: number | null; ram: number | null; created_at: number;
+  active: number; /** Only for people with the role "user". */ admin: number; color: string; dark: number; shade: string; face: string; style: string; /** Own limits for the terminal. Empty: the same as everyone. */ cpu: number | null; ram: number | null; /** The schedules Koup paused when this account was turned off. */ paused: string | null; created_at: number;
 };
 export type Chat = { id: string; user_id: string; title: string; model: string; effort: string; unread: number; created_at: number; updated_at: number; person_id: string | null; preview: string; /** The group a bot answers here for. */ group_id: string | null };
 export type Note = { id: string; chat_id: string; kind: string; data: string; agent_text: string | null; told_agent: number; source: string | null; created_at: number };

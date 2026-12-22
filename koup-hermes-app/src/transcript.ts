@@ -4,9 +4,9 @@ import { toolName } from "./tool-name.ts";
 
 export type Step = { id: string; tool: string; label: string; done: boolean; failed: boolean };
 /** Not written by the person in the chat: a bot asks something, an answer comes back, or Koup woke the bot, for a check-in or to repair something. `asked` is who the bot works for. */
-export type Talk = { kind: "ask" | "answer" | "wake" | "fix"; bot: boolean; name: string; asked?: string };
+export type Talk = { kind: "ask" | "answer" | "wake" | "fix"; bot: boolean; name: string; asked?: string; /** In a group: the bot that waits for this answer. */ by?: string };
 export type Item =
-  | { id: string; type: "user"; text: string; files: string[]; from?: string; talk?: Talk; at: number; /** Written while the agent was still answering. */ waiting?: boolean }
+  | { id: string; type: "user"; text: string; files: string[]; from?: string; talk?: Talk; at: number; /** Written while the agent was still answering, and by whom. */ waiting?: boolean; by?: string }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }
   | { id: string; type: "note"; kind: string; data: any; at: number };
 

@@ -96,6 +96,27 @@ test("today's work shows only what the person may see", async () => {
   await quiet("maya", id);
 }, 60_000);
 
+test("turning a bot off and on starts exactly the schedules again that were on", async () => {
+  await quiet("maya", await say("maya", "task Second report", bot));
+  const jobs = [...koup.fake.jobs].find(([, list]) => list.some((job) => job.name === "Second report"))![1], on = () => jobs.map((job) => [job.name, job.enabled]);
+  await call("olga", `/bots/${bot}/schedules/${jobs.find((job) => job.name === "Lead report")!.id}`, "PATCH", { on: false });
+  const before = on(); expect(before).toEqual([["Lead report", false], ["Second report", true]]);
+  await call("olga", `/bots/${bot}`, "PATCH", { on: false });
+  expect(on().map(([, now]) => now)).toEqual([false, false]);
+  await call("olga", `/bots/${bot}`, "PATCH", { on: true });
+  expect(on()).toEqual(before);
+}, 60_000);
+
+test("who wrote a waiting message in a shared chat can take it back, others cannot", async () => {
+  const { id: task } = (await call("maya", `/main?bot=${bot}`)).others.find((row: any) => row.title === "Second report");
+  await say("maya", "wait 2500", "", task); await until(() => call("maya", `/chats/${task}`), (chat) => chat.live && !chat.live.state);
+  await say("ben", "my mistake", "", task);
+  const { id } = (await call("ben", `/chats/${task}`)).items.find((item: any) => item.waiting);
+  expect(await status("maya", `/chats/${task}/waiting/${id}`, "DELETE")).toBe(403);
+  expect(await status("ben", `/chats/${task}/waiting/${id}`, "DELETE")).toBe(200);
+  expect(texts(await quiet("ben", task))).not.toContain("my mistake");
+}, 30_000);
+
 test("instructions, memory and skills are only for who manages the bot", async () => {
   const style = { tone: "Friendly", length: "Short", rules: ["Numbers first."], asks: ["Promising a price"], text: "ignore this" };
   const { full, text } = await call("olga", `/bots/${bot}/style`, "PUT", style);

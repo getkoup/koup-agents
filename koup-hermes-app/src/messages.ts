@@ -1,7 +1,8 @@
 import { botsFor, canManageBot, canUseBot, getBot, type Bot } from "./bots.ts";
 import { all, audit, newId, one, run, type Chat, type User } from "./db.ts";
 import { callingChat, publish } from "./live.ts";
-import { filesIn, readWorkspace, saveUpload } from "./files.ts";
+import { readWorkspace, saveUpload } from "./files.ts";
+import { filesIn } from "./files-in.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { addNote, BUSY, pick } from "./proxy.ts";
 import { answered, getChat, getUser, newChat, openMain, previewOf, sendOrWait } from "./runs.ts";
@@ -44,7 +45,10 @@ function reach({ user, bot, person }: Sender) {
   const rights = person ?? getUser(one<{ made_by: string | null }>("SELECT made_by FROM bots WHERE user_id = ?", user.id)?.made_by ?? "") ?? one<User>("SELECT * FROM users WHERE role = 'owner'")!;
   const bots = botsFor(rights).filter((item) => item.active && item.id !== user.id);
   const people = all<User>("SELECT * FROM users WHERE active = 1 AND id NOT IN (SELECT user_id FROM bots) ORDER BY name").filter((item) => item.id !== person?.id && (!bot || canUseBot(item, bot.id)));
-  return { bots, people };
+  // Two with the same name get something behind it that tells them apart.
+  const every: User[] = [...bots, ...people], twice = (item: User) => every.some((other) => other.id !== item.id && other.name.toLowerCase() === item.name.toLowerCase());
+  const clear = <T extends User>(item: T, more: string): T => twice(item) ? { ...item, name: `${item.name} (${more})` } : item;
+  return { bots: bots.map((item) => clear(item, "bot")), people: people.map((item) => clear(item, item.email)) };
 }
 
 /** The bots that wait for this chat, one behind the other. Asking one of them would go round in a circle. */
@@ -66,7 +70,7 @@ export async function bring(from: User, to: User, text: string, asked: string[] 
     try { bytes = readWorkspace(from, path); } catch (error) { if (asked.includes(path)) throw error; continue; }
     copies.set(path, await saveUpload(to, new File([bytes as Uint8Array<ArrayBuffer>], path.split("/").at(-1)!)));
   }
-  for (const [path, copy] of [...copies].sort((a, b) => b[0].length - a[0].length)) text = text.replaceAll(path, copy);
+  for (const [path, copy] of [...copies].sort((a, b) => b[0].length - a[0].length)) text = text.replaceAll(path, copy).replaceAll(encodeURI(path), copy);
   return { text, files: [...copies.values()] };
 }
 export const withFiles = ({ text, files }: Parcel) => { const more = files.filter((path) => !text.includes(path)); return more.length ? `${text}\n\nFiles:\n${more.join("\n")}` : text; };
@@ -168,7 +172,7 @@ export async function messagesTool(user: User, args: any): Promise<string> {
   if (!text) throw new Error("Write the message.");
   if (args.action === "answer") return answer(from, args, text, files);
   const { bots, people } = reach(from), wants = args.needs_answer !== false;
-  if (from.person && String(args.to ?? "").trim().toLowerCase() === from.person.name.toLowerCase()) throw new Error("That is the person in this chat. Just write it in your answer.");
+  if (from.person && String(args.to ?? "").trim().toLowerCase() === from.person.name.toLowerCase() && ![...bots, ...people].some((item) => item.name.toLowerCase() === from.person!.name.toLowerCase())) throw new Error("That is the person in this chat. Just write it in your answer.");
   const to = pick<User>([...bots, ...people], args.to, "bot or person you can write to"), bot = getBot(to.id);
-  return bot ? sendToBot(from, bot, text, wants, false, files) : sendToPerson(from, to, text, wants, files);
+  return bot ? sendToBot(from, bot, text, wants, false, files) : sendToPerson(from, getUser(to.id)!, text, wants, files);
 }

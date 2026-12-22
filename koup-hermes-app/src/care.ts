@@ -6,6 +6,7 @@ import { DEFAULT_MODEL } from "./models.ts";
 import { addNote } from "./proxy.ts";
 import { cared, getChat, getUser, newChat, openMain, previewOf, sendOrWait } from "./runs.ts";
 import { hermes } from "./hermes.ts";
+import { chatGptWorks } from "./usage.ts";
 import type { Job } from "./schedules.ts";
 
 // How bots look after themselves. Check-ins: Koup wakes a bot from time to time, and it looks after its job without a message.
@@ -54,6 +55,8 @@ function trouble(id: string, user: User, text: string) {
   run("INSERT INTO troubles (id, user_id, text, at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET text = excluded.text, at = excluded.at, count = count + 1", id, user.id, text, Date.now());
   return one<Trouble>("SELECT * FROM troubles WHERE id = ?", id)!;
 }
+/** The login is shared, so one answer from anyone shows that it works again. */
+const loginWorks = () => run("DELETE FROM troubles WHERE id LIKE 'login/%'");
 const solved = (id: string) => run("DELETE FROM troubles WHERE id = ?", id).changes > 0;
 /** One time for each problem, however often it is seen. */
 function tellOnce(found: Trouble, user: User, text: string) {
@@ -72,23 +75,26 @@ const wakeToFix = (user: User, chat: Chat, text: string, notes: string[] = []) =
 
 /** Called for every result of a schedule. */
 export function scheduleEnded(user: User, job: { id: string; name: string }, chat: Chat, at: number, failed: boolean, text: string) {
-  const id = `job/${job.id}`;
   if (!failed) return solvedJob(user, job.id);
-  if (OUTSIDE.test(text)) return noLogin(user, short(text));
-  const found = trouble(id, user, `The schedule "${job.name}" did not work: ${short(text)}`);
-  // Old results can arrive late, for example after the computer was off.
-  if (!user.active || Date.now() - at > 6 * 60 * MINUTE) return;
+  // Another app can say "401" or "rate limit" too, so ChatGPT itself is asked first.
+  if (OUTSIDE.test(text)) return void chatGptWorks().then((works) => works ? jobFailed(user, job, chat, at, text) : noLogin(user, short(text))).catch((error) => console.error(`self-check of ${user.profile}: ${(error as Error).message}`));
+  jobFailed(user, job, chat, at, text);
+}
+function jobFailed(user: User, job: { id: string; name: string }, chat: Chat, at: number, text: string) {
+  const id = `job/${job.id}`, found = trouble(id, user, `The schedule "${job.name}" did not work: ${short(text)}`);
+  // Old results can arrive late, for example after the computer was off. Nobody tried to repair those, so the next one counts as the first.
+  if (!user.active || Date.now() - at > 6 * 60 * MINUTE) return void run("UPDATE troubles SET count = count - 1 WHERE id = ?", id);
   if (found.count === 1) wakeToFix(user, chat, `Your schedule "${job.name}" just failed: ${short(text)}\nFind out why. Repair it and do the work that is missing now, if you can.`, ["Koup asks this itself, for the people who manage you. Changing this one schedule to repair it is allowed. (manages you)"]);
   else tellOnce(found, user, `The schedule "${job.name}" failed again, and the bot could not repair it by itself. It said: ${short(text)}`);
 }
 
 /** A schedule that had nothing to say worked too. */
-export const solvedJob = (user: User, id: string) => { solved(`job/${id}`); solved(`login/${user.id}`); };
+export const solvedJob = (user: User, id: string) => { solved(`job/${id}`); loginWorks(); };
 
 /** Called at the end of every answer. True when nobody needs to hear about it. */
 cared.ended = (user, live, status, error, text) => {
   const kind = live.input?.talk?.kind;
-  if (status === "completed") solved(`login/${user.id}`);
+  if (status === "completed") loginWorks();
   else if (status === "failed" && error && OUTSIDE.test(error)) noLogin(user, short(error));
   if (kind === "wake") return wokeUp(user, live, status, error, text);
   // An answer that broke off in the middle is finished once. A message that never reached Hermes can be sent again by the person.
@@ -114,13 +120,15 @@ function facts(user: User, care: Care) {
   return [care.last_at ? `Your last check-in was at ${new Date(care.last_at).toISOString()}.` : "This is your first check-in.",
     ...open.map((item) => `${item.name} has not answered yet: "${short(item.text)}" (${new Date(item.at).toISOString()})`), ...broken.map((item) => item.text)].join("\n");
 }
+/** False when it is already checking in. */
 export function wake(user: User) {
   const care = careOf(user), bot = getBot(user.id);
   let chat = care.chat_id ? getChat(care.chat_id) : null;
-  if (chat && liveRuns.has(chat.id)) return;
+  if (chat && liveRuns.has(chat.id)) return false;
   chat ??= newChat(user, "Check-ins", DEFAULT_MODEL, "medium");
   run("INSERT INTO care (user_id, chat_id, next_at) VALUES (?1, ?2, NULL) ON CONFLICT DO UPDATE SET chat_id = excluded.chat_id, next_at = ?3", user.id, chat.id, care.every ? nextAt(care.every) : null);
   sendOrWait(user, chat, `Nobody wrote to you. You woke up by yourself to look after ${bot ? "your job" : `${user.name}'s work`}. People see your answer, the answer [SILENT] shows nothing.\n\n${facts(user, care)}`, [], [], undefined, { talk: { kind: "wake", bot: true, name: "Koup" } });
+  return true;
 }
 
 const started = Date.now();

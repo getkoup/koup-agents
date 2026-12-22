@@ -40,6 +40,10 @@ test("everyone can only write to the bots and people they have", async () => {
   expect((await list("maya", sales)).people).toEqual(["Olga"]);
 }, 60_000);
 
+test("people and bots cannot get the same name", async () => {
+  expect([(await raw("olga", "/bots", "POST", { name: "maya", job: "Help." })).status, (await raw("olga", "/bots", "POST", { name: "ads bot", job: "Help." })).status, (await raw("olga", "/people", "POST", { name: "Sales Bot", email: "sales.koup@gmail.com", password: "test-password" })).status]).toEqual([400, 400, 400]);
+}, 30_000);
+
 test("a bot asks another bot and gets the answer at once", async () => {
   const chat = await say("maya", messages({ action: "send", to: "Sales Bot", message: "input" }));
   expect(last(chat)).toContain("Sales Bot answered:");

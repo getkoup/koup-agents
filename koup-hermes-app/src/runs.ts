@@ -37,7 +37,7 @@ export async function chatItems(user: User, chatId: string, whole = false) {
     // Hermes saves the person's message a moment after the run starts.
     if (live.input && !items.some((item) => item.type === "user" && item.at >= live.startedAt - 1000)) items.push({ id: `now-${live.startedAt}`, type: "user", ...live.input, at: live.startedAt });
   }
-  for (const row of waitingRows(chatId)) items.push({ id: row.id, type: "user", ...readSend(row.send)!.input, at: row.started_at, waiting: true });
+  for (const row of waitingRows(chatId)) { const { input, by } = readSend(row.send)!; items.push({ id: row.id, type: "user", ...input, at: row.started_at, waiting: true, ...(by ? { by } : {}) }); }
   return items;
 }
 /** Messages someone wrote while the agent was still answering. They start by themselves, one after the other. */
@@ -95,7 +95,7 @@ async function linkArtifacts(user: User, chatId: string) {
 }
 
 /** The message of a run as Koup keeps it. `body` is what goes to Hermes, the same at every try. */
-type Send = { input: { text: string; files: string[]; from?: string; talk?: Talk }; about?: LiveRun["about"]; name?: string; extra: string[]; body?: string };
+type Send = { input: { text: string; files: string[]; from?: string; talk?: Talk }; about?: LiveRun["about"]; name?: string; /** Who wrote it. */ by?: string; extra: string[]; body?: string };
 const readSend = (value: string | null) => value ? JSON.parse(value) as Send : null;
 /** For what comes from a bot and not from a person, and for which message the answer is. */
 export type Between = { talk: Talk; about?: LiveRun["about"] };
@@ -111,7 +111,7 @@ const WAIT = 2000, GIVE_UP = 30 * 60_000;
 function sendOf(user: User, text: string, files: string[], extra: string[], from?: User, between?: Between): Send {
   // Several people can write to a bot, so it is told who this is.
   const name = from && `${from.name.replace(/\s+/g, " ")}${canManageBot(from, user.id) ? " (manages you)" : ""}`;
-  return { input: { text, files, ...(from ? { from: from.name } : {}), ...(between ? { talk: between.talk } : {}) }, ...(between?.about ? { about: between.about } : {}), ...(name ? { name } : {}), extra };
+  return { input: { text, files, ...(from ? { from: from.name } : {}), ...(between ? { talk: between.talk } : {}) }, ...(between?.about ? { about: between.about } : {}), ...(name ? { name } : {}), ...(from ? { by: from.id } : {}), extra };
 }
 /** Starts the message, or keeps it until the agent is done with the one before. */
 export function sendOrWait(user: User, chat: Chat, text: string, files: string[], extra: string[] = [], from?: User, between?: Between) {
@@ -119,14 +119,20 @@ export function sendOrWait(user: User, chat: Chat, text: string, files: string[]
   run("INSERT INTO runs (id, chat_id, status, started_at, send) VALUES (?, ?, 'next', ?, ?)", newId(), chat.id, Date.now(), JSON.stringify(sendOf(user, text, files, extra, from, between)));
   publish(user.id, { type: "chat", chatId: chat.id });
 }
+/** Whether this person wrote the message that waits. */
+export const wroteWaiting = (person: User, chatId: string, id: string) => waitingRows(chatId).some((row) => row.id === id && readSend(row.send)!.by === person.id);
 export function forgetWaiting(user: User, chatId: string, id: string) {
   const row = waitingRows(chatId).find((item) => item.id === id), about = row && readSend(row.send)!.about;
   if (!row || !run("DELETE FROM runs WHERE id = ? AND chat_id = ? AND status = 'next'", id, chatId).changes) throw new HermesError("This message has already started.", 409);
   if (about) void tell(about, "cancelled", null, "");
   publish(user.id, { type: "chat", chatId });
 }
-/** Forgets everything that waits in a chat. */
-export const dropWaiting = (chatId: string) => run("DELETE FROM runs WHERE chat_id = ? AND status = 'next'", chatId);
+/** Forgets everything that waits in a chat. A bot that waits for an answer hears that none comes. */
+export function dropWaiting(chatId: string) {
+  const rows = waitingRows(chatId);
+  run("DELETE FROM runs WHERE chat_id = ? AND status = 'next'", chatId);
+  for (const row of rows) { const { about } = readSend(row.send)!; if (about) void tell(about, "cancelled", null, ""); }
+}
 function startNext(chatId: string) {
   const chat = getChat(chatId), user = chat && getUser(chat.user_id), rows = waitingRows(chatId);
   if (!user || !rows.length || liveRuns.has(chatId)) return;

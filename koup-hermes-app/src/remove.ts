@@ -1,7 +1,7 @@
 import { type Artifact, deleteArtifact } from "./artifacts.ts";
 import { all, audit, db, one, run, type Chat, type Mcp, type User } from "./db.ts";
 import { deleteProfile, hermes, HermesError } from "./hermes.ts";
-import { connectedProfiles, liveRuns, publish } from "./live.ts";
+import { connectedProfiles, hangUp, liveRuns, publish } from "./live.ts";
 import { forgetHome } from "./hermes-apps.ts";
 import { disconnect } from "./outbound.ts";
 import { getUser, stopRun } from "./runs.ts";
@@ -20,7 +20,7 @@ export async function deletePerson(by: User, target: User) {
   try {
     run("UPDATE users SET active = 0 WHERE id = ?", target.id);
     run("DELETE FROM logins WHERE user_id = ?", target.id);
-    publish(target.id, { type: "chats" });
+    hangUp(target.id);
     await stopAll(target);
     // Their private chats with agents are kept by Hermes in the profile of each agent.
     for (const chat of all<Chat>("SELECT * FROM chats WHERE person_id = ?", target.id))

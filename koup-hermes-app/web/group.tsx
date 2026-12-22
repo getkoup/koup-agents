@@ -13,7 +13,7 @@ export const GroupFace = ({ faces }: { faces: string[] }) => <span className={`g
 
 /** Several people and bots in one chat. */
 export function GroupSpace({ me, id, edit, menu }: { me: Me; id: string; edit: boolean; menu: ReactNode }) {
-  const { data, error, reload } = useLoad(() => api<Group>(`/groups/${id}`), [id], `group ${id}`), [live, setLive] = useState<Group["live"]>([]), [hint, setHint] = useState(""), [low, setLow] = useState(true);
+  const { data, error, reload } = useLoad(() => api<Group>(`/groups/${id}`), [id], `group ${id}`), [live, setLive] = useState<Group["live"]>([]), [hint, setHint] = useState(""), [going, setGoing] = useState(false), [low, setLow] = useState(true);
   const list = useRef<HTMLDivElement>(null), stick = useRef(true), chats = useRef<string[]>([]);
   useEffect(() => { if (data) { setLive(data.live); window.dispatchEvent(new Event("koup-rows")); } }, [data]);
   chats.current = data?.live.map((one) => one.chatId) ?? [];
@@ -40,6 +40,7 @@ export function GroupSpace({ me, id, edit, menu }: { me: Me; id: string; edit: b
       await reload();
     });
   };
+  const goOn = async () => { setGoing(true); stick.current = true; await attempt(() => api(`/groups/${id}/go-on`, "POST", {})); await reload(); setGoing(false); };
   const by = (from: string, name: string) => { const one = who.get(from); return <div className="g-by">{one?.face ? <Face face={one.face} mood={live.some((now) => now.bot === from) ? "work" : "idle"} /> : <span className="av">{(one?.name ?? name)[0]}</span>}<span>{one?.name ?? name}</span></div>; };
   let day = "", last = "";
   const show = (item: GroupItem) => {
@@ -58,9 +59,10 @@ export function GroupSpace({ me, id, edit, menu }: { me: Me; id: string; edit: b
       <Oops error={error} />{!data.items.length && !live.length && <p className="small g-info">Write to everyone here. Name a bot to ask it something.</p>}
       {data.items.map(show)}
       {live.map((one) => <div className="g-m" key={one.chatId}>{by(one.bot, "")}<Answer face="round-0" aria-live="polite" aria-busy="true"><Steps steps={one.steps} live />{one.text && !one.text.trim().startsWith("[") ? <Text text={one.text} person={`${one.bot}&group=${id}`} /> : !one.steps.length && <span className="small g-wait"><i className="spin" />{one.state === "queued" || one.state === "waiting" ? "Waiting for a free place…" : one.state === "stopping" ? "Stopping…" : "Working…"}</span>}</Answer></div>)}
+      {data.held && !live.length && <div className="g-held" role="status"><span>The bots wrote a lot to each other and stopped to ask you.</span><button className="btn" disabled={going} onClick={() => void goOn()}><Icon name="play" />Go on</button></div>}
       {hint && <p className="small g-info" role="status">{hint}</p>}
     </div></div>{!low && <button className="q-down" onClick={() => list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" })}><Icon name="down" />Newest</button>}</div>
-    <Composer key={id} me={me} chat={null} group={{ name: data.name, members: [...bots, ...others.filter((one) => !one.bot), ...(bots.length > 1 ? [{ id: "all", name: "all", bot: true }] : [])] }} busy={live.length > 0} onSend={onSend} onStop={() => void attempt(() => api(`/groups/${id}/stop`, "POST", {}))} /></section>
+    <Composer key={id} place={`group ${id}`} me={me} chat={null} group={{ name: data.name, members: [...bots, ...others.filter((one) => !one.bot), ...(bots.length > 1 ? [{ id: "all", name: "all", bot: true }] : [])] }} busy={live.length > 0} onSend={onSend} onStop={() => void attempt(() => api(`/groups/${id}/stop`, "POST", {}))} /></section>
     {edit && <Pop title={data.name} close={() => go(`/groups/${id}`)}><GroupEdit me={me} group={data} /></Pop>}</div>;
 }
 

@@ -58,11 +58,23 @@ test("an admin adds people and sees token use, but no chats, rights or company a
   for (const path of ["/analytics/tokens", `/people/${ids.ben}/tokens`]) { const use = await ok("maya", path); expect(use.who.find((one: any) => one.name === "Ben").used).toBeGreaterThan(0); expect(JSON.stringify(use)).not.toContain("a private title"); }
   expect(Object.keys(await ok("maya", `/people/${ids.ben}`))).not.toContain("chats");
   for (const path of [`/people/${ids.ben}/chats/${chat.id}`, `/people/${ids.ben}/artifacts`, `/people/${ids.ben}/schedules`, "/access", "/company", "/meta", "/meta/accounts", "/analytics/uploads", "/analytics/limits", `/files?person=${ids.ben}&path=/workspace/x`]) expect([path, (await call("maya", path)).status]).toEqual([path, 403]);
-  for (const [path, method, body] of [[`/people/${ids.ben}`, "PATCH", { password: "another-password" }], [`/people/${ids.ben}`, "PATCH", { active: false }], [`/people/${ids.ben}/access`, "PATCH", { app: "x", can_use: true }], [`/people/${ids.ben}/tools`, "PATCH", { tool: "web", on: false }], [`/people/${ids.ben}/memory`, "DELETE", { kind: "user", text: "x" }], ["/company", "POST", { name: "x", url: "https://x.test" }]] as const) expect([path, (await call("maya", path, method, body)).status]).toEqual([path, 403]);
+  for (const [path, method, body] of [[`/people/${ids.ben}`, "PATCH", { password: "another-password", active: false }], [`/people/${ids.ben}`, "PATCH", { active: false }], [`/people/${ids.ben}`, "PATCH", { admin: true }], [`/people/${ids.olga}`, "PATCH", { password: "another-password" }], [`/people/${ids.ben}/access`, "PATCH", { app: "x", can_use: true }], [`/people/${ids.ben}/tools`, "PATCH", { tool: "web", on: false }], [`/people/${ids.ben}/memory`, "DELETE", { kind: "user", text: "x" }], ["/company", "POST", { name: "x", url: "https://x.test" }]] as const) expect([path, (await call("maya", path, method, body)).status]).toEqual([path, 403]);
   expect((await call("maya", `/chats/${chat.id}`)).status).toBe(404);
   for (const path of ["/people", `/people/${ids.ben}`, "/analytics/tokens", "/bot-choices"]) expect((await call("cleo", path)).status).toBe(403);
   expect((await call("cleo", `/people/${ids.ben}`, "DELETE", { name: "Ben" })).status).toBe(403);
 }, 60_000);
+
+test("an admin gives a person who forgot it a new password, and old logins end", async () => {
+  const line = await fetch(`${koup.url}/api/events`, { headers: { cookie: cookies.cleo! } }), reader = line.body!.getReader();
+  await reader.read();
+  await ok("maya", `/people/${ids.cleo}`, "PATCH", { password: "another-password" });
+  // The open screen hears nothing more, and the old login is gone.
+  const ended = await Promise.race([(async () => { while (!(await reader.read()).done); return true; })(), Bun.sleep(5000).then(() => false)]);
+  expect([ended, (await call("cleo", "/me")).status]).toEqual([true, 401]);
+  const back = await fetch(`${koup.url}/api/login`, { method: "POST", body: JSON.stringify({ email: (await ok("olga", `/people/${ids.cleo}`)).email, password: "another-password" }) });
+  cookies.cleo = back.headers.get("set-cookie")!.split(";")[0]!;
+  expect((await call("cleo", "/me")).status).toBe(200);
+}, 30_000);
 
 let bot = "", olgas = "";
 test("an admin makes agents and decides only about their own", async () => {

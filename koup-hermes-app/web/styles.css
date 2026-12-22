@@ -498,4 +498,4 @@ height:100dvh;display:flex;position:relative;overflow:hidden;background:var(--bg
 .b-pill .g-face,.b-pill .g-face .rb{width:22px;height:22px}.b-pill .g-face.two .rb{width:15px;height:15px}.app .b-head>.g-tools{position:absolute;right:14px;display:flex;align-items:center;gap:6px}
 .b-new-w{position:relative}.b-new-w>.menu{right:0;left:auto;top:calc(100% + 6px);width:180px}
 .g-m{margin:14px 0}.g-m .a.faced{margin:0}.g-m+.g-m:not(:has(>.g-by)){margin-top:6px}.g-by{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mut);margin:0 0 6px}.g-by .rb{width:22px;height:22px}.app .g-by .av{width:22px;height:22px;font-size:11px}
-.g-info{text-align:center;margin:14px 0}.g-wait{display:flex;gap:7px;align-items:center}.g-end{margin-top:16px}
+.g-info{text-align:center;margin:14px 0}.g-held{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:14px 0;font-size:14px}.g-wait{display:flex;gap:7px;align-items:center}.g-end{margin-top:16px}

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { startKoup } from "./fake-hermes.ts";
 
 // Sharing artifacts between accounts, suggestions, the rules for Meta and Analytics, on a fake Hermes and a made-up Meta.
@@ -36,6 +37,16 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => koup?.stop());
 
+test("two people who type at the same time keep what both wrote", async () => {
+  const id = await make("maya", "Form"), put = (who: string, set: object, drop: string[] = []) => ok(who, `/artifacts/${id}/saved`, "PUT", { set, was: Object.fromEntries(Object.keys(set).map((key) => [key, ""])), drop });
+  await share(id, "ben", "edit", "maya");
+  await Promise.all([put("maya", { name: "Tint Lab" }), put("ben", { city: "Oslo" })]);
+  expect((await ok("ben", `/artifacts/${id}/saved`)).saved).toEqual({ name: "Tint Lab", city: "Oslo" });
+  await put("ben", {}, ["name"]);
+  expect((await ok("maya", `/artifacts/${id}/saved`)).saved).toEqual({ city: "Oslo" });
+  await share(id, "ben", "off", "maya");
+}, 30_000);
+
 test("an artifact shared to read can be opened and talked about, but not changed", async () => {
   const id = await make("maya", "Plan");
   expect((await call("ben", `/artifacts/${id}`)).status).toBe(404);
@@ -50,7 +61,7 @@ test("an artifact shared to read can be opened and talked about, but not changed
   expect(chat.artifacts.map((item: any) => item.id)).toEqual([id]);
   expect(last(await say("ben", doing("artifact", { action: "read", id })))).toContain("read only");
   expect(last(await say("ben", doing("artifact", { action: "edit", id, data: { n: 2 } })))).toContain("read only");
-  for (const [path, method, body] of [["", "PATCH", { title: "x" }], ["", "DELETE"], ["/saved", "PUT", { saved: {}, was: {} }], ["/share", "PUT", { person: ids.ben, level: "edit" }]] as const) expect((await call("ben", `/artifacts/${id}${path}`, method, body)).status).toBe(403);
+  for (const [path, method, body] of [["", "PATCH", { title: "x" }], ["", "DELETE"], ["/saved", "PUT", { set: {}, was: {}, drop: [] }], ["/share", "PUT", { person: ids.ben, level: "edit" }]] as const) expect((await call("ben", `/artifacts/${id}${path}`, method, body)).status).toBe(403);
   // The artifact knows his chat, so he comes back to it. The chat of Maya is not his.
   expect((await ok("ben", `/artifacts/${id}`)).chats).toContainEqual({ id: chat.id, bot: null });
   expect((await ok("maya", `/artifacts/${id}`)).chats.some((one: any) => one.id === chat.id)).toBe(false);
@@ -168,7 +179,26 @@ test("each right in Meta is checked by itself, and nothing happens without a yes
   await rule("maya", ["read", "raise"], 100);
   const two = [await meta("maya", "ads_update_entity", { entity_id: "9001", daily_budget: 9000 }), await meta("maya", "ads_update_entity", { entity_id: "9001", daily_budget: 9500 })];
   expect([(await yes("maya", two[0])).status, (await yes("maya", two[1])).why]).toEqual(["done", expect.stringContaining("changed in Meta")]);
+  // Another budget only changes the total on the card. That is no reason to refuse it.
+  await rule("maya", ["read", "raise"], 200);
+  const other = [await meta("maya", "ads_update_entity", { entity_id: "9001", daily_budget: 9100 }), await meta("maya", "ads_update_entity", { entity_id: "9002", daily_budget: 3100 })];
+  expect([(await yes("maya", other[0])).status, (await yes("maya", other[1])).status]).toEqual(["done", "done"]);
+  // Turning something on says what it will spend.
+  await rule("maya", ["read", "on"], 200);
+  expect(card(await meta("maya", "ads_activate_entity", { entity_id: "9002" })).data.say).toContain("Its daily budget now: 31.00 USD");
 }, 60_000);
+
+test("a card that was being done when Koup stopped is not left hanging, and not done again", async () => {
+  await rule("maya", ["read", "raise"], 200);
+  const chat = await meta("maya", "ads_update_entity", { entity_id: "9001", daily_budget: 9200 }), { id } = card(chat);
+  const db = new Database(`${koup.root}/koup/koup.db`); db.exec("PRAGMA busy_timeout = 3000");
+  db.query("UPDATE notes SET data = json_set(data, '$.status', 'working') WHERE id = ?").run(id); db.close();
+  await koup.restart();
+  expect(card(await ok("maya", `/chats/${chat.id}`)).data.status).toBe("unsure");
+  await call("maya", `/notes/${id}`, "POST", { yes: true });
+  expect(card(await ok("maya", `/chats/${chat.id}`)).data.status).toBe("unsure");
+  expect(last(await say("maya", "input", { chat: chat.id }))).toContain("Koup restarted while the app was working");
+}, 30_000);
 
 test("someone with only some ad accounts cannot reach the others", async () => {
   await rule("maya", ["read", "edit", "upload", "on"], 100, ["101"]);

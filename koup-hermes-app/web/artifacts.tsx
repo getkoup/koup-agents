@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type ArtifactRef, type ArtifactRow } from "./api.ts";
+import { api, type ApiError, type ArtifactRef, type ArtifactRow } from "./api.ts";
 import { fitPanels, Grip } from "./grip.tsx";
 import { Share } from "./share.tsx";
 import { attempt, changed, day, draft, go, Head, Icon, isGone, More, pin, PinButton, removeLater, Rename, toast, useClose, useGone, useLoad, openChat } from "./ui.tsx";
@@ -103,6 +103,13 @@ export function Library({ path, person }: { path: string; person?: string }) {
     {data && !found.length && <p className="small" style={{ padding: "22px 0" }}>{query || kind ? "No artifacts found." : person ? "No artifacts yet." : "Nothing here yet. Ask in a chat, for example “show my ad spend as a chart”."}</p>}</>;
 }
 
+/** What was typed and is not saved yet: new entries, what the page itself had there, and entries that are gone. */
+type Typed = { set: Record<string, unknown>; was: Record<string, unknown>; drop: string[] };
+function join(old: Typed, next: Typed): Typed {
+  const set = { ...old.set }, was = { ...old.was };
+  for (const key of [...next.drop, ...Object.keys(next.set)]) { delete set[key]; delete was[key]; }
+  return { set: { ...set, ...next.set }, was: { ...was, ...next.was }, drop: [...new Set([...old.drop.filter((key) => !(key in next.set)), ...next.drop])] };
+}
 type Detail = { id: string; title: string; kind: string; mime: string; chatId: string | null; mine: boolean; shared: boolean; changed: boolean; versions: { version: number; at: number; by: string | null }[]; chats: { id: string; bot: string | null }[]; level: "view" | "edit" | null; canShare: boolean; maker: string; sharedWith: number; items: object[]; history: { at: number; version: number | null; item: string | null; status: string; person: string; what: string }[] };
 const ENDED: Record<string, string> = { done: "Done", declined: "Said no", failed: "Did not work", blocked: "Blocked", unsure: "Please check", edit: "" };
 export function Viewer({ shown, look, close, path }: { shown: Shown; look: string; close: () => void; path: string }) {
@@ -114,8 +121,8 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
   const frame = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => { fitPanels(); return () => { requestAnimationFrame(fitPanels); }; }, [full]);
   // The version the frame was loaded with, and the one it shows now. They differ after new numbers were put into the open page.
-  const skin = look, [page, setPage] = useState({ id: "", from: 0, now: 0, skin: "" }), spot = useRef({ x: 0, y: 0 }), shows = useRef<(() => void) | null>(null);
-  if (ref && (page.id !== ref.id || page.skin !== skin)) setPage({ id: ref.id, from: ref.version, now: ref.version, skin });
+  const skin = look, [page, setPage] = useState({ id: "", from: 0, now: 0, skin: "", n: 0 }), spot = useRef({ x: 0, y: 0 }), shows = useRef<(() => void) | null>(null);
+  if (ref && (page.id !== ref.id || page.skin !== skin)) setPage({ id: ref.id, from: ref.version, now: ref.version, skin, n: 0 });
   useEffect(() => { spot.current = { x: 0, y: 0 }; }, [ref?.id]);
   useEffect(() => {
     if (!ref || page.id !== ref.id || page.now === ref.version) return;
@@ -132,10 +139,38 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
     return () => { on = false; };
   }, [ref?.id, ref?.version, page]);
   // What the page sends: the person's entries, and buttons that talk to the agent.
-  const waiting = useRef<{ id: string; timer: Timer; body: object } | null>(null);
-  const keep = async () => { const now = waiting.current; waiting.current = null; if (now) { clearTimeout(now.timer); await attempt(() => api(`/artifacts/${now.id}/saved`, "PUT", now.body)); } };
+  const waiting = useRef<{ id: string; timer: Timer; body: Typed } | null>(null), sending = useRef(0), missed = useRef(false), showing = useRef(""), stale = useRef(false);
+  showing.current = ref?.id ?? "";
+  const keep = async () => {
+    const now = waiting.current; waiting.current = null;
+    if (!now) return;
+    clearTimeout(now.timer); sending.current++;
+    try { await api(`/artifacts/${now.id}/saved`, "PUT", now.body); }
+    catch (error) {
+      toast((error as Error).message);
+      // Without a connection it is tried again, together with what was typed meanwhile.
+      const next = waiting.current as typeof now | null, { status } = error as ApiError;
+      if (showing.current === now.id && (!status || status >= 500)) { clearTimeout(next?.timer); waiting.current = { id: now.id, timer: setTimeout(() => void keep(), 5000), body: next ? join(now.body, next.body) : now.body }; }
+    }
+    finally { sending.current--; }
+    if (missed.current) void pull();
+  };
+  const again = () => { stale.current = false; setPage((old) => ({ ...old, from: old.now, n: old.n + 1 })); };
+  useEffect(() => { const back = () => { if (stale.current) again(); }; addEventListener("focus", back); return () => removeEventListener("focus", back); }, []);
+  /** Gets what others typed into the page that is open. Own changes that are still on their way go first. */
+  const pull = async () => {
+    const id = showing.current;
+    missed.current = true;
+    if (!id || waiting.current || sending.current) return;
+    missed.current = false;
+    const now = await api<{ saved: object; was: object }>(`/artifacts/${id}/saved`).catch(() => null);
+    if (waiting.current || sending.current) { missed.current = true; return; }
+    if (now && showing.current === id) frame.current?.contentWindow?.postMessage({ koup: "saved", ...now }, "*");
+  };
   useEffect(() => {
-    const hear = ({ source, data: said }: MessageEvent) => { if (!frame.current || source !== frame.current.contentWindow || !said?.koup) return; if (said.koup === "shown") shows.current?.(); if (said.koup === "place") spot.current = { x: Number(said.x) || 0, y: Number(said.y) || 0 }; };
+    const hear = ({ source, data: said }: MessageEvent) => { if (!frame.current || source !== frame.current.contentWindow || !said?.koup) return; if (said.koup === "shown") shows.current?.(); if (said.koup === "again") void pull();
+      // Loading again would disturb someone who is working inside the page.
+      if (said.koup === "stale") { if (document.activeElement === frame.current) stale.current = true; else again(); } if (said.koup === "place") spot.current = { x: Number(said.x) || 0, y: Number(said.y) || 0 }; };
     addEventListener("message", hear); return () => removeEventListener("message", hear);
   }, []);
   useEffect(() => {
@@ -145,7 +180,8 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
       if (!frame.current || event.source !== frame.current.contentWindow || !said?.koup) return;
       if (said.koup === "save" && kept.level === "edit") {
         clearTimeout(waiting.current?.timer);
-        waiting.current = { id: ref.id, timer: setTimeout(() => void keep(), 400), body: { saved: said.saved, was: said.was } };
+        const next: Typed = { set: said.set, was: said.was, drop: said.drop }, before = waiting.current;
+        waiting.current = { id: ref.id, timer: setTimeout(() => void keep(), 400), body: before?.id === ref.id ? join(before.body, next) : next };
       }
       // A page cannot start the agent by itself: there must have been a real click a moment ago, inside the page and not on the card that opened it.
       if ((said.koup === "ask" || said.koup === "tell") && navigator.userActivation?.isActive !== false && document.activeElement === frame.current) {
@@ -176,7 +212,7 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
   const chatAbout = () => { draft.about = { id: ref!.id, title: kept!.title }; beyond("/"); window.dispatchEvent(new Event("koup-about")); };
   // Someone did something with a suggestion. The open page shows it without loading again.
   useEffect(() => {
-    const hear = (event: Event) => { const news = (event as CustomEvent).detail; if (news.type === "artifact-changes" && ref && news.id === ref.id) api<Detail>(`/artifacts/${ref.id}`).then((now) => { setKept(now); frame.current?.contentWindow?.postMessage({ koup: "items", items: now.items }, "*"); }, () => {}); };
+    const hear = (event: Event) => { const news = (event as CustomEvent).detail; if (ref && ((news.type === "artifact-saved" && news.id === ref.id) || news.type === "hello")) void pull(); if (news.type === "artifact-changes" && ref && news.id === ref.id) api<Detail>(`/artifacts/${ref.id}`).then((now) => { setKept(now); frame.current?.contentWindow?.postMessage({ koup: "items", items: now.items }, "*"); }, () => {}); };
     addEventListener("koup-event", hear); return () => removeEventListener("koup-event", hear);
   }, [ref?.id]);
   // A new version does not change the page someone is looking at. It shows the refresh button, also after a tab was hidden for a while.
@@ -207,5 +243,5 @@ export function Viewer({ shown, look, close, path }: { shown: Shown; look: strin
     {item.canShare && <button className="ic" aria-label="Share" title={item.sharedWith ? `Shared with ${item.sharedWith}` : "Share"} onClick={() => setSharing(true)}><Icon name="share" /></button>}
     {seen && <PinButton name={item.title} on={pinned} onClick={keepIt} />}
     <More name={item.title} pinned={pinned} onPin={seen ? keepIt : undefined} onRename={item.mine ? () => setNaming(true) : undefined} onDelete={item.mine ? remove : undefined}>{item.level && <button className="row" onClick={chatAbout}><Icon name="plus" /><span>New chat about this</span></button>}<a className="row" href={`${url(ref)}?download=1`} download><Icon name="get" /><span>Download</span></a></More></>)}{sharing && item && <Share id={item.id} title={item.title} close={() => { setSharing(false); void reload(); }} />}
-    <div className="vb">{item && (item.mime === "text/html" ? <iframe ref={frame} key={`${page.id} ${page.from} ${page.skin}`} title={item.title} src={`${url({ id: page.id, version: page.from })}?${look}`} onLoad={() => { if (spot.current.y || spot.current.x) frame.current?.contentWindow?.postMessage({ koup: "place", ...spot.current }, "*"); }} sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads" /> : <img src={url(ref)} alt={item.title} />)}</div></>);
+    <div className="vb">{item && (item.mime === "text/html" ? <iframe ref={frame} key={`${page.id} ${page.from} ${page.skin} ${page.n}`} title={item.title} src={`${url({ id: page.id, version: page.from })}?${look}`} onLoad={() => { if (spot.current.y || spot.current.x) frame.current?.contentWindow?.postMessage({ koup: "place", ...spot.current }, "*"); }} sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads" /> : <img src={url(ref)} alt={item.title} />)}</div></>);
 }

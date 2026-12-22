@@ -2,6 +2,7 @@ import { extname } from "node:path";
 import { artifactLevel, artifactPerson, botsFor, getBot } from "./bots.ts";
 import { all, newId, one, run, type User } from "./db.ts";
 import { readWorkspace, writeWorkspace } from "./files.ts";
+import { HermesError } from "./hermes.ts";
 import { callingChat, liveRuns } from "./live.ts";
 import { pageHelper } from "./page-helper.ts";
 import { aboutParts, carryParts, changeRows, readData, setParts, withoutData } from "./parts.ts";
@@ -200,6 +201,14 @@ export const setSaved = (id: string, { saved, was }: Saved) => {
   run("DELETE FROM artifact_pictures WHERE artifact_id = ?", id);
   run("INSERT INTO artifact_saved (artifact_id, saved, was, told_agent, updated_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT DO UPDATE SET saved = excluded.saved, was = excluded.was, told_agent = 0, updated_at = excluded.updated_at", id, JSON.stringify(saved), JSON.stringify(was), Date.now());
 };
+/** Only what someone changed is written, so two people can type at the same time. */
+export function mergeSaved(id: string, change: { set: Record<string, unknown>; was: Record<string, unknown>; drop: string[] }) {
+  const { saved, was } = getSaved(id);
+  for (const key of change.drop) { delete saved[key]; delete was[key]; }
+  for (const [key, value] of Object.entries(change.set)) { saved[key] = value; if (key in change.was) was[key] = change.was[key]; else delete was[key]; }
+  if (JSON.stringify({ saved, was }).length > 1_000_000) throw new HermesError("This is too much to save inside an artifact.", 400);
+  setSaved(id, { saved, was });
+}
 export function addMessage(user: User, chatId: string, id: string, kind: "ask" | "tell", text: string, data: unknown) {
   const message = newId();
   run("INSERT INTO artifact_messages (id, artifact_id, kind, text, data, created_at, chat_id, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", message, id, kind, text, data === undefined ? null : JSON.stringify(data), Date.now(), chatId, user.id);

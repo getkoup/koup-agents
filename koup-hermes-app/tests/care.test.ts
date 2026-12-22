@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { startKoup } from "./fake-hermes.ts";
 
 // Bots that look after themselves: check-ins without a message, and repairing what did not work.
-let koup: Awaited<ReturnType<typeof startKoup>>, ads = "", profile = "";
+let koup: Awaited<ReturnType<typeof startKoup>>, ads = "", profile = "", chatGpt: Bun.Server<undefined> | undefined, full = true;
 const cookies: Record<string, string> = {}, ids: Record<string, string> = {};
 const raw = (who: string, path: string, method = "GET", body?: unknown) => fetch(`${koup.url}/api${path}`, { method, headers: { cookie: cookies[who]! }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const call = async (who: string, path: string, method = "GET", body?: unknown) => { const response = await raw(who, path, method, body); if (response.status !== 200) throw new Error(`${path}: ${response.status} ${await response.text()}`); return await response.json() as any; };
@@ -18,12 +18,14 @@ const fixes = (chat: any) => chat.items.filter((item: any) => item.talk?.kind ==
 
 beforeAll(async () => {
   process.env.KOUP_CARE_MS = "1000";
+  chatGpt = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ rate_limit: { primary_window: { used_percent: full ? 100 : 5, limit_window_seconds: 18_000, reset_at: 1 } } }) });
+  process.env.KOUP_CHATGPT_URL = `http://127.0.0.1:${chatGpt.port}/`;
   koup = await startKoup(5180);
   for (const who of ["olga", "maya"]) { cookies[who] = (await fetch(`${koup.url}/api/login`, { method: "POST", body: JSON.stringify({ email: `${who}@koup.test`, password: "test-password" }) })).headers.get("set-cookie")!.split(";")[0]!; ids[who] = (await call(who, "/me")).id; }
   ads = (await call("olga", "/bots", "POST", { name: "Ads Bot", job: "Look after the ads.", people: [ids.maya] })).id;
   profile = db<{ profile: string }>("SELECT profile FROM users WHERE id = ?", ads)[0]!.profile;
 }, 60_000);
-afterAll(() => { delete process.env.KOUP_CARE_MS; koup?.stop(); });
+afterAll(() => { delete process.env.KOUP_CARE_MS; delete process.env.KOUP_CHATGPT_URL; koup?.stop(); void chatGpt?.stop(true); });
 
 test("a check-in with nothing to say stays invisible", async () => {
   expect((await care("olga", ads)).every).toBe(60);
@@ -98,4 +100,16 @@ test("an app that lost its connection is told once", async () => {
   expect((await main("olga")).items.length).toBe(chat.items.length);
   db("UPDATE mcps SET status = 'connected' WHERE id = 'lost'");
   await until(() => care("olga"), (now) => !now.problems.length);
+}, 40_000);
+
+test("an app that says 401 is not taken for a lost ChatGPT login", async () => {
+  // A made-up sign-in, so Koup can ask the made-up ChatGPT.
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url"), token = `${part({})}.${part({ exp: Date.now() / 1000 + 90_000 })}.x`;
+  await Bun.write(`${koup.root}/data/auth.json`, JSON.stringify({ providers: { "openai-codex": { tokens: { access_token: token, refresh_token: "" } } } }));
+  full = false;
+  const job = koup.fake.jobs.get(profile)![0]!, task = (await others("olga", ads)).find((row) => row.title === "Daily report")!, before = fixes(await chatOf("olga", task.id)).length;
+  await koup.fake.runJob(profile, job.id, "The sheet said: 401 Unauthorized", true);
+  const chat = await until(() => chatOf("olga", task.id), (now) => fixes(now).length === before + 1);
+  expect(fixes(chat).at(-1).text).toContain("401 Unauthorized");
+  expect((await care("olga")).problems.filter((item: any) => /ChatGPT/.test(item.text))).toEqual([]);
 }, 40_000);
