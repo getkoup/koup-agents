@@ -117,6 +117,24 @@ test("someone's own bot in two chats: each card comes in the chat that asked", a
   for (const [id, name] of [[a, "first"], [b, "second"]] as const) { const chat = await quiet("maya", id!), cards = chat.items.filter((item: any) => item.kind === "confirm"); expect(cards.map((item: any) => item.data.args.name)).toEqual([name]); }
 }, 30_000);
 
+test("files go along with a message and with the answer", async () => {
+  const upload = async (who: string, name: string, bot = "") => { const form = new FormData(); form.append("file", new File([`from ${who}`], name)); if (bot) form.append("person", bot); const response = await fetch(`${koup.url}/api/files${bot ? `?person=${bot}` : ""}`, { method: "POST", headers: { cookie: cookies[who]! }, body: form }); return (await response.json() as any).path as string; };
+  const file = async (who: string, path: string, bot = "") => { const response = await raw(who, `/files?path=${encodeURIComponent(path)}${bot ? `&person=${bot}` : ""}`); return response.status === 200 ? response.text() : response.status; };
+  const mine = await upload("maya", "leads.csv");
+  // The other bot gets its own copy, and its answer names a file that comes back as a copy too.
+  const chat = await say("maya", messages({ action: "send", to: "Sales Bot", message: "input", files: [mine] })), talk = note(chat, "talk").data;
+  const other = await chatOf("maya", (await others("maya", sales)).find((row) => row.title === "Messages from Maya's bot").id), copy = other.items.findLast((item: any) => item.type === "user").files[0];
+  expect(copy).not.toBe(mine);
+  expect([await file("maya", copy, sales), talk.files, talk.replyFiles.length]).toEqual(["from maya", [mine], 1]);
+  expect(await file("maya", talk.replyFiles[0])).toBe("from maya");
+  expect(last(chat)).toContain(talk.replyFiles[0]);
+  // A person sees it in their own chat.
+  await say("maya", messages({ action: "send", to: "Olga", message: `Look at ${mine}`, needs_answer: false }));
+  const [{ my }] = [await call("olga", "/side")], shown = note(await chatOf("olga", my.chatId), "message").data;
+  expect([await file("olga", shown.files[0]), shown.text]).toEqual(["from maya", `Look at ${shown.files[0]}`]);
+  expect(last(await say("maya", messages({ action: "send", to: "Olga", message: "x", files: ["/workspace/none.txt"] })))).toContain("There is no file at");
+}, 60_000);
+
 test("deleting a person takes their messages along", async () => {
   await call("olga", `/people/${ids.ben}`, "DELETE", { name: "Ben" });
   const db = new Database(`${koup.root}/koup/koup.db`, { readonly: true });

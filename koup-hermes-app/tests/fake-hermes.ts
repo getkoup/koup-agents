@@ -47,7 +47,7 @@ export function startFake(root: string, port: number) {
     store(profile).query("INSERT INTO messages (id, session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp, display_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(row.id, chat, row.role, row.content, row.tool_call_id ?? null, row.tool_calls ? JSON.stringify(row.tool_calls) : null, row.tool_name ?? null, row.timestamp, row.id);
   };
   async function answer(profile: string, chat: string, runId: string, input: string) {
-    const run = runs.get(runId)!, text = input.replace(/^<koup-notes>[\s\S]*?<\/koup-notes>\n\n/, ""), id = key(profile, chat);
+    const run = runs.get(runId)!, text = input.replace(/^<koup-notes>[\s\S]*?<\/koup-notes>\n\n/, "").replace(/\n\n<koup-files>[\s\S]*$/, ""), id = key(profile, chat);
     const tool = async (name: string, args: object, work: () => Promise<string>) => {
       const call = `c${++count}`;
       run.events.push({ event: "tool.started", tool: name, tool_call_id: call, preview: "" });

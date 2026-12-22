@@ -93,7 +93,8 @@ const readSend = (value: string | null) => value ? JSON.parse(value) as Send : n
 /** For what comes from a bot and not from a person, and for which message the answer is. */
 export type Between = { talk: Talk; about?: LiveRun["about"] };
 /** Is told when the answer to a message between bots is ready, before the run is marked as done, so a restart cannot lose it. Set by `messages.ts`. */
-export const answered = { tell: (_about: NonNullable<LiveRun["about"]>, _status: string, _error: string | null, _text: string) => {} };
+export const answered = { tell: async (_about: NonNullable<LiveRun["about"]>, _status: string, _error: string | null, _text: string) => {} };
+const tell = (about: NonNullable<LiveRun["about"]>, status: string, error: string | null, text: string) => answered.tell(about, status, error, text).catch((problem) => console.error(`answer to message ${about.id}: ${(problem as Error).message}`));
 const WAIT = 2000, GIVE_UP = 30 * 60_000;
 
 function sendOf(user: User, text: string, files: string[], extra: string[], from?: User, between?: Between): Send {
@@ -110,14 +111,14 @@ export function sendOrWait(user: User, chat: Chat, text: string, files: string[]
 export function forgetWaiting(user: User, chatId: string, id: string) {
   const row = waitingRows(chatId).find((item) => item.id === id), about = row && readSend(row.send)!.about;
   if (!row || !run("DELETE FROM runs WHERE id = ? AND chat_id = ? AND status = 'next'", id, chatId).changes) throw new HermesError("This message has already started.", 409);
-  if (about) answered.tell(about, "cancelled", null, "");
+  if (about) void tell(about, "cancelled", null, "");
   publish(user.id, { type: "chat", chatId });
 }
 function startNext(chatId: string) {
   const chat = getChat(chatId), user = chat && getUser(chat.user_id), rows = waitingRows(chatId);
   if (!user || !rows.length || liveRuns.has(chatId)) return;
   if (!user.active) {
-    for (const row of rows) { const error = `${user.name} is turned off.`, { about } = readSend(row.send)!; if (about) answered.tell(about, "failed", error, ""); run("UPDATE runs SET status = 'failed', error = ? WHERE id = ?", error, row.id); }
+    for (const row of rows) { const error = `${user.name} is turned off.`, { about } = readSend(row.send)!; if (about) void tell(about, "failed", error, ""); run("UPDATE runs SET status = 'failed', error = ? WHERE id = ?", error, row.id); }
     return;
   }
   const now = Date.now(), row = rows[0]!;
@@ -156,7 +157,7 @@ function begin(user: User, chat: Chat, id: string, send: Send, startedAt: number
   show(user, live);
   void deliver(user, chat, live, id, send).catch((error) => {
     console.error(`message in ${chat.id}: ${(error as Error).stack}`);
-    if (liveRuns.get(chat.id) === live) finish(user, live, "failed", "Koup could not send the message.", id);
+    if (liveRuns.get(chat.id) === live) void finish(user, live, "failed", "Koup could not send the message.", id);
   });
 }
 
@@ -245,7 +246,7 @@ async function follow(user: User, live: LiveRun) {
   await linkArtifacts(user, live.chatId).catch(() => {});
   let text = live.text;
   if (live.about) { const last = await chatItems(user, live.chatId, true).then((items) => items.findLast((item) => item.type === "assistant" && item.at >= live.startedAt - 1000), () => undefined); if (last?.type === "assistant" && last.text) text = last.text; }
-  finish(user, live, status, error, live.runId, text);
+  await finish(user, live, status, error, live.runId, text);
 }
 
 /** Used when the event stream is gone, for example because Hermes restarted. */
@@ -268,9 +269,9 @@ async function waitForEnd(user: User, runId: string): Promise<{ status: string; 
   }
 }
 
-function finish(user: User, live: LiveRun, status: string, error: string | null, id = live.runId, text = live.text) {
+async function finish(user: User, live: LiveRun, status: string, error: string | null, id = live.runId, text = live.text) {
+  if (live.about) await tell(live.about, status, error, text);
   liveRuns.delete(live.chatId);
-  if (live.about) answered.tell(live.about, status, error, text);
   run(`UPDATE runs SET status = ?, error = ?${status === "completed" ? ", send = NULL" : ""} WHERE id = ?`, status, error, id);
   run("UPDATE chats SET updated_at = ?, unread = CASE WHEN ? THEN unread ELSE 1 END, preview = COALESCE(NULLIF(?, ''), preview) WHERE id = ?", Date.now(), Number(Boolean(live.about)), previewOf(live.text), live.chatId);
   publish(user.id, { type: "done", chatId: live.chatId, status, error });

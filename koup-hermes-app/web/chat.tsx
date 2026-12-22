@@ -103,10 +103,10 @@ function Line({ icon, title, open: start = false, busy, children }: { icon: Icon
   const [open, setOpen] = useState(start);
   return <div className="q-talk"><button aria-expanded={open} onClick={() => setOpen(!open)}><Icon name={icon} /><span>{title}</span>{busy && <em>{busy}</em>}<Icon name="down" /></button>{open && <div>{children}</div>}</div>;
 }
-const Said = ({ who, text }: { who: string; text: string }) => <><b>{who}</b><Text text={text} /></>;
-function Talks({ data }: { data: { from: string; to: string; bot: boolean; text: string; wants: boolean; status: string; reply?: string } }) {
+const Said = ({ who, text, files = [], person }: { who: string; text: string; files?: string[]; person?: string }) => <><b>{who}</b><Text text={text} person={person} /><Files paths={files} person={person} /></>;
+function Talks({ data, person }: { person?: string; data: { from: string; to: string; bot: boolean; text: string; files?: string[]; wants: boolean; status: string; reply?: string; replyFiles?: string[] } }) {
   return <Line icon="chat" title={`${data.from} ${data.wants && data.bot ? "asked" : "wrote to"} ${data.to}`} busy={!data.wants ? undefined : data.status === "sent" ? "No answer yet" : data.status === "failed" ? "Did not work" : "Answered"}>
-    <Said who={data.from} text={data.text} />{data.reply && <Said who={data.to} text={data.reply} />}</Line>;
+    <Said who={data.from} text={data.text} files={data.files} person={person} />{data.reply && <Said who={data.to} text={data.reply} files={data.replyFiles} person={person} />}</Line>;
 }
 
 /** Small buttons under a message. */
@@ -134,15 +134,15 @@ export const Items = memo(function Items({ items, artifacts, readOnly = false, p
   return <>{items.map((item, i) => {
     const name = dayName(item.at), line = name !== shown && !(item.type === "user" && item.waiting) && <div className="q-day" key={`day-${item.id}`}><span>{name}</span></div>; shown = name;
     if (i < from) return null;
-    if (item.type === "user" && item.talk) return [line, <Line key={item.id} icon="chat" open={item.talk.kind === "ask"} title={item.talk.kind === "answer" ? `${item.talk.name} answered` : `${item.talk.name} asks${item.talk.asked ? `, for ${item.talk.asked}` : ""}`} busy={item.waiting ? "Waits until the bot is done" : undefined}><Text text={item.text} /></Line>];
+    if (item.type === "user" && item.talk) return [line, <Line key={item.id} icon="chat" open={item.talk.kind === "ask"} title={item.talk.kind === "answer" ? `${item.talk.name} answered` : `${item.talk.name} asks${item.talk.asked ? `, for ${item.talk.asked}` : ""}`} busy={item.waiting ? "Waits until the bot is done" : undefined}><Text text={item.text} person={person} /><Files paths={item.files} person={person} /></Line>];
     if (item.type === "user") return [line, <div className="u" key={item.id}>{item.from && <span className="small">{item.from}</span>}<Files paths={item.files} person={person} />{item.text && <div className="say">{item.text}</div>}{item.waiting ? <span className="small q-next">Waits until the bot is done.{onForget && <button className="lk" onClick={() => onForget(item.id)}>Remove</button>}</span> : <Tools item={item} edit={onEdit && item.text ? () => onEdit(item.text) : undefined} />}</div>];
     if (item.type === "assistant") {
       // Only the last answer to a question can be asked again.
       const before = onAgain && items[i + 1]?.type !== "assistant" ? items.slice(0, i).findLast((one) => one.type === "user") as Extract<Item, { type: "user" }> | undefined : undefined;
       return [line, <Answer face={face} key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /><Tools item={item} again={before && !before.talk ? () => onAgain!(before.text, before.files) : undefined} /></Answer>];
     }
-    if (item.kind === "talk") return [line, <Talks key={item.id} data={item.data} />];
-    if (item.kind === "message") return [line, <Result face={face} key={item.id}><div className="small q-sch"><Icon name="chat" />Message from {item.data.from}{item.data.asked ? `, for ${item.data.asked}` : ""}</div><Text text={item.data.text} />
+    if (item.kind === "talk") return [line, <Talks key={item.id} data={item.data} person={person} />];
+    if (item.kind === "message") return [line, <Result face={face} key={item.id}><div className="small q-sch"><Icon name="chat" />Message from {item.data.from}{item.data.asked ? `, for ${item.data.asked}` : ""}</div><Text text={item.data.text} person={person} /><Files paths={item.data.files ?? []} person={person} />
       {item.data.wants && <p className="small q-reply">{item.data.status === "answered" ? "Your answer was passed on." : readOnly ? "No answer yet." : "Answer here, and it will be passed on."}</p>}</Result>];
     return [line, item.kind === "schedule"
       ? <Result face={face} key={item.id}><div className="small q-sch"><Icon name="clock" />{item.data.name} · {new Date(item.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>

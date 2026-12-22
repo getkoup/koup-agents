@@ -27,6 +27,8 @@ export async function saveUpload(user: User, file: File) {
 }
 
 const inWorkspace = (path: string) => path.startsWith("/workspace/") && !path.split("/").includes("..");
+/** The files a text names. */
+export const filesIn = (text: string) => [...new Set(text.match(/\/workspace\/[^\s`"'<>()[\]*|]+\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9/])/g) ?? [])];
 /** Reads a file the agent made. */
 export function readWorkspace(user: User, path: string) {
   if (!inWorkspace(path)) throw new Error("The file must be in /workspace.");
