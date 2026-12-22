@@ -12,11 +12,18 @@ Rule for all of it: behaviour goes into code and tools. No strict rules in the b
 - Not now: shared computer (last)
 
 ## Local deployment
-- [ ] Back up the local data, update `koup-app` (port 4500) to this branch, check it starts
+- [x] Back up the local data, update `koup-app` (port 4500) to this branch, check it starts
 - Not included: push, or merge into `main` (that would update the live server)
 
 ## Test like a person, with real AI and real apps
-- [ ] Own bot, shared bot, message to a bot, message to a person, file, group, schedule, heartbeat, broken schedule
-- [ ] Koup data, Meta (reading only), GHL, Windsor: ask normal questions and compare the numbers with the real database
-- [ ] Analytics page against the database
-- [ ] Computer and phone size
+- [x] Own bot, shared bot, message to a bot, message to a person, file, group, schedule, heartbeat, broken schedule
+- [x] Koup data, Meta (reading only), GHL, Windsor: ask normal questions and compare the numbers with the real database
+- [x] Analytics page against the database
+- [x] Computer and phone size
+
+### Result (22 December 2026)
+- Right against the live database: Meta spend and clicks (total, top 5, one client, 14 days, yesterday), Google spend, bookings, revenue, GHL contacts. Windsor and live GHL gave the same as Koup or the source.
+- Analytics tokens are the same as what Hermes counted, for all 5 accounts used.
+- Found and fixed: a bot in a group asked another bot outside the group; a failed schedule showed lines of Python; a long file name squeezed its badge.
+- Not tested: a change in the real Meta, WhatsApp, a real phone, a check-in at its own hour.
+- A bot cannot change the model of a schedule. It did the missing work, and Koup told the owner after the second failure.

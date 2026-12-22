@@ -125,7 +125,8 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Files cannot be sent to an app that Hermes connects.
 - The ChatGPT login is a copied token that cannot renew itself. It ends around 25 December 2026. Before then it has to be connected again, under Koup settings, System.
 - Hermes's own browser and its MCP installer are off, because they run outside Docker.
-- Agents were not yet tested with a real scheduled run or real WhatsApp.
+- Bots were not yet tested with real WhatsApp. Real scheduled runs, messages, groups and a check-in started by hand were tested on 22 December 2026.
+- A bot can be switched off, but not deleted.
 - Not tested with the real AI: making a skill by describing it or from a chat, and a shared skill with scripts in the Docker container.
 - The founder's own skill `koup-analytics` (in their profile, not in Git) sends questions to the Koup analytics MCP first, and to the database, GHL and Windsor only to verify or when something is missing.
 - Terminal containers use fixed DNS servers (`docker_extra_args` in `src/hermes.ts`), because Docker keeps the ones of the Wi-Fi where a container was made.
