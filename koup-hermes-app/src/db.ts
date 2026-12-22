@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS bot_messages (
 -- Group chats of people and shared bots. "told" is the last message a bot got, "seen" is when a person looked last, "last_bot" is the bot they spoke to last.
 CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, made_by TEXT REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS group_members (
-  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, told INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, last_bot TEXT,
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, told INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, last_bot TEXT, asked_by TEXT,
   PRIMARY KEY (group_id, user_id));
 -- The name is kept as it was, so the messages of someone who is gone can still be read.
 CREATE TABLE IF NOT EXISTS group_messages (
@@ -139,7 +139,7 @@ if (!(db.query("PRAGMA table_info(runs)").all() as { name: string }[]).some((col
 
 // Added later: who made each version of an artifact, the chat and the person a message from an artifact belongs to, the main switch of Meta,
 // whether a person is an admin, who made an agent (empty: the owner), what an agent is in a few words, and the start of the newest answer in a chat.
-for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["mcps", "worked", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"], ["users", "cpu", "REAL"], ["users", "ram", "REAL"], ["users", "admin", "INTEGER NOT NULL DEFAULT 0"], ["bots", "made_by", "TEXT"], ["bots", "label", "TEXT NOT NULL DEFAULT ''"], ["chats", "preview", "TEXT NOT NULL DEFAULT ''"], ["chats", "group_id", "TEXT"]] as const)
+for (const [table, column, kind] of [["artifact_versions", "by_id", "TEXT"], ["artifact_messages", "chat_id", "TEXT"], ["artifact_messages", "user_id", "TEXT"], ["mcps", "off", "INTEGER NOT NULL DEFAULT 0"], ["mcps", "worked", "INTEGER NOT NULL DEFAULT 0"], ["artifact_versions", "what", "TEXT"], ["artifact_versions", "asked", "TEXT"], ["users", "cpu", "REAL"], ["users", "ram", "REAL"], ["users", "admin", "INTEGER NOT NULL DEFAULT 0"], ["bots", "made_by", "TEXT"], ["bots", "label", "TEXT NOT NULL DEFAULT ''"], ["chats", "preview", "TEXT NOT NULL DEFAULT ''"], ["chats", "group_id", "TEXT"], ["group_members", "asked_by", "TEXT"]] as const)
   if (!(db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${kind}`);
 
 // Koup's own colour was green and is blue now. Once, everyone who has the old one gets the new one. Nobody can tell who had chosen green, and they can choose it again.

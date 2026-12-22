@@ -53,6 +53,16 @@ test("a bot asks another bot with its name, and silence is not shown", async () 
   expect(now.asked).toBe(1);
 }, 40_000);
 
+test("a bot that asks another bot with the tool does it in the group, and hears the answer", async () => {
+  const before = (await view("maya")).items.length;
+  await say("maya", `@Ads Bot do messages ${JSON.stringify({ action: "send", to: "Sales Bot", message: "say all sold" })}`);
+  const now = await until(() => view("maya"), (value) => !value.live.length && value.items.length >= before + 5);
+  const got = lines(now).slice(before);
+  expect(got[1]).toBe("Ads Bot: @Sales Bot say all sold"); expect(got).toContain("Sales Bot: all sold");
+  // Once when the tool was done, and once for the answer.
+  expect(got.filter((line: string) => line.startsWith("Ads Bot:")).length).toBe(3);
+}, 40_000);
+
 test("files reach the bot, and only members open them", async () => {
   const form = new FormData(); form.set("file", new File(["a,b"], "leads.csv"));
   const { path } = await call("maya", "/files", "POST", form), now = await say("maya", "@Sales Bot please look input", [path]);

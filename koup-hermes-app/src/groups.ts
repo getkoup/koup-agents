@@ -5,7 +5,7 @@ import { all, audit, newId, one, run, type Chat, type Note, type User } from "./
 import { filesIn } from "./files.ts";
 import { hermes, HermesError } from "./hermes.ts";
 import { liveRuns, publishTo } from "./live.ts";
-import { bring, withFiles } from "./messages.ts";
+import { askInGroup, bring, withFiles } from "./messages.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { dropWaiting, getUser, grouped, newChat, previewOf, sendOrWait, stopRun } from "./runs.ts";
 
@@ -14,10 +14,10 @@ import { dropWaiting, getUser, grouped, newChat, previewOf, sendOrWait, stopRun 
 
 type Group = { id: string; name: string; made_by: string | null; created_at: number };
 type Said = { nr: number; id: string; group_id: string; at: number; from_id: string; name: string; kind: "text" | "problem" | "info"; text: string; files: string; refs: string };
-type Member = User & { bot: number; told: number; seen: number; last_bot: string | null };
+type Member = User & { bot: number; told: number; seen: number; last_bot: string | null; asked_by: string | null };
 
 export const getGroup = (id: string) => one<Group>("SELECT * FROM groups WHERE id = ?", id);
-const membersOf = (id: string) => all<Member>(`SELECT users.*, told, seen, last_bot, EXISTS (SELECT 1 FROM bots WHERE bots.user_id = users.id) AS bot
+const membersOf = (id: string) => all<Member>(`SELECT users.*, told, seen, last_bot, asked_by, EXISTS (SELECT 1 FROM bots WHERE bots.user_id = users.id) AS bot
   FROM group_members JOIN users ON users.id = group_members.user_id WHERE group_id = ? ORDER BY bot, users.name`, id);
 /** Who made the group and the admins change who is in it. Everyone can leave. */
 export const canEditGroup = (user: User, group: Group) => group.made_by === user.id || isStaff(user);
@@ -84,13 +84,26 @@ export function postInGroup(group: Group, user: User, text: string, files: strin
 /** Called at the end of every answer in the chat of a bot with a group, before the run is marked as done. */
 grouped.ended = (user, live, chat, status, error, text, id) => {
   const group = getGroup(chat.group_id!), members = group ? membersOf(group.id) : [], bot = members.find((item) => item.id === user.id);
-  if (!group || !bot || status === "cancelled") return;
-  const said = text.trim().replace(/\s*\[SILENT\]$/i, "").trim(), refs = madeSince(chat.id, live.startedAt);
-  if (status !== "completed") return void write(group.id, bot, "problem", `${bot.name} could not finish.${error ? ` ${error}` : ""}`, [], [], `run/${id}`);
-  if (!said && !refs.length) return;
+  if (!group || !bot) return;
+  // The bot that waits for this answer hears it too, also when it went wrong.
+  const others = members.filter((item) => item.bot && item.id !== bot.id), asker = others.filter((item) => item.id === bot.asked_by);
+  if (bot.asked_by) run("UPDATE group_members SET asked_by = NULL WHERE group_id = ? AND user_id = ?", group.id, bot.id);
+  if (status === "cancelled") return;
+  const said = text.trim().replace(/\s*\[SILENT\]$/i, "").trim(), refs = madeSince(chat.id, live.startedAt), failed = status !== "completed";
+  if (!failed && !said && !refs.length) return;
   // After a restart Koup can hear of the same end twice.
-  const message = write(group.id, bot, "text", said, filesIn(said), refs, `run/${id}`);
-  if (message) giveAll(group, namedIn(said, members.filter((item) => item.bot && item.id !== bot.id), false), message, bot);
+  const message = failed ? write(group.id, bot, "problem", `${bot.name} could not finish.${error ? ` ${error}` : ""}`, [], [], `run/${id}`) : write(group.id, bot, "text", said, filesIn(said), refs, `run/${id}`);
+  if (message) giveAll(group, [...new Set([...asker, ...failed ? [] : namedIn(said, others, false)])], message, bot);
+};
+
+/** A bot that asks another bot of its group with the tool `messages`. The answer goes to the group, and to the bot that waits for it. */
+askInGroup.ask = (from, to, text, wants, files) => {
+  const group = getGroup(from.chat!.group_id!), members = group ? membersOf(group.id) : [], me = members.find((item) => item.id === from.user.id), bot = members.find((item) => item.id === to.id);
+  if (!group || !me || !bot) return null;
+  const message = write(group.id, me, "text", namedIn(text, [bot], false).length ? text : `@${bot.name} ${text}`, [...new Set([...files, ...filesIn(text)])])!;
+  if (wants) run("UPDATE group_members SET asked_by = ? WHERE group_id = ? AND user_id = ?", me.id, group.id, bot.id);
+  giveAll(group, [bot], message, me);
+  return `Everyone sees your message to ${bot.name} in the group now. The answer comes into the group${wants ? " and into this chat by itself" : ""}.`;
 };
 
 export async function stopGroup(group: Group) {

@@ -79,8 +79,13 @@ function keep(from: Sender, kind: Message["kind"], to: User, toChat: Chat, text:
   return one<Message>("SELECT * FROM bot_messages WHERE id = ?", id)!;
 }
 
+/** In a group everyone reads along, so there a bot asks in the group. `src/groups.ts` fills this in and returns null for a bot that is not there. */
+export const askInGroup: { ask: (from: Sender, to: Bot, text: string, wants: boolean, files: string[]) => string | null } = { ask: () => null };
+
 /** `manages` is only for the work an admin gives through their own bot. */
 export async function sendToBot(from: Sender, to: Bot, text: string, wants: boolean, manages = false, files: string[] = []) {
+  const asked = from.chat?.group_id ? askInGroup.ask(from, to, text, wants, files) : null;
+  if (asked) return asked;
   if (askers(from.chat?.id ?? null).has(to.id)) throw new Error(`${to.name} is waiting for your answer here. Write it as your normal answer, and Koup passes it on.`);
   const before = one<{ to_chat: string }>("SELECT to_chat FROM bot_messages WHERE kind = 'bot' AND from_id = ? AND to_id = ? AND person_id IS ? AND to_chat IS NOT NULL ORDER BY at DESC LIMIT 1", from.user.id, to.id, from.person?.id ?? null);
   // One chat for each pair. The person can read it under Other chats of that bot, and nobody else can.
