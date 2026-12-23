@@ -128,7 +128,8 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Files cannot be sent to an app that Hermes connects.
 - The ChatGPT login is a copied token that cannot renew itself. It ends around 25 December 2026. Before then it has to be connected again, under Koup settings, System.
 - Hermes's own browser and its MCP installer are off, because they run outside Docker.
-- Bots were not yet tested with real WhatsApp. Real scheduled runs, messages, groups and a check-in started by hand were tested on 22 December 2026.
+- Real scheduled runs, messages, groups and a check-in started by hand were tested on 22 December 2026. On 23 December: check-ins at their own time, a WhatsApp message to the Test group, 3 people with 12 chats at once on the real AI (120 people on the fake), and `backup.sh` and `update.sh` in a practice copy, not on the server.
+- Through the T3 Code app a chat can list, start, read, write to and stop local Claude and Codex sessions. It cannot approve their permission questions: T3 Code does not allow that.
 - A bot can be switched off, but not deleted.
 - Not tested with the real AI: making a skill by describing it or from a chat, and a shared skill with scripts in the Docker container.
 - The founder's own skill `koup-analytics` (in their profile, not in Git) sends questions to the Koup analytics MCP first, and to the database, GHL and Windsor only to verify or when something is missing.

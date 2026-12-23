@@ -25,7 +25,7 @@ Rule for all of it: behaviour goes into code and tools. No strict rules in the b
 - Right against the live database: Meta spend and clicks (total, top 5, one client, 14 days, yesterday), Google spend, bookings, revenue, GHL contacts. Windsor and live GHL gave the same as Koup or the source.
 - Analytics tokens are the same as what Hermes counted, for all 5 accounts used.
 - Found and fixed: a bot in a group asked another bot outside the group; a failed schedule showed lines of Python; a long file name squeezed its badge.
-- Not tested: a change in the real Meta, WhatsApp, a real phone, a check-in at its own hour.
+- Not tested: a change in the real Meta, a real phone.
 - A bot cannot change the model of a schedule. It did the missing work, and Koup told the owner after the second failure.
 
 ## Independent review (23 December 2026)
