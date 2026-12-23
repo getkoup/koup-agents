@@ -41,6 +41,17 @@ test("a check-in with nothing to say stays invisible", async () => {
   expect([chat.title, chat.unread, (await chatOf("maya", chat.id)).items]).toEqual(["Check-ins", false, []]);
 }, 40_000);
 
+test("a check-in that still waits is not followed by a second one right away", async () => {
+  const before = koup.fake.mode.wakes.length, due = () => db("UPDATE care SET next_at = 1 WHERE user_id = ?", ads);
+  koup.fake.mode.now = "full"; due();
+  await until(() => care("olga", ads), (value) => value.next > Date.now());
+  due(); await until(() => care("olga", ads), (value) => value.next > Date.now());
+  koup.fake.mode.now = "normal";
+  await until(async () => koup.fake.mode.wakes.length, (count) => count > before);
+  await Bun.sleep(7000);
+  expect(koup.fake.mode.wakes.length).toBe(before + 1);
+}, 60_000);
+
 test("news of a check-in is shown, for someone's own bot in the one chat", async () => {
   koup.fake.mode.wake = "The spend of today is twice the budget.";
   await call("olga", `/care?bot=${ads}`, "POST");

@@ -159,7 +159,8 @@ export function startCare() {
   setInterval(() => {
     for (const { user_id } of all<Care>("SELECT * FROM care WHERE every > 0 AND next_at <= ? ORDER BY next_at", Date.now())) {
       const user = getUser(user_id)!;
-      try { if (user.active) wake(user); else setCare(user, careOf(user).every); } catch (error) { console.error(`check-in of ${user.profile}: ${(error as Error).message}`); }
+      // Nobody is woken who is off, or who is still at the last check-in. The next time comes as usual.
+      try { if (!user.active || !wake(user)) setCare(user, careOf(user).every); } catch (error) { console.error(`check-in of ${user.profile}: ${(error as Error).message}`); }
     }
   }, 5000);
   const check = () => void look().catch((error) => console.error(`self-check: ${(error as Error).message}`));
