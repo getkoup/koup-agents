@@ -3,14 +3,24 @@ const WIDE = 60, SIZE = 300, GRID = WIDE * 2, HAIRS = 9500;
 /** Where the picture starts, in the field of 48 by 48 of a face. The fur is a little wider than the shape. */
 export const FUR_AT = -(WIDE - 48) / 2;
 type Spot = { inside: boolean; deep: number; x: number; y: number; z: number };
-/** Fur needs its own tones: hue, saturation and lightness. The keys are the colours in face.tsx. */
+/** Fur needs its own tones: hue, saturation and lightness. The keys are the colours in face.tsx. Any other colour keeps its own tone, a little lighter. */
 const TONES: Record<string, [number, number, number]> = { "#55c078": [139, 46, 54], "#ee7a35": [22, 84, 56], "#3f83f0": [217, 84, 58], "#8b63f2": [257, 84, 66], "#e9b13a": [41, 80, 57], "#e84f94": [333, 76, 62], "#f4f4f4": [215, 12, 92], "#8d949b": [210, 7, 60] };
 
 const canvas = (size: number) => { const made = document.createElement("canvas"); made.width = made.height = size; return made; };
+const toneOf = (colour: string): [number, number, number] => {
+  const known = TONES[colour]; if (known) return known;
+  const pen = canvas(1).getContext("2d", { willReadFrequently: true })!; pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1);
+  const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map((one) => one / 255) as [number, number, number], top = Math.max(r, g, b), low = Math.min(r, g, b), far = top - low, light = (top + low) / 2;
+  const hue = !far ? 0 : top === r ? ((g - b) / far + 6) % 6 : top === g ? (b - r) / far + 2 : (r - g) / far + 4;
+  return [Math.round(hue * 60), far ? Math.round(far / (1 - Math.abs(2 * light - 1)) * 100) : 0, Math.round(light * 100) + 2];
+};
 const trace = (pen: CanvasRenderingContext2D, head: string) => {
   const path = head.match(/ d="([^"]+)"/)?.[1], shape = path ? new Path2D(path) : new Path2D();
   if (!path) { const [x, y, width, height, round] = ["x", "y", "width", "height", "rx"].map((key) => Number(head.match(new RegExp(` ${key}="([^"]+)"`))?.[1] ?? 0)) as [number, number, number, number, number]; shape.roundRect(x, y, width, height, round); }
   pen.fill(shape);
+  // A second path is cut out, together with a small gap around it.
+  const cut = head.match(/ data-cut="([^"]+)"/)?.[1];
+  if (cut) { const hole = new Path2D(cut); pen.save(); pen.globalCompositeOperation = "destination-out"; pen.lineWidth = 5; pen.lineJoin = "round"; pen.strokeStyle = "#000"; pen.fill(hole); pen.stroke(hole); pen.restore(); }
 };
 const bodies = new Map<string, (x: number, y: number) => Spot>();
 /** How deep each point lies in the shape, and which way its fur points. */
@@ -31,14 +41,14 @@ function bodyOf(head: string) {
 /** The same "random" numbers each time, so a bot always looks the same. */
 const dice = (seed: number) => () => { seed = Math.imul(seed ^ seed >>> 15, seed | 1); seed ^= seed + Math.imul(seed ^ seed >>> 7, seed | 61); return ((seed ^ seed >>> 14) >>> 0) / 4294967296; };
 
-function picture(head: string, colour: string) {
-  const made = canvas(SIZE), pen = made.getContext("2d")!, body = bodyOf(head), roll = dice(91), [hue, sat, light] = TONES[colour] ?? TONES["#55c078"]!;
+function picture(head: string, colour: string, length: number) {
+  const made = canvas(SIZE), pen = made.getContext("2d")!, body = bodyOf(head), roll = dice(91), [hue, sat, light] = toneOf(colour);
   pen.scale(SIZE / WIDE, SIZE / WIDE); pen.translate(-FUR_AT, -FUR_AT); pen.lineCap = "round";
   const base = pen.createLinearGradient(12, 4, 32, 44); base.addColorStop(0, `hsl(${hue + 4} ${sat}% ${Math.min(96, light * 1.1)}%)`); base.addColorStop(1, `hsl(${hue - 6} ${sat}% ${light * .72}%)`); pen.fillStyle = base; trace(pen, head);
   const hairs: [number, number, Spot][] = [];
   while (hairs.length < HAIRS) { const x = roll() * 48, y = roll() * 48, spot = body(x, y); if (spot.inside) hairs.push([x, y, spot]); }
   for (const [x, y, spot] of hairs.sort((a, b) => a[2].deep - b[2].deep)) {
-    const long = 2.5 * (.75 + roll() * .4), bend = (roll() - .5) * .3, toX = x + (spot.x * .85 + bend) * long, toY = y + (spot.y * .7 + .42) * long, shine = light * (.77 + (-spot.x * .32 - spot.y * .6 + spot.z * .55) * .36);
+    const long = length * (.75 + roll() * .4), bend = (roll() - .5) * .3, toX = x + (spot.x * .85 + bend) * long, toY = y + (spot.y * .7 + .42) * long, shine = light * (.77 + (-spot.x * .32 - spot.y * .6 + spot.z * .55) * .36);
     pen.strokeStyle = `hsl(${hue - spot.y * 5} ${sat}% ${Math.min(98, shine + (roll() - .5) * 4.5)}% / ${spot.deep < 1.5 ? .5 : .6})`; pen.lineWidth = .13 + roll() * .15;
     pen.beginPath(); pen.moveTo(x, y); pen.quadraticCurveTo((x + toX) / 2 + spot.x * .35, (y + toY) / 2 - .25, toX, toY); pen.stroke();
   }
@@ -50,9 +60,9 @@ let last: Promise<unknown> = Promise.resolve();
 export const furOf = {
   ready: (head: string, colour: string) => done.get(head + colour) ?? "",
   /** Draws one at a time and lets the page breathe in between. */
-  draw(head: string, colour: string) {
+  draw(head: string, colour: string, length = 2.5) {
     const key = head + colour, old = waiting.get(key); if (old) return old;
-    const next = last.then(() => new Promise<string>((ok) => setTimeout(() => { let made = ""; try { made = picture(head, colour); } catch { /* The flat shape stays. */ } done.set(key, made); ok(made); })));
+    const next = last.then(() => new Promise<string>((ok) => setTimeout(() => { let made = ""; try { made = picture(head, colour, length); } catch { /* The flat shape stays. */ } done.set(key, made); ok(made); })));
     last = next; waiting.set(key, next); return next;
   },
 };

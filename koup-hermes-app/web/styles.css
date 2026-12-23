@@ -108,14 +108,14 @@ height:100dvh;display:flex;position:relative;overflow:hidden;background:var(--bg
 /* login */
 .app:has(>.login){background:radial-gradient(70% 55% at 50% 0,var(--soft),transparent) var(--bg);overflow:auto}
 .login{margin:auto;width:380px;max-width:calc(100% - 32px);padding:34px 34px 26px;background:var(--bg);border:1px solid var(--line);border-radius:22px;box-shadow:0 18px 50px -20px #0000002e;text-align:center}
-.login .logo{width:64px;height:64px;display:block;margin:0 auto 16px}.app .login h1{font-size:23px}.login h1+.small{font-size:14.5px;margin-top:3px}.login label{display:block;font-size:13px;font-weight:500;margin:16px 0 5px;text-align:left}.app .login .inp{height:44px;font-size:16px}
+.login .koup{width:64px;height:64px;display:block;margin:0 auto 16px}.app .login h1{font-size:23px}.login h1+.small{font-size:14.5px;margin-top:3px}.login label{display:block;font-size:13px;font-weight:500;margin:16px 0 5px;text-align:left}.app .login .inp{height:44px;font-size:16px}
 .pw{display:block;position:relative}.app .pw .inp{padding-right:62px}.app .pw .lk{position:absolute;right:5px;top:5px;height:34px}.app .pw .lk:hover{color:var(--fg)}.app .login .err{margin-top:14px;text-align:left}.app .login .btn{width:100%;justify-content:center;margin-top:20px;height:44px;font-size:15px}.app .login .btn.p:hover{background:color-mix(in srgb,var(--acc) 88%,var(--fg))}.app .login .last{margin-top:16px}
 @media(max-width:480px){.login{border:0;box-shadow:none;background:none;padding:24px 8px}}
 /* logo */
 .app{--acc2:color-mix(in srgb,var(--acc) 62%,#fff)}.app.dark{--acc2:color-mix(in srgb,var(--acc) 62%,#000)}.app[data-c=blue]{--acc2:#6f9bf2}.app.dark[data-c=blue]{--acc2:#4d78dc}
-.logo{width:24px;height:24px;flex:none;overflow:visible}.logo .lb{fill:var(--acc2)}.logo .lf{fill:var(--acc)}.logo .le{fill:var(--accfg)}
+.koup{width:24px;height:24px;flex:none;overflow:visible}.koup .lb{fill:var(--acc2)}.koup .lf{fill:var(--acc)}.koup .le{fill:var(--accfg)}
 /* while a new version starts */
-.updating{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;background:var(--bg);animation:q-in .3s}.updating .logo{width:120px;height:120px}.updating .l1,.updating .l2{animation:bob 2s ease-in-out infinite}.updating .l2{animation-delay:-1s}.updating .le{animation:blink 4s infinite;transform-box:fill-box;transform-origin:center}.updating .l2 .le{animation-delay:-1.5s}
+.updating{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;background:var(--bg);animation:q-in .3s}.updating .koup{width:120px;height:120px}.updating .l1,.updating .l2{animation:bob 2s ease-in-out infinite}.updating .l2{animation-delay:-1s}.updating .le{animation:blink 4s infinite;transform-box:fill-box;transform-origin:center}.updating .l2 .le{animation-delay:-1.5s}
 .ubar{width:220px;max-width:80%;height:5px;border-radius:5px;background:var(--line);margin:34px 0 24px;overflow:hidden}.ubar i{display:block;height:100%;width:0;border-radius:5px;background:var(--acc)}.updating.done .ubar i{transition:width .3s}.app .updating h1{font-size:26px;text-wrap:balance}.updating p{color:var(--mut);font-size:15.5px;margin-top:4px!important}
 @media(prefers-reduced-motion:reduce){.updating,.updating *{animation:none!important}}
 .app .back{color:var(--mut);font-size:13px;margin-bottom:10px}
