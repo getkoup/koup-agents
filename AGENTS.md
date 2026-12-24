@@ -38,6 +38,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Analytics, for the owner (admins see only tokens by person and agent): every upload and change, tokens by person, agent and chat, trends, and the ChatGPT limits.
 - Settings are a window over the chat, so the list of bots stays visible. Settings of a bot: general, instructions, apps, skills, memory, people. Koup settings: general (account and look), and for the owner people, company apps, Meta ads and system. Routines are beside the chat.
 - Connect apps is its own window: a list of checked apps to connect with one click, what is connected, and adding one by its link. Slack, HubSpot, Asana, Box and Google are not in it, because Koup must first be registered with them. No sign-in was tried with a real account.
+- Claude Code and Codex: a person connects their own computer under Apps, and sees its running and past sessions at the side. Only that person sees them, not even the owner.
 
 ## How a message travels
 1. `web/chat.tsx` sends it to `src/server.ts`.
@@ -58,6 +59,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Files named in a text, for the server and the screens | `src/files-in.ts` |
 | Text that is not sent yet (one draft for each chat), and `Safe`, which keeps a broken part from taking the page away | `web/ui.tsx` |
 | Check-ins and failed work | `src/care.ts` |
+| Claude Code and Codex on a person's computer | `src/computers.ts`, `helper/koup-helper.mjs` (what runs on that computer), `web/sessions.tsx` |
 | Runs, events and what is shown | `src/runs.ts`, `src/live.ts`, `src/transcript.ts` |
 | Reading old chats straight from Hermes's database | `src/history.ts` |
 | Models and `/` skills | `src/models.ts` |
@@ -117,6 +119,7 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - `tests/sharing.test.ts` checks sharing between accounts, suggestions, every right in Meta and Analytics.
 - `tests/roles.test.ts` checks the owner, admin and user rights, and deleting a person.
 - `tests/main-chat.test.ts` checks the one chat, messages that wait, starting over, and who sees what.
+- `tests/computers.test.ts` checks the Claude Code and Codex connection with the real helper and made-up sessions.
 - `tests/live.ts` uses the real app and the real ChatGPT login. Run only the parts you need.
 - The live app runs from the folder in `WorkingDirectory` of `koup-app.service`. Check it before you edit: that folder is live after the next restart.
 
@@ -130,6 +133,7 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Hermes's own browser and its MCP installer are off, because they run outside Docker.
 - Real scheduled runs, messages, groups and a check-in started by hand were tested on 22 December 2026. On 23 December: check-ins at their own time, a WhatsApp message to the Test group, 3 people with 12 chats at once on the real AI (120 people on the fake), and `backup.sh` and `update.sh` in a practice copy, not on the server.
 - Through the T3 Code app a chat can list, start, read, write to and stop local Claude and Codex sessions. It cannot approve their permission questions: T3 Code does not allow that.
+- Claude Code and Codex in Koup is step 1 of 3: connect, see running and past sessions, save, delete. Still to build: Yes/No questions and results in the chat, then writing from Koup and access for agents. Not tried: a Mac, the prompt pasted into a real Claude Code or Codex, and the background service on a real login. Hiding keys in sessions works by pattern, so an unusual key can get through.
 - A bot can be switched off, but not deleted.
 - Not tested with the real AI: making a skill by describing it or from a chat, and a shared skill with scripts in the Docker container.
 - The founder's own skill `koup-analytics` (in their profile, not in Git) sends questions to the Koup analytics MCP first, and to the database, GHL and Windsor only to verify or when something is missing.

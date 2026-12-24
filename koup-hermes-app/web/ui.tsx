@@ -127,6 +127,12 @@ export function changed() {
   window.dispatchEvent(new Event("koup-rows")); window.dispatchEvent(new Event("koup-reload-chat"));
   window.dispatchEvent(new CustomEvent("koup-event", { detail: { type: "artifact-gone" } }));
 }
+/** Other computers in the Wi-Fi open Koup without https, and there the browser has no clipboard for pages. */
+export async function copyText(text: string) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text).then(() => true, () => false);
+  // In an open window only what is inside that window can be selected.
+  const box = document.createElement("textarea"), place = document.querySelector("dialog:modal") ?? document.body; box.value = text; box.style.cssText = "position:fixed;opacity:0"; place.append(box); box.select(); const worked = document.execCommand("copy"); box.remove(); return worked;
+}
 export const pin = (id: string, on: boolean, where = "") => attempt(() => api("/pins", "PUT", { id, on })).then((worked) => { if (worked) { toast(on ? `Pinned${where}.` : "Unpinned."); changed(); } });
 
 /** What was just deleted. It disappears at once, but is only really deleted when the time to undo it is over. */

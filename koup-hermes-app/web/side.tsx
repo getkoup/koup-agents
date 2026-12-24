@@ -3,6 +3,7 @@ import type { Me, Side as SideData, State } from "./api.ts";
 import { Face } from "./face.tsx";
 import { GroupFace } from "./group.tsx";
 import { Grip } from "./grip.tsx";
+import { SideSessions } from "./sessions.tsx";
 import { go, Icon, useClose, type IconName } from "./ui.tsx";
 
 const DOING: Record<State, string> = { need: "Needs your yes", work: "Working now", off: "Turned off", idle: "" };
@@ -29,7 +30,7 @@ export function Side({ me, side, path, shut, to, logout }: { me: Me; side: SideD
       {!query && <button className={`b-own ${mine ? "on" : ""}`} aria-current={mine ? "page" : undefined} onClick={() => to("/")}><span className="b-face"><Face face={me.face} mood={side?.my.state ?? "idle"} />{side && (side.my.unread || side.my.others > 0) && !mine && <i className="un" aria-label="New" />}</span><span className="one">My bot · {me.name.split(" ")[0]}</span></button>}
       {[...groups.map((group) => ({ at: group.at, row: <button key={group.id} className={`b-row ${inside === group.id ? "on" : ""} ${group.unread && inside !== group.id ? "b-new" : ""}`} aria-current={inside === group.id ? "page" : undefined} onClick={() => to(`/groups/${group.id}`)}><GroupFace faces={group.faces} />
         <span className="b-tx"><span className="b-nm"><b className="one">{group.name}</b><em>{when(group.at)}</em></span><span className={`b-sub ${group.state}`}><span className="one">{DOING[group.state] || group.preview || "Say hello"}</span>{group.unread && inside !== group.id && <i className="un" aria-label="New" />}</span></span></button> })), ...bots.map((bot) => ({ at: bot.at, row: botRow(bot) }))].sort((a, b) => b.at - a.at).map((one) => one.row)}
-      {side && !bots.length && !groups.length && <p className="small b-none">{query ? "Nothing found." : side.canMake ? "Make your first bot with the + on top." : "Bots that are shared with you will be here."}</p>}</div>
+      {side && !bots.length && !groups.length && <p className="small b-none">{query ? "Nothing found." : side.canMake ? "Make your first bot with the + on top." : "Bots that are shared with you will be here."}</p>}<SideSessions path={path} find={query.trim()} to={to} /></div>
     <div className="b-me" ref={box}>{menu && <div className="menu b-menu">{page("art", "Artifacts", "/artifacts")}{me.role !== "user" && page("bars", "Analytics", "/analytics")}<hr />{page("gear", "Koup settings", "/settings")}<button className="row" onClick={logout}><Icon name="out" /><span>Log out</span></button></div>}
       <button className="b-who" onClick={() => go("/settings")}><span className="av">{me.name[0]}</span><span className="one">{me.name}</span></button>
       <button className="b-round" aria-label="Menu" title="Menu" aria-haspopup="true" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="grid" /></button></div></aside>;

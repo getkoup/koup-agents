@@ -3,6 +3,7 @@ import { api, type Care, type Me } from "./api.ts";
 import type { Bot } from "./bot.tsx";
 import { useNews } from "./bot.tsx";
 import { ConnectApps, Connected, useApps } from "./connect.tsx";
+import { MyComputer } from "./sessions.tsx";
 import { Face, LookPick } from "./face.tsx";
 import { Look, SetWindow, type SetItem } from "./parts.tsx";
 import { Card, Line, Oops, sayAdded } from "./settings.tsx";
@@ -88,7 +89,7 @@ function Instructions({ bot, change }: { bot: Bot | null; change: Change }) {
 
 function Apps({ bot, reload }: { bot: Bot | null; reload: () => void }) {
   const apps = useApps(bot, reload), [adding, setAdding] = useState(false), meta = () => void leave(() => go("/settings/meta"));
-  return <Part text="What it can look things up in, or work with." action={<button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Connect apps</button>}><Connected apps={apps} toMeta={bot ? meta : undefined} />
+  return <Part text="What it can look things up in, or work with." action={<button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Connect apps</button>}><Connected apps={apps} toMeta={bot ? meta : undefined} />{!bot && <MyComputer />}
     {bot && apps.on.length > 0 && <p className="small">“Ask first” needs a person in the chat. Choose “by itself” for routines that change something.</p>}{adding && <ConnectApps apps={apps} whose={bot?.name ?? "your bot"} close={() => setAdding(false)} />}</Part>;
 }
 

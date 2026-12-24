@@ -121,6 +121,16 @@ CREATE TABLE IF NOT EXISTS meta_budgets (
 CREATE TABLE IF NOT EXISTS token_days (
   day TEXT NOT NULL, user_id TEXT NOT NULL, session_id TEXT NOT NULL, kind TEXT NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cached INTEGER NOT NULL, calls INTEGER NOT NULL,
   PRIMARY KEY (user_id, session_id, day, model));
+-- A person's own computer that shows its Claude Code and Codex sessions here. Only the person sees them.
+-- kinds is what is connected, save_from the moment from which sessions are saved (0: the old ones too). Without a token it is disconnected, and only what was saved is left.
+CREATE TABLE IF NOT EXISTS computers (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, machine TEXT NOT NULL, name TEXT NOT NULL,
+  token_hash TEXT UNIQUE, kinds TEXT NOT NULL DEFAULT '[]', save INTEGER NOT NULL DEFAULT 1, save_from INTEGER NOT NULL, seen_at INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE (user_id, machine));
+CREATE TABLE IF NOT EXISTS connect_codes (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, old INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+-- pos is how far the file on the computer was read, n how many lines of it are saved. A hidden one was deleted here and does not come back.
+CREATE TABLE IF NOT EXISTS code_sessions (id TEXT PRIMARY KEY, computer_id TEXT NOT NULL REFERENCES computers(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, ref TEXT NOT NULL,
+  title TEXT NOT NULL, folder TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL, pos INTEGER NOT NULL DEFAULT 0, n INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, UNIQUE (computer_id, kind, ref));
+CREATE INDEX IF NOT EXISTS code_sessions_of ON code_sessions(user_id, at);
+CREATE TABLE IF NOT EXISTS code_items (session_id TEXT NOT NULL REFERENCES code_sessions(id) ON DELETE CASCADE, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (session_id, n)) WITHOUT ROWID;
 -- The names of deleted people, so the lists of uploads and tokens still say who it was.
 CREATE TABLE IF NOT EXISTS gone (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 -- Choices for the whole of Koup.

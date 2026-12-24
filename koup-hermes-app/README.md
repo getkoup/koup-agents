@@ -109,6 +109,13 @@ docker build -t koup-browser:1 browser
 - Waiting messages are picked up again after a Koup restart.
 - Old chats are read straight from the profile's `state.db`, read-only (`src/history.ts`), so they open while Hermes is busy. If the tables look different than expected, Koup asks Hermes instead. After a Hermes update, compare both ways before trusting it.
 
+## Claude Code and Codex
+- A person connects their computer under Settings of their own bot, Apps. Koup gives a one-time code (10 minutes) inside a prompt for Claude Code or Codex, or as a terminal command.
+- `helper/koup-helper.mjs` runs on that computer as the service `koup-helper` (systemd, or launchd on a Mac), with its key in `~/.koup`. It only calls Koup, reads session files, and cannot run anything Koup sends.
+- Koup saves sessions in `code_sessions` and `code_items`. With saving off, a session is only held in memory while someone looks at it. "Delete" removes what Koup saved, not the files on the computer.
+- Keys and passwords are hidden on the computer before sending (`hide`). This works by pattern and is not complete.
+- Disconnect in Koup makes the helper remove its key and its service.
+
 ## Messages between bots and people
 - The tool `messages` (`src/messages.ts`) can `send`, `list` and `answer`. The messages are in the table `bot_messages`.
 - Files go along: Koup copies them into the other side's `/workspace/uploads`.

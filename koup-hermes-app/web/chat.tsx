@@ -7,7 +7,7 @@ import { ChatArtifacts, isImage, isVideo, Made, Viewing } from "./artifacts.tsx"
 import { Face, type Mood } from "./face.tsx";
 import { toolName } from "../src/tool-name.ts";
 import { filesIn } from "../src/files-in.ts";
-import { attempt, changed, day, draft, type DraftFile, draftOf, go, Icon, type IconName, keepSame, More, openChat, pin, PinButton, recall, remember, removeLater, Rename, Safe, setDraft, toast, useClose, useDraft } from "./ui.tsx";
+import { copyText, attempt, changed, day, draft, type DraftFile, draftOf, go, Icon, type IconName, keepSame, More, openChat, pin, PinButton, recall, remember, removeLater, Rename, Safe, setDraft, toast, useClose, useDraft } from "./ui.tsx";
 
 const fileUrl = (path: string, person?: string) => `/api/files?path=${encodeURIComponent(path)}${person ? `&person=${person}` : ""}`;
 const fileName = (path: string) => path.split("/").at(-1)!;
@@ -116,11 +116,7 @@ function Talks({ data, person }: { person?: string; data: { from: string; to: st
 export function Tools({ item, again, edit }: { item: { text: string; at: number }; again?: () => void; edit?: () => void }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    // Other computers in the Wi-Fi open Koup without https, and there the browser has no clipboard for pages.
-    let worked = true;
-    if (navigator.clipboard) await navigator.clipboard.writeText(item.text).catch(() => { worked = false; });
-    else { const box = document.createElement("textarea"); box.value = item.text; box.style.cssText = "position:fixed;opacity:0"; document.body.append(box); box.select(); worked = document.execCommand("copy"); box.remove(); }
-    if (!worked) return toast("Your browser did not allow copying.");
+    if (!await copyText(item.text)) return toast("Your browser did not allow copying.");
     setCopied(true); setTimeout(() => setCopied(false), 1400);
   };
   return <div className="q-tools"><span>{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>{item.text && <button onClick={() => void copy()}><Icon name={copied ? "check" : "copy"} />{copied ? "Copied" : "Copy"}</button>}

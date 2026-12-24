@@ -31,6 +31,7 @@ import { artifactsFor, chatItems, dropWaiting, forgetWaiting, getChat, getUser, 
 import { canEditGroup, deleteGroup, getGroup, goOn, groupFile, groupRows, myGroup, newGroup, postInGroup, setMembers, stopGroup, viewGroup } from "./groups.ts";
 import { otherChats, sideOf, workOf } from "./overview.ts";
 import { listJobs, startScheduleDelivery } from "./schedules.ts";
+import { computersOf, deleteSaved, deleteSession, disconnectComputer, handleComputer, HELPER, KINDS, newCode, openSession, Refused, sessionsOf, setComputer, watchComputers } from "./computers.ts";
 
 class Problem extends Error { constructor(message: string, readonly status = 400) { super(message); } }
 type Req = Bun.BunRequest<any>;
@@ -48,6 +49,7 @@ function checkOrigin(req: Request) {
   if ((origin && new URL(origin).host !== req.headers.get("host")) || (site && !["same-origin", "none"].includes(site))) throw new Problem("Request refused.", 403);
 }
 const failed = (error: unknown) => {
+  if (error instanceof Refused) return Response.json({ error: error.message }, { status: error.status });
   if (error instanceof Problem || error instanceof HermesError) return Response.json({ error: error.message }, { status: error instanceof HermesError && error.status === 401 ? 502 : error.status });
   if (error instanceof z.ZodError) return Response.json({ error: error.issues[0]?.message ?? "Check what you typed." }, { status: 400 });
   console.error(error);
@@ -377,7 +379,7 @@ const tellSkills = (people: User[]) => { for (const target of people) { writePro
 const server = Bun.serve({
   hostname: config.host, port: config.port, idleTimeout: 0, maxRequestBodySize: config.maxUploadBytes + 1024 * 1024, development: process.env.NODE_ENV !== "production",
   routes: {
-    "/": index, "/chat/:id": index, "/schedules": index, "/artifacts": index, "/bots": index, "/bots/*": index, "/agents": index, "/agents/*": index, "/groups/*": index, "/analytics": index, "/analytics/*": index, "/settings": index, "/settings/*": index,
+    "/": index, "/chat/:id": index, "/schedules": index, "/artifacts": index, "/bots": index, "/bots/*": index, "/agents": index, "/agents/*": index, "/groups/*": index, "/sessions": index, "/sessions/*": index, "/analytics": index, "/analytics/*": index, "/settings": index, "/settings/*": index,
     "/mcp": handleMcp,
     "/api/login": { POST: login },
     "/api/logout": { POST: guard((req, user) => { const login = hash(req.cookies.get("koup_login")!); run("DELETE FROM logins WHERE token_hash = ?", login); hangUp(user.id, { only: login }); req.cookies.delete("koup_login"); }) },
@@ -398,6 +400,21 @@ const server = Bun.serve({
       hangUp(user.id, { but: hash(req.cookies.get("koup_login")!) });
     }) },
     "/api/events": { GET: guard(events) },
+    // Claude Code and Codex on someone's own computer. The first two are for the helper there.
+    "/connect/koup-helper.mjs": () => new Response(Bun.file(HELPER), { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" } }),
+    "/api/computer/:what": { POST: (req) => handleComputer(req, req.params.what) },
+    "/api/computers": {
+      GET: guard((_req, user) => computersOf(user)),
+      POST: guard(async (req, user) => { const body = await read(req, z.object({ kind: z.enum(KINDS), old: z.boolean() })); return newCode(user, body.kind, body.old); }),
+    },
+    "/api/computers/:id": { PATCH: guard(async (req, user) => setComputer(user, req.params.id, await read(req, z.object({ save: z.boolean().optional(), old: z.literal(true).optional() })))) },
+    "/api/computers/:id/saved": { DELETE: guard((req, user) => deleteSaved(user, req.params.id)) },
+    "/api/computers/:id/:kind": { DELETE: guard((req, user) => disconnectComputer(user, req.params.id, z.enum(KINDS).parse(req.params.kind))) },
+    "/api/sessions": { GET: guard((req, user) => { const query = new URL(req.url).searchParams; return sessionsOf(user, { find: (query.get("find") ?? "").slice(0, 100), many: Math.min(1000, Math.max(1, Number(query.get("many")) || 60)) }); }) },
+    "/api/sessions/:id": {
+      GET: guard((req, user) => { const query = new URL(req.url).searchParams, number = (name: string) => query.has(name) ? Math.max(0, Math.floor(Number(query.get(name)) || 0)) : undefined; return openSession(user, req.params.id, { after: number("after"), before: number("before") }); }),
+      DELETE: guard((req, user) => deleteSession(user, req.params.id)),
+    },
     "/api/chats": { GET: guard((_req, user) => chatList(user)), POST: guard(send) },
     "/api/chats/:id": {
       GET: guard(async (req, user) => {
@@ -827,6 +844,7 @@ resumeRuns();
 startScheduleDelivery();
 startCare();
 startCounting();
+watchComputers();
 void keepModelsFresh();
 const cleanUp = () => { for (const user of all<User>("SELECT * FROM users")) try { deleteOld(user, PHOTOS, 24 * 3_600_000); } catch (error) { console.error(`old pictures of ${user.profile}: ${(error as Error).message}`); } };
 cleanUp();

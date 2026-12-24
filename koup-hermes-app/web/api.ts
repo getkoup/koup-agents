@@ -28,6 +28,15 @@ export type Who = { id: string; name: string; email: string; role: Role; active:
 export type AppRow = { id: string; name: string; url: string; status: string; practice: boolean; meta?: boolean; can_use?: number; can_change?: number };
 export type Job = { id: string; name: string; prompt: string; when: string; on: boolean; next: string | null; last: string | null; lastStatus: string | null; today: number[]; chatId: string | null };
 
+/** Claude Code and Codex on the person's own computer. */
+export type CodeKind = "claude" | "codex";
+export type CodeRow = { id: string; kind: CodeKind; title: string; folder: string; state: "work" | "open" | "past"; at: number; saved: boolean };
+export type Sessions = { connected: boolean; running: CodeRow[]; past: CodeRow[]; more: boolean };
+/** What the person wrote, what it said, what it did, the result of that, or a small note. `n` counts from 1. */
+export type CodeItem = { n: number; k: "you" | "says" | "did" | "out" | "note"; id?: string; text: string; more?: string; bad?: boolean; at: number };
+export type CodeSession = CodeRow & { computer: string; online: boolean; saving: boolean; total: number; items: CodeItem[] };
+export type Computer = { id: string; name: string; kinds: CodeKind[]; online: boolean; seen: number; save: boolean; old: boolean; saved: number };
+
 /** How a bot looks after itself. `every` is in minutes, 0 is off. */
 export type Care = { every: number; next: number | null; last: number | null; result: "quiet" | "news" | "failed" | null; problems: { text: string; at: number }[] };
 

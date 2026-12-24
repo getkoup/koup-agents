@@ -7,6 +7,7 @@ import { Analytics } from "./analytics.tsx";
 import { BotSpace, OtherChats } from "./bot.tsx";
 import { BotSettings } from "./bot-settings.tsx";
 import { GroupEdit, GroupSpace } from "./group.tsx";
+import { SessionsPage, SessionView } from "./sessions.tsx";
 import { Side } from "./side.tsx";
 import { fitPanels } from "./grip.tsx";
 import { Logo, tabIcon, Updating } from "./logo.tsx";
@@ -100,7 +101,7 @@ function App() {
     <Side me={me} side={bots} path={under} shut={!side} to={to} logout={logout} />
     <main className="main"><Safe reset={under} instead={<>{top("")}<Broken /></>}>{isBot && part === "chats" ? <OtherChats key={id} me={me} id={id === "me" ? undefined : id} menu={burger} /> : isBot && id !== "me" ? <BotSpace key={id} me={me} id={id} chat={part === "c" ? more : undefined} rows={rows} side={bots} menu={burger} />
       : kind === "groups" ? id === "new" || !id ? <>{top("")}<div className="page"><div className="col"><GroupEdit me={me} /></div></div></> : <GroupSpace key={id} me={me} id={id} edit={part === "edit"} menu={burger} />
-      : kind === "agents" && id !== "me" ? <Agents me={me} path={under} top={top} /> : kind === "analytics" ? <>{top("")}<div className="page"><div className="wide">{me.role !== "user" ? <Analytics owner={me.role === "owner"} part={id} who={part} /> : <p className="small">This page is not open to you.</p>}</div></div></> : under === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : under === "/schedules" ? <>{top("")}<SchedulePage /></>
+      : kind === "agents" && id !== "me" ? <Agents me={me} path={under} top={top} /> : kind === "analytics" ? <>{top("")}<div className="page"><div className="wide">{me.role !== "user" ? <Analytics owner={me.role === "owner"} part={id} who={part} /> : <p className="small">This page is not open to you.</p>}</div></div></> : under === "/artifacts" ? <>{top("")}<div className="page"><div className="wide"><Library path="/artifacts" /></div></div></> : kind === "sessions" ? id ? <SessionView key={id} id={id} menu={burger} /> : <>{top("")}<SessionsPage /></> : under === "/schedules" ? <>{top("")}<SchedulePage /></>
       : <BotSpace key="my" me={me} chat={chatId ?? undefined} rows={rows} side={bots} menu={burger} />}</Safe></main>{shown && <Viewer shown={shown} look={vars} close={closeViewer} path={under} />}
     {setting && <Viewing.Provider value={inWindow}>{ofBot ? <BotSettings key={ofBot} me={me} id={ofBot} part={path.split("/")[4]} name={path.split("/")[5] && decodeURIComponent(path.split("/")[5]!)} look={look} close={() => go(under)} /> : <Settings me={me} path={path} look={look} close={() => go(under)} logout={logout} over={inner && <Viewer shown={inner} look={vars} close={() => setInner(null)} path={path} />} />}</Viewing.Provider>}{toastBox}</div></Viewing.Provider>;
 }
