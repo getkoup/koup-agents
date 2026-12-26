@@ -60,6 +60,9 @@ test("a bot asks another bot and gets the answer at once", async () => {
   expect(heard.reply).toContain("Message from the bot Maya's bot.");
   const told = last(await say("maya", "input", sales));
   expect(told).toContain("Meanwhile, in another chat, Maya's bot asked you for this person"); expect(last(await say("maya", "input", sales))).not.toContain("Meanwhile");
+  // What comes later stands below the answers that were there before.
+  await say("maya", messages({ action: "send", to: "Sales Bot", message: "later" }));
+  expect((await chatOf("maya", (await call("maya", "/side")).bots.find((bot: any) => bot.id === sales).chatId)).items.at(-1)).toMatchObject({ kind: "talk", data: { heard: true, text: "later" } });
   expect((await chatOf("maya", talk.id)).items[0]).toMatchObject({ text: "input", talk: { kind: "ask", bot: true, name: "Maya's bot" } });
   expect([(await raw("ben", `/chats/${talk.id}`)).status, (await raw("olga", `/chats/${talk.id}`)).status]).toEqual([404, 404]);
   expect(note(await say("maya", messages({ action: "send", to: "Sales Bot", message: "again" })), "talk").data.chat).toBe(talk.id);
