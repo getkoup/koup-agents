@@ -6,4 +6,9 @@ if [ "$1 $2" = "auth add" ]; then
   trap 'docker exec "$KOUP_HERMES_CONTAINER" pkill -f "auth add openai-codex"; exit 143' TERM INT
   docker exec "$KOUP_HERMES_CONTAINER" hermes "$@" & wait $!; exit $?
 fi
+if [ "$1" = "koup-python" ]; then
+  # A small program of Koup (src/hermes-apps.py) that uses the app connections of Hermes, as the user of Hermes and never as root.
+  exec docker exec -i -u 1000:1000 -e HOME=/opt/data "$KOUP_HERMES_CONTAINER" /opt/hermes/.venv/bin/python -I -c "import sys; sys.path.insert(0, '/opt/hermes')
+$2"
+fi
 exec docker exec "$KOUP_HERMES_CONTAINER" hermes "$@"

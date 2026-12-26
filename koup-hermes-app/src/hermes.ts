@@ -18,6 +18,7 @@ const HINT = [
   "Files in /workspace are kept. To give the user a file, save it in /workspace and write its full path.",
   "To show a chart, report, dashboard, page, prototype, diagram or picture, use the koup tool artifact instead of giving a file. Change an earlier one with its edit action.",
   "A schedule made in this chat posts its results back into this chat.",
+  "The koup tool messages reaches other bots and people. Answers come back into this chat by themselves.",
   "Company apps such as Meta Ads and any app the user added are reached with the koup tools: apps, use_app and add_app.",
 ].join(" ");
 

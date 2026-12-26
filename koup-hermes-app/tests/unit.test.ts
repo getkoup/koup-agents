@@ -1,3 +1,4 @@
+import { toolName } from "../src/tool-name.ts";
 import { expect, test } from "bun:test";
 import { applyChanges, findArtifacts, withoutMarks } from "../src/artifacts.ts";
 import { carryParts, changeRows, readData, replaceData, setParts, withoutData } from "../src/parts.ts";
@@ -18,6 +19,8 @@ test("schedule results are read, also when they contain headings", () => {
   const body = "# Cron Job: Morning\n\n## Prompt\n\n## Response\nold\n\n**Response Characters:** 12\n\n## Response\n\nAll good\n\n## Response\nmore";
   expect(parseOutput(body)).toEqual({ name: "Morning", text: "All good\n\n## Response\nmore", failed: false });
   expect(parseOutput("# Cron Job: Morning (FAILED)\n\n## Error\n\n```\nno login\n```")).toEqual({ name: "Morning", text: "no login", failed: true });
+  const python = 'Traceback (most recent call last):\n  File "/x/scheduler.py", line 2, in run_job\n    raise RuntimeError(\n        "x")\nRuntimeError: HTTP 400: wrong model';
+  expect(parseOutput(`# Cron Job: Morning (FAILED)\n\n## Error\n\n\`\`\`\n${python}\n\`\`\``).text).toBe("HTTP 400: wrong model");
 });
 test("a finished helper message is not shown as the person's", () => {
   const items = buildItems([{ id: 1, role: "user", content: "hi", timestamp: 1 }, { id: 2, role: "user", content: "[ASYNC DELEGATION COMPLETE — x]", timestamp: 2 }], []);
@@ -121,4 +124,24 @@ test("an email address is checked for typing mistakes and for a domain that gets
   expect(await emailProblem("a@nothing-here.com", none)).toContain("cannot receive emails");
   expect(await emailProblem("a@no-mail.com", async () => [{ exchange: "", priority: 0 }])).toContain("cannot receive emails");
   expect(await emailProblem("a@ouragency.com", offline)).toBeNull();
+});
+
+test("names of tools are shown in plain words", () => {
+  expect(toolName("GMAIL_CREATE_EMAIL_DRAFT", "Gmail")).toBe("create email draft");
+  expect(toolName("GOOGLEDRIVE_FIND_FILE", "Google Drive")).toBe("find file");
+  expect(toolName("ONE_DRIVE_GET_FILE", "OneDrive")).toBe("get file");
+  expect(toolName("create_ad", "Meta")).toBe("create ad");
+  expect(toolName("SEARCH", "Notion")).toBe("search");
+});
+
+test("a day of the month or a month counts from one in a schedule", async () => {
+  const { fits } = await import("../src/schedules.ts"), days = (part: string, top: number, low = 0) => Array.from({ length: top - low + 1 }, (_, i) => i + low).filter((day) => fits(part, day, top, low));
+  expect(days("*/2", 12, 1)).toEqual([1, 3, 5, 7, 9, 11]);
+  expect(days("*/6", 23)).toEqual([0, 6, 12, 18]);
+  expect(days("1-3,9", 12, 1)).toEqual([1, 2, 3, 9]);
+});
+test("names of files with spaces and with a percent sign are read", async () => {
+  const { plainPath } = await import("../web/chat.tsx");
+  expect(filesIn("See `/workspace/My report.pdf`, [this](/workspace/a%20b.csv) and /workspace/c.png")).toEqual(["/workspace/My report.pdf", "/workspace/a b.csv", "/workspace/c.png"]);
+  expect([plainPath("/workspace/a%20b.csv"), plainPath("/workspace/100%.pdf")]).toEqual(["/workspace/a b.csv", "/workspace/100%.pdf"]);
 });

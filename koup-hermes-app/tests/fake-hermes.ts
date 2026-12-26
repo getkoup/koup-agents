@@ -15,7 +15,7 @@ const SIGN_IN = (root: string) => `if [ "$1 $2" = "auth add" ]; then printf 'To 
 export function startFake(root: string, port: number) {
   const profiles = join(root, "data/profiles"), chats = new Map<string, Message[]>(), jobs = new Map<string, Job[]>(), runs = new Map<string, { events: object[]; status: string }>();
   const key = (profile: string, id: string) => `${profile}/${id}`;
-  const keys = new Map<string, string>(), tries: string[] = [], mode = { now: "normal" as "normal" | "busy" | "full" | "broken" };
+  const keys = new Map<string, string>(), tries: string[] = [], mode = { now: "normal" as "normal" | "busy" | "full" | "broken", wake: "[SILENT]", wakes: [] as string[] };
   let count = 0;
   mkdirSync(profiles, { recursive: true });
   writeFileSync(join(root, "h"), `#!/bin/sh\n[ "$1 $2" = "profile create" ] && mkdir -p "${profiles}/$3"\n[ "$1 $2" = "profile delete" ] && rm -rf "${profiles}/$3"\n[ "$4" = "refresh-prompts" ] && echo "$2" >> "${root}/refreshed"\n${SIGN_IN(root)}exit 0\n`, { mode: 0o700 });
@@ -47,7 +47,7 @@ export function startFake(root: string, port: number) {
     store(profile).query("INSERT INTO messages (id, session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp, display_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(row.id, chat, row.role, row.content, row.tool_call_id ?? null, row.tool_calls ? JSON.stringify(row.tool_calls) : null, row.tool_name ?? null, row.timestamp, row.id);
   };
   async function answer(profile: string, chat: string, runId: string, input: string) {
-    const run = runs.get(runId)!, text = input.replace(/^<koup-notes>[\s\S]*?<\/koup-notes>\n\n/, ""), id = key(profile, chat);
+    const run = runs.get(runId)!, text = input.replace(/^<koup-notes>[\s\S]*?<\/koup-notes>\n\n/, "").replace(/\n\n<koup-files>[\s\S]*$/, ""), id = key(profile, chat);
     const tool = async (name: string, args: object, work: () => Promise<string>) => {
       const call = `c${++count}`;
       run.events.push({ event: "tool.started", tool: name, tool_call_id: call, preview: "" });
@@ -63,10 +63,17 @@ export function startFake(root: string, port: number) {
     add(id, { role: "user", content: input });
     await sleep(100);
     // "do artifact {...}" calls one of Koup's tools. "task Name" makes a schedule. "wait 900" takes its time.
-    const asked = text.match(/^do (\w+) (\{[\s\S]*\})$/), task = text.match(/(?:^task |\bevery (?:hour|morning|day|evening|week)\b)(.*)/i);
-    if (asked) said = await ask(asked[1]!, JSON.parse(asked[2]!));
+    const asked = text.match(/^(?:@.* )?do (\w+) (\{[\s\S]*\})$/), task = text.match(/(?:^task |\bevery (?:hour|morning|day|evening|week)\b)(.*)/i);
+    // "swap A and B" makes two bots of a group write to each other without an end.
+    const swap = text.match(/swap (.+) and (.+)$/);
+    // A check-in finds nothing, unless a test says so. "break" ends in the middle, like after a crash.
+    if (input.startsWith("<koup-notes>\nKoup woke you up")) { said = mode.wake; mode.wakes.push(text); }
+    else if (text.startsWith("break")) { run.status = "failed"; run.events.push({ event: "run.failed", error: text.slice(6) || "The connection broke" }); return; }
+    else if (swap) said = `@${swap[2]} swap ${swap[2]} and ${swap[1]}`;
+    else if (asked) said = await ask(asked[1]!, JSON.parse(asked[2]!));
     else if (text === "instructions") said = readFileSync(join(profiles, profile, "SOUL.md"), "utf8");
-    else if (text === "input") said = input;
+    else if (text === "input" || text.endsWith(" input")) said = input;
+    else if (/(^|\s)say /.test(text)) said = text.replace(/^[\s\S]*?(^|\s)say /, "").replaceAll("(at)", "@");
     else if (task) {
       const job: Job = { id: `job${++count}`, name: text.startsWith("task ") ? task[1]! : text.slice(0, 40), prompt: text, schedule_display: "every 60m", enabled: true, next_run_at: new Date(Date.now() + 3_600_000).toISOString(), last_run_at: null, last_status: null };
       await tool("cronjob", { action: "create" }, async () => { jobs.set(profile, [...jobs.get(profile) ?? [], job]); return JSON.stringify({ success: true, job_id: job.id, name: job.name }); });
@@ -77,10 +84,26 @@ export function startFake(root: string, port: number) {
     run.status = "completed"; run.events.push({ event: "run.completed" });
   }
   /** What a scheduled run does: it works without a chat and leaves its result in a file. */
-  async function runJob(profile: string, jobId: string, text: string) {
+  /** A scheduled run that calls one of Koup's tools. Like in Hermes, only the running job's record says which job it is. */
+  async function jobCalls(profile: string, jobId: string, name: string, args: object) {
+    const db = store(profile), chat = `local-${++count}`, call = `c${++count}`, now = Date.now() / 1000, file = join(profiles, profile, "cron/executions.db");
+    mkdirSync(join(profiles, profile, "cron"), { recursive: true });
+    const records = new Database(file, { create: true });
+    records.exec("CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, job_id TEXT, status TEXT)");
+    records.query("INSERT INTO executions VALUES (?, ?, 'running')").run(chat, jobId);
+    db.query("INSERT INTO sessions (id, source, started_at) VALUES (?, 'cron', ?)").run(chat, now);
+    const add = (role: string, content: string, calls: string | null, answers: string | null) => db.query("INSERT INTO messages (id, session_id, role, content, tool_calls, tool_call_id, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)").run(++count, chat, role, content, calls, answers, now);
+    add("assistant", "", JSON.stringify([{ id: call, function: { name: `mcp__koup__${name}`, arguments: JSON.stringify(args) } }]), null);
+    const said = (await koup(profile, "tools/call", { name, arguments: args })).content[0].text as string;
+    add("tool", said, null, call);
+    records.query("UPDATE executions SET status = 'completed' WHERE id = ?").run(chat); records.close();
+    return said;
+  }
+  async function runJob(profile: string, jobId: string, text: string, failed = false) {
     const job = jobs.get(profile)!.find((item) => item.id === jobId)!, folder = join(profiles, profile, "cron/output", jobId);
     mkdirSync(folder, { recursive: true });
-    job.last_run_at = new Date().toISOString(); job.last_status = "ok";
+    job.last_run_at = new Date().toISOString(); job.last_status = failed ? "error" : "ok";
+    if (failed) return writeFileSync(join(folder, `${++count}.md`), `# Cron Job: ${job.name} (FAILED)\n\n## Error\n\n${text}\n`);
     writeFileSync(join(folder, `${++count}.md`), `# Cron Job: ${job.name}\n\n**Response Characters:** ${text.length}\n\n## Response\n\n${text}\n`);
   }
 
@@ -130,10 +153,12 @@ export function startFake(root: string, port: number) {
     }
     return Response.json({ error: "not in the fake" }, { status: 404 });
   } });
-  return { runJob, jobs, mode, tries, chats, stop: () => { clearInterval(connect); void server.stop(true); } };
+  return { runJob, jobCalls, jobs, mode, tries, chats, stop: () => { clearInterval(connect); void server.stop(true); } };
 }
 
-export const koupEnv = (root: string, port: number) => ({ ...process.env, NODE_ENV: "production", KOUP_HERMES_ROOT: root, KOUP_DATA_DIR: join(root, "koup"), KOUP_PORT: String(port), KOUP_HOST: "127.0.0.1", KOUP_PUBLIC_URL: `http://127.0.0.1:${port}`, KOUP_HERMES_URL: `http://127.0.0.1:${port + 20}`, KOUP_LIVE_ENV: "/nonexistent" });
+export const koupEnv = (root: string, port: number) => ({ ...process.env, NODE_ENV: "production", KOUP_HERMES_ROOT: root, KOUP_DATA_DIR: join(root, "koup"), KOUP_PORT: String(port), KOUP_HOST: "127.0.0.1", KOUP_PUBLIC_URL: `http://127.0.0.1:${port}`, KOUP_HERMES_URL: `http://127.0.0.1:${port + 20}`, KOUP_LIVE_ENV: "/nonexistent",
+  // Only a copy that is started with KOUP_CONNECT_ROOT makes real sign-ins at apps.
+  ...(process.env.KOUP_CONNECT_ROOT ? {} : { KOUP_CONNECT_COMMAND: join(import.meta.dir, "fake-connect.ts") }) });
 /** Starts Koup on the fake, with the owner Olga and the people Maya and Ben. Everyone's password is "test-password". */
 export async function startKoup(port: number) {
   const root = mkdtempSync(join(tmpdir(), "koup-fake-")), fake = startFake(root, port + 20), env = koupEnv(root, port), app = join(import.meta.dir, "..");

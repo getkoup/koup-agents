@@ -71,6 +71,12 @@ export function uploads(days: number) {
 
 export const forgetLimits = () => { limits = null; };
 let limits: { at: number; data: unknown } | null = null;
+/** Asks ChatGPT itself whether its login works and has room left. False also when nobody can tell. */
+export async function chatGptWorks() {
+  forgetLimits();
+  const { windows, problem } = await chatGptLimits() as { windows: { used: number }[]; problem: string | null };
+  return !problem && windows.every((item) => item.used < 100);
+}
 /** How much of the shared ChatGPT plan is used. It asks the same address as Hermes's own /usage. The login is only read, never renewed. */
 export async function chatGptLimits() {
   if (limits && Date.now() - limits.at < 60_000) return limits.data;
@@ -79,7 +85,7 @@ export async function chatGptLimits() {
     const token = chatGptToken();
     if (!token) return problem("ChatGPT is not connected.");
     const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")), account = claims["https://api.openai.com/auth"]?.chatgpt_account_id;
-    const response = await fetch("https://chatgpt.com/backend-api/wham/usage", { headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "User-Agent": "koup", ...(account ? { "ChatGPT-Account-ID": account } : {}) }, signal: AbortSignal.timeout(15_000) });
+    const response = await fetch(process.env.KOUP_CHATGPT_URL ?? "https://chatgpt.com/backend-api/wham/usage", { headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "User-Agent": "koup", ...(account ? { "ChatGPT-Account-ID": account } : {}) }, signal: AbortSignal.timeout(15_000) });
     if (!response.ok) return problem(response.status === 401 ? "The ChatGPT login is no longer valid. Sign in again." : `ChatGPT did not answer properly (${response.status}). Try again later.`);
     const said = await response.json() as any, windows = ["primary_window", "secondary_window"].flatMap((key) => {
       const item = said.rate_limit?.[key];

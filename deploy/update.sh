@@ -18,7 +18,9 @@ back() {
   set_image "$OLD"; up; healthy "$APP" 60 && say "The old version runs again." || say "The old version does not run either. Please look now."
   exit 1
 }
-say "Saving a copy first: $(./backup.sh before-update)"
+say "Saving a copy first."
+COPY=$(./backup.sh before-update) || { say "The copy could not be saved, so nothing was changed."; [ -f compose.old.yml ] && mv compose.old.yml compose.yml; exit 1; }
+say "Saved: $COPY"
 # Koup can stop at any time: Hermes goes on and Koup picks the answer up again. Hermes itself only stops when no agent works.
 tools() { docker run --rm --entrypoint bun -e KOUP_HERMES_ROOT=/tmp/k "$1" scripts/tools-mark.ts; }
 MARK=$(tools "$NEW"); RESTART=no

@@ -109,6 +109,23 @@ docker build -t koup-browser:1 browser
 - Waiting messages are picked up again after a Koup restart.
 - Old chats are read straight from the profile's `state.db`, read-only (`src/history.ts`), so they open while Hermes is busy. If the tables look different than expected, Koup asks Hermes instead. After a Hermes update, compare both ways before trusting it.
 
+## Claude Code and Codex
+- A person connects their computer under Settings of their own bot, Apps. Koup gives a one-time code (10 minutes) inside a prompt for Claude Code or Codex, or as a terminal command.
+- `helper/koup-helper.mjs` runs on that computer as the service `koup-helper` (systemd, or launchd on a Mac), with its key in `~/.koup`. It only calls Koup, reads session files, and cannot run anything Koup sends.
+- Koup saves sessions in `code_sessions` and `code_items`. With saving off, a session is only held in memory while someone looks at it. "Delete" removes what Koup saved, not the files on the computer.
+- Keys and passwords are hidden on the computer before sending (`hide`). This works by pattern and is not complete.
+- Disconnect in Koup makes the helper remove its key and its service.
+
+## Messages between bots and people
+- The tool `messages` (`src/messages.ts`) can `send`, `list` and `answer`. The messages are in the table `bot_messages`.
+- Files go along: Koup copies them into the other side's `/workspace/uploads`.
+- Groups (`src/groups.ts`): the messages are in `group_messages`. Behind a group each bot has its own hidden chat (`chats.group_id`). It gets what was written since its last turn, and Koup posts its final answer in the group.
+- Check-ins (`src/care.ts`): the tables are `care` and `troubles`. A check-in runs in a hidden chat, and only news goes into the bot's chat.
+- Bot to bot: the question goes into a chat "Messages from ..." with the other bot, one for each pair of bots and person. Koup waits 100 seconds inside the call. A later answer starts a message in the chat that asked, also after a restart.
+- Bot to person: it shows as new in the person's one chat with that bot. The person answers there, and the bot passes it on.
+- A bot reaches only what the person it works for can reach. A bot that waits for an answer cannot be asked by the bot it waits for. There is no maximum.
+- Hermes does not tell Koup which chat a tool call came from. It saves the call before it runs it, so Koup looks for the open call in the profile's `state.db` (`openCalls` in `src/history.ts`). For a scheduled run it takes the running job from `cron/executions.db`.
+
 ## Koup Data
 - `src/koup-data.ts` answers read-only questions from the live Koup Platform database. `scripts/add-koup-data.ts` adds it, for the owner only. It uses up to 7 connections at once; the login allows 10.
 - The login is read from `~/.config/koup-agents/production-live.env` and never reaches an agent or a container.

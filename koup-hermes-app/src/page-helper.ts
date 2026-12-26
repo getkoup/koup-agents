@@ -2,7 +2,18 @@
 function helper(saved: Record<string, unknown>, was: Record<string, unknown>, items: { item: string; status: string; person: string; at: number }[]) {
   const orig: Record<string, unknown> = {}, same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const post = (message: object) => { if (parent !== window) parent.postMessage(message, "*"); };
-  const save = () => post({ koup: "save", saved, was });
+  // Only what changed since the last time is sent, so two people who type at the same time do not undo each other.
+  const copy = (value: Record<string, unknown>) => JSON.parse(JSON.stringify(value)) as Record<string, unknown>, touched = new Map<string, number>();
+  let base = { saved: copy(saved), was: copy(was) }, applying = false;
+  const save = () => {
+    const set: Record<string, unknown> = {}, before: Record<string, unknown> = {}, drop = Object.keys(base.saved).filter((key) => !(key in saved));
+    for (const key of Object.keys(saved)) if (!(key in base.saved) || !same(saved[key], base.saved[key]) || !same(was[key], base.was[key])) { set[key] = saved[key]; if (key in was) before[key] = was[key]; }
+    base = { saved: copy(saved), was: copy(was) };
+    // What the page works out from someone else's entry was already saved by them.
+    if (applying) return;
+    for (const key of [...Object.keys(set), ...drop]) touched.set(key, Date.now());
+    if (drop.length || Object.keys(set).length) post({ koup: "save", set, was: before, drop });
+  };
   const send = (koup: string, text: unknown, data: unknown) => { if (navigator.userActivation?.isActive !== false) post({ koup, text: String(text), data }); };
   const isField = (item: any) => item.matches?.("input,select,textarea");
   const keyOf = (item: any): string => isField(item) ? /^(password|file|submit|button|hidden|reset|image)$/.test(item.type) ? "" : item.type === "radio" ? item.name : item.id || item.name : item.isContentEditable ? item.id : "";
@@ -26,6 +37,29 @@ function helper(saved: Record<string, unknown>, was: Record<string, unknown>, it
       write(item, saved[key]);
       for (const name of ["input", "change"]) item.dispatchEvent(new Event(name, { bubbles: true }));
     }
+  };
+  /** Someone else typed. What this person types right now stays, and is looked at again a moment later. */
+  const others = (theirs: Record<string, unknown>, theirWas: Record<string, unknown>) => {
+    const fields = allFields(), busy = (key: string) => Date.now() - (touched.get(key) ?? 0) < 1500, plain: string[] = [];
+    let later = false;
+    applying = true;
+    try {
+      for (const key of new Set([...Object.keys(theirs), ...Object.keys(saved)])) {
+        const there = key in theirs && !(key in theirWas && key in orig && !same(theirWas[key], orig[key]));
+        if (there ? key in saved && same(saved[key], theirs[key]) : !(key in saved)) continue;
+        if (busy(key)) { later = true; continue; }
+        if (there) { saved[key] = theirs[key]; if (key in theirWas) was[key] = theirWas[key]; else delete was[key]; } else { delete saved[key]; delete was[key]; }
+        const mine = fields.filter((item) => keyOf(item) === key), value = there ? theirs[key] : orig[key];
+        if (!mine.length) plain.push(key);
+        for (const item of mine) if (!same(read(item), value) && value !== undefined) { write(item, value); for (const name of ["input", "change"]) item.dispatchEvent(new Event(name, { bubbles: true })); }
+      }
+      if (plain.length && draws.length) for (const draw of draws) draw(koup.data);
+    } catch (error) { console.error(error); }
+    base = { saved: copy(saved), was: copy(was) };
+    applying = false;
+    // A page that shows such an entry in its own way only knows it after loading again.
+    if (plain.length && !draws.length) post({ koup: "stale" });
+    if (later) setTimeout(() => post({ koup: "again" }), 1600);
   };
   // After the page's own scripts, so its first numbers are in place and its listeners hear the change.
   addEventListener("DOMContentLoaded", () => setTimeout(restore));
@@ -79,6 +113,7 @@ function helper(saved: Record<string, unknown>, was: Record<string, unknown>, it
   addEventListener("message", ({ source, data: said }) => {
     if (source !== parent || !said?.koup) return;
     if (said.koup === "items") { items = said.items; fill(); }
+    if (said.koup === "saved") others(said.saved, said.was);
     if (said.koup === "place") { const go = () => scrollTo(said.x, said.y); go(); setTimeout(go, 150); }
     if (said.koup !== "data" || !block() || !draws.length) return;
     const [x, y] = [scrollX, scrollY];

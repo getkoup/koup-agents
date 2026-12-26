@@ -17,7 +17,7 @@ Koup runs commands of Hermes with `hermes-command`, which goes into the containe
 - `.env`: `KOUP_NAME`, `KOUP_APP_IMAGE`, `KOUP_DATA`, `KOUP_SECRETS`, `KOUP_PUBLIC_URL`, `DOCKER_GID`. No secret is in it.
 - `data/`: all data. `data/koup` is Koup's, `data/data` is Hermes's. The path is the same inside the containers, because Docker mounts the folders of the terminals from outside.
 - `secrets/production-live.env`: the read-only login of the Koup Platform database.
-- `backups/`: the last 14.
+- `backups/`: the last 14 nights, and the last 14 from before a new version.
 
 The folders belong to the user 1000. `data/data/config.yaml` comes from `hermes-config.yaml`, and `data/data/.env` has `API_SERVER_ENABLED=true` and a random `API_SERVER_KEY`.
 

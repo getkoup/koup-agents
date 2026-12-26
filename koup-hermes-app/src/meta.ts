@@ -98,6 +98,10 @@ function centsIn(tool: AppTool, currency: string) {
   return WHOLE.includes(currency) || /whole|major|dollars/i.test(about) ? 1 : 100;
 }
 
+/** This line changes with every other budget, also when nothing about this change is different. */
+const TOGETHER = "All their daily budgets together";
+/** Whether a card still says what Meta would do now. The maximum itself is checked again anyway. */
+export const sameCard = (now: string[], shown: unknown) => { const main = (lines: unknown) => JSON.stringify(Array.isArray(lines) ? lines.filter((line) => !String(line).startsWith(TOGETHER)) : lines); return main(now) === main(shown); };
 export type Check = {
   /** Why it may not happen. Without this it may. */ no?: string; read?: boolean; action: string; client: string | null; target: string | null; /** What the card says, in plain words. */ say: string[];
   budget?: { entity: string | null; daily: number; raises: boolean };
@@ -156,11 +160,12 @@ export async function checkMeta(user: User, mcp: Mcp, tool: AppTool, input: Reco
       const used = one<{ sum: number | null }>("SELECT SUM(daily) AS sum FROM meta_budgets WHERE mcp_id = ? AND user_id = ? AND entity_id <> ?", mcp.id, user.id, check.budget.entity ?? "")?.sum ?? 0;
       if (rule.max === null) return no("There is no maximum budget for this person or agent yet, so budgets are blocked.");
       if ((used + next) / per > rule.max) return no(`This is over the maximum. Their daily budgets would be ${show(used + next)} together, and ${rule.max.toLocaleString("en-US")} a day is allowed.`);
-      check.say.push(`All their daily budgets together: ${show(used + next)} of ${rule.max.toLocaleString("en-US")}`);
+      check.say.push(`${TOGETHER}: ${show(used + next)} of ${rule.max.toLocaleString("en-US")}`);
     }
     check.say.push(old === null ? `Daily budget: ${show(next)}` : `Daily budget: ${show(old)} → ${show(next)}`);
   }
-  if (needs.has("on")) { if (check.action === "edit") check.action = "on"; check.say.push("This turns it on, so it starts spending money."); }
+  if (needs.has("on")) { if (check.action === "edit") check.action = "on"; check.say.push("This turns it on, so it starts spending money.");
+    if (!daily.length) check.say.push(current?.daily ? `Its daily budget now: ${show(current.daily)}` : "Koup cannot see its daily budget here. It may be set on the campaign or the ad set."); }
   // Changing only the budget or only turning it on does not need "edit" too.
   const other = Object.keys(input).filter((key) => !/status$|^daily_budget$/.test(key.toLowerCase()) && !ENTITY.test(key.toLowerCase()) && !ACCOUNT.test(key.toLowerCase()) && !/^(entity_|object_)?(type|level)$/.test(key.toLowerCase())).flatMap((key) => { const inside = pairs(input[key]); return inside.length ? inside.map(([name]) => name) : [key.toLowerCase()]; }).filter((key) => !/^(field|name|key|value|daily_budget|.*status)$/.test(key) || key === "name" && "name" in input);
   const hidden = all.some(([key, value]) => key === "name" && typeof value === "string" && !/^(daily_budget|.*status)$/i.test(value)), paused = all.some(([key, value]) => /status$/.test(key) && !/^\s*active\s*$/i.test(String(value)));

@@ -1,9 +1,11 @@
 import { type Artifact, deleteArtifact } from "./artifacts.ts";
 import { all, audit, db, one, run, type Chat, type Mcp, type User } from "./db.ts";
 import { deleteProfile, hermes, HermesError } from "./hermes.ts";
-import { connectedProfiles, liveRuns, publish } from "./live.ts";
-import { forgetTools } from "./outbound.ts";
+import { connectedProfiles, hangUp, liveRuns, publish } from "./live.ts";
+import { forgetHome } from "./hermes-apps.ts";
+import { disconnect } from "./outbound.ts";
 import { getUser, stopRun } from "./runs.ts";
+import { aloneIn, deleteGroup } from "./groups.ts";
 import { count } from "./usage.ts";
 
 const going = new Set<string>();
@@ -18,15 +20,17 @@ export async function deletePerson(by: User, target: User) {
   try {
     run("UPDATE users SET active = 0 WHERE id = ?", target.id);
     run("DELETE FROM logins WHERE user_id = ?", target.id);
-    publish(target.id, { type: "chats" });
+    hangUp(target.id);
     await stopAll(target);
     // Their private chats with agents are kept by Hermes in the profile of each agent.
     for (const chat of all<Chat>("SELECT * FROM chats WHERE person_id = ?", target.id))
       try { await hermes(getUser(chat.user_id)!, `/api/sessions/${chat.id}`, { method: "DELETE" }); } catch (error) { if (!(error instanceof HermesError && error.status === 404)) throw error; }
+    for (const group of aloneIn(target)) await deleteGroup(group);
     try { count(target); } catch (error) { console.warn(`tokens of ${target.profile}: ${(error as Error).message}`); }
     db.transaction(() => handOver(target))();
     await deleteProfile(target);
-    for (const mcp of all<Mcp>("SELECT * FROM mcps WHERE owner_id = ?", target.id)) forgetTools(mcp.id);
+    for (const mcp of all<Mcp>("SELECT * FROM mcps WHERE owner_id = ?", target.id)) await disconnect(mcp).catch((error) => console.warn(`sign-out of ${mcp.name}: ${(error as Error).message}`));
+    forgetHome(target.id);
     // Everything else that belongs to them goes with this row.
     run("DELETE FROM users WHERE id = ?", target.id);
     connectedProfiles.delete(target.id);

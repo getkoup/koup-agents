@@ -2,6 +2,7 @@ import { extname } from "node:path";
 import { artifactLevel, artifactPerson, botsFor, getBot } from "./bots.ts";
 import { all, newId, one, run, type User } from "./db.ts";
 import { readWorkspace, writeWorkspace } from "./files.ts";
+import { HermesError } from "./hermes.ts";
 import { callingChat, liveRuns } from "./live.ts";
 import { pageHelper } from "./page-helper.ts";
 import { aboutParts, carryParts, changeRows, readData, setParts, withoutData } from "./parts.ts";
@@ -33,7 +34,7 @@ type Row = Artifact & { chat_title: string | null; versions: number };
 const show = (row: Row) => ({ id: row.id, title: row.title, kind: row.kind, mime: row.mime, versions: row.versions, at: row.updated_at, chatId: row.chat_id, chatTitle: row.chat_title });
 export const listArtifacts = (user: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, user.id).map(show);
 /** What a person sees under Artifacts: their own, and what the bots they can use made for everyone or for them. */
-export const listBotArtifacts = (user: User, bot: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, bot.id).filter((row) => [null, user.id].includes(artifactPerson(row))).map((row) => ({ ...show(row), bot: bot.name }));
+export const listBotArtifacts = (user: User, bot: User) => all<Row>(`${ROWS} WHERE a.user_id = ? ORDER BY a.updated_at DESC`, bot.id).filter((row) => [null, user.id].includes(artifactPerson(row)) && artifactLevel(user, row)).map((row) => ({ ...show(row), bot: bot.name }));
 /** What others shared with this person. */
 export const listShared = (user: User) => all<Row & { can_edit: number; maker: string }>(`${ROWS.replace("SELECT a.*", "SELECT a.*, p.can_edit, u.name AS maker")} JOIN artifact_people p ON p.artifact_id = a.id JOIN users u ON u.id = a.user_id WHERE p.user_id = ?`, user.id)
   .map((row) => ({ ...show(row), chatId: null, chatTitle: null, from: row.maker, canEdit: Boolean(row.can_edit) }));
@@ -117,13 +118,6 @@ function content(user: User, args: any): { mime: string; body: Buffer } {
   return { mime, body: mime === "text/html" ? page(body.toString("utf8")) : body };
 }
 
-/** Hermes does not say which chat a call is from. Its "tool started" event can arrive just after the call itself. */
-async function chatNow(user: User) {
-  const inTool = () => [...liveRuns.values()].some((item) => item.userId === user.id && item.steps.some((step) => !step.done && /koup|artifact|tool_call/.test(step.tool)));
-  for (let i = 0; i < 10 && !inTool() && [...liveRuns.values()].some((item) => item.userId === user.id); i++) await Bun.sleep(100);
-  return { chatId: callingChat(user.id), sure: inTool() };
-}
-
 function addVersion(user: User, artifact: Artifact, version: number, chatId: string | null, body: Buffer, what: string | null = null) {
   run("INSERT INTO artifact_versions (artifact_id, version, body, chat_id, created_at, by_id, what, asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", artifact.id, version, body, chatId, Date.now(), user.id, what, (chatId && liveRuns.get(chatId)?.input?.from) || null);
   readUpTo(user, artifact.id, version);
@@ -143,7 +137,7 @@ export async function artifactTool(user: User, args: any): Promise<string> {
     case "show": {
       const title = String(args.title ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
       if (!title) throw new Error("Give the artifact a short title.");
-      const { mime, body } = content(user, args), { chatId, sure } = await chatNow(user), now = Date.now();
+      const { mime, body } = content(user, args), { chatId } = await callingChat(user, "artifact", args), sure = chatId !== null, now = Date.now();
       const kind = KINDS.includes(args.kind) ? args.kind : mime === "text/html" ? "page" : "image", id = newId();
       run("INSERT INTO artifacts (id, user_id, chat_id, title, kind, mime, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, user.id, chatId, title, kind, mime, now, now);
       addVersion(user, getArtifact(id)!, 1, chatId, body);
@@ -152,7 +146,7 @@ export async function artifactTool(user: User, args: any): Promise<string> {
     case "edit": {
       mine(true);
       // From here on nothing waits, so two edits at the same moment cannot overwrite each other.
-      const { chatId, sure } = await chatNow(user), artifact = mine(true);
+      const { chatId } = await callingChat(user, "artifact", args), sure = chatId !== null, artifact = mine(true);
       assertFresh(user, artifact, args);
       const { mime, body } = edited(user, artifact, args);
       if ((mime === "text/html") !== (artifact.mime === "text/html")) throw new Error("A page stays a page and a picture stays a picture. Use action show for a new one.");
@@ -207,6 +201,14 @@ export const setSaved = (id: string, { saved, was }: Saved) => {
   run("DELETE FROM artifact_pictures WHERE artifact_id = ?", id);
   run("INSERT INTO artifact_saved (artifact_id, saved, was, told_agent, updated_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT DO UPDATE SET saved = excluded.saved, was = excluded.was, told_agent = 0, updated_at = excluded.updated_at", id, JSON.stringify(saved), JSON.stringify(was), Date.now());
 };
+/** Only what someone changed is written, so two people can type at the same time. */
+export function mergeSaved(id: string, change: { set: Record<string, unknown>; was: Record<string, unknown>; drop: string[] }) {
+  const { saved, was } = getSaved(id);
+  for (const key of change.drop) { delete saved[key]; delete was[key]; }
+  for (const [key, value] of Object.entries(change.set)) { saved[key] = value; if (key in change.was) was[key] = change.was[key]; else delete was[key]; }
+  if (JSON.stringify({ saved, was }).length > 1_000_000) throw new HermesError("This is too much to save inside an artifact.", 400);
+  setSaved(id, { saved, was });
+}
 export function addMessage(user: User, chatId: string, id: string, kind: "ask" | "tell", text: string, data: unknown) {
   const message = newId();
   run("INSERT INTO artifact_messages (id, artifact_id, kind, text, data, created_at, chat_id, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", message, id, kind, text, data === undefined ? null : JSON.stringify(data), Date.now(), chatId, user.id);
