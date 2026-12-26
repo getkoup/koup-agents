@@ -140,7 +140,6 @@ test("Meta is off for everyone until the owner allows it", async () => {
   expect(last(await meta("maya", "ads_get_ad_accounts", {}))).toContain("Tint Lab");
   expect(last(await meta("ben", "ads_get_ad_accounts", {}))).toContain("has no app");
   expect((await call("maya", "/apps", "POST", { name: "Mine", url: "https://mcp.facebook.com/ads" })).data.error).toContain("only be added once");
-  expect((await call("olga", `/bots/${bot}/apps`, "PATCH", { app: (await ok("olga", "/meta")).app.id, level: "auto" })).status).toBe(400);
 }, 30_000);
 
 test("each right in Meta is checked by itself, and nothing happens without a yes", async () => {
@@ -153,7 +152,8 @@ test("each right in Meta is checked by itself, and nothing happens without a yes
   expect(card(asked).data).toMatchObject({ status: "waiting", say: ["Ad account: Tint Lab"] });
   expect((await yes("maya", asked)).status).toBe("done");
   await no("ads_create_campaign", { ...NEW, status: "ACTIVE" }, "turn on");
-  await no("ads_create_campaign", { ...NEW, daily_budget: 1000 }, "no maximum budget");
+  // Without a maximum there is none.
+  expect(card(await meta("maya", "ads_create_campaign", { ...NEW, daily_budget: 1000 })).data.say).toContain("All their daily budgets together: 10.00 USD");
   await no("ads_update_entity", { entity_id: "9001", name: "X" }, "edit");
   await no("ads_activate_entity", { entity_id: "9002" }, "turn on");
   await no("ads_create_custom_audience", { name: "x" }, "not switched on");
@@ -239,7 +239,7 @@ test("a suggestion from a shared report becomes a change, and everyone sees who 
   expect(await (await fetch(`${koup.url}/api/artifacts/${id}/1`, { headers: { cookie: cookies.ben! } })).text()).toContain('"status":"done","person":"Maya"');
 }, 40_000);
 
-test("an agent always needs a yes in Meta, and a person in its chat gives it", async () => {
+test("an agent that asks first needs a yes in Meta, and a person in its chat gives it", async () => {
   await rule("bot", ["read", "upload"]);
   const chat = await meta("olga", "ads_create_ad", { ad_account_id: "act_101", name: "New ad" }, { bot });
   expect((await yes("olga", chat)).status).toBe("done");
@@ -248,6 +248,34 @@ test("an agent always needs a yes in Meta, and a person in its chat gives it", a
   expect(rows.some((row: any) => row.status === "blocked" && row.asked === "Maya")).toBe(true);
   expect((await call("maya", "/analytics/uploads")).status).toBe(403);
 }, 30_000);
+
+test("by itself: a bot and a person's own bot change Meta without a card, but only what they were given", async () => {
+  const app = (await ok("olga", "/meta")).app.id, level = (value: string) => ok("olga", `/bots/${bot}/apps`, "PATCH", { app, level: value }), row = async () => (await ok("olga", "/meta")).agents.find((one: any) => one.id === bot);
+  await rule("bot", []); await level("auto");
+  expect(await row()).toMatchObject({ actions: ["read", "upload", "edit"], auto: true });
+  const made = await meta("olga", "ads_create_ad", { ad_account_id: "act_101", name: "Alone" }, { bot });
+  expect([card(made), last(made).includes("Not done yet")]).toEqual([undefined, false]);
+  expect((await ok("olga", "/analytics/uploads")).rows[0]).toMatchObject({ agent: "Sales", approved: "By itself", client: "Tint Lab", status: "done", action: "upload", meta: true });
+  expect(last(await meta("olga", "ads_activate_entity", { entity_id: "9002" }, { bot }))).toContain("not allowed this in Meta: turn on");
+  // The maximum also counts for what a bot does by itself. Going back to asking keeps the rights.
+  await ok("olga", `/meta/rules/${bot}`, "PUT", { actions: ["read", "raise"], max: 100, accounts: null, auto: true });
+  expect(last(await meta("olga", "ads_update_entity", { entity_id: "9002", daily_budget: 90000 }, { bot }))).toContain("over the maximum");
+  await level("ask"); expect(await row()).toMatchObject({ actions: ["read", "raise"], auto: false, max: 100 });
+  await ok("olga", `/meta/rules/${ids.maya}`, "PUT", { actions: ["read", "upload"], max: null, accounts: null, auto: true });
+  expect(card(await meta("maya", "ads_create_campaign", { ad_account_id: "act_101", name: "Mine" }))).toBeUndefined();
+}, 40_000);
+
+test("after the last yes the bot goes on by itself, and after a no it waits", async () => {
+  await rule("bot", ["read", "upload"]);
+  const NEW = { ad_account_id: "act_101", name: "One" }, first = await meta("olga", "ads_create_ad", NEW, { bot }), chat = await meta("olga", "ads_create_ad", { ...NEW, name: "Two" }, { chat: first.id }), cards = chat.items.filter((item: any) => item.kind === "confirm");
+  const read = () => ok("olga", `/chats/${chat.id}`), gone = (now: any) => now.items.filter((item: any) => item.talk?.kind === "go").length, press = (id: string, yes: boolean) => ok("olga", `/notes/${id}`, "POST", { yes });
+  await press(cards[0].id, true); await Bun.sleep(500); expect(gone(await read())).toBe(0);
+  await press(cards[1].id, true);
+  let now = await read(); for (let i = 0; i < 60 && (now.live || !gone(now)); i++) { await Bun.sleep(200); now = await read(); }
+  expect([gone(now), now.items.at(-1).type]).toEqual([1, "assistant"]);
+  const no = await meta("olga", "ads_create_ad", NEW, { chat: chat.id }); await press(no.items.findLast((item: any) => item.kind === "confirm").id, false);
+  await Bun.sleep(500); expect(gone(await read())).toBe(1);
+}, 40_000);
 
 test("tokens are counted for each person and chat, and stay after the chat is deleted", async () => {
   expect((await call("maya", "/analytics/tokens")).status).toBe(403);

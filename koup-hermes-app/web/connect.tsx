@@ -36,7 +36,7 @@ export function Connected({ apps, toMeta }: { apps: AppsOf; toMeta?: () => void 
   if (!apps.on.length) return <Empty>No apps yet.</Empty>;
   return <Card>{apps.on.map((app) => <Line key={app.id} tile={<Logo name={app.name} url={app.url} />} name={app.name} note={app.status !== "connected" ? app.own ? "Needs a sign-in" : "Needs a sign-in by an admin" : app.own ? "Connected here" : app.lent ? "Personal app of a person" : app.practice ? "Practice data" : "From the company"}>
     {app.status !== "connected" && app.own && <button className="btn p" onClick={() => signIn(app, apps.reload)}>Sign in</button>}
-    {app.meta && toMeta ? <button className="btn" onClick={toMeta}>{app.level === "read" ? "Only read" : "Can change"}</button> : apps.level && app.levels?.length ? <LevelPick name={app.name} levels={app.levels} level={app.level!} onChange={(level) => apps.level!(app.id, level)} /> : app.level && <span className="small">{LEVELS.find(([key]) => key === app.level)![1]}</span>}
+    {app.meta && toMeta ? <button className="btn" onClick={toMeta}>{LEVELS.find(([key]) => key === app.level)![1]}</button> : apps.level && app.levels?.length ? <LevelPick name={app.name} levels={app.levels} level={app.level!} onChange={(level) => apps.level!(app.id, level)} /> : app.level && <span className="small">{LEVELS.find(([key]) => key === app.level)![1]}</span>}
     {app.own && <Remove label={`Remove ${app.name}`} onClick={() => apps.remove(app)} />}</Line>)}</Card>;
 }
 

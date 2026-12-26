@@ -35,7 +35,7 @@ docker build -t koup-browser:1 browser
 - All company apps go through `src/proxy.ts`. Access is checked on every call, and every change needs a yes from the person.
 - A tool that does not say it is read-only counts as a change.
 - An app with its own sign-in either registers Koup on the spot, or opens Koup's public page `/oauth/client.json` to see who Koup is (ElevenLabs does). The second way only works where Koup has an https address.
-- A picture for Meta goes in two steps: a link to send the file to (no card, it changes nothing in the account) and saving it in the library (`ads_finalize_upload`, with a card). Both need the right Upload.
+- A picture for Meta goes in two steps: a link to send the file to (no card, it changes nothing in the account) and saving it in the library (`ads_finalize_upload`, a change like any other). Both need the right Upload.
 - Hermes's browser and its own MCP installer stay off because they run outside Docker.
 - The ChatGPT login is a copied access token without a refresh token. When it ends, connect ChatGPT again under Settings, ChatGPT (`src/chatgpt.ts` runs Hermes's own sign-in).
 
@@ -71,6 +71,8 @@ docker build -t koup-browser:1 browser
 ## Chats, pins and Settings
 - A chat or artifact can be pinned and renamed. Pins are per person (table `pins` in `koup.db`).
 - Deleting a chat or artifact waits 6 seconds in the browser so it can be undone (`removeLater` in `web/ui.tsx`). After that it is really deleted.
+- After the last card in a chat got a yes, Koup wakes the bot in that chat and it finishes the work (`goOn` in `src/messages.ts`). After a no it waits.
+- "By itself" skips the card. The owner sets it for people and bots, also for Meta (`auto` in `meta_rules`). It covers exactly the rights that are on. An empty maximum budget means no maximum.
 - A finished card shrinks to one line, with its details behind a button.
 - Settings take the whole window. Their styles all start with `.frame` in `web/styles.css`, so they do not touch the chat screens.
 - The owner's Overview warns 14 days before the ChatGPT login ends.

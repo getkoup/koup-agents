@@ -6,7 +6,7 @@ import { filesIn } from "./files-in.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { askedAt } from "./places.ts";
 import { addNote, BUSY, pick } from "./proxy.ts";
-import { answered, getChat, getUser, newChat, openMain, previewOf, sendOrWait } from "./runs.ts";
+import { answered, getChat, getUser, newChat, openMain, previewOf, sendOrWait, waits } from "./runs.ts";
 
 /** What a bot wrote to another bot (`to_chat` is where that one answers) or to a person (`to_chat` is where they read it). */
 type Message = { id: string; at: number; kind: "bot" | "person"; from_id: string; to_id: string; person_id: string | null; from_chat: string | null; to_chat: string | null; text: string; wants: number; status: "sent" | "answered" | "failed"; reply: string | null; reply_at: number | null };
@@ -134,9 +134,19 @@ function hear(message: Message, said: string, status: "answered" | "failed") {
   run("UPDATE notes SET told_agent = 0, agent_text = ? WHERE source = ?", `Meanwhile, in another chat, ${asker ? nameOf(asker) : "another bot"} asked you for this person: "${short(message.text, 600)}" ${status === "answered" ? `You answered: "${short(said, 1000)}"` : "It did not work."}`, source);
   run("UPDATE notes SET told_agent = 1 WHERE source LIKE 'heard/%' AND told_agent = 0 AND chat_id = (SELECT chat_id FROM notes WHERE source = ?1) AND id NOT IN (SELECT id FROM notes WHERE source LIKE 'heard/%' AND agent_text IS NOT NULL AND chat_id = (SELECT chat_id FROM notes WHERE source = ?1) ORDER BY created_at DESC LIMIT 5)", source);
 }
-/** After the last card of a bot that was asked got its yes or no, the bot goes on, and what comes out goes to the chat that asked. */
+/** After the last card in a chat got its answer, the bot goes on with its work, so nobody has to write "done?". When everything was refused, it waits for the person. */
+function goOn(noteId: string) {
+  const note = one<{ id: string; chat_id: string }>("SELECT id, chat_id FROM notes WHERE id = ? AND kind IN ('confirm', 'add_app') AND json_extract(data, '$.status') NOT IN ('waiting', 'working', 'sign_in')", noteId), chat = note && getChat(note.chat_id), user = chat && getUser(chat.user_id);
+  if (!chat || chat.group_id || !user?.active || waits(chat.id)) return;
+  if (one("SELECT 1 AS found FROM notes WHERE chat_id = ? AND kind IN ('confirm', 'add_app') AND json_extract(data, '$.status') IN ('waiting', 'working')", chat.id)) return;
+  if (!one("SELECT 1 AS found FROM notes WHERE chat_id = ? AND kind IN ('confirm', 'add_app') AND told_agent = 0 AND agent_text IS NOT NULL AND json_extract(data, '$.status') <> 'declined'", chat.id)) return;
+  if (!run("UPDATE notes SET data = json_set(data, '$.goneOn', 1) WHERE id = ? AND json_extract(data, '$.goneOn') IS NULL", noteId).changes) return;
+  sendOrWait(user, chat, "The person answered your card.", [], ["What came of it is written above. Go on with what they asked for until it is finished. Do not do the same thing twice, and do not ask again for what they already said yes to. If nothing is left, say in one or two lines what is done."], undefined, { talk: { kind: "go", bot: true, name: "Koup" } });
+}
+/** The same for a bot that another bot asked. What comes out goes to the chat that asked. */
 export function afterCard(noteId: string) {
   const note = one<{ id: string; chat_id: string; created_at: number }>("SELECT id, chat_id, created_at FROM notes WHERE id = ? AND json_extract(data, '$.status') NOT IN ('waiting', 'working', 'sign_in')", noteId), asked = note && askedAt(note.chat_id, note.created_at);
+  if (!asked) return goOn(noteId);
   const chat = asked && getChat(note.chat_id), bot = asked && getUser(asked.to_id), asker = asked && getUser(asked.from_id);
   if (!chat || !bot?.active || !asker) return;
   if (one("SELECT 1 AS found FROM notes WHERE chat_id = ? AND kind IN ('confirm', 'add_app') AND json_extract(data, '$.status') IN ('waiting', 'working')", chat.id)) return;

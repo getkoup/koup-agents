@@ -11,7 +11,7 @@ export type Step = { id: string; label: string; done: boolean; failed: boolean }
 export type ArtifactRef = { id: string; version: number };
 export type ArtifactRow = { id: string; title: string; kind: string; mime: string; versions: number; at: number; chatId: string | null; chatTitle: string | null; bot?: string; /** Who shared it with this person. */ from?: string; mine?: boolean; canShare?: boolean };
 /** Not written by the person: a bot asks something, or an answer comes back. */
-export type Talk = { kind: "ask" | "answer" | /** Koup woke it up: for a check-in, or to repair something. */ "wake" | "fix"; bot: boolean; name: string; asked?: string };
+export type Talk = { kind: "ask" | "answer" | /** Koup woke it up: for a check-in, or to repair something. */ "wake" | "fix" | "go"; bot: boolean; name: string; asked?: string };
 export type Item =
   | { id: string; type: "user"; text: string; files: string[]; from?: string; talk?: Talk; at: number; /** Written while the agent was still answering. */ waiting?: boolean; /** Who wrote a waiting message. */ by?: string }
   | { id: string; type: "assistant"; text: string; steps: Step[]; artifacts: ArtifactRef[]; at: number }

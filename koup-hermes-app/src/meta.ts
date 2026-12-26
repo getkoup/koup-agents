@@ -2,7 +2,7 @@ import { all, audit, one, run, type Mcp, type User } from "./db.ts";
 import { callTool, listTools, type AppTool } from "./outbound.ts";
 import { TEST_META_URL } from "./test-meta.ts";
 
-/** What can be given to a person or an agent. Every change needs a yes on a card as well. */
+/** What can be given to a person or an agent. Changes show a card first, unless `auto` is on: then everything they were given works without one. */
 export const ACTIONS = [
   { id: "read", label: "Read", note: "Accounts, ads and results" },
   { id: "upload", label: "Upload", note: "New ads, ad sets and campaigns. They start paused" },
@@ -33,17 +33,17 @@ export function noteSent(user: User, mcp: Mcp, input: Record<string, unknown>) {
   sent.set(key, [...recent(key), { name: String(input.file_name ?? "").replace(/\s+/g, " ").slice(0, 120) || "a file without a name", at: Date.now() }]);
 }
 
-export type Rule = { actions: Action[]; max: number | null; /** Without a list: all accounts. */ accounts: string[] | null };
+export type Rule = { actions: Action[]; max: number | null; /** Without a list: all accounts. */ accounts: string[] | null; /** Without a card. */ auto: boolean };
 export function ruleFor(userId: string, mcpId: string): Rule {
-  const row = one<{ actions: string; max_budget: number | null; accounts: string | null }>("SELECT * FROM meta_rules WHERE mcp_id = ? AND user_id = ?", mcpId, userId);
-  return row ? { actions: JSON.parse(row.actions), max: row.max_budget, accounts: row.accounts ? JSON.parse(row.accounts) : null } : { actions: [], max: null, accounts: null };
+  const row = one<{ actions: string; max_budget: number | null; accounts: string | null; auto: number }>("SELECT * FROM meta_rules WHERE mcp_id = ? AND user_id = ?", mcpId, userId);
+  return row ? { actions: JSON.parse(row.actions), max: row.max_budget, accounts: row.accounts ? JSON.parse(row.accounts) : null, auto: Boolean(row.auto) } : { actions: [], max: null, accounts: null, auto: false };
 }
-export const setRule = (userId: string, mcpId: string, { actions, max, accounts }: Rule) =>
-  run("INSERT INTO meta_rules (mcp_id, user_id, actions, max_budget, accounts) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET actions = excluded.actions, max_budget = excluded.max_budget, accounts = excluded.accounts", mcpId, userId, JSON.stringify(actions), max, accounts && JSON.stringify(accounts));
-/** In the words every other app uses. Nobody changes anything in Meta without a card. */
+export const setRule = (userId: string, mcpId: string, { actions, max, accounts, auto }: Rule) =>
+  run("INSERT INTO meta_rules (mcp_id, user_id, actions, max_budget, accounts, auto) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET actions = excluded.actions, max_budget = excluded.max_budget, accounts = excluded.accounts, auto = excluded.auto", mcpId, userId, JSON.stringify(actions), max, accounts && JSON.stringify(accounts), Number(auto));
+/** In the words every other app uses: 0 no changes, 1 with a card, 2 by itself. */
 export function metaAccess(userId: string, mcp: Mcp) {
-  const { actions } = ruleFor(userId, mcp.id);
-  return mcp.off || !actions.length ? { can_use: 0, can_change: 0 } : { can_use: 1, can_change: Number(actions.some((action) => action !== "read")) };
+  const { actions, auto } = ruleFor(userId, mcp.id);
+  return mcp.off || !actions.length ? { can_use: 0, can_change: 0 } : { can_use: 1, can_change: actions.some((action) => action !== "read") ? auto ? 2 : 1 : 0 };
 }
 
 const isWrite = (tool: AppTool) => tool.changes || WRITES.includes(tool.name);
@@ -176,9 +176,8 @@ export async function checkMeta(user: User, mcp: Mcp, tool: AppTool, input: Reco
     check.budget = { entity: upload ? null : ids[0]!, daily: next, raises: raises || upload };
     if (raises || upload) {
       const used = one<{ sum: number | null }>("SELECT SUM(daily) AS sum FROM meta_budgets WHERE mcp_id = ? AND user_id = ? AND entity_id <> ?", mcp.id, user.id, check.budget.entity ?? "")?.sum ?? 0;
-      if (rule.max === null) return no("There is no maximum budget for this person or agent yet, so budgets are blocked.");
-      if ((used + next) / per > rule.max) return no(`This is over the maximum. Their daily budgets would be ${show(used + next)} together, and ${rule.max.toLocaleString("en-US")} a day is allowed.`);
-      check.say.push(`${TOGETHER}: ${show(used + next)} of ${rule.max.toLocaleString("en-US")}`);
+      if (rule.max !== null && (used + next) / per > rule.max) return no(`This is over the maximum. Their daily budgets would be ${show(used + next)} together, and ${rule.max.toLocaleString("en-US")} a day is allowed.`);
+      check.say.push(`${TOGETHER}: ${show(used + next)}${rule.max === null ? "" : ` of ${rule.max.toLocaleString("en-US")}`}`);
     }
     check.say.push(old === null ? `Daily budget: ${show(next)}` : `Daily budget: ${show(old)} → ${show(next)}`);
   }

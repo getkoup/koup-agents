@@ -266,7 +266,7 @@ async function noteAnswer(req: Req, user: User) {
   const agent = agentOf(chat), bot = getBot(agent.id);
   const body = await read(req, z.object({ yes: z.boolean(), key: z.string().max(5000).optional() }));
   // The lists say which bot waits for a yes, so they are loaded again too.
-  try { const result = await answerCard(note, agent, bot, body, user); afterCard(note.id); return result; } finally { noteChanged(note.id); publish(agent.id, { type: "chats" }); publish(user.id, { type: "chats" }); }
+  try { const result = await answerCard(note, agent, bot, body, user); if (JSON.parse(note.data).status === "waiting") afterCard(note.id); return result; } finally { noteChanged(note.id); publish(agent.id, { type: "chats" }); publish(user.id, { type: "chats" }); }
 }
 async function answerCard(note: Note, agent: User, bot: Bot | null, body: { yes: boolean; key?: string }, user: User) {
   if (note.kind === "confirm") { await answerConfirm(agent, note, body.yes, user); return; }
@@ -775,13 +775,13 @@ const server = Bun.serve({
       audit(user.id, "tool_changed", { person: target.id, ...body });
     }) },
     "/api/people/:id/access": { PATCH: owner(async (req, user) => {
-      const target = person(req.params.id), body = await read(req, z.object({ app: z.string(), can_use: z.boolean().optional(), can_change: z.boolean().optional() }));
+      const target = person(req.params.id), body = await read(req, z.object({ app: z.string(), can_use: z.boolean().optional(), can_change: z.boolean().optional(), auto: z.boolean().default(false) }));
       const mcp = one<Mcp>("SELECT * FROM mcps WHERE id = ? AND owner_id IS NULL", body.app);
       if (!mcp) throw new Problem("App not found.", 404);
       const now = accessFor(target, mcp);
-      if (isMeta(mcp)) giveLevel(target.id, mcp.id, body.can_use === false ? "off" : body.can_change ? "ask" : "read"); else
-      run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET can_use = excluded.can_use, can_change = excluded.can_change", mcp.id, target.id, Number(body.can_use ?? now.can_use), Number(body.can_change ?? now.can_change));
-      audit(user.id, "access_changed", { person: target.id, app: mcp.name, can_use: body.can_use, can_change: body.can_change });
+      if (isMeta(mcp)) giveLevel(target.id, mcp.id, body.can_use === false ? "off" : body.can_change ? body.auto ? "auto" : "ask" : "read"); else
+      run("INSERT INTO mcp_access (mcp_id, user_id, can_use, can_change) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET can_use = excluded.can_use, can_change = excluded.can_change", mcp.id, target.id, Number(body.can_use ?? now.can_use), body.can_change && body.auto ? 2 : Number(body.can_change ?? now.can_change));
+      audit(user.id, "access_changed", { person: target.id, app: mcp.name, can_use: body.can_use, can_change: body.can_change, auto: body.auto });
     }) },
     // What each person and each agent may do with each company app.
     "/api/access": { GET: owner(() => {
@@ -810,7 +810,7 @@ const server = Bun.serve({
     "/api/meta/rules/:id": { PUT: owner(async (req, user) => {
       const mcp = metaApp(), target = getUser(req.params.id);
       if (!mcp || !target) throw new Problem("Not found.", 404);
-      const body = await read(req, z.object({ actions: z.array(z.enum(ACTIONS.map((item) => item.id) as [(typeof ACTIONS)[number]["id"]])), max: z.number().min(0).max(10_000_000).nullable(), accounts: z.array(z.string().max(60)).max(2000).nullable() }));
+      const body = await read(req, z.object({ actions: z.array(z.enum(ACTIONS.map((item) => item.id) as [(typeof ACTIONS)[number]["id"]])), max: z.number().min(0).max(10_000_000).nullable(), accounts: z.array(z.string().max(60)).max(2000).nullable(), auto: z.boolean().default(false) }));
       setRule(target.id, mcp.id, { ...body, actions: [...new Set(body.actions)] });
       audit(user.id, "meta_rule_changed", { person: target.id, ...body });
     }) },

@@ -37,7 +37,7 @@ export function appChoices(user: User, botId = "") {
   const levels = (mcp: Mcp): readonly Level[] => {
     if (user.role === "owner" || mcp.owner_id === user.id || (botId && mcp.owner_id === botId)) return LEVELS;
     const access = mcp.owner_id || isMeta(mcp) ? null : accessFor(user, mcp);
-    return !access?.can_use ? [] : access.can_change ? ["off", "read", "ask"] : ["off", "read"];
+    return !access?.can_use ? [] : access.can_change >= 2 ? LEVELS : access.can_change ? ["off", "read", "ask"] : ["off", "read"];
   };
   return all<Mcp>("SELECT * FROM mcps WHERE owner_id IS NULL OR owner_id = ?1 OR owner_id = ?2 OR id IN (SELECT mcp_id FROM mcp_access WHERE user_id = ?2 AND can_use = 1) ORDER BY name", user.id, botId)
     .map((mcp) => ({ mcp, levels: levels(mcp) })).filter(({ mcp, levels }) => levels.length || (botId && accessFor(getBot(botId)!, mcp).can_use));
@@ -105,11 +105,24 @@ async function useApp(user: User, args: any): Promise<CallResult> {
       return result;
     }
   }
-  if (!meta && tool.changes && bot && can_change >= 2) {
-    audit(user.id, "app_change_by_bot", { app: mcp.name, tool: tool.name, args: input });
-    const { chatId } = await callingChat(user, "use_app", args), id = addChange(user, { ...change, status: "working", chatId, artifactId: chatId ? artifactIn(chatId, args.artifact, (found) => artifactLevel(user, found) !== null) : null });
-    try { const result = await callTool(mcp, tool.name, input) as CallResult; endChange(id, result.isError ? "failed" : "done", "By itself", textOf(result)); return result; }
-    catch (error) { endChange(id, "unsure", "By itself", (error as Error).message); throw error; }
+  if ((meta || tool.changes) && can_change >= 2) {
+    const { chatId } = await callingChat(user, "use_app", args), from = chatId ? suggestionIn(chatId, args.suggestion) : null, other = from && doneElsewhere(from.artifact_id, from.item, chatId!);
+    if (other) return say(`Not done: ${other.person} already did this suggestion at ${new Date(other.at).toISOString()} (${other.text}). Tell the person.`, true);
+    const work = async () => {
+      // An earlier change may have used up the maximum while this one waited for its turn.
+      const now = meta ? await checkMeta(user, mcp, tool, input) : null;
+      if (now?.no) return say(`Not allowed, and nothing was sent to Meta: ${now.no}`, true);
+      audit(user.id, "app_change_by_bot", { app: mcp.name, tool: tool.name, args: input });
+      const what = now ? whatOf(tool.name, now) : change.what, id = addChange(user, { ...change, ...(now ? { action: now.action, client: now.client, target: now.target, what } : {}), status: "working", chatId, artifactId: from?.artifact_id ?? (chatId ? artifactIn(chatId, args.artifact, (found) => artifactLevel(user, found) !== null) : null), item: from?.item });
+      const end = (status: "done" | "failed" | "unsure", text: string) => { endChange(id, status, "By itself", text); if (from) setItem(from.artifact_id, from.item, status, user.name, what, chatId); };
+      try {
+        const result = await callTool(mcp, tool.name, input) as CallResult;
+        if (now && !result.isError) keepBudget(user, mcp, now, result);
+        end(result.isError ? "failed" : "done", textOf(result));
+        return result;
+      } catch (error) { if (now) keepBudget(user, mcp, now, null); end("unsure", (error as Error).message); throw error; }
+    };
+    return meta ? inTurn(mcp.id, work) : work();
   }
   // A personal app that a person added by link has no card. One connected through Hermes always has.
   if (meta || (tool.changes && (bot || !mcp.owner_id || isHermesApp(mcp) || isDirect(mcp.url)))) {
@@ -125,7 +138,7 @@ async function useApp(user: User, args: any): Promise<CallResult> {
     if (other) return say(`Not done: ${other.person} already did this suggestion at ${new Date(other.at).toISOString()} (${other.text}). Tell the person.`, true);
     const changeId = addChange(user, { ...change, ...(check ? { action: check.action, client: check.client, target: check.target, what: whatOf(tool.name, check) } : {}), status: "waiting", chatId, artifactId: about, item: from?.item });
     addNote(chatId, "confirm", { mcpId: mcp.id, app: mcp.name, tool: tool.name, args: input, status: "waiting", changeId, ...(check ? { say: check.say, title: labelOf(tool.name) } : {}), ...(about ? { artifactId: about } : {}), ...(from ? { item: from.item } : {}) });
-    return say("Not done yet. Koup is now showing the person a confirm card with these exact details. Tell them to check the card, then end your turn. Koup will tell you the outcome with their next message. Do not call this again.");
+    return say("Not done yet. Koup is now showing the person a confirm card with these exact details. Do not ask in words as well. Tell them in one line what the card is for, then end your turn. Koup wakes you up in this chat as soon as they answered, and then you go on. Do not call this again.");
   }
   audit(user.id, "app_call", { app: mcp.name, tool: tool.name });
   return callTool(mcp, tool.name, input) as Promise<CallResult>;
@@ -196,7 +209,6 @@ async function bots(user: User, args: any): Promise<CallResult> {
       const taken = nameTaken(name);
       if (taken) throw new Error(taken);
       const chosen = (Array.isArray(args.apps) ? args.apps : []).map((item: any) => { const mcp = pick(apps, item?.app ?? item, "app"); return { id: mcp.id, name: mcp.name, level: (["read", "ask", "auto"] as Level[]).find((level) => level === item?.changes) ?? "read" }; });
-      if (chosen.some((app: { id: string; level: Level }) => apps.some((mcp) => mcp.id === app.id && isMeta(mcp)) && app.level !== "read")) throw new Error("A new bot can only start with read for Meta. More is given in Settings, Meta.");
       for (const app of chosen) { const may = choices.find(({ mcp }) => mcp.id === app.id)!.levels; if (!may.includes(app.level)) throw new Error(`This person can give ${app.name} only: ${may.filter((level) => level !== "off").join(", ")}.`); }
       const who = (Array.isArray(args.people) ? args.people : []).filter((item: unknown) => String(item).trim().toLowerCase() !== user.name.toLowerCase()).map((item: unknown) => { const person = pick(people, item, "person"); return { id: person.id, name: person.name }; });
       addNote(chatId, "new_bot", { face: freeFace(), name, job, apps: chosen, people: who, first: String(args.first_message ?? "").trim().slice(0, 20_000), status: "waiting" });
@@ -213,12 +225,12 @@ async function bots(user: User, args: any): Promise<CallResult> {
   } catch (error) { return say((error as Error).message.slice(0, 600), true); }
 }
 
-/** Meta has its own, finer rules. Only off and read can be set like in other apps. */
+/** Meta has its own, finer rules. What was chosen there stays. Without a choice, changes mean new ads and edits, not spending. */
 export function giveLevel(id: string, appId: string, level: Level) {
   const mcp = one<Mcp>("SELECT * FROM mcps WHERE id = ?", appId)!;
   if (!isMeta(mcp)) return void setLevel(id, appId, level);
-  if (!["off", "read"].includes(level)) throw new HermesError("Choose what it may do in Meta under Settings, Meta.", 400);
-  setRule(id, appId, { ...ruleFor(id, appId), actions: level === "read" ? ["read"] : [] });
+  const rule = ruleFor(id, appId), changes = rule.actions.some((action) => action !== "read");
+  setRule(id, appId, { ...rule, auto: level === "auto", actions: level === "off" ? [] : level === "read" ? ["read"] : changes ? rule.actions : ["read", "upload", "edit"] });
 }
 
 /** Makes a bot with its apps and people. If there is a first message, the bot starts on it at once. */
