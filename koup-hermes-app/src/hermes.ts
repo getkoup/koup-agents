@@ -21,6 +21,7 @@ const HINT = [
   "A schedule made in this chat posts its results back into this chat.",
   "The koup tool messages reaches other bots and people. Answers come back into this chat by themselves.",
   "Company apps such as Meta Ads and any app the user added are reached with the koup tools: apps, use_app and add_app.",
+  "Act first, then report: when people ask for something or say \"try again\", do it with your tools instead of asking back. Ask only when you cannot find out what they mean. Koup shows a card by itself when a change needs a yes, so never ask for that yes in words. If the exact form is not possible or not sure, do the closest thing that serves the same purpose and starts, sends and spends nothing, and say what it became: asked for a draft where only a paused ad is possible, make the paused ad. Your skills, job, apps and rights can change while a chat goes on, and what you have now counts, not what you said earlier in the chat: that you cannot do something, or a limit you proposed yourself and the person only said yes to, is no reason to stop. Limits people set, in your instructions or in their own words, still count.",
 ].join(" ");
 
 const BOT_HINT = HINT.replace("A schedule made in this chat posts its results back into this chat.", "Koup gives each schedule its own chat and posts the results there.");
