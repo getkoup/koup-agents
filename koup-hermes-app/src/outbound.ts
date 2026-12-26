@@ -62,12 +62,16 @@ function patchSecret(mcp: Mcp, patch: Partial<Secret>) {
 }
 
 export const oauthCallback = () => `${config.publicUrl}/oauth/callback`;
+const clientMetadata = () => ({ client_name: "Koup", redirect_uris: [oauthCallback()], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" });
+/** Some apps (ElevenLabs) do not register Koup on the spot. They open this public page to see who Koup is, so it needs an https address. */
+export const CLIENT_PAGE = "/oauth/client.json";
+const clientId = () => config.publicUrl.startsWith("https://") ? `${config.publicUrl}${CLIENT_PAGE}` : undefined;
+export const clientPage = () => ({ client_id: `${config.publicUrl}${CLIENT_PAGE}`, client_uri: config.publicUrl, ...clientMetadata() });
 function provider(mcp: Mcp, onRedirect: (url: URL) => void): OAuthClientProvider {
   return {
     get redirectUrl() { return oauthCallback(); },
-    get clientMetadata() {
-      return { client_name: "Koup", redirect_uris: [oauthCallback()], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
-    },
+    get clientMetadata() { return clientMetadata(); },
+    clientMetadataUrl: clientId(),
     state() { const state = `${mcp.id}.${crypto.randomUUID()}`; patchSecret(mcp, { state }); return state; },
     clientInformation: () => readSecret(mcp).client,
     saveClientInformation: (client) => patchSecret(mcp, { client }),
