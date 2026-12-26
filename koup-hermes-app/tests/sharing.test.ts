@@ -253,6 +253,7 @@ test("by itself: a bot and a person's own bot change Meta without a card, but on
   const app = (await ok("olga", "/meta")).app.id, level = (value: string) => ok("olga", `/bots/${bot}/apps`, "PATCH", { app, level: value }), row = async () => (await ok("olga", "/meta")).agents.find((one: any) => one.id === bot);
   await rule("bot", []); await level("auto");
   expect(await row()).toMatchObject({ actions: ["read", "upload", "edit"], auto: true });
+  expect((await ok("olga", `/bots/${bot}`)).apps.find((one: any) => one.id === app).level).toBe("auto");
   const made = await meta("olga", "ads_create_ad", { ad_account_id: "act_101", name: "Alone" }, { bot });
   expect([card(made), last(made).includes("Not done yet")]).toEqual([undefined, false]);
   expect((await ok("olga", "/analytics/uploads")).rows[0]).toMatchObject({ agent: "Sales", approved: "By itself", client: "Tint Lab", status: "done", action: "upload", meta: true });
