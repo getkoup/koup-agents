@@ -4,7 +4,7 @@ import { z } from "zod";
 import index from "../web/index.html";
 import { type Artifact, addMessage, deleteArtifact, getArtifact, getSaved, listAllArtifacts, listArtifacts, listBotArtifacts, listVersions, mergeSaved, newData, PHOTOS, renameArtifact, serveArtifact, servePicture, setSaved } from "./artifacts.ts";
 import { COLOURS, faceOf, freeFace, LENGTHS, setStyle, SHAPES, soulText, styleOf, TONES } from "./behave.ts";
-import { artifactPerson, botSoul, botAccess, botChats, botPeople, botsFor, artifactLevel, canEditArtifact, canEditChat, canManageBot, canOpenArtifact, canOpenChat, canShareArtifact, canUseBot, getBot, nameTaken, isStaff, LEVELS, levelOf, sawChat, setBotPerson, type Bot } from "./bots.ts";
+import { artifactPerson, botSoul, botChats, botPeople, botsFor, artifactLevel, canEditArtifact, canEditChat, canManageBot, canOpenArtifact, canOpenChat, canShareArtifact, canUseBot, getBot, nameTaken, isStaff, LEVELS, levelOf, sawChat, setBotPerson, type Bot } from "./bots.ts";
 import { config, EFFORTS, TOOLS } from "./config.ts";
 import { DEFAULT_MODEL, hasModel, keepModelsFresh, loginEnds, models, skillCommands } from "./models.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
@@ -300,7 +300,7 @@ async function answerNewBot(user: User, note: Note, yes: boolean) {
   } catch (error) { save({ status: "waiting" }); throw error; }
 }
 
-const showApp = (bot: Bot, mcp: Mcp) => ({ ...showMcp(mcp), level: levelOf(botAccess(bot.id, mcp)), own: mcp.owner_id === bot.id, lent: Boolean(mcp.owner_id) && mcp.owner_id !== bot.id });
+const showApp = (bot: Bot, mcp: Mcp) => ({ ...showMcp(mcp), level: levelOf(accessFor(bot, mcp)), own: mcp.owner_id === bot.id, lent: Boolean(mcp.owner_id) && mcp.owner_id !== bot.id });
 /** The newest chat in which a card waits for a yes from this person. */
 const waitingChat = (user: User, bot: Bot) => one<{ chat_id: string }>(`SELECT COALESCE((SELECT main_chats.chat_id FROM main_chats JOIN note_places USING (chat_id) WHERE note_id = notes.id AND agent_id = chats.user_id AND main_chats.person_id = chats.person_id), notes.chat_id) AS chat_id FROM notes JOIN chats ON chats.id = notes.chat_id WHERE chats.user_id = ? AND group_id IS NULL AND (person_id IS NULL OR person_id = ?)
   AND (kind = 'confirm' OR (kind = 'add_app' AND ? = 1)) AND json_extract(data, '$.status') = 'waiting' ORDER BY notes.created_at DESC`, bot.id, user.id, Number(canManageBot(user, bot.id)))?.chat_id ?? null;
