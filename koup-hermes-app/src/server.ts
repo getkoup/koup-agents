@@ -12,7 +12,7 @@ import { deleteOld, saveUpload, serveFile } from "./files.ts";
 import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshChats, saveMemory, writeProfileConfig } from "./hermes.ts";
 import { hangUp, listen, liveRuns, publish, tellEveryone } from "./live.ts";
 import { careView, EVERY, setCare, startCare, wake } from "./care.ts";
-import { checkAll, checkSignIn, connect, disconnect, finishSignIn, isWatched } from "./outbound.ts";
+import { CLIENT_PAGE, clientPage, checkAll, checkSignIn, connect, disconnect, finishSignIn, isWatched } from "./outbound.ts";
 import { hermesApp, hermesApps, isHermesApp, linkOf, logo } from "./hermes-apps.ts";
 import { emailProblem } from "./email.ts";
 import { createUser, hashPassword } from "./people.ts";
@@ -614,6 +614,7 @@ const server = Bun.serve({
       const found = await logo(req.params.slug).catch(() => null);
       return found ? new Response(found.body, { headers: { "Content-Type": found.type, "Cache-Control": "private, max-age=604800", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'" } }) : new Response(null, { status: 404 });
     }) },
+    [CLIENT_PAGE]: () => Response.json(clientPage(), { headers: { "Cache-Control": "public, max-age=300" } }),
     "/oauth/callback": { GET: guard(async (req, user) => {
       const query = new URL(req.url).searchParams, state = query.get("state") ?? "", mcp = one<Mcp>("SELECT * FROM mcps WHERE id = ?", state.split(".")[0]);
       const bot = mcp?.owner_id ? getBot(mcp.owner_id) : null;
