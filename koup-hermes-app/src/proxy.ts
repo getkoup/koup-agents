@@ -5,7 +5,8 @@ import { all, audit, newId, one, run, type Mcp, type Note, type User } from "./d
 import { callingChat, connectedProfiles, liveRuns, publish } from "./live.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { HermesError } from "./hermes.ts";
-import { hermesApps, isHermesApp, linkOf } from "./hermes-apps.ts";
+import { noteChanged, placeCard } from "./places.ts";
+import { hermesApps, isDirect, isHermesApp, linkOf } from "./hermes-apps.ts";
 import { callTool, listTools, type AppTool } from "./outbound.ts";
 import { freeFace } from "./behave.ts";
 import { checkMeta, isMetaUrl, hideAccounts, inTurn, isMeta, keepBudget, metaAccess, metaTools, ruleFor, sameCard, setRule, type Check } from "./meta.ts";
@@ -51,8 +52,8 @@ export function addNote(chatId: string, kind: string, data: unknown, agentText: 
   const id = newId();
   const added = run("INSERT OR IGNORE INTO notes (id, chat_id, kind, data, agent_text, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, chatId, kind, JSON.stringify(data), agentText, source, at);
   if (!added.changes) return null;
-  const owner = one<{ user_id: string }>("SELECT user_id FROM chats WHERE id = ?", chatId);
-  if (owner) publish(owner.user_id, { type: "chat", chatId });
+  if (kind === "confirm" || kind === "add_app") placeCard({ id, chat_id: chatId, created_at: at });
+  noteChanged(id);
   return id;
 }
 
@@ -94,7 +95,7 @@ async function useApp(user: User, args: any): Promise<CallResult> {
     catch (error) { endChange(id, "unsure", "By itself", (error as Error).message); throw error; }
   }
   // A personal app that a person added by link has no card. One connected through Hermes always has.
-  if (meta || (tool.changes && (bot || !mcp.owner_id || isHermesApp(mcp)))) {
+  if (meta || (tool.changes && (bot || !mcp.owner_id || isHermesApp(mcp) || isDirect(mcp.url)))) {
     if (!can_change) {
       audit(user.id, "app_change_blocked", { app: mcp.name, tool: tool.name });
       addChange(user, { ...change, status: "blocked", result: "No right to make changes", chatId: (await callingChat(user, "use_app", args)).chatId });
@@ -262,7 +263,7 @@ export async function answerConfirm(user: User, note: Note, yes: boolean, by = u
   const data = JSON.parse(note.data);
   const save = (patch: object, agentText: string | null) => {
     run("UPDATE notes SET data = ?, agent_text = ?, told_agent = 0 WHERE id = ?", JSON.stringify({ ...data, ...patch }), agentText, note.id);
-    publish(user.id, { type: "chat", chatId: note.chat_id });
+    noteChanged(note.id);
   };
   // Only the first click gets past this line.
   const claimed = run("UPDATE notes SET data = json_set(data, '$.status', 'working') WHERE id = ? AND json_extract(data, '$.status') = 'waiting'", note.id);

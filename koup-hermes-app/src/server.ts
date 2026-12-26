@@ -13,6 +13,8 @@ import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshCh
 import { hangUp, listen, liveRuns, publish, tellEveryone } from "./live.ts";
 import { careView, EVERY, setCare, startCare, wake } from "./care.ts";
 import { CLIENT_PAGE, clientPage, checkAll, checkSignIn, connect, disconnect, finishSignIn, isWatched } from "./outbound.ts";
+import { afterCard } from "./messages.ts";
+import { noteChanged, placeWaiting } from "./places.ts";
 import { hermesApp, hermesApps, isHermesApp, linkOf, logo } from "./hermes-apps.ts";
 import { emailProblem } from "./email.ts";
 import { createUser, hashPassword } from "./people.ts";
@@ -264,7 +266,7 @@ async function noteAnswer(req: Req, user: User) {
   const agent = agentOf(chat), bot = getBot(agent.id);
   const body = await read(req, z.object({ yes: z.boolean(), key: z.string().max(5000).optional() }));
   // The lists say which bot waits for a yes, so they are loaded again too.
-  try { return await answerCard(note, agent, bot, body, user); } finally { publish(agent.id, { type: "chats" }); }
+  try { const result = await answerCard(note, agent, bot, body, user); afterCard(note.id); return result; } finally { noteChanged(note.id); publish(agent.id, { type: "chats" }); publish(user.id, { type: "chats" }); }
 }
 async function answerCard(note: Note, agent: User, bot: Bot | null, body: { yes: boolean; key?: string }, user: User) {
   if (note.kind === "confirm") { await answerConfirm(agent, note, body.yes, user); return; }
@@ -300,7 +302,7 @@ async function answerNewBot(user: User, note: Note, yes: boolean) {
 
 const showApp = (bot: Bot, mcp: Mcp) => ({ ...showMcp(mcp), level: levelOf(botAccess(bot.id, mcp)), own: mcp.owner_id === bot.id, lent: Boolean(mcp.owner_id) && mcp.owner_id !== bot.id });
 /** The newest chat in which a card waits for a yes from this person. */
-const waitingChat = (user: User, bot: Bot) => one<{ chat_id: string }>(`SELECT chat_id FROM notes JOIN chats ON chats.id = notes.chat_id WHERE chats.user_id = ? AND group_id IS NULL AND (person_id IS NULL OR person_id = ?)
+const waitingChat = (user: User, bot: Bot) => one<{ chat_id: string }>(`SELECT COALESCE((SELECT main_chats.chat_id FROM main_chats JOIN note_places USING (chat_id) WHERE note_id = notes.id AND agent_id = chats.user_id AND main_chats.person_id = chats.person_id), notes.chat_id) AS chat_id FROM notes JOIN chats ON chats.id = notes.chat_id WHERE chats.user_id = ? AND group_id IS NULL AND (person_id IS NULL OR person_id = ?)
   AND (kind = 'confirm' OR (kind = 'add_app' AND ? = 1)) AND json_extract(data, '$.status') = 'waiting' ORDER BY notes.created_at DESC`, bot.id, user.id, Number(canManageBot(user, bot.id)))?.chat_id ?? null;
 const stateOf = (bot: Bot, waiting: string | null) => !bot.active ? "off" : waiting ? "need" : [...liveRuns.values()].some((live) => live.userId === bot.id) ? "work" : "idle";
 const unseen = (user: User, bot: Bot) => botChats(user, bot.id).some((chat) => chat.unread && chat.updated_at > chat.seen && !liveRuns.has(chat.id));
@@ -842,6 +844,7 @@ const server = Bun.serve({
 void renewSettings(all<User>("SELECT * FROM users"));
 for (const user of all<User>("SELECT * FROM users")) { applyPower(user).catch((error) => console.error(`limit of ${user.profile}: ${(error as Error).message}`)); }
 settleCards();
+placeWaiting();
 resumeRuns();
 startScheduleDelivery();
 startCare();

@@ -5,6 +5,7 @@ import { keepPictures } from "./files.ts";
 import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
 import { chatMessages } from "./history.ts";
 import { liveRuns, mayStart, publish, type LiveRun } from "./live.ts";
+import { notesOf } from "./places.ts";
 import { skillCommands, skillNote } from "./models.ts";
 import { buildInput, buildItems, readInput, stepLabel, type Item, type Talk } from "./transcript.ts";
 
@@ -16,7 +17,7 @@ export const getChat = (id: string) => one<Chat>("SELECT * FROM chats WHERE id =
 /** With `whole` also the answer that is being finished right now. */
 export async function chatItems(user: User, chatId: string, whole = false) {
   const messages = await chatMessages(user, chatId);
-  const notes = all<Note>("SELECT * FROM notes WHERE chat_id = ? ORDER BY created_at", chatId);
+  const notes = notesOf(chatId);
   const live = whole ? undefined : liveRuns.get(chatId);
   const items = buildItems(messages, notes);
   // A check-in that found nothing new is not shown.

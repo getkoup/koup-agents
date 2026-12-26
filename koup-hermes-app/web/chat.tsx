@@ -83,11 +83,11 @@ export function Card({ item, readOnly }: { item: Extract<Item, { type: "note" }>
   const full = agent ? <div className="q-full"><b>Its job</b>{"\n"}{data.job}{data.first && <>{"\n\n"}<b>Starts with</b>{"\n"}{data.first}</>}</div> : null;
   if (data.status !== "waiting") {
     const said = agent ? ({ done: `${data.name} is ready`, declined: "The bot was not made", working: `Making ${data.name}, up to a minute…` } as Record<string, string>)[data.status] : app ? ({ done: `${data.name} is added`, declined: `${data.name} was not added` } as Record<string, string>)[data.status] : data.status === "done" ? `${what} in ${data.app}: done` : data.status === "declined" ? `${what}: you said no` : undefined;
-    return <div className={`q-done ${data.status === "working" || data.status === "done" ? "" : "no"}`} role="status"><div>{data.status === "working" ? <i className="spin" /> : <span className="q-mark"><Icon name={data.status === "done" ? "check" : "x"} /></span>}<b>{said ?? `${what || data.name}: ${OUTCOME[data.status] ?? data.status}`}</b>
+    return <div className={`q-done ${data.status === "working" || data.status === "done" ? "" : "no"}`} role="status"><div>{data.status === "working" ? <i className="spin" /> : <span className="q-mark"><Icon name={data.status === "done" ? "check" : "x"} /></span>}<b>{data.by && `${data.by} · `}{said ?? `${what || data.name}: ${OUTCOME[data.status] ?? data.status}`}</b>
       <button className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide" : "Details"}</button>{agent && data.status === "done" && <button className="btn" onClick={() => go(`/agents/${data.botId}`)}>Open</button>}</div>
       {open && <div className="q-in">{agent ? <><About data={data} />{full}</> : app ? <p className="small">{!viaHermes(data.url) && <>{data.url}<br /></>}{data.bot ? `For ${data.bot}` : "Only for your own bot"}</p> : <><p className="small">{data.why ?? OUTCOME[data.status]}</p><Say lines={data.say} /><Args args={data.args} /></>}</div>}</div>;
   }
-  return <div className="q-ask"><p className="small">{agent ? "Make this bot?" : app ? "Add this app?" : `${what} in ${data.app}?`}</p>
+  return <div className="q-ask"><p className="small">{data.by && <b>{data.by} asks you: </b>}{agent ? "Make this bot?" : app ? "Add this app?" : `${what} in ${data.app}?`}</p>
     {agent ? <About data={data} /> : app ? <div className="q-who"><span className="tile"><Icon name="plug" /></span><div><b>{data.name}</b><span>{!viaHermes(data.url) && <>{data.url}<br /></>}{data.bot ? `${data.bot} will be able to use it. Only an admin who manages it can add this.` : "Only you will be able to use it."}</span></div></div> : <><Say lines={data.say} /><Args args={data.args} /></>}
     {app && !viaHermes(data.url) && !readOnly && <input className="inp" type="password" autoComplete="off" aria-label="Key" placeholder="Key, only if the app gave you one" value={key} onChange={(event) => setKey(event.target.value)} />}
     {open && full}<div className="q-btns">{readOnly ? <span className="small">Waiting for an answer.</span> : <><button className="btn p" disabled={busy} onClick={() => answer(true)}>{busy ? "Please wait…" : agent ? "Make bot" : app ? "Add" : "Yes, do it"}</button><button className="btn" disabled={busy} onClick={() => answer(false)}>No</button></>}
@@ -107,9 +107,26 @@ function Line({ icon, title, open: start = false, busy, children }: { icon: Icon
   return <div className="q-talk"><button aria-expanded={open} onClick={() => setOpen(!open)}><Icon name={icon} /><span>{title}</span>{busy && <em>{busy}</em>}<Icon name="down" /></button>{open && <div>{children}</div>}</div>;
 }
 const Said = ({ who, text, files = [], person }: { who: string; text: string; files?: string[]; person?: string }) => <><b>{who}</b><Text text={text} person={person} /><Files paths={files} person={person} /></>;
-function Talks({ data, person }: { person?: string; data: { from: string; to: string; bot: boolean; text: string; files?: string[]; wants: boolean; status: string; reply?: string; replyFiles?: string[] } }) {
-  return <Line icon="chat" title={`${data.from} ${data.wants && data.bot ? "asked" : "wrote to"} ${data.to}`} busy={!data.wants ? undefined : data.status === "sent" ? "No answer yet" : data.status === "failed" ? "Did not work" : "Answered"}>
+type Talked = { from: string; fromFace?: string; to: string; toFace?: string; toId?: string; /** The chat the other bot works in. */ chat?: string; bot: boolean; /** Shown in the chat of the bot that was asked. */ heard?: boolean; text: string; files?: string[]; wants: boolean; status: string; reply?: string; replyFiles?: string[] };
+const stateOf = (data: Talked) => !data.wants ? undefined : data.status === "sent" ? "No answer yet" : data.status === "failed" ? "Did not work" : "Answered";
+function Talks({ data, person }: { person?: string; data: Talked }) {
+  return <Line icon="chat" title={`${data.from} ${data.wants && data.bot ? "asked" : "wrote to"} ${data.to}`} busy={stateOf(data)}>
     <Said who={data.from} text={data.text} files={data.files} person={person} />{data.reply && <Said who={data.to} text={data.reply} files={data.replyFiles} person={person} />}</Line>;
+}
+const Whole = ({ data }: { data: Talked }) => data.chat && data.toId ? <button className="lk" onClick={() => go(`/agents/${data.toId}/c/${data.chat}`)}>Open everything they wrote</button> : null;
+/** The bots that were asked for one answer, in one small line. A click shows what each was asked and what it said. */
+function Messaged({ all, person }: { all: Talked[]; person?: string }) {
+  const [open, setOpen] = useState(false), bots = all.filter((one, i) => all.findIndex((other) => other.to === one.to) === i), waits = all.filter((one) => one.wants && one.status === "sent").length, failed = all.some((one) => one.status === "failed");
+  return <div className="q-talk q-bots"><button aria-expanded={open} onClick={() => setOpen(!open)}><span>Messaged</span><i className="q-faces">{bots.slice(0, 5).map((one) => one.toFace && <Face key={one.to} face={one.toFace} mood={one.status === "sent" && one.wants ? "work" : "idle"} />)}</i><span>{bots.length === 1 ? bots[0]!.to : `${bots.length} bots`}</span>{(waits > 0 || failed) && <em>{waits ? "No answer yet" : "Did not work"}</em>}<Icon name="down" /></button>
+    {open && <div>{all.map((one, i) => <div className="q-one" key={i}><Said who={`${one.from} asked ${one.to}`} text={one.text} files={one.files} person={person} />{one.reply ? <Said who={`${one.to} replied`} text={one.reply} files={one.replyFiles} person={person} /> : one.wants && <p className="small">No answer yet.</p>}<Whole data={one} /></div>)}</div>}</div>;
+}
+const asks = (one?: Item) => one?.type === "note" && one.kind === "talk" && Boolean(one.data.bot) && !one.data.heard;
+const flat = (text: string) => text.replace(/[*_`#>|]/g, "").replace(/\s+/g, " ").trim();
+/** In the chat with the bot that was asked: who asked what, and what it replied. */
+function Heard({ data, person }: { data: Talked; person?: string }) {
+  const [open, setOpen] = useState(false);
+  return <div className="q-talk q-heard"><button aria-expanded={open} onClick={() => setOpen(!open)}>{data.fromFace && <Face face={data.fromFace} />}<span className="g"><span className="one"><b>{data.from} asked:</b> {flat(data.text)}</span><span className="one">{data.reply ? <><b>{data.to} replied:</b> {flat(data.reply)}</> : data.wants ? data.status === "failed" ? "It did not work." : `${data.to} is working on it…` : ""}</span></span><Icon name="down" /></button>
+    {open && <div><Said who={`${data.from} asked`} text={data.text} person={person} />{data.reply && <Said who={`${data.to} replied`} text={data.reply} person={person} />}{data.reply && <Files paths={filesIn(data.reply)} person={person} />}<Whole data={data} /></div>}</div>;
 }
 
 /** Small buttons under a message. */
@@ -140,6 +157,13 @@ export const Items = memo(function Items({ items, artifacts, readOnly = false, m
       // Only the last answer to a question can be asked again.
       const before = onAgain && items[i + 1]?.type !== "assistant" ? items.slice(0, i).findLast((one) => one.type === "user") as Extract<Item, { type: "user" }> | undefined : undefined;
       return [line, <Answer face={face} key={item.id}><Steps steps={item.steps} /><Text text={item.text} person={person} /><Made refs={item.artifacts} rows={artifacts} /><Files paths={filesIn(item.text)} person={person} /><Tools item={item} again={before && !before.talk ? () => onAgain!(before.text, before.files) : undefined} /></Answer>];
+    }
+    if (item.kind === "talk" && item.data.heard) return [line, <Heard key={item.id} data={item.data} person={person} />];
+    if (asks(item)) {
+      // Bots that were asked one after the other share one line.
+      if (i > from && asks(items[i - 1])) return line || null;
+      const end = items.findIndex((one, at) => at > i && !asks(one));
+      return [line, <Messaged key={item.id} all={items.slice(i, end < 0 ? undefined : end).flatMap((one) => one.type === "note" ? [one.data as Talked] : [])} person={person} />];
     }
     if (item.kind === "talk") return [line, <Talks key={item.id} data={item.data} person={person} />];
     if (item.kind === "care") return [line, <Result face={face} key={item.id}><div className="small q-sch"><Icon name="again" />From Koup</div><Text text={item.data.text} /></Result>];

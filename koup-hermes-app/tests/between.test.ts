@@ -49,26 +49,58 @@ test("a bot asks another bot and gets the answer at once", async () => {
   expect(last(chat)).toContain("Sales Bot answered:");
   expect(last(chat)).toContain("Message from the bot Maya's bot.");
   expect(last(chat)).not.toContain("manages you");
-  expect(note(chat, "talk").data).toMatchObject({ from: "Maya's bot", to: "Sales Bot", status: "answered", text: "input" });
+  expect(note(chat, "talk").data).toMatchObject({ from: "My bot", to: "Sales Bot", status: "answered", text: "input" });
   // The line stands above the answer, and Maya can read the other side. It is not marked as new, and nobody else sees it.
   expect(chat.items.at(-1).type).toBe("assistant");
-  const [talk] = await others("maya", sales);
-  expect([talk.title, talk.unread]).toEqual(["Messages from Maya's bot", false]);
+  const talk = { id: note(chat, "talk").data.chat };
+  expect(await others("maya", sales)).toEqual([]);
+  // The chat of Maya with Sales Bot shows it too, and the bot knows of it the next time.
+  const heard = note(await chatOf("maya", (await call("maya", "/side")).bots.find((bot: any) => bot.id === sales).chatId), "talk").data;
+  expect(heard).toMatchObject({ heard: true, from: "My bot", to: "Sales Bot", text: "input", status: "answered", chat: talk.id });
+  expect(heard.reply).toContain("Message from the bot Maya's bot.");
+  const told = last(await say("maya", "input", sales));
+  expect(told).toContain("Meanwhile, in another chat, Maya's bot asked you for this person"); expect(last(await say("maya", "input", sales))).not.toContain("Meanwhile");
   expect((await chatOf("maya", talk.id)).items[0]).toMatchObject({ text: "input", talk: { kind: "ask", bot: true, name: "Maya's bot" } });
   expect([(await raw("ben", `/chats/${talk.id}`)).status, (await raw("olga", `/chats/${talk.id}`)).status]).toEqual([404, 404]);
-  await say("maya", messages({ action: "send", to: "Sales Bot", message: "again" }));
-  expect((await others("maya", sales)).length).toBe(1);
+  expect(note(await say("maya", messages({ action: "send", to: "Sales Bot", message: "again" })), "talk").data.chat).toBe(talk.id);
 }, 40_000);
 
 test("an answer that comes late, also after a restart, starts a message in the chat that asked", async () => {
   const id = await send("maya", messages({ action: "send", to: "Sales Bot", message: "wait 5000" }), ads);
-  await until(() => others("maya", sales), (rows) => rows.some((row) => row.title === "Messages from Ads Bot" && row.busy));
+  await until(async () => { const row = note(await chatOf("maya", id), "talk"); return row && await chatOf("maya", row.data.chat); }, (chat) => chat?.live);
   // Koup starts again while Sales Bot works, so nobody waits inside the call any more.
   await koup.restart();
   const chat = await until(() => chatOf("maya", id), (now) => !now.live && now.items.some((item: any) => item.talk?.kind === "answer") && now.items.at(-1).type === "assistant", 30);
   expect(chat.items.filter((item: any) => item.talk?.kind === "answer").map((item: any) => item.talk)).toEqual([{ kind: "answer", bot: true, name: "Sales Bot" }]);
   expect(note(chat, "talk").data.status).toBe("answered");
 }, 60_000);
+
+test("a card of a bot that was asked shows where the person is, and after the yes the result comes there", async () => {
+  const meta = (await call("olga", "/company")).find((app: any) => app.name.startsWith("Meta Ads")).id;
+  for (const bot of [ads, sales]) await call("olga", `/bots/${bot}/apps`, "PATCH", { app: meta, level: "ask" });
+  const change = (name: string) => `do use_app ${JSON.stringify({ app: "Meta Ads", tool: "upload_ad", arguments: { campaign_id: "p1", name, headline: "b", text: "c" } })}`, send1 = (to: string, message: string) => messages({ action: "send", to, message });
+  const main = async (bot: string) => chatOf("maya", (await call("maya", "/side")).bots.find((row: any) => row.id === bot).chatId);
+  // Maya's bot asks Ads Bot, and Ads Bot asks Sales Bot, who wants to change something.
+  const chat = await say("maya", send1("Ads Bot", send1("Sales Bot", change("deep")))), card = note(chat, "confirm");
+  expect(card.data).toMatchObject({ by: "Sales Bot", status: "waiting", args: { name: "deep" } });
+  expect(note(await main(sales), "confirm").id).toBe(card.id);
+  expect(note(await main(ads), "confirm")).toBeUndefined();
+  const side = await call("maya", "/side");
+  expect([side.my.state, side.bots.find((row: any) => row.id === sales).waiting]).toEqual(["need", (await main(sales)).id]);
+  // Nobody else may say yes, also not the owner.
+  for (const who of ["ben", "olga"]) expect((await raw(who, `/notes/${card.id}`, "POST", { yes: true })).status).toBe(404);
+  await Promise.all([1, 2].map(() => raw("maya", `/notes/${card.id}`, "POST", { yes: true })));
+  const after = await until(() => chatOf("maya", chat.id), (now) => !now.live && now.items.filter((item: any) => item.talk?.kind === "answer").length > 0 && now.items.at(-1).type === "assistant");
+  expect(note(after, "confirm").data.status).toBe("done"); expect(note(await main(sales), "confirm").data.status).toBe("done");
+  expect(after.items.filter((item: any) => item.talk?.kind === "answer").map((item: any) => item.talk.name)).toEqual(["Ads Bot"]);
+  // The bot that made the card was told what came of it, exactly once.
+  const deep = await chatOf("maya", note(await main(sales), "talk").data.chat);
+  expect(deep.items.filter((item: any) => item.type === "user" && item.text === "The person answered your card.").length).toBe(1);
+  expect((await call("maya", "/side")).my.state).toBe("idle");
+  // With a no nothing is done, and the bots hear that as well.
+  const second = await say("maya", send1("Sales Bot", change("never"))); await call("maya", `/notes/${note(second, "confirm").id}`, "POST", { yes: false });
+  expect(note(await until(() => chatOf("maya", chat.id), (now) => !now.live && now.items.filter((item: any) => item.talk?.kind === "answer").length > 1), "confirm").data.status).toBe("declined");
+}, 90_000);
 
 test("two bots cannot ask each other in a circle", async () => {
   const back = messages({ action: "send", to: "Ads Bot", message: "and you?" });
@@ -127,7 +159,7 @@ test("files go along with a message and with the answer", async () => {
   const mine = await upload("maya", "leads.csv");
   // The other bot gets its own copy, and its answer names a file that comes back as a copy too.
   const chat = await say("maya", messages({ action: "send", to: "Sales Bot", message: "input", files: [mine] })), talk = note(chat, "talk").data;
-  const other = await chatOf("maya", (await others("maya", sales)).find((row) => row.title === "Messages from Maya's bot").id), copy = other.items.findLast((item: any) => item.type === "user").files[0];
+  const other = await chatOf("maya", talk.chat), copy = other.items.findLast((item: any) => item.type === "user").files[0];
   expect(copy).not.toBe(mine);
   expect([await file("maya", copy, sales), talk.files, talk.replyFiles.length]).toEqual(["from maya", [mine], 1]);
   expect(await file("maya", talk.replyFiles[0])).toBe("from maya");

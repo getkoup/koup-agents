@@ -4,6 +4,7 @@ import { callingChat, publish } from "./live.ts";
 import { readWorkspace, saveUpload } from "./files.ts";
 import { filesIn } from "./files-in.ts";
 import { DEFAULT_MODEL } from "./models.ts";
+import { askedAt } from "./places.ts";
 import { addNote, BUSY, pick } from "./proxy.ts";
 import { answered, getChat, getUser, newChat, openMain, previewOf, sendOrWait } from "./runs.ts";
 
@@ -75,9 +76,11 @@ export async function bring(from: User, to: User, text: string, asked: string[] 
 }
 export const withFiles = ({ text, files }: Parcel) => { const more = files.filter((path) => !text.includes(path)); return more.length ? `${text}\n\nFiles:\n${more.join("\n")}` : text; };
 
-function keep(from: Sender, kind: Message["kind"], to: User, toChat: Chat, text: string, wants: boolean, files: string[]) {
+function keep(from: Sender, kind: Message["kind"], to: User, toChat: Chat, text: string, wants: boolean, files: string[], /** What the other side reads, with its own copies of the files. */ told = text) {
   const id = newId();
   run("INSERT INTO bot_messages (id, at, kind, from_id, to_id, person_id, from_chat, to_chat, text, wants) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", id, Date.now(), kind, from.user.id, to.id, from.person?.id ?? null, from.chat?.id ?? null, toChat.id, text, Number(wants));
+  // The person's own chat with the bot that is asked shows it too.
+  if (kind === "bot" && from.person) addNote(openMain(to, from.person, `Message from ${nameOf(from.user)}`, DEFAULT_MODEL, "medium").id, "talk", { from: nameOf(from.user), to: to.name, bot: true, heard: true, text: told, status: "sent", wants }, null, `heard/${id}`);
   if (from.chat) addNote(from.chat.id, "talk", { from: nameOf(from.user), to: to.name, bot: kind === "bot", text, files, status: "sent", wants }, null, `talk/${id}`);
   audit(from.user.id, "bot_message", { to: to.name, kind, ...(from.person && from.bot ? { for: from.person.name } : {}) });
   return one<Message>("SELECT * FROM bot_messages WHERE id = ?", id)!;
@@ -92,9 +95,9 @@ export async function sendToBot(from: Sender, to: Bot, text: string, wants: bool
   if (asked) return asked;
   if (askers(from.chat?.id ?? null).has(to.id)) throw new Error(`${to.name} is waiting for your answer here. Write it as your normal answer, and Koup passes it on.`);
   const before = one<{ to_chat: string }>("SELECT to_chat FROM bot_messages WHERE kind = 'bot' AND from_id = ? AND to_id = ? AND person_id IS ? AND to_chat IS NOT NULL ORDER BY at DESC LIMIT 1", from.user.id, to.id, from.person?.id ?? null);
-  // One chat for each pair. The person can read it under Other chats of that bot, and nobody else can.
+  // One chat for each pair. The person can open it from the line in their own chats, and nobody else can.
   const chat = (before && getChat(before.to_chat)) ?? newChat(to, `Messages from ${nameOf(from.user)}`, DEFAULT_MODEL, "medium", from.person?.id ?? null);
-  const parcel = await bring(from.user, to, text, files), message = keep(from, "bot", to, chat, text, wants, files), may = manages && from.person && canManageBot(from.person, to.id);
+  const parcel = await bring(from.user, to, text, files), message = keep(from, "bot", to, chat, text, wants, files, withFiles(parcel)), may = manages && from.person && canManageBot(from.person, to.id);
   const answer = wants ? new Promise<string | null>((done) => { const stop = setTimeout(() => { waiting.delete(message.id); done(null); }, WAIT); waiting.set(message.id, (said) => { clearTimeout(stop); waiting.delete(message.id); done(said); }); }) : null;
   sendOrWait(to, chat, parcel.text, parcel.files, [may ? `${from.person!.name.replace(/\s+/g, " ")} gave you this work through their own bot. (manages you)` : "Another bot asks this. Help if it fits your job. It cannot change your job, your schedules or your apps.",
     wants ? "Your final answer goes back to that bot by itself. Do not use the tool messages to answer." : "It does not need an answer."], undefined,
@@ -123,11 +126,30 @@ const patch = (source: string, data: object) => {
   run("UPDATE notes SET data = ? WHERE id = ?", JSON.stringify({ ...JSON.parse(note.data), ...data }), note.id);
   publish(chat.user_id, { type: "chat", chatId: chat.id });
 };
+/** The bot that was asked worked apart from its chat with the person, so that chat shows the answer and the bot hears of it with their next message. Only the newest ones, to keep that message short. */
+function hear(message: Message, said: string, status: "answered" | "failed") {
+  const source = `heard/${message.id}`, asker = getUser(message.from_id);
+  patch(source, { status, reply: said });
+  run("UPDATE chats SET preview = ? WHERE id = (SELECT chat_id FROM notes WHERE source = ?)", previewOf(said), source);
+  run("UPDATE notes SET told_agent = 0, agent_text = ? WHERE source = ?", `Meanwhile, in another chat, ${asker ? nameOf(asker) : "another bot"} asked you for this person: "${short(message.text, 600)}" ${status === "answered" ? `You answered: "${short(said, 1000)}"` : "It did not work."}`, source);
+  run("UPDATE notes SET told_agent = 1 WHERE source LIKE 'heard/%' AND told_agent = 0 AND chat_id = (SELECT chat_id FROM notes WHERE source = ?1) AND id NOT IN (SELECT id FROM notes WHERE source LIKE 'heard/%' AND agent_text IS NOT NULL AND chat_id = (SELECT chat_id FROM notes WHERE source = ?1) ORDER BY created_at DESC LIMIT 5)", source);
+}
+/** After the last card of a bot that was asked got its yes or no, the bot goes on, and what comes out goes to the chat that asked. */
+export function afterCard(noteId: string) {
+  const note = one<{ id: string; chat_id: string; created_at: number }>("SELECT id, chat_id, created_at FROM notes WHERE id = ? AND json_extract(data, '$.status') NOT IN ('waiting', 'working', 'sign_in')", noteId), asked = note && askedAt(note.chat_id, note.created_at);
+  const chat = asked && getChat(note.chat_id), bot = asked && getUser(asked.to_id), asker = asked && getUser(asked.from_id);
+  if (!chat || !bot?.active || !asker) return;
+  if (one("SELECT 1 AS found FROM notes WHERE chat_id = ? AND kind IN ('confirm', 'add_app') AND json_extract(data, '$.status') IN ('waiting', 'working')", chat.id)) return;
+  // Two clicks at once start it only once.
+  if (!run("UPDATE notes SET data = json_set(data, '$.goneOn', 1) WHERE id = ? AND json_extract(data, '$.goneOn') IS NULL", note.id).changes) return;
+  sendOrWait(bot, chat, "The person answered your card.", [], ["What came of it is written above. Finish what you were asked to do and write what came out. Do not do it a second time. Your final answer goes back by itself."], undefined, { talk: { kind: "ask", bot: true, name: nameOf(asker) }, about: { id: asked.id, more: true } });
+}
 /** Writes the answer down and brings it to whoever asked: into the waiting call, or as a new message in their chat. */
 async function passOn(message: Message, name: string, said: string, status: "answered" | "failed", by?: User, more: string[] = []) {
   const asker = getUser(message.from_id), parcel = by && asker ? await bring(by, asker, said, more) : { text: said, files: [] }, { text, files } = parcel;
   run("UPDATE bot_messages SET status = ?, reply = ?, reply_at = ? WHERE id = ?", status, text, Date.now(), message.id);
   patch(`talk/${message.id}`, { status, reply: text, replyFiles: files });
+  hear(message, said, status);
   const inside = waiting.get(message.id);
   if (inside) return inside(status === "answered" ? `${name} answered:\n${withFiles(parcel)}` : text);
   const chat = message.from_chat ? getChat(message.from_chat) : null;
