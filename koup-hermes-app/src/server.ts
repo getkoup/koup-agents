@@ -9,7 +9,7 @@ import { config, EFFORTS, TOOLS } from "./config.ts";
 import { DEFAULT_MODEL, hasModel, keepModelsFresh, loginEnds, models, skillCommands } from "./models.ts";
 import { all, audit, newId, one, run, seal, type Chat, type Mcp, type Note, type User } from "./db.ts";
 import { deleteOld, saveUpload, serveFile } from "./files.ts";
-import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshChats, saveMemory, writeProfileConfig } from "./hermes.ts";
+import { deleteMemory, hermes, HermesError, listMemory, MEMORY_LIMITS, refreshChats, renewSettings, saveMemory, writeProfileConfig } from "./hermes.ts";
 import { hangUp, listen, liveRuns, publish, tellEveryone } from "./live.ts";
 import { careView, EVERY, setCare, startCare, wake } from "./care.ts";
 import { CLIENT_PAGE, clientPage, checkAll, checkSignIn, connect, disconnect, finishSignIn, isWatched } from "./outbound.ts";
@@ -839,7 +839,8 @@ const server = Bun.serve({
   fetch: () => new Response("Not found", { status: 404 }),
 });
 // Keep every profile on the current settings after an update.
-for (const user of all<User>("SELECT * FROM users")) { writeProfileConfig(user); applyPower(user).catch((error) => console.error(`limit of ${user.profile}: ${(error as Error).message}`)); }
+void renewSettings(all<User>("SELECT * FROM users"));
+for (const user of all<User>("SELECT * FROM users")) { applyPower(user).catch((error) => console.error(`limit of ${user.profile}: ${(error as Error).message}`)); }
 settleCards();
 resumeRuns();
 startScheduleDelivery();

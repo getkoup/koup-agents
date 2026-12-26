@@ -1,6 +1,7 @@
 import { artifactNews, chatArtifacts, madeSince, settleChat, type ArtifactRef } from "./artifacts.ts";
 import { canManageBot, getBot } from "./bots.ts";
 import { all, newId, one, run, type Chat, type Note, type User } from "./db.ts";
+import { keepPictures } from "./files.ts";
 import { hermes, HermesError, hermesRaw, readEvents } from "./hermes.ts";
 import { chatMessages } from "./history.ts";
 import { liveRuns, mayStart, publish, type LiveRun } from "./live.ts";
@@ -249,6 +250,7 @@ async function follow(user: User, live: LiveRun) {
         const step = live.steps.find((item) => item.id === event.tool_call_id);
         if (step) { step.done = true; step.failed = Boolean(event.error); }
         if (String(event.tool).startsWith("cronjob") || event.tool === "tool_call") void linkSchedules(user, live.chatId).catch(() => {});
+        if (event.tool === "image_generate" || event.tool === "tool_call") keepPictures(user);
         show(user, live);
       } else if (String(event.event).startsWith("run.")) {
         status = event.event.slice(4);
@@ -263,6 +265,7 @@ async function follow(user: User, live: LiveRun) {
   if (!status) ({ status, error } = await waitForEnd(user, live.runId));
   await linkSchedules(user, live.chatId).catch(() => {});
   await linkArtifacts(user, live.chatId).catch(() => {});
+  keepPictures(user);
   let text = live.text;
   if (live.about || live.input?.talk?.kind === "wake" || getChat(live.chatId)?.group_id) { const last = await chatItems(user, live.chatId, true).then((items) => items.findLast((item) => item.type === "assistant" && item.at >= live.startedAt - 1000), () => undefined); if (last?.type === "assistant" && last.text) text = last.text; }
   await finish(user, live, status, error, live.runId, text);

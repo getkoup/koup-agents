@@ -90,6 +90,11 @@ docker build -t koup-browser:1 browser
 - A button in a page can start the agent in the artifact's chat (`koup.ask`) or leave it a note (`koup.tell`). Both need a real click inside the page. Changes in company apps still need the confirm card.
 - Pictures: with the action `look` the agent photographs a page in a hidden browser inside Docker (`src/photo.ts`). Build it once: `docker build -t koup-browser:1 browser`. The pictures are in the person's `temp/artifact-pictures` and are deleted when they are older than 24 hours, checked every hour.
 
+## Pictures
+- Bots make and change pictures with Hermes's `image_generate` and the same ChatGPT login (`image_gen` in the profile's settings). It is on for everyone who has the tool "Images".
+- Hermes saves them in `cache/generated/images` of the profile. Koup copies them to `/workspace/images` (`keepPictures`), so the bot can use them and the person sees them in the chat, also when the bot forgets to name them.
+- After an update that changes what bots are told, `renewSettings` lets open chats hear it.
+
 ## Panels and speed
 - The menu and the artifact panel can be dragged wider (`web/grip.tsx`). The widths are remembered per browser. A double click puts them back. The chat always keeps 360 pixels, and a phone shows one thing at a time.
 - A screen that was open before shows at once and is brought up to date behind it (`useLoad` in `web/ui.tsx`). Logging out empties this.

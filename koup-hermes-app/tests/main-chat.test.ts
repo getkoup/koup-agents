@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { parse } from "yaml";
 import { startKoup } from "./fake-hermes.ts";
 
 // One chat with every bot: it is made once, messages wait while the bot works, and nobody sees what is not theirs.
@@ -131,4 +133,18 @@ test("instructions, memory and skills are only for who manages the bot", async (
   for (const path of ["style", "memory", "skills"]) expect(await status("maya", `/bots/${bot}/${path}`)).toBe(403);
   for (const path of [`/main?bot=${hidden}`, `/work?bot=${hidden}`, `/bots/${hidden}/style`]) expect(await status("maya", path)).toBe(404);
   expect(await status("maya", "/chats", "POST", { text: "hi", model: "gpt-6.2-sol", effort: "medium", main: true, bot: hidden })).toBe(404);
+}, 30_000);
+
+test("a picture the bot made shows in the chat once, and is kept with the files", async () => {
+  const profiles = `${koup.root}/data/profiles`, mine = readdirSync(profiles).find((name) => name.includes("maya")), { image_gen } = parse(await Bun.file(`${profiles}/${mine}/config.yaml`).text());
+  expect(image_gen).toEqual({ provider: "openai-codex" });
+  for (const text of ["picture cat", "picture dog named"]) {
+    const name = `/workspace/images/openai_codex_${text.split(" ")[1]}.png`, chat = await say("maya", text), now = await quiet("maya", chat);
+    const answer = now.items.findLast((item: any) => item.type === "assistant");
+    expect(answer.text.split(name).length).toBe(2);
+    expect(answer.text).not.toContain("/cache/");
+    const got = await fetch(`${koup.url}/api/files?path=${encodeURIComponent(name)}`, { headers: { cookie: cookies.maya! } });
+    expect([got.status, got.headers.get("content-type")]).toEqual([200, "image/png"]);
+    expect((await fetch(`${koup.url}/api/files?path=${encodeURIComponent(name)}`, { headers: { cookie: cookies.ben! } })).status).toBe(404);
+  }
 }, 30_000);

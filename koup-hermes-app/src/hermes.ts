@@ -17,6 +17,7 @@ const HINT = [
   "You are chatting in the Koup web app, which shows GitHub-flavoured Markdown. Use real Markdown tables for tables.",
   "Files in /workspace are kept. To give the user a file, save it in /workspace and write its full path.",
   "To show a chart, report, dashboard, page, prototype, diagram or picture, use the koup tool artifact instead of giving a file. Change an earlier one with its edit action.",
+  "Only for photos, art and other generated images use image_generate. The result is also in /workspace/images under the same file name. Write that full path so the user sees the picture.",
   "A schedule made in this chat posts its results back into this chat.",
   "The koup tool messages reaches other bots and people. Answers come back into this chat by themselves.",
   "Company apps such as Meta Ads and any app the user added are reached with the koup tools: apps, use_app and add_app.",
@@ -75,6 +76,8 @@ export function writeProfileConfig(user: User) {
     },
     skills: { external_dirs: [sharedRoot(user)], disabled: skillsOff(user) },
     plugins: { enabled: [], disabled: [] },
+    // Pictures are made with the same ChatGPT login. Without this Hermes does not offer the tool at all.
+    image_gen: { provider: "openai-codex" },
     auxiliary: { title_generation: { enabled: false } },
     mcp_servers: {
       koup: { url: config.mcpUrl, headers: { Authorization: `Bearer ${user.mcp_token}` }, timeout: 180 },
@@ -89,10 +92,26 @@ export function refreshChats(user: User) {
   // Several changes in a row are told once.
   refreshing.set(user.id, setTimeout(async () => {
     refreshing.delete(user.id);
-    const child = Bun.spawn([config.hermesCommand, "-p", user.profile, "sessions", "refresh-prompts"], { stdout: "ignore", stderr: "pipe" });
-    const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-    if (code) console.error(`refresh of ${user.profile}: ${error.slice(-300)}`);
+    const error = await refreshNow(user);
+    if (error) console.error(`refresh of ${user.profile}: ${error}`);
   }, 1000));
+}
+async function refreshNow(user: User) {
+  const child = Bun.spawn([config.hermesCommand, "-p", user.profile, "sessions", "refresh-prompts"], { stdout: "ignore", stderr: "pipe" });
+  const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  return code ? error.slice(-300) || `code ${code}` : null;
+}
+/** At the start: writes everyone's settings. A chat with a bot never ends, so after an update that changes what bots are told, open chats must hear it too. One after the other, to keep the server quiet. */
+export async function renewSettings(people: User[]) {
+  const read = (user: User) => { try { return readFileSync(join(profileDir(user), "config.yaml"), "utf8"); } catch { return null; } };
+  const changed = people.filter((user) => { const before = read(user); writeProfileConfig(user); return before !== null && before !== read(user); });
+  for (const user of changed) for (let tries = 1; ; tries++) {
+    const error = await refreshNow(user).catch((problem) => (problem as Error).message);
+    if (!error) break;
+    // Hermes may be starting again just now.
+    if (tries === 3) { console.error(`refresh of ${user.profile}: ${error}`); break; }
+    await Bun.sleep(20_000);
+  }
 }
 
 export async function createProfile(user: User) {

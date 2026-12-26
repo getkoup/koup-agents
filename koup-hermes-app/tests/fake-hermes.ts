@@ -71,7 +71,12 @@ export function startFake(root: string, port: number) {
     else if (text.startsWith("break")) { run.status = "failed"; run.events.push({ event: "run.failed", error: text.slice(6) || "The connection broke" }); return; }
     else if (swap) said = `@${swap[2]} swap ${swap[2]} and ${swap[1]}`;
     else if (asked) said = await ask(asked[1]!, JSON.parse(asked[2]!));
-    else if (text === "instructions") said = readFileSync(join(profiles, profile, "SOUL.md"), "utf8");
+    // "picture cat" makes a picture the way Hermes does, "picture cat named" also says where it is.
+    else if (/^picture \w+( named)?$/.test(text)) {
+      const [, name, named] = text.split(" "), folder = join(profiles, profile, "cache/generated/images"), file = `openai_codex_${name}.png`;
+      await tool("image_generate", { prompt: name }, async () => { mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, file), PNG); return JSON.stringify({ success: true, image: join(folder, file), host_image: join(folder, file), agent_visible_image: `/root/.hermes/cache/generated/images/${file}` }); });
+      said = named ? `Here it is: /root/.hermes/cache/generated/images/${file}` : "Here it is.";
+    } else if (text === "instructions") said = readFileSync(join(profiles, profile, "SOUL.md"), "utf8");
     else if (text === "input" || text.endsWith(" input")) said = input;
     else if (/(^|\s)say /.test(text)) said = text.replace(/^[\s\S]*?(^|\s)say /, "").replaceAll("(at)", "@");
     else if (task) {
@@ -156,6 +161,7 @@ export function startFake(root: string, port: number) {
   return { runJob, jobCalls, jobs, mode, tries, chats, stop: () => { clearInterval(connect); void server.stop(true); } };
 }
 
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 export const koupEnv = (root: string, port: number) => ({ ...process.env, NODE_ENV: "production", KOUP_HERMES_ROOT: root, KOUP_DATA_DIR: join(root, "koup"), KOUP_PORT: String(port), KOUP_HOST: "127.0.0.1", KOUP_PUBLIC_URL: `http://127.0.0.1:${port}`, KOUP_HERMES_URL: `http://127.0.0.1:${port + 20}`, KOUP_LIVE_ENV: "/nonexistent",
   // Only a copy that is started with KOUP_CONNECT_ROOT makes real sign-ins at apps.
   ...(process.env.KOUP_CONNECT_ROOT ? {} : { KOUP_CONNECT_COMMAND: join(import.meta.dir, "fake-connect.ts") }) });
