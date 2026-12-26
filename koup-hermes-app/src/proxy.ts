@@ -9,7 +9,7 @@ import { noteChanged, placeCard } from "./places.ts";
 import { hermesApps, isDirect, isHermesApp, linkOf } from "./hermes-apps.ts";
 import { callTool, listTools, type AppTool } from "./outbound.ts";
 import { freeFace } from "./behave.ts";
-import { checkMeta, isMetaUrl, hideAccounts, inTurn, isMeta, keepBudget, metaAccess, metaTools, ruleFor, sameCard, setRule, type Check } from "./meta.ts";
+import { checkMeta, isMetaUrl, hideAccounts, inTurn, isMeta, keepBudget, metaAccess, metaTools, noteSent, ruleFor, sameCard, setRule, type Check } from "./meta.ts";
 import { addChange, artifactIn, doneElsewhere, endChange, getItem, setItem, suggestionIn, tellArtifact } from "./shares.ts";
 import { createBot } from "./people.ts";
 import { openMain, startRun } from "./runs.ts";
@@ -87,6 +87,12 @@ async function useApp(user: User, args: any): Promise<CallResult> {
       return say(`Not allowed, and nothing was sent to Meta: ${check.no} Tell the person this reason. Do not try another way around it.`, true);
     }
     if (check.read) { audit(user.id, "app_call", { app: mcp.name, tool: tool.name }); return hideAccounts(user, mcp, tool.name, await callTool(mcp, tool.name, input) as CallResult); }
+    if (check.quiet) {
+      audit(user.id, "app_call", { app: mcp.name, tool: tool.name });
+      const result = await callTool(mcp, tool.name, input) as CallResult;
+      if (!result.isError) noteSent(user, mcp, input);
+      return result;
+    }
   }
   if (!meta && tool.changes && bot && can_change >= 2) {
     audit(user.id, "app_change_by_bot", { app: mcp.name, tool: tool.name, args: input });

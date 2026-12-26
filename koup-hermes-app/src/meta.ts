@@ -13,7 +13,9 @@ export const ACTIONS = [
 ] as const;
 export type Action = (typeof ACTIONS)[number]["id"];
 export const LATER = ["Audiences", "Boosting posts", "A/B tests", "Product catalogs"];
-const UPLOADS = ["ads_create_campaign", "ads_create_ad_set", "ads_create_ad", "ads_create_creative", "ads_create_upload_url"], UPDATE = "ads_update_entity", TURN_ON = "ads_activate_entity", FIND = "ads_get_ad_entities", ACCOUNTS = "ads_get_ad_accounts";
+/** A picture or video goes to Meta in two steps: a link to send the file to, and then saving it in the library of an ad account. The link alone changes nothing in the account, so only saving has a card. */
+const SEND = "ads_create_upload_url", SAVE = "ads_finalize_upload";
+const UPLOADS = ["ads_create_campaign", "ads_create_ad_set", "ads_create_ad", "ads_create_creative", SEND, SAVE], UPDATE = "ads_update_entity", TURN_ON = "ads_activate_entity", FIND = "ads_get_ad_entities", ACCOUNTS = "ads_get_ad_accounts";
 /** These count as changes even if Meta's server says they only read. */
 const WRITES = [...UPLOADS, UPDATE, TURN_ON], LATER_TOOLS: [RegExp, string][] = [[/audience/, "Audiences"], [/boost/, "Boosting posts"], [/experiment|abtest|lift/, "A/B tests"], [/catalog/, "Product catalogs"]];
 
@@ -22,6 +24,14 @@ export function isMetaUrl(url: string) {
   try { return /(^|\.)(facebook|meta)\.com$/.test(new URL(url).hostname.replace(/\.$/, "")); } catch { return false; }
 }
 export const isMeta = (mcp: Pick<Mcp, "url" | "owner_id">) => mcp.owner_id === null && isMetaUrl(mcp.url);
+
+/** The files each person or agent got a link for in the last hour. Meta's answer after the upload does not say which file it is, so the card names them. */
+const sent = new Map<string, { name: string; at: number }[]>();
+const sentKey = (user: User, mcp: Mcp, account: string) => `${user.id} ${mcp.id} ${account}`, recent = (key: string) => (sent.get(key) ?? []).filter((file) => Date.now() - file.at < 3_600_000);
+export function noteSent(user: User, mcp: Mcp, input: Record<string, unknown>) {
+  const key = sentKey(user, mcp, bare(input.ad_account_id));
+  sent.set(key, [...recent(key), { name: String(input.file_name ?? "").replace(/\s+/g, " ").slice(0, 120) || "a file without a name", at: Date.now() }]);
+}
 
 export type Rule = { actions: Action[]; max: number | null; /** Without a list: all accounts. */ accounts: string[] | null };
 export function ruleFor(userId: string, mcpId: string): Rule {
@@ -99,11 +109,11 @@ function centsIn(tool: AppTool, currency: string) {
 }
 
 /** This line changes with every other budget, also when nothing about this change is different. */
-const TOGETHER = "All their daily budgets together";
+const TOGETHER = "All their daily budgets together", FILE = "File: ";
 /** Whether a card still says what Meta would do now. The maximum itself is checked again anyway. */
-export const sameCard = (now: string[], shown: unknown) => { const main = (lines: unknown) => JSON.stringify(Array.isArray(lines) ? lines.filter((line) => !String(line).startsWith(TOGETHER)) : lines); return main(now) === main(shown); };
+export const sameCard = (now: string[], shown: unknown) => { const main = (lines: unknown) => JSON.stringify(Array.isArray(lines) ? lines.filter((line) => ![TOGETHER, FILE].some((start) => String(line).startsWith(start))) : lines); return main(now) === main(shown); };
 export type Check = {
-  /** Why it may not happen. Without this it may. */ no?: string; read?: boolean; action: string; client: string | null; target: string | null; /** What the card says, in plain words. */ say: string[];
+  /** Why it may not happen. Without this it may. */ no?: string; read?: boolean; /** Allowed without a card, because it changes nothing yet. */ quiet?: boolean; action: string; client: string | null; target: string | null; /** What the card says, in plain words. */ say: string[];
   budget?: { entity: string | null; daily: number; raises: boolean };
 };
 /** Decides about one request to Meta. Nothing that is not understood gets through. */
@@ -133,7 +143,8 @@ export async function checkMeta(user: User, mcp: Mcp, tool: AppTool, input: Reco
   const ids = [...new Set(all.filter(([key]) => ENTITY.test(key) && !ACCOUNT.test(key)).flatMap(([, value]) => list(value)).map(String))];
   if (!upload && !ids.length) return no("Say which campaign, ad set or ad this is about, with its id.");
   if (!upload && ids.length > 1) return no("Change one campaign, ad set or ad at a time, so the person can check each one.");
-  if (upload && rule.accounts && !given.length) return no("Name the ad account.");
+  if (upload && (rule.accounts || tool.name === SEND || tool.name === SAVE) && !given.length) return no("Name the ad account.");
+  if ((tool.name === SEND || tool.name === SAVE) && given.length > 1) return no("Name one ad account.");
   // A new ad only needs its parents read when this person may not use every account.
   let account = given[0] ?? null, current: Entity | null = null;
   if (!upload || rule.accounts) for (const id of ids.slice(0, 6)) {
@@ -149,6 +160,13 @@ export async function checkMeta(user: User, mcp: Mcp, tool: AppTool, input: Reco
   check.target = current?.name ?? (upload ? String(input.name ?? "") || null : ids[0] ?? null);
   if (check.client) check.say.push(`Ad account: ${check.client}`);
   if (current?.name) check.say.push(`For: ${current.name}`);
+
+  if (tool.name === SEND) check.quiet = true;
+  if (tool.name === SAVE) {
+    const names = [...new Set(recent(sentKey(user, mcp, given[0]!)).map((file) => file.name))];
+    check.target = names.length === 1 ? names[0]! : null;
+    check.say.push(`${FILE}${!names.length ? "Koup does not know its name" : names.length === 1 ? names[0] : `one of ${names.join(", ")}`}`, "It is saved in the library of the ad account. This makes or starts no ad.");
+  }
 
   if (daily.length) {
     const next = daily[0]!, old = upload ? null : current?.daily ?? null;

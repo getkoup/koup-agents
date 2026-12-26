@@ -207,6 +207,23 @@ test("someone with only some ad accounts cannot reach the others", async () => {
   expect(card(await meta("maya", "ads_update_entity", { entity_id: "9001", name: "Spring" })).data.status).toBe("waiting");
 }, 30_000);
 
+test("a picture goes to Meta with one card, only with the right to upload and in an own account", async () => {
+  const link = (account = "101", name = "summer.png"): [string, object] => ["ads_create_upload_url", { ad_account_id: account, file_name: name, mime_type: "image/png", file_size: 10 }], save = (token = "good", account = "101"): [string, object] => ["ads_finalize_upload", { ad_account_id: account, completion_token: token }];
+  await rule("maya", ["read"]);
+  for (const step of [link(), save()]) { const chat = await meta("maya", ...step); expect([last(chat).includes("not allowed"), card(chat)]).toEqual([true, undefined]); }
+  await rule("maya", ["read", "upload"], null, ["101"]);
+  for (const step of [link("202"), save("good", "202")]) expect(last(await meta("maya", ...step))).toContain("may not use this ad account");
+  expect(last(await meta("maya", "ads_create_upload_url", { file_name: "a.png" }))).toContain("Name the ad account");
+  // The link comes at once. Saving waits for a yes, and the card names the file and the account.
+  const first = await meta("maya", ...link()); expect([last(first).includes("upload.example"), card(first)]).toEqual([true, undefined]);
+  const chat = await meta("maya", ...save());
+  expect(card(chat).data).toMatchObject({ status: "waiting", say: ["Ad account: Tint Lab", "File: summer.png", "It is saved in the library of the ad account. This makes or starts no ad."] });
+  // Another file meanwhile does not spoil the card.
+  await meta("maya", ...link("101", "winter.png"));
+  const done = await yes("maya", chat); expect([done.status, done.result.includes("h1")]).toEqual(["done", true]);
+  const no = await meta("maya", ...save()); expect(card(no).data.say[1]).toBe("File: one of summer.png, winter.png"); expect((await yes("maya", no, false)).status).toBe("declined");
+}, 60_000);
+
 test("a suggestion from a shared report becomes a change, and everyone sees who did it", async () => {
   const id = await make("olga", "Weekly ads", { bot });
   await share(id, "maya", "view"); await share(id, "ben", "view"); await rule("maya", ["read", "on"]); await rule("ben", ["read", "on"]);

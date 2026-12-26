@@ -35,6 +35,7 @@ docker build -t koup-browser:1 browser
 - All company apps go through `src/proxy.ts`. Access is checked on every call, and every change needs a yes from the person.
 - A tool that does not say it is read-only counts as a change.
 - An app with its own sign-in either registers Koup on the spot, or opens Koup's public page `/oauth/client.json` to see who Koup is (ElevenLabs does). The second way only works where Koup has an https address.
+- A picture for Meta goes in two steps: a link to send the file to (no card, it changes nothing in the account) and saving it in the library (`ads_finalize_upload`, with a card). Both need the right Upload.
 - Hermes's browser and its own MCP installer stay off because they run outside Docker.
 - The ChatGPT login is a copied access token without a refresh token. When it ends, connect ChatGPT again under Settings, ChatGPT (`src/chatgpt.ts` runs Hermes's own sign-in).
 
