@@ -843,6 +843,8 @@ const server = Bun.serve({
 // Keep every profile on the current settings after an update.
 void renewSettings(all<User>("SELECT * FROM users"));
 for (const user of all<User>("SELECT * FROM users")) { applyPower(user).catch((error) => console.error(`limit of ${user.profile}: ${(error as Error).message}`)); }
+// Its old name sounded like the Koup MCP, so bots mixed the two up. A name the owner chose stays.
+run("UPDATE mcps SET name = 'Koup Database' WHERE url = ? AND name = 'Koup Data'", DATA_URL);
 settleCards();
 placeWaiting();
 resumeRuns();

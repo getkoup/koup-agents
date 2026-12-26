@@ -174,6 +174,15 @@ test("files go along with a message and with the answer", async () => {
   expect(last(await say("maya", messages({ action: "send", to: "Olga", message: "x", files: ["/workspace/none.txt"] })))).toContain("There is no file at");
 }, 60_000);
 
+test("the list of apps says what each one is for, and the old name of the database still works", async () => {
+  const db = new Database(`${koup.root}/koup/koup.db`); db.exec("PRAGMA busy_timeout = 5000");
+  for (const [id, name, url] of [["t-data", "Koup Data", "koup://data"], ["t-mcp", "Koup MCP", "https://automarkt.getkoup.com/api/mcp"]] as const) { db.query("INSERT INTO mcps (id, owner_id, name, url, uploads, secret, status, created_at) VALUES (?, NULL, ?, ?, 0, NULL, 'connected', 1)").run(id, name, url); db.query("INSERT INTO mcp_access VALUES (?, ?, 1, 0)").run(id, ids.maya!); }
+  db.close(); await koup.restart();
+  const { apps } = JSON.parse(last(await say("maya", "do apps {}"))), about = (name: string) => apps.find((app: any) => app.app === name)?.about ?? "";
+  expect([about("Koup Database").includes("SQL"), about("Koup MCP").includes("Ads Task Manager"), about("Koup Data")]).toEqual([true, true, ""]);
+  expect(last(await say("maya", `do apps ${JSON.stringify({ app: "Koup Data" })}`))).toContain('"app":"Koup Database"');
+}, 40_000);
+
 test("deleting a person takes their messages along", async () => {
   await call("olga", `/people/${ids.ben}`, "DELETE", { name: "Ben" });
   const db = new Database(`${koup.root}/koup/koup.db`, { readonly: true });

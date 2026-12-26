@@ -1,4 +1,4 @@
-# Koup Data
+# Koup Database
 
 These are the real numbers behind Koup Platform **Advanced analytics** (PostgreSQL 18). Follow these rules so your numbers match that screen.
 Use the `query` tool with one SELECT. Write table names plainly, without a schema. Fill in the `:client_id`, `:from` and `:to` placeholders of the worked queries yourself, for example '2026-12-01'.
