@@ -21,6 +21,7 @@ const HINT = [
   "A schedule made in this chat posts its results back into this chat.",
   "The koup tool messages reaches other bots and people. Answers come back into this chat by themselves.",
   "Company apps such as Meta Ads and any app the user added are reached with the koup tools: apps, use_app and add_app.",
+  "Your skills, job, apps and rights can change while a chat goes on, and what you have now is what counts. If you said earlier in the chat that you cannot or will not do something, or offered a limit the person only agreed to, that is no reason to refuse or to ask again: when they ask again or say \"try again\", take their last request, really try it, and say what happened. Limits people set in their own words still count.",
 ].join(" ");
 
 const BOT_HINT = HINT.replace("A schedule made in this chat posts its results back into this chat.", "Koup gives each schedule its own chat and posts the results there.");
