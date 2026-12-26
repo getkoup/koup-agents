@@ -2,6 +2,7 @@ import { getArtifact, madeSince, type ArtifactRef } from "./artifacts.ts";
 import { faceOf } from "./behave.ts";
 import { canUseBot, getBot, inGroup, isStaff } from "./bots.ts";
 import { all, audit, db, newId, one, run, type Chat, type Note, type User } from "./db.ts";
+import { notesOf } from "./places.ts";
 import { filesIn } from "./files-in.ts";
 import { hermes, HermesError } from "./hermes.ts";
 import { liveRuns, publishTo } from "./live.ts";
@@ -195,7 +196,7 @@ export async function deleteGroup(group: Group) {
 /** The groups in which this person is the only one. */
 export const aloneIn = (user: User) => all<Group>("SELECT * FROM groups WHERE id IN (SELECT group_id FROM group_members WHERE user_id = ?)", user.id).filter((group) => membersOf(group.id).every((item) => item.bot || item.id === user.id));
 
-const cardsIn = (chatId: string) => all<Note>("SELECT * FROM notes WHERE chat_id = ? AND kind IN ('confirm', 'add_app', 'new_bot') ORDER BY created_at", chatId);
+const cardsIn = (chatId: string) => notesOf(chatId).filter((note) => ["confirm", "add_app", "new_bot"].includes(note.kind));
 /** One group as its page shows it. */
 export function viewGroup(user: User, group: Group) {
   const members = membersOf(group.id), chats = chatsIn(group.id), said = all<Said>("SELECT * FROM group_messages WHERE group_id = ? ORDER BY nr", group.id);

@@ -69,6 +69,9 @@ CREATE TABLE IF NOT EXISTS bot_messages (
   id TEXT PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('bot','person')), from_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, to_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   person_id TEXT REFERENCES users(id) ON DELETE CASCADE, from_chat TEXT REFERENCES chats(id) ON DELETE SET NULL, to_chat TEXT REFERENCES chats(id) ON DELETE SET NULL,
   text TEXT NOT NULL, wants INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'sent', reply TEXT, reply_at INTEGER);
+-- Other chats that show a card too, because the bot that made it worked for a chat there.
+CREATE TABLE IF NOT EXISTS note_places (note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, PRIMARY KEY (note_id, chat_id));
+CREATE INDEX IF NOT EXISTS note_places_chat ON note_places (chat_id);
 -- Group chats of people and shared bots. "told" is the last message a bot got, "seen" is when a person looked last, "last_bot" is the bot they spoke to last. "talk" is how often bots handed on to each other since a person wrote, "held" is what waits because of that.
 CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, made_by TEXT REFERENCES users(id) ON DELETE SET NULL, created_at INTEGER NOT NULL, talk INTEGER NOT NULL DEFAULT 0, held TEXT);
 CREATE TABLE IF NOT EXISTS group_members (

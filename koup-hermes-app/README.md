@@ -35,6 +35,7 @@ docker build -t koup-browser:1 browser
 - All company apps go through `src/proxy.ts`. Access is checked on every call, and every change needs a yes from the person.
 - A tool that does not say it is read-only counts as a change.
 - An app with its own sign-in either registers Koup on the spot, or opens Koup's public page `/oauth/client.json` to see who Koup is (ElevenLabs does). The second way only works where Koup has an https address.
+- A picture for Meta goes in two steps: a link to send the file to (no card, it changes nothing in the account) and saving it in the library (`ads_finalize_upload`, with a card). Both need the right Upload.
 - Hermes's browser and its own MCP installer stay off because they run outside Docker.
 - The ChatGPT login is a copied access token without a refresh token. When it ends, connect ChatGPT again under Settings, ChatGPT (`src/chatgpt.ts` runs Hermes's own sign-in).
 
@@ -127,7 +128,7 @@ docker build -t koup-browser:1 browser
 - Files go along: Koup copies them into the other side's `/workspace/uploads`.
 - Groups (`src/groups.ts`): the messages are in `group_messages`. Behind a group each bot has its own hidden chat (`chats.group_id`). It gets what was written since its last turn, and Koup posts its final answer in the group.
 - Check-ins (`src/care.ts`): the tables are `care` and `troubles`. A check-in runs in a hidden chat, and only news goes into the bot's chat.
-- Bot to bot: the question goes into a chat "Messages from ..." with the other bot, one for each pair of bots and person. Koup waits 100 seconds inside the call. A later answer starts a message in the chat that asked, also after a restart.
+- Bot to bot: the other bot works in a chat of its own, "Messages from ...", one for each pair of bots and person. It is not in the lists. The chat that asked shows "Messaged ...", the person's chat with the other bot shows what was asked and replied, and both can open it. A card of that bot shows in both chats too (`src/places.ts`, table `note_places`). After the last yes or no the bot goes on by itself, and the result comes into the chat that asked. Koup waits 100 seconds inside the call. A later answer starts a message in the chat that asked, also after a restart.
 - Bot to person: it shows as new in the person's one chat with that bot. The person answers there, and the bot passes it on.
 - A bot reaches only what the person it works for can reach. A bot that waits for an answer cannot be asked by the bot it waits for. There is no maximum.
 - Hermes does not tell Koup which chat a tool call came from. It saves the call before it runs it, so Koup looks for the open call in the profile's `state.db` (`openCalls` in `src/history.ts`). For a scheduled run it takes the running job from `cron/executions.db`.

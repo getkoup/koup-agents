@@ -106,7 +106,7 @@ export function buildItems(messages: any[], notes: Note[]): Item[] {
   for (const note of notes) {
     const item: Item = { id: note.id, type: "note", kind: note.kind, data: JSON.parse(note.data), at: note.created_at };
     // What a bot wrote to others belongs to the answer in which it did so, so it stands above it.
-    if (note.kind === "talk") {
+    if (note.kind === "talk" && !JSON.parse(note.data).heard) {
       const last = items.findLastIndex((other) => other.at <= note.created_at);
       items.splice(items[last]?.type === "assistant" ? last : last + 1, 0, item);
       continue;

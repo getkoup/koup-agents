@@ -4,6 +4,7 @@ import { kindName, pinArtifact, Viewing } from "./artifacts.tsx";
 import { Chat } from "./chat.tsx";
 import { Face, Hello, type Mood } from "./face.tsx";
 import { ConnectApps, Connected, Logo, useApps } from "./connect.tsx";
+import { MyComputer } from "./sessions.tsx";
 import { Card, finished, Oops } from "./settings.tsx";
 import { when } from "./side.tsx";
 import { ask, attempt, Empty, go, Icon, mainOpen, PinButton, removeLater, Switch, toast, useGone, useLoad } from "./ui.tsx";
@@ -68,7 +69,7 @@ function Apps({ bot, may, name, reload }: { bot: Bot | null; may: boolean; name:
   const apps = useApps(bot, reload), [open, setOpen] = useState<"all" | "on" | null>(null);
   if (!may) return null;
   return <><h3>Apps<button className="ic" aria-label="Connect apps" title="Connect apps" onClick={() => setOpen("all")}><Icon name="plus" /></button></h3>{apps.on.length > 0 ? <button className="b-apps" aria-label="Connected apps" onClick={() => setOpen("on")}>{apps.on.slice(0, 7).map((app) => <span key={app.id} title={app.name}><Logo name={app.name} url={app.url} /></span>)}{apps.on.length > 7 && <em>+{apps.on.length - 7}</em>}</button> : apps.ready && <p className="small">None yet.</p>}
-    {open && <ConnectApps apps={apps} first={open} whose={bot ? name : "your bot"} close={() => setOpen(null)} connected={<Connected apps={apps} />} />}</>;
+    {open && <ConnectApps apps={apps} first={open} whose={bot ? name : "your bot"} close={() => setOpen(null)} connected={<Connected apps={apps} />} computer={!bot && <MyComputer />} />}</>;
 }
 
 const soon = (at: string) => new Date(at).toLocaleString([], { ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { weekday: "short" }), hour: "2-digit", minute: "2-digit" });

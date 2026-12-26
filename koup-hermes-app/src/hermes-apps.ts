@@ -48,7 +48,10 @@ export async function hermesApps(): Promise<Listed[]> {
   loading ??= ask<Listed[]>(null, { do: "catalog" }).then((apps) => { list = { at: Date.now(), apps }; return apps; }).finally(() => { loading = null; });
   return list ? loading.catch(() => list!.apps) : loading;
 }
-export const linkOf = (app: Pick<Listed, "slug">) => LINK + app.slug;
+/** Apps in that list which Koup connects straight at the app. On 26 December 2026 the way through Hermes's makers failed for Higgsfield. */
+const DIRECT: Record<string, string> = { higgsfield_mcp: "https://mcp.higgsfield.ai/mcp" };
+export const isDirect = (url: string) => Object.values(DIRECT).includes(url);
+export const linkOf = (app: Pick<Listed, "slug">) => DIRECT[app.slug] ?? LINK + app.slug;
 export const hermesApp = async (url: string) => (await hermesApps()).find((app) => linkOf(app) === url);
 
 const logos = new Map<string, Promise<{ type: string; body: ArrayBuffer } | null>>();

@@ -59,6 +59,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 | Group chats | `src/groups.ts`, `web/group.tsx` |
 | Files named in a text, for the server and the screens | `src/files-in.ts` |
 | Text that is not sent yet (one draft for each chat), and `Safe`, which keeps a broken part from taking the page away | `web/ui.tsx` |
+| Where cards and words of bots that ask each other show | `src/places.ts` |
 | Check-ins and failed work | `src/care.ts` |
 | Claude Code and Codex on a person's computer | `src/computers.ts`, `helper/koup-helper.mjs` (what runs on that computer), `web/sessions.tsx` |
 | Runs, events and what is shown | `src/runs.ts`, `src/live.ts`, `src/transcript.ts` |

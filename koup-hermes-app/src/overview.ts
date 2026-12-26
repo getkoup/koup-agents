@@ -4,6 +4,7 @@ import { all, one, type Chat, type User } from "./db.ts";
 import { liveRuns } from "./live.ts";
 import { getArtifact } from "./artifacts.ts";
 import { careView } from "./care.ts";
+import { isBehind } from "./places.ts";
 import { mainChat } from "./runs.ts";
 import { config } from "./config.ts";
 
@@ -13,7 +14,7 @@ const isNew = (chat: Chat & { seen?: number }) => Boolean(chat.unread) && chat.u
 
 export function otherChats(user: User, agent: User) {
   const main = mainChat(agent.id, user.id)?.id, bot = getBot(agent.id);
-  return chatsOf(user, agent).filter((chat) => chat.id !== main).map((chat) => ({ id: chat.id, title: chat.title, at: chat.updated_at, routine: Boolean(bot) && chat.person_id === null, unread: isNew(chat), busy: liveRuns.has(chat.id), canDelete: canEditChat(user, chat) }));
+  return chatsOf(user, agent).filter((chat) => chat.id !== main && !isBehind(chat.id)).map((chat) => ({ id: chat.id, title: chat.title, at: chat.updated_at, routine: Boolean(bot) && chat.person_id === null, unread: isNew(chat), busy: liveRuns.has(chat.id), canDelete: canEditChat(user, chat) }));
 }
 
 type Row = { id: string; state: string };
@@ -21,9 +22,9 @@ type Row = { id: string; state: string };
 export function sideOf<T extends Row>(user: User, bots: T[]) {
   const line = (agent: User) => {
     const main = mainChat(agent.id, user.id), chats = chatsOf(user, agent);
-    return { chatId: main?.id ?? null, preview: main?.preview ?? "", at: main?.updated_at ?? 0, unread: Boolean(main && chats.some((chat) => chat.id === main.id && isNew(chat))), others: chats.filter((chat) => chat.id !== main?.id && isNew(chat)).length };
+    return { chatId: main?.id ?? null, preview: main?.preview ?? "", at: main?.updated_at ?? 0, unread: Boolean(main && chats.some((chat) => chat.id === main.id && isNew(chat))), others: chats.filter((chat) => chat.id !== main?.id && isNew(chat) && !isBehind(chat.id)).length };
   };
-  const need = one("SELECT 1 AS found FROM notes JOIN chats ON chats.id = notes.chat_id WHERE chats.user_id = ? AND json_extract(data, '$.status') = 'waiting'", user.id), works = [...liveRuns.values()].some((live) => live.userId === user.id);
+  const need = one("SELECT 1 AS found FROM notes WHERE json_extract(data, '$.status') = 'waiting' AND (chat_id IN (SELECT id FROM chats WHERE user_id = ?1) OR id IN (SELECT note_id FROM note_places JOIN chats ON chats.id = note_places.chat_id WHERE user_id = ?1))", user.id), works = [...liveRuns.values()].some((live) => live.userId === user.id);
   return { my: { face: faceOf(user), state: need ? "need" : works ? "work" : "idle", ...line(user) }, canMake: isStaff(user),
     bots: bots.map((row) => ({ ...row, ...line(getBot(row.id)!) })).sort((a, b) => b.at - a.at || 0) };
 }
