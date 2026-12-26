@@ -133,7 +133,8 @@ docker build -t koup-browser:1 browser
 - A bot reaches only what the person it works for can reach. A bot that waits for an answer cannot be asked by the bot it waits for. There is no maximum.
 - Hermes does not tell Koup which chat a tool call came from. It saves the call before it runs it, so Koup looks for the open call in the profile's `state.db` (`openCalls` in `src/history.ts`). For a scheduled run it takes the running job from `cron/executions.db`.
 
-## Koup Data
+## Koup Database
+- The app is called Koup Database (until December 2026 Koup Data, which bots mixed up with the Koup MCP). The tool `apps` tells bots in one line what each app is for (`ABOUT` in `src/proxy.ts`). How to choose between them is in shared skills, not in rules in the code.
 - `src/koup-data.ts` answers read-only questions from the live Koup Platform database. `scripts/add-koup-data.ts` adds it, for the owner only. It uses up to 7 connections at once; the login allows 10.
 - The login is read from `~/.config/koup-agents/production-live.env` and never reaches an agent or a container.
 - Only the tables in `data-guide/columns.json` can be used, without personal details. `data-guide/` also holds the rules agents read.

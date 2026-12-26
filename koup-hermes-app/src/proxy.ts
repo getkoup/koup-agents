@@ -1,3 +1,5 @@
+import { DATA_URL } from "./koup-data.ts";
+import { GHL_URL, WINDSOR_URL } from "./windsor-ghl.ts";
 import { toolName } from "./tool-name.ts";
 import { ARTIFACT_TOOL, artifactTool } from "./artifacts.ts";
 import { botAccess, botPeople, artifactLevel, botsFor, getBot, isStaff, nameTaken, LEVELS, levelOf, setBotPerson, setLevel, type Level } from "./bots.ts";
@@ -41,10 +43,19 @@ export function appChoices(user: User, botId = "") {
     .map((mcp) => ({ mcp, levels: levels(mcp) })).filter(({ mcp, levels }) => levels.length || (botId && accessFor(getBot(botId)!, mcp).can_use));
 }
 
+/** What an app is for, so that nobody has to guess it from the name. It only informs: which one fits, the bot decides. */
+const ABOUT: Record<string, string> = {
+  [DATA_URL]: "The Koup database, read-only, with SQL. For breakdowns nothing else offers, for all clients at once, and to check a number.",
+  [WINDSOR_URL]: "Spend and results straight from the ad platforms, to compare with.",
+  [GHL_URL]: "Each client's CRM as it is now: contacts, conversations, pipelines, calendars.",
+};
+const aboutApp = (url: string) => ABOUT[url] ?? (isMetaUrl(url) ? "Meta itself: what is live there now, and uploading or changing ads. Knows no bookings or revenue."
+  : /^https:\/\/[^/]+\.getkoup\.com\/api\/mcp$/.test(url) ? "Koup Platform: client numbers already calculated (leads, bookings, revenue, spend, sales, conversations) and the Ads Task Manager with the ads waiting for upload." : undefined);
+
 /** Finds an app by name. A shorter name is fine when only one app starts with it. */
 function findApp(user: User, name: string) {
   const mine = appsFor(user), wanted = name.trim().toLowerCase(), close = wanted ? mine.filter((mcp) => mcp.name.toLowerCase().startsWith(wanted)) : [];
-  return mine.find((mcp) => mcp.name.toLowerCase() === wanted) ?? (close.length === 1 ? close[0] : undefined);
+  return mine.find((mcp) => mcp.name.toLowerCase() === wanted) ?? (wanted === "koup data" ? mine.find((mcp) => mcp.url === DATA_URL) : undefined) ?? (close.length === 1 ? close[0] : undefined);
 }
 const notFound = (user: User, name: unknown) => say(`This person has no app called "${name}". Their apps: ${appsFor(user).map((mcp) => mcp.name).join(", ") || "none"}. An admin turns company apps on.`, true);
 
@@ -59,7 +70,7 @@ export function addNote(chatId: string, kind: string, data: unknown, agentText: 
 
 async function apps(user: User, args: any): Promise<CallResult> {
   const mine = appsFor(user);
-  if (!args.app) return say(JSON.stringify({ apps: mine.map((mcp) => ({ app: mcp.name, can_make_changes: Boolean(accessFor(user, mcp).can_change) })), next: "Call apps with an app name to see its tools." }));
+  if (!args.app) return say(JSON.stringify({ apps: mine.map((mcp) => ({ app: mcp.name, ...(aboutApp(mcp.url) ? { about: aboutApp(mcp.url) } : {}), can_make_changes: Boolean(accessFor(user, mcp).can_change) })), next: "Call apps with an app name to see its tools." }));
   const mcp = findApp(user, String(args.app));
   if (!mcp) return notFound(user, args.app);
   const query = String(args.search ?? "").toLowerCase();
@@ -143,7 +154,7 @@ async function addApp(user: User, args: any): Promise<CallResult> {
 }
 
 export const tools = [
-  { name: "apps", description: "List the apps this person can use (company apps such as Koup Data with the real client numbers: ad spend, leads, bookings, revenue; plus their own). Pass app to see its tools and their input.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, search: { type: "string" } } }, annotations: { readOnlyHint: true } },
+  { name: "apps", description: "List the apps this person can use, and what each is for: client numbers, ad tasks, the database, ads in Meta, the CRM, and their own apps. Pass app to see its tools and their input.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, search: { type: "string" } } }, annotations: { readOnlyHint: true } },
   { name: "use_app", description: "Use one tool of an app. See apps first for the tool names and input. Tools that make changes show the person a confirm card.", inputSchema: { type: "object", properties: { app: { type: "string" }, tool: { type: "string" }, arguments: { type: "object" }, suggestion: { type: "string", description: "Only when this change comes from a suggestion in an artifact: its id. Koup then shows the result there." }, artifact: { type: "string", description: "The id of the artifact this change is about, if any, so it is written there too. Give \"none\" when the chat is about an artifact but this change is not." } }, required: ["app", "tool"] } },
   { name: "add_app", description: "Connect an app for this person, for example Notion, Gmail or Slack: give only its name. An app that is not in the list needs its https MCP link as well. Shows them a card to approve.", inputSchema: { type: "object", properties: { name: { type: "string" }, url: { type: "string", description: "Only for an app that is not in the list." } }, required: ["name"] } },
   ARTIFACT_TOOL, MESSAGES_TOOL,
