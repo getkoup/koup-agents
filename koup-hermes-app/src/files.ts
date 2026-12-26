@@ -1,8 +1,8 @@
-import { closeSync, constants, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, extname, join, sep } from "node:path";
 import { config } from "./config.ts";
 import type { User } from "./db.ts";
-import { filesDir } from "./hermes.ts";
+import { filesDir, profileDir } from "./hermes.ts";
 
 /** Opens a file and then checks where it really is, so a link made by an agent cannot lead out of the person's folder. */
 function openInside(user: User, path: string, flags: number) {
@@ -42,6 +42,18 @@ export function writeWorkspace(user: User, folderName: string, name: string, bod
   const fd = openInside(user, join(folder, name), constants.O_WRONLY | constants.O_CREAT);
   try { ftruncateSync(fd, 0); writeSync(fd, body); } finally { closeSync(fd); }
   return `/workspace/${folderName}/${name}`;
+}
+
+/** Copies the pictures Hermes made a moment ago to where the person and the bot can use them. The bot cannot write in the folder of Hermes. */
+export function keepPictures(user: User) {
+  const from = join(profileDir(user), "cache/generated/images");
+  let names: string[];
+  try { names = readdirSync(from); } catch { return; }
+  for (const name of names) try {
+    const file = join(from, name), made = statSync(file);
+    if (!/^[\w.-]+\.(png|jpe?g|webp|gif)$/i.test(name) || Date.now() - made.mtimeMs > 3_600_000 || existsSync(join(filesDir(user), "images", name))) continue;
+    writeWorkspace(user, "images", name, readFileSync(file));
+  } catch (error) { console.error(`picture of ${user.profile}: ${(error as Error).message}`); }
 }
 
 /** Deletes old pictures from one folder. It works on the opened folder, so a link made by an agent cannot lead it elsewhere. */

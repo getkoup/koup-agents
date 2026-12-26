@@ -38,6 +38,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Analytics, for the owner (admins see only tokens by person and agent): every upload and change, tokens by person, agent and chat, trends, and the ChatGPT limits.
 - Settings are a window over the chat, so the list of bots stays visible. Settings of a bot: general, instructions, apps, skills, memory, people. Koup settings: general (account and look), and for the owner people, company apps, Meta ads and system. Routines are beside the chat.
 - Connect apps is its own window: a list of checked apps to connect with one click, what is connected, and adding one by its link. Slack, HubSpot, Asana, Box and Google are not in it, because Koup must first be registered with them. No sign-in was tried with a real account.
+- Pictures: bots make and change pictures with the ChatGPT login, and they show in the chat.
 - Claude Code and Codex: a person connects their own computer under Apps, and sees its running and past sessions at the side. Only that person sees them, not even the owner.
 
 ## How a message travels

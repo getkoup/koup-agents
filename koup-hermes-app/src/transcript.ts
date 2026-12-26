@@ -1,5 +1,6 @@
 import { findArtifacts, type ArtifactRef } from "./artifacts.ts";
 import type { Note } from "./db.ts";
+import { madePictures, withPictures } from "./files-in.ts";
 import { toolName } from "./tool-name.ts";
 
 export type Step = { id: string; tool: string; label: string; done: boolean; failed: boolean };
@@ -70,11 +71,15 @@ const textOf = (content: unknown) => typeof content === "string" ? content
 /** Turns Hermes's stored messages plus Koup's own notes into what the chat shows. */
 export function buildItems(messages: any[], notes: Note[]): Item[] {
   const items: Item[] = [];
-  let answer: Extract<Item, { type: "assistant" }> | null = null;
+  let answer: Extract<Item, { type: "assistant" }> | null = null, pictures: string[] = [];
+  const showPictures = () => {
+    if (answer) { answer.text = withPictures(answer.text); const missing = pictures.filter((path) => !answer!.text.includes(path)); answer.text = [answer.text, ...missing.map((path) => `\`${path}\``)].filter(Boolean).join("\n\n"); }
+    pictures = [];
+  };
   for (const message of messages) {
     const at = Math.round(message.timestamp * 1000), content = textOf(message.content);
     if (message.role === "user") {
-      answer = null;
+      showPictures(); answer = null;
       // Hermes stores finished background work as a user message. The person did not write it.
       if (/^\[(ASYNC DELEGATION|IMPORTANT: Background process)/.test(content)) continue;
       items.push({ id: `m${message.id}`, type: "user", ...readInput(content), at });
@@ -90,11 +95,14 @@ export function buildItems(messages: any[], notes: Note[]): Item[] {
     } else if (message.role === "tool" && answer) {
       const step = answer.steps.find((item) => item.id === message.tool_call_id);
       if (step) step.failed = toolFailed(content);
+      // A picture the bot made is always shown, also when the bot does not name it.
+      if (!toolFailed(content) && answer.steps.some((item) => (item.id === message.tool_call_id || item.id.startsWith(`${message.tool_call_id}.`)) && item.tool === "image_generate")) pictures.push(...madePictures(content));
       // Only the artifact tool's own answers count, because a search in old chats can also contain the mark.
       if (answer.steps.some((item) => (item.id === message.tool_call_id || item.id.startsWith(`${message.tool_call_id}.`)) && item.tool.endsWith("artifact")))
         for (const ref of findArtifacts(content)) answer.artifacts = [...answer.artifacts.filter((item) => item.id !== ref.id), ref];
     }
   }
+  showPictures();
   for (const note of notes) {
     const item: Item = { id: note.id, type: "note", kind: note.kind, data: JSON.parse(note.data), at: note.created_at };
     // What a bot wrote to others belongs to the answer in which it did so, so it stands above it.

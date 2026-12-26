@@ -5,6 +5,8 @@ import { scheduleEnded, solvedJob } from "./care.ts";
 import { findArtifacts, settleChat, withoutMarks } from "./artifacts.ts";
 import { config } from "./config.ts";
 import { all, one, run, type User } from "./db.ts";
+import { keepPictures } from "./files.ts";
+import { withPictures } from "./files-in.ts";
 import { hermes, profileDir } from "./hermes.ts";
 import { liveRuns, publish } from "./live.ts";
 import { addNote } from "./proxy.ts";
@@ -80,7 +82,8 @@ function deliver(user: User) {
       const told = result.failed ? result.text : "";
       const artifacts = findArtifacts(result.text);
       settleChat(user, chat.id, artifacts);
-      result.text = withoutMarks(result.text);
+      keepPictures(user);
+      result.text = withPictures(withoutMarks(result.text));
       const added = addNote(chat.id, "schedule", { name: result.name, text: result.text, failed: result.failed, artifacts },
         `Your schedule "${result.name}" ran at ${new Date(at).toISOString()} and posted this in the chat:\n${result.failed ? `It failed. ${result.text}` : result.text}`.slice(0, 20_000), source, Math.round(at));
       // Kept apart from the chat, so deleting the chat does not bring old results back.
