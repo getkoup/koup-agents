@@ -22,7 +22,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - Schedules, made by asking in a chat. Results arrive in that same chat.
 - Windsor and GHL are company apps inside Koup (`src/windsor-ghl.ts`), read-only. Their keys are in `production-live.env` and reach no agent. The owner ticks the company apps of a new person in "Add person".
 - Connect apps: the apps of Hermes's own list with one click, through its makers (Nous). Each person, each bot and the company has a separate free Nous account in `koup/connections`, outside the agents' profiles. Every change asks for a yes, also in a personal app, unless a bot is set to "by itself". Other apps can be added by link.
-- Company apps and personal MCP apps, behind one proxy. Every change in an app needs a yes on a card.
+- Company apps and personal MCP apps, behind one proxy. A change needs a yes on a card, unless the owner chose "By itself" for that person or agent.
 - Agents: made by the owner or an admin and shared with chosen people. Each has its own face, job, apps and tasks, and each task has a shared chat. The code calls them bots.
 - Messages: a bot can ask another bot, or write to a person, and the answer comes back into the chat that asked. Everyone can use it, but a bot only reaches the bots and people that the person has access to. Files can go along.
 - Groups: people and shared bots in one chat. A bot answers when someone names it (`@Name`, `@all`), and can name another bot. Every person in the group must have access to every bot in it. Stop ends all work of the bots there. After 10 messages between bots without a person they pause, and anyone in the group can say "Go on".
@@ -33,7 +33,7 @@ A simple chat app for one agency, built on Hermes 1.0.4. It should feel like Cha
 - For the owner, under Koup settings, System: ChatGPT (connect it with a code) and Agent power (the most CPU and RAM each terminal may use, 3 and 3 GB at the start).
 - An updating screen while a new version starts. It lies over the open page, so nothing that is being written is lost.
 - Suggestions in an artifact: a button prepares the change in the clicker's own chat, and Koup writes into the artifact who did it and when.
-- Meta: the owner connects it once, under Settings, Meta. Off by default. Rights for each person and agent (read, upload, edit, turn on, raise and lower budget), a maximum a day, and ad accounts. Every change needs a yes.
+- Meta: the owner connects it once, under Settings, Meta. Off by default. Rights for each person and agent (read, upload, edit, turn on, raise and lower budget), a maximum a day, and ad accounts. Changes need a yes, unless "By itself" is on.
 - Deleting a person, after typing their name: chats, memory, files and schedules go for good. Artifacts and agents that others use go to the owner.
 - Analytics, for the owner (admins see only tokens by person and agent): every upload and change, tokens by person, agent and chat, trends, and the ChatGPT limits.
 - Settings are a window over the chat, so the list of bots stays visible. Settings of a bot: general, instructions, apps, skills, memory, people. Koup settings: general (account and look), and for the owner people, company apps, Meta ads and system. Routines are beside the chat.
@@ -144,7 +144,6 @@ Messages are in each Hermes profile. People, the chat list, access, cards and ar
 - Never tried with the real Meta: whether it takes the token, how it gives the current budget, whether budgets are in cents, and image uploads. Koup blocks a change when it cannot read what it needs. Check the amounts on the card in the first tests.
 - The maximum budget counts only daily budgets set through Koup. Changes made in Meta itself are not seen.
 - "Meta Ads (practice)" is the old practice app and follows the normal app rules, not the Meta rights.
-- Not decided: a full access switch that skips the card.
 - An admin knows the first password of people they add, until the person changes it. An admin can set a new password for a user, only the owner for an admin.
 - An admin decides only about agents they made, and can give them only apps they may use themselves, at most "ask first", and never Meta.
 - The agent cannot watch videos.

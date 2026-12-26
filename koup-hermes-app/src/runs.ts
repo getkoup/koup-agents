@@ -121,6 +121,8 @@ export function sendOrWait(user: User, chat: Chat, text: string, files: string[]
   run("INSERT INTO runs (id, chat_id, status, started_at, send) VALUES (?, ?, 'next', ?, ?)", newId(), chat.id, Date.now(), JSON.stringify(sendOf(user, text, files, extra, from, between)));
   publish(user.id, { type: "chat", chatId: chat.id });
 }
+/** Whether something is already going to be read here after the answer that is being written. */
+export const waits = (chatId: string) => waitingRows(chatId).length > 0;
 /** Whether this person wrote the message that waits. */
 export const wroteWaiting = (person: User, chatId: string, id: string) => waitingRows(chatId).some((row) => row.id === id && readSend(row.send)!.by === person.id);
 export function forgetWaiting(user: User, chatId: string, id: string) {

@@ -34,9 +34,9 @@ export function AddLine({ label, hint, button, value = "", onAdd, onCancel }: { 
   return <form className="addl" onSubmit={submit}><input className="inp" name="text" aria-label={label} placeholder={hint} defaultValue={value} autoComplete="off" autoFocus={Boolean(onCancel)} /><button className="btn">{button}</button>{onCancel && <button type="button" className="btn" onClick={onCancel}>Cancel</button>}</form>;
 }
 
-export const LEVELS: Record<Level, [string, string]> = { off: ["Off", "Cannot use this app"], read: ["Read only", "Looks things up, changes nothing"], ask: ["Asks first", "Every change needs a yes"], auto: ["By itself", "Makes changes without asking. Bots only"] };
+export const LEVELS: Record<Level, [string, string]> = { off: ["Off", "Cannot use this app"], read: ["Read only", "Looks things up, changes nothing"], ask: ["Asks first", "Every change needs a yes"], auto: ["By itself", "Makes changes without asking"] };
 export const levelFrom = (access?: { can_use?: number; can_change?: number }): Level => !access?.can_use ? "off" : (access.can_change ?? 0) >= 2 ? "auto" : access.can_change ? "ask" : "read";
-export const LevelPick = ({ level, agent, label, onChange }: { level: Level; agent?: boolean; label: string; onChange: (level: Level) => void }) => <Pick className={`lvl ${level}`} label={label} value={level} options={(Object.keys(LEVELS) as Level[]).filter((one) => one !== "auto" || agent || level === "auto").map((one) => [one, LEVELS[one][0]] as const)} onChange={(next) => onChange(next as Level)} />;
+export const LevelPick = ({ level, label, onChange }: { level: Level; label: string; onChange: (level: Level) => void }) => <Pick className={`lvl ${level}`} label={label} value={level} options={(Object.keys(LEVELS) as Level[]).map((one) => [one, LEVELS[one][0]] as const)} onChange={(next) => onChange(next as Level)} />;
 
 /** One topic of settings: its name and its picture. */
 export type SetItem = readonly [string, IconName];

@@ -12,7 +12,7 @@ import { Pick, ask, attempt, Empty, go, Icon, Switch, toast, useLoad } from "./u
 type Memory = { kind: string; text: string }[];
 type Person = { id: string; name: string; email: string; role: Role; active: boolean; /** Only for the owner. */ apps?: Record<string, { can_use: number; can_change: number }> };
 type PersonFull = Omit<Person, "apps"> & { profile: string; chats: ChatRow[]; memory: Memory; tools: { id: string; label: string; on: boolean }[]; apps: AppRow[]; ownApps: AppRow[] };
-const giveApp = (person: string, app: string, level: Level) => api(`/people/${person}/access`, "PATCH", { app, can_use: level !== "off", can_change: level === "ask" });
+const giveApp = (person: string, app: string, level: Level) => api(`/people/${person}/access`, "PATCH", { app, can_use: level !== "off", can_change: level === "ask" || level === "auto", auto: level === "auto" });
 
 export function PeoplePage({ me }: { me: Me }) {
   const owner = me.role === "owner", { data, error, reload } = useLoad(() => api<Person[]>("/people"), [], "people"), apps = useLoad(async () => owner ? await api<AppRow[]>("/company") : [], [], "company"), [busy, setBusy] = useState(false), [adding, setAdding] = useState(false);
@@ -95,7 +95,7 @@ export function AccessPage() {
   const set = (one: Who, agent: boolean, app: AppRow, level: Level) => void attempt(() => agent ? api(`/bots/${one.id}/apps`, "PATCH", { app: app.id, level }) : giveApp(one.id, app.id, level)).then(reload);
   const remove = async (app: AppRow) => { if (await ask(`Remove ${app.name} for everyone?`, "Remove")) void attempt(() => api(`/company/${app.id}`, "DELETE")).then(reload); };
   const users = (app: AppRow) => [...data!.people, ...data!.agents].filter((one) => (one.levels[app.id] ?? "off") !== "off").length;
-  const rows = (title: string, list: Who[], agent: boolean, app: AppRow) => list.length > 0 && <><h4>{title}</h4>{list.map((one) => <div className="item slim" key={one.id}><Pic name={one.name} face={agent ? one.face : undefined} /><span>{one.name}{!one.active && <span className="small"> · Turned off</span>}</span><LevelPick label={`${app.name} for ${one.name}`} agent={agent} level={one.levels[app.id] ?? "off"} onChange={(level) => set(one, agent, app, level)} /></div>)}</>;
+  const rows = (title: string, list: Who[], agent: boolean, app: AppRow) => list.length > 0 && <><h4>{title}</h4>{list.map((one) => <div className="item slim" key={one.id}><Pic name={one.name} face={agent ? one.face : undefined} /><span>{one.name}{!one.active && <span className="small"> · Turned off</span>}</span><LevelPick label={`${app.name} for ${one.name}`} level={one.levels[app.id] ?? "off"} onChange={(level) => set(one, agent, app, level)} /></div>)}</>;
   const apps: AppsOf = { path: "/company", error, ready: Boolean(data), on: (data?.apps ?? []).map((app) => ({ ...app, own: true })), more: [], reload: () => void reload(), remove: (app) => void remove(app) };
   useSignIns(apps.on, apps.reload);
   return <><Title text="Connect an app once, then choose who may use it." action={<button className="btn p" onClick={() => setAdding(true)}><Icon name="plus" />Connect apps</button>}>Company apps</Title><Oops error={error} />
